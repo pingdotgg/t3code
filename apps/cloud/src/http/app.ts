@@ -1,5 +1,8 @@
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpEffect from "effect/http/HttpEffect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -16,7 +19,21 @@ import * as RelayApi from "./relayApi.ts";
 const layerAuthRoutes = HttpRouter.use(
   Effect.fnUntraced(function* (router) {
     const auth = yield* AuthService.AuthService;
-    yield* router.add("*", "/api/auth/*", HttpEffect.fromWebHandler(auth.handler));
+    yield* router.add(
+      "*",
+      "/api/auth/*",
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        if (!HttpMethod.hasBody(request.method)) {
+          return yield* HttpEffect.fromWebHandler(auth.handler);
+        }
+        // Read here, because a body that is streamed to a web handler has no limit.
+        const body = yield* request.arrayBuffer;
+        return yield* HttpEffect.fromWebHandler(({ url, method, headers, signal }) =>
+          auth.handler(new Request(url, { method, headers, signal, body })),
+        );
+      }),
+    );
   }),
 );
 
@@ -69,6 +86,13 @@ const layerCors = HttpRouter.middleware(
   { global: true },
 );
 
+/** Of every request, unless its route sets another limit. Larger ones are answered 413. */
+const MAX_BODY_BYTES = 1024 * 1024;
+const layerBodyLimit = HttpRouter.middleware(
+  Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_BODY_BYTES)),
+  { global: true },
+);
+
 /** Every route the cloud serves on its own hostname. */
 export const layer = Layer.mergeAll(
   RelayApi.layer,
@@ -78,7 +102,7 @@ export const layer = Layer.mergeAll(
   layerIssueRedirect,
   layerNotFound,
 ).pipe(
-  Layer.provide(layerCors),
+  Layer.provide([layerCors, layerBodyLimit]),
   // Delegated ids exceed the router's 100 characters.
   Layer.provide(Layer.succeed(HttpRouter.RouterConfig, { maxParamLength: 512 })),
 );

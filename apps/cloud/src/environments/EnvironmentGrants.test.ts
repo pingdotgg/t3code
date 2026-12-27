@@ -111,11 +111,21 @@ describe("a grant to a user", () => {
       host.respond(open.streamId, machine.answerCloud(open.path, body), [
         ["content-type", "application/json"],
       ]);
-      return decodeJwt(JSON.parse(body).proof).sub;
+      return decodeJwt(JSON.parse(body).proof);
     };
-    const [connected, subject] = await Promise.all([call(connectPath()), answer()]);
+    const [connected, asked] = await Promise.all([call(connectPath()), answer()]);
     expect(connected.status).toBe(200);
-    expect(subject).toBe(owner.id);
+    expect(asked).toMatchObject({
+      sub: owner.id,
+      actorUserId: guest.id,
+      actorDisplayName: "Gail",
+      grantAccessLevel: "connect",
+    });
+    expect(JSON.stringify(asked)).not.toContain(guest.email);
+    const callAsOwner = await cloud.dpopClient(owner);
+    const [, askedByOwner] = await Promise.all([callAsOwner(connectPath()), answer()]);
+    expect(askedByOwner).toMatchObject({ sub: owner.id, actorUserId: owner.id });
+    expect(askedByOwner).not.toHaveProperty("grantAccessLevel");
 
     const connects = () =>
       cloud.db
@@ -181,6 +191,77 @@ describe("a grant to a user", () => {
     expect((await call(statusPath())).status).toBe(401);
     expect((await call(connectPath())).status).toBe(401);
     expect((await banned.api("GET", "/v1/environments")).status).toBe(401);
+  });
+});
+
+describe("a grantee's credential", () => {
+  const expectWithheld = async (call: Call, forge: object) => {
+    const [reply] = await Promise.all([call(connectPath()), host.answerCloud(machine, forge)]);
+    expect(reply).toMatchObject({ status: 502, json: { reason: "endpoint_response_invalid" } });
+  };
+
+  it("is withheld unless the machine signed for exactly that person and level", async () => {
+    const guest = await newMember("Gwen");
+    await grant("user", guest.id, "operate");
+    const call = await cloud.dpopClient(guest);
+    // What a machine from before grantees answers, with the owner's own access.
+    await expectWithheld(call, { actorUserId: undefined, grantAccessLevel: undefined });
+    await expectWithheld(call, { actorUserId: undefined });
+    await expectWithheld(call, { grantAccessLevel: undefined });
+    await expectWithheld(call, { actorUserId: owner.id });
+    await expectWithheld(call, { grantAccessLevel: "admin" });
+    expect((await reach(call, connectPath())).status).toBe(200);
+    // The owner still reaches such a machine.
+    const callAsOwner = await cloud.dpopClient(owner);
+    const [own] = await Promise.all([
+      callAsOwner(connectPath()),
+      host.answerCloud(machine, { actorUserId: undefined }),
+    ]);
+    expect(own.status).toBe(200);
+  });
+
+  it("is withheld when their access changed while the machine answered", async () => {
+    const guest = await newMember("Greg");
+    const connects = () =>
+      cloud.db
+        .select()
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.action, "environment.connect.granted"),
+            eq(auditLogs.actorUserId, guest.id),
+          ),
+        );
+    const changes: ReadonlyArray<readonly [string, (id: string) => Promise<unknown>]> = [
+      ["revoked", revoke],
+      ["another level", () => grant("user", guest.id, "admin")],
+      ["signed out", () => guest.auth("POST", "/api/auth/sign-out", {})],
+      ["banned", () => cloud.db.update(user).set({ banned: true }).where(eq(user.id, guest.id))],
+    ];
+    for (const [name, change] of changes) {
+      const id = await grant("user", guest.id, "connect");
+      const call = await cloud.dpopClient(guest);
+      const pending = call(connectPath());
+      const open = await host.next("http.open");
+      await host.next("http.end", open.streamId);
+      const chunk = await host.next("http.chunk", open.streamId);
+      await change(id);
+      const answer = machine.answerCloud(open.path, Buffer.from(chunk.data).toString());
+      host.respond(open.streamId, answer, [["content-type", "application/json"]]);
+      const reply = await pending;
+      expect(reply.status, name).toBe(403);
+      expect(reply.text, name).not.toContain("pairing-credential");
+      if (name === "signed out") {
+        const again = await cloud.client({ origin: "http://app.test" })(
+          "POST",
+          "/api/auth/sign-in/email",
+          { email: guest.email, password: "correct horse battery" },
+        );
+        const token = again.headers["set-auth-token"] as string;
+        Object.assign(guest, await cloud.signedIn(token, guest.id, guest.email));
+      }
+    }
+    expect(await connects()).toEqual([]);
   });
 });
 

@@ -362,6 +362,36 @@ describe("thread links", () => {
   });
 });
 
+describe("a machine's credential", () => {
+  it("reaches the org it is linked to, and not the others of its owner", async () => {
+    const scope = await newScope("TWO");
+    const key = await create(scope, "Theirs");
+    expect((await bob.api("GET", `${scope}/issues/${key}`)).status).toBe(200);
+    const [own] = (await bob.api("GET", "/v1/issue-scopes")).json.scopes.filter(
+      ({ orgId }: { orgId: string }) => orgId === bob.orgId,
+    );
+    await bob.auth("POST", "/api/auth/organization/set-active", { organizationId: bob.orgId });
+    const { environmentCredential } = await cloud.link(bob, makeMachine());
+    const host = cloud.client({ authorization: `Bearer ${environmentCredential}` });
+
+    const orgs = (await host("GET", "/v1/orgs")).json.orgs as Array<{ id: string }>;
+    expect(orgs.map(({ id }) => id)).toEqual([bob.orgId]);
+    const scopes = (await host("GET", "/v1/issue-scopes")).json.scopes as Array<{ key: string }>;
+    expect(scopes.map((visible) => visible.key)).toEqual([own.key]);
+    for (const [method, path, body] of [
+      ["GET", `${scope}/issues?state=all&involvement=all&sort=created&limit=50`],
+      ["GET", `${scope}/issues/${key}`],
+      ["GET", `${scope}/candidates`],
+      ["POST", `${scope}/issues`, { title: "Mine", body: "", labels: [], assignees: [] }],
+      ["POST", `${scope}/issues/${key}/comments`, { body: "hi" }],
+      ["GET", `/v1/orgs/${ada.orgId}/repo-bindings`],
+      ["GET", `/v1/orgs/${ada.orgId}/issues/stream`],
+    ] as const) {
+      expect((await host(method, path, body)).status, `${method} ${path}`).toBe(404);
+    }
+  });
+});
+
 describe("the event stream", () => {
   it("starts with a reset, then names each changed issue once it can be read", async () => {
     const scope = await newScope("LIVE");

@@ -82,6 +82,15 @@ describe("sanitizeSharedText", () => {
     expect(sanitizeSharedText(output), "stays the same when cleaned again").toBe(output);
   });
 
+  it.each(["a", "a.", "sk-", "eyJabcdefghij."])("does not stall on endless %j", (part) => {
+    const endless = part.repeat(50_000 / part.length);
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- the bound is the feature: without the guard some of these take over half a second, with it under a millisecond.
+    const start = performance.now();
+    expect(sanitizeSharedText(`before ${endless} after`)).toBe("before [redacted] after");
+    // oxlint-disable-next-line t3code/no-wall-clock-in-tests -- see above.
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+
   it("leaves ordinary code and prose alone", () => {
     const text = [
       'if (token === "abc" && password == null) return primary_key=True;',
@@ -93,6 +102,7 @@ describe("sanitizeSharedText", () => {
       "git@github.com:acme/app.git, apps/web/src/home/Home.tsx, ~/notes, /var/log/app.log",
       "-----BEGIN CERTIFICATE-----\nMIID\n-----END CERTIFICATE-----",
       "日本語 👩‍👩‍👧 é",
+      "日本語".repeat(1_000),
     ].join("\n");
     expect(sanitizeSharedText(text)).toBe(text);
   });

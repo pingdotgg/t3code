@@ -26,12 +26,14 @@ import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentGrants from "./environments/EnvironmentGrants.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
+import * as EnvironmentSessions from "./environments/EnvironmentSessions.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import { isTunnelHost } from "./environments/TunnelAllocations.ts";
 import * as App from "./http/app.ts";
 import * as IssueAccess from "./issues/IssueAccess.ts";
 import * as Issues from "./issues/Issues.ts";
 import * as IssueStream from "./issues/IssueStream.ts";
+import * as SharedThreads from "./sharing/SharedThreads.ts";
 import { refuseUpgrade } from "./tunnel/refuseUpgrade.ts";
 import * as TunnelHttpClient from "./tunnel/TunnelHttpClient.ts";
 import * as TunnelProxy from "./tunnel/TunnelProxy.ts";
@@ -49,6 +51,7 @@ export const layerServices = Layer.mergeAll(
   Issues.layer,
   Bootstrap.layer,
   AdminService.layer,
+  SharedThreads.layer,
   TunnelServer.layer,
   TunnelProxy.layer,
 ).pipe(
@@ -60,9 +63,10 @@ export const layerServices = Layer.mergeAll(
       RelayTokens.layer,
       IdentityProvider.layer,
       IssueAccess.layer,
-      TunnelHttpClient.layer,
     ),
   ),
+  Layer.provideMerge(EnvironmentSessions.layer),
+  Layer.provideMerge(TunnelHttpClient.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       TunnelRegistry.layer,
@@ -79,9 +83,11 @@ const prune = Effect.gen(function* () {
   const { auditRetentionDays } = yield* CloudConfig.CloudConfig;
   const proofs = yield* DpopProofs.DpopProofs;
   const hostRequests = yield* HostRequests.HostRequests;
+  const sharedThreads = yield* SharedThreads.SharedThreads;
   const jobs = [
     proofs.pruneExpired,
     hostRequests.pruneExpired,
+    sharedThreads.pruneExpired,
     db.run("prune-audit-logs", (tx) => pruneAuditLogs(tx, auditRetentionDays)),
   ];
   yield* Effect.forEach(

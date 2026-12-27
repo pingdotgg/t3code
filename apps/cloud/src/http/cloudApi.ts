@@ -6,9 +6,12 @@ import {
   CabriCodeNotFoundError,
   CabriCodePrincipal,
   CabriCodeSessionAuth,
+  SHARED_THREAD_MAX_BYTES,
 } from "@t3tools/contracts/cabricodeCloud";
 import * as Context from "effect/Context";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,6 +26,8 @@ import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
 import * as Issues from "../issues/Issues.ts";
 import * as IssueStream from "../issues/IssueStream.ts";
+import * as SharedThreads from "../sharing/SharedThreads.ts";
+import { neverCache } from "./relayApi.ts";
 
 /** Resolves the caller's credential again: false once it stopped standing for them. */
 class CredentialHolds extends Context.Reference<Effect.Effect<boolean, CloudDb.CloudDbError>>(
@@ -77,7 +82,7 @@ const layerSessionAuth = Layer.effect(
   Effect.gen(function* () {
     const identity = yield* IdentityProvider.IdentityProvider;
     return {
-      bearer: Effect.fn("CloudApi.sessionBearer")(function* (httpEffect, { credential }) {
+      bearer: Effect.fn("CloudApi.sessionBearer")(function* (httpEffect, { credential, endpoint }) {
         const caller = yield* CloudDb.dieOnDatabaseError(
           identity.verifySessionJwt(Redacted.value(credential).trimStart()),
         );
@@ -89,6 +94,13 @@ const layerSessionAuth = Layer.effect(
             userId: caller.value.userId,
             environment: null,
           }),
+          // Here, where the caller is known: nobody else gets to send more than the default.
+          endpoint.identifier === "create"
+            ? Effect.provideService(
+                HttpIncomingMessage.MaxBodySize,
+                ByteSize.bytes(SHARED_THREAD_MAX_BYTES),
+              )
+            : (effect) => effect,
         );
       }),
     };
@@ -257,22 +269,42 @@ const layerIssues = HttpApiBuilder.group(
   }),
 );
 
-// shortcut: shared conversations answer 404 until their service exists, replace both groups then.
-const sharingUnavailable = Effect.fail(
-  new CabriCodeNotFoundError({ detail: "Shared conversations are not available yet." }),
-);
-
-const layerSharedThreads = HttpApiBuilder.group(CabriCodeCloudApi, "sharedThreads", (handlers) =>
-  handlers
-    .handle("create", () => sharingUnavailable)
-    .handle("list", () => sharingUnavailable)
-    .handle("revoke", () => sharingUnavailable),
+const layerSharedThreads = HttpApiBuilder.group(
+  CabriCodeCloudApi,
+  "sharedThreads",
+  Effect.fnUntraced(function* (handlers) {
+    const sharing = yield* SharedThreads.SharedThreads;
+    return handlers
+      .handle("create", ({ params, payload }) =>
+        neverCache.pipe(
+          Effect.andThen(
+            asAuditedCaller((caller, headers) =>
+              sharing.create(caller, params.orgId, payload, headers),
+            ),
+          ),
+        ),
+      )
+      .handle("list", ({ params, query }) =>
+        asCaller((caller) => sharing.list(caller, params.orgId, query)),
+      )
+      .handle("revoke", ({ params }) =>
+        asAuditedCaller((caller, headers) => sharing.revoke(caller, params, headers)),
+      );
+  }),
 );
 
 const layerSharedThreadReader = HttpApiBuilder.group(
   CabriCodeCloudApi,
   "sharedThreadReader",
-  (handlers) => handlers.handle("read", () => sharingUnavailable),
+  Effect.fnUntraced(function* (handlers) {
+    const sharing = yield* SharedThreads.SharedThreads;
+    return handlers.handle("read", ({ params, headers }) =>
+      neverCache.pipe(
+        Effect.andThen(sharing.read(params.snapshotId, headers.authorization)),
+        CloudDb.dieOnDatabaseError,
+      ),
+    );
+  }),
 );
 
 export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(

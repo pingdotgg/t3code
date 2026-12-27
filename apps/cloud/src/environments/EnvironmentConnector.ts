@@ -17,6 +17,7 @@ import {
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
 import { stableStringify } from "@t3tools/shared/relaySigning";
+import { and, eq, gt } from "drizzle-orm";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
@@ -32,6 +33,7 @@ import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
+import { session, user } from "../persistence/auth-schema.ts";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import * as EnvironmentGrants from "./EnvironmentGrants.ts";
 import type { ActiveLink, EnvironmentKey } from "./EnvironmentLinks.ts";
@@ -89,13 +91,15 @@ const CLOCK_SKEW_MS = 60_000;
 
 /**
  * Asks linked machines, through their tunnel, for their health and for client credentials. The
- * caller owns the machine or holds a grant to it; the machine itself knows only its owner.
+ * caller owns the machine or holds a grant to it, and the machine is told which.
  */
 export class EnvironmentConnector extends Context.Service<
   EnvironmentConnector,
   {
     readonly connect: (input: {
       readonly userId: string;
+      /** The session behind the request; null for a credential that has none. */
+      readonly sessionId: string | null;
       readonly environmentId: string;
       readonly clientProofKeyThumbprint: string;
       readonly deviceId?: string;
@@ -112,6 +116,22 @@ const currentTraceId = Effect.currentSpan.pipe(
   Effect.map((span) => span.traceId),
   Effect.orElseSucceed(() => "unavailable"),
 );
+
+const MAX_DISPLAY_NAME_LENGTH = 200;
+
+const isLiveSession = async (tx: CloudDb.CloudDatabase, sessionId: string, userId: string) => {
+  const rows = await tx
+    .select({ id: session.id })
+    .from(session)
+    .where(
+      and(
+        eq(session.id, sessionId),
+        eq(session.userId, userId),
+        gt(session.expiresAt, CloudDb.utcNow),
+      ),
+    );
+  return rows.length > 0;
+};
 
 export const layer = Layer.effect(
   EnvironmentConnector,
@@ -159,7 +179,7 @@ export const layer = Layer.effect(
         claims: {
           iss: config.publicOrigin,
           aud: `t3-env:${link.environmentId}`,
-          // Hosts accept no other `sub`. Who really connects is in the audit log.
+          // Hosts accept no other `sub`. Who really connects is in `actorUserId`.
           sub: link.ownerUserId,
           jti: yield* random.uuidV4().pipe(Effect.orDie),
           iat,
@@ -264,6 +284,10 @@ export const layer = Layer.effect(
         const jkt = input.clientProofKeyThumbprint;
         const { link, grantedAccessLevel, environmentId, endpoint, client, nonce, claims } =
           yield* prepare(input);
+        const [actor] = yield* db.run("find-actor-name", (tx) =>
+          tx.select({ name: user.name }).from(user).where(eq(user.id, input.userId)),
+        );
+        const actorDisplayName = actor?.name.trim().slice(0, MAX_DISPLAY_NAME_LENGTH).trim();
         const proof = yield* sign({
           typ: RELAY_MINT_REQUEST_TYP,
           payload: {
@@ -272,6 +296,9 @@ export const layer = Layer.effect(
             cnf: { jkt },
             ...(input.deviceId ? { deviceId: input.deviceId } : {}),
             scope: ["environment:connect"],
+            actorUserId: input.userId,
+            ...(actorDisplayName ? { actorDisplayName } : {}),
+            ...(grantedAccessLevel === null ? {} : { grantAccessLevel: grantedAccessLevel }),
           } satisfies RelayCloudMintCredentialProofPayload,
         });
         const response = yield* client.connect.t3MintCredential({ payload: { proof } }).pipe(
@@ -295,14 +322,34 @@ export const layer = Layer.effect(
           signed.requestNonce !== nonce ||
           signed.clientProofKeyThumbprint !== jkt ||
           signed.credential !== response.credential ||
-          signed.exp !== Math.floor(expiresAt.epochMilliseconds / 1_000)
+          signed.exp !== Math.floor(expiresAt.epochMilliseconds / 1_000) ||
+          // A host that knows no grantees ignores who asked and answers with the owner's access.
+          (grantedAccessLevel !== null &&
+            (signed.actorUserId !== input.userId || signed.grantAccessLevel !== grantedAccessLevel))
         ) {
           return yield* new EnvironmentResponseInvalid({});
         }
-        // Before the credential leaves: nobody gets one that is not on record.
-        if (grantedAccessLevel !== null) {
-          yield* db.run("audit-granted-connect", (tx) =>
-            recordAudit(tx, {
+        // Before the credential leaves. What ended while the machine answered must not hand one out:
+        // whoever ended it has told the machine, or is about to. And no grantee gets one that is not
+        // on record.
+        const released = yield* db.transaction("release-credential", async (tx) => {
+          const now = await EnvironmentGrants.findEnvironmentAccess(
+            tx,
+            input.userId,
+            link.environmentId,
+          );
+          if (
+            now === null ||
+            now.link.id !== link.id ||
+            now.link.orgId !== link.orgId ||
+            now.link.publicKey !== link.publicKey ||
+            now.grantedAccessLevel !== grantedAccessLevel ||
+            (input.sessionId !== null && !(await isLiveSession(tx, input.sessionId, input.userId)))
+          ) {
+            return false;
+          }
+          if (grantedAccessLevel !== null) {
+            await recordAudit(tx, {
               action: "environment.connect.granted",
               orgId: link.orgId,
               actorUserId: input.userId,
@@ -310,8 +357,14 @@ export const layer = Layer.effect(
               targetId: link.environmentId,
               metadata: { accessLevel: grantedAccessLevel, ownerUserId: link.ownerUserId },
               headers: input.headers,
-            }),
-          );
+            });
+          }
+          return true;
+        });
+        if (!released) {
+          return yield* new EnvironmentConnectNotAuthorized({
+            reason: "environment_link_not_found",
+          });
         }
         return {
           environmentId,

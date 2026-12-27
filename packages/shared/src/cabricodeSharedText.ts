@@ -2,6 +2,10 @@ import { CREDENTIAL_URL, JWT, TOKEN_PREFIX } from "./telemetryScrub.ts";
 
 const REDACTED = "[redacted]";
 
+// Prose has no unbroken runs this long, and the patterns take quadratic time on them. Only these
+// characters do that, so a paragraph of Japanese, which has no spaces either, is left alone.
+const LONG_RUN = /[\w.+-]{2049,}/gu;
+
 // A block that was cut short is redacted to the end of the text.
 const PRIVATE_KEY =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/gu;
@@ -48,6 +52,7 @@ export const sanitizeSharedText = (input: string): string =>
     // First, or a NUL inside a token would hide it from the patterns.
     .replaceAll("\0", "")
     .toWellFormed()
+    .replaceAll(LONG_RUN, REDACTED)
     .replaceAll(PRIVATE_KEY, REDACTED)
     .replaceAll(CREDENTIAL_URL, REDACTED)
     .replaceAll(TOKEN_PREFIX, REDACTED)

@@ -31,6 +31,9 @@ const MAX_EARLY_FRAMES = 256;
 const MAX_VISITOR_BUFFERED_BYTES = 16 * 1024 * 1024;
 const MAX_VISITOR_UNSENT_FRAMES = 16_384;
 
+/** In `pendingRevocations`: everyone the machine gave a session to, except its owner. */
+export const ALL_GRANTEES = "all-grantees";
+
 type Frame<Type extends CabriCodeTunnelFrame["type"]> = Extract<
   CabriCodeTunnelFrame,
   { readonly type: Type }
@@ -243,6 +246,11 @@ export type WebSocketOutcome =
 
 export class Tunnel {
   readonly generation: number;
+  /**
+   * Whose sessions the machine has yet to confirm as ended: user ids, or `ALL_GRANTEES`. It may
+   * have missed some while it was offline, so every connection starts by ending them all.
+   */
+  readonly pendingRevocations = new Set<string>([ALL_GRANTEES]);
   readonly #socket: WebSocket;
   readonly #streams = new Map<number, StreamHandler>();
   #lastStreamId = 0;

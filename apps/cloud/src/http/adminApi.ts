@@ -1,5 +1,4 @@
 import { CabriCodeAdminApi, CabriCodeAdminPrincipal } from "@t3tools/contracts/cabricodeAdmin";
-import { CabriCodeNotFoundError } from "@t3tools/contracts/cabricodeCloud";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
@@ -143,18 +142,17 @@ const layerAuditLogs = HttpApiBuilder.group(
   }),
 );
 
-// shortcut: answers 404 until shared conversations have a service, replace it then.
 const layerSharedThreadSnapshots = HttpApiBuilder.group(
   CabriCodeAdminApi,
   "sharedThreadSnapshots",
-  (handlers) => {
-    const unavailable = asAdmin(() =>
-      Effect.fail(
-        new CabriCodeNotFoundError({ detail: "Shared conversations are not available yet." }),
-      ),
-    );
-    return handlers.handle("list", () => unavailable).handle("revoke", () => unavailable);
-  },
+  Effect.fnUntraced(function* (handlers) {
+    const admin = yield* AdminService.AdminService;
+    return handlers
+      .handle("list", ({ query }) => asAdmin((caller) => admin.listSharedThreads(caller, query)))
+      .handle("revoke", ({ params }) =>
+        asAdmin((caller) => admin.revokeSharedThread(caller, params.snapshotId)),
+      );
+  }),
 );
 
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(

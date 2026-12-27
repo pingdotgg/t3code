@@ -239,7 +239,7 @@ const readCredential = (credential: Redacted.Redacted<string>) =>
 const noIdentity = (error: CloudDb.CloudDbError) =>
   Effect.logError(error).pipe(Effect.as(Option.none<IdentityProvider.Identity>()));
 
-const neverCache = HttpEffect.appendPreResponseHandler((_request, response) =>
+export const neverCache = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(
     HttpServerResponse.setHeaders(response, { "cache-control": "no-store", pragma: "no-cache" }),
   ),
@@ -248,6 +248,12 @@ const neverCache = HttpEffect.appendPreResponseHandler((_request, response) =>
 /** The org the caller's session has active; none for the CLI, whose token has no session. */
 class ActiveOrganizationId extends Context.Reference<string | null>(
   "@cabricode/cloud/http/relayApi/ActiveOrganizationId",
+  { defaultValue: () => null },
+) {}
+
+/** The session a DPoP token was minted from. */
+class SessionId extends Context.Reference<string | null>(
+  "@cabricode/cloud/http/relayApi/SessionId",
   { defaultValue: () => null },
 ) {}
 
@@ -301,6 +307,7 @@ const layerDpopClientAuth = Layer.effect(
             proofKeyThumbprint: claims.cnf.jkt,
             dpopScopes: claims.scope,
           }),
+          Effect.provideService(SessionId, claims.sid),
         );
       }),
     };
@@ -657,6 +664,7 @@ const layerDpopClient = HttpApiBuilder.group(
           return yield* connector
             .connect({
               userId,
+              sessionId: yield* SessionId,
               environmentId: params.environmentId,
               clientProofKeyThumbprint: proofKeyThumbprint,
               headers: yield* requestHeaders,
