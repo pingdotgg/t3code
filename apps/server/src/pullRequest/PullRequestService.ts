@@ -1827,6 +1827,9 @@ const make = Effect.gen(function* () {
       ...(input.item.checksState === undefined || input.item.checksState === null
         ? {}
         : { checksState: input.item.checksState }),
+      ...(input.item.checksState === "pending" && input.item.checksWaiting === true
+        ? { checksWaiting: true }
+        : {}),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
         input.item.author?.login.toLowerCase() !== viewer &&
@@ -2417,6 +2420,9 @@ const make = Effect.gen(function* () {
       ? {}
       : { reviewDecision: changeRequest.reviewDecision }),
     ...(changeRequest.checksState === undefined ? {} : { checksState: changeRequest.checksState }),
+    ...(changeRequest.checksState === "pending" && changeRequest.checksWaiting === true
+      ? { checksWaiting: true }
+      : {}),
     ...(changeRequest.mergeability === undefined
       ? {}
       : { mergeability: changeRequest.mergeability }),

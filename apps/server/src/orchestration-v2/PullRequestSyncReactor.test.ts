@@ -499,6 +499,41 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("drops the waiting flag once the pending checks start or finish", () =>
+    Effect.gen(function* () {
+      const answers = yield* Ref.make<ReadonlyArray<Partial<PullRequestSummary>>>([
+        { checksState: "pending", checksWaiting: true },
+        { checksState: "pending" },
+        { checksState: "passing" },
+      ]);
+      const fixture = yield* makeHarness({
+        threads: [makeSyncThread("one", { pullRequests: [makeLink(42)] })],
+        summary: (input) =>
+          Ref.modify(answers, ([next = {}, ...rest]) => [
+            makeSummary(input, { updatedAt: NOW, ...next }),
+            rest,
+          ]),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* sweepFor(fixture, reactor, 2);
+
+        assert.deepStrictEqual(
+          (yield* Ref.get(fixture.syncCommands)).map(({ snapshot }) => [
+            snapshot.checksState,
+            snapshot.checksWaiting,
+          ]),
+          [
+            ["pending", true],
+            ["pending", undefined],
+            ["passing", undefined],
+          ],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("keeps the known mergeability while the host recomputes it", () =>
     Effect.gen(function* () {
       const answers = yield* Ref.make<ReadonlyArray<"unknown" | "mergeable">>([
