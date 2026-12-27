@@ -935,8 +935,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const latestLoads = new Map<string, DateTime.Utc>();
   /** Approvals of left-behind children that have had their decline note, so a repeat sends none. */
   const declineNotes = new Set<string>();
-  /** Shared by this server's provider sessions, so one that takes a thread over can cancel them. */
-  const lateMcpRemovals = new Map<string, Fiber.Fiber<boolean>>();
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
@@ -979,6 +977,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return goalHoldsTurn(state);
     };
     let client = connection.client;
+    // Two addresses can lead to one external server, so those all count as the same.
+    const registrations = McpRegistration.forSession(() =>
+      connection.external ? "external" : connection.url,
+    );
     const sessionScope = yield* Effect.scope;
     const platform = yield* HostProcess.Platform;
     const directoryKey = (directory: string) => {
@@ -4313,6 +4315,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (mcp.statusChanged !== undefined)
             yield* Deferred.succeed(mcp.statusChanged, undefined);
         }
+        // An add cut short can land long after its server was removed. This tells of it.
+        for (const mcp of registrations.unsettled()) {
+          if (mcp.name === event.data.server)
+            yield* Effect.forkIn(requestMcpRemoval(mcp), sessionScope);
+        }
         return;
       }
       if (event.type === "model.updated") {
@@ -5674,93 +5681,38 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.andThen(() =>
           client.mcp.remove({ server: mcp.name, location: { directory: mcp.directory } }),
         ),
+        Effect.catchTags({ McpServerNotFoundError: () => Effect.void }),
         Effect.timeout("5 seconds"),
-        Effect.as("removed" as const),
-        Effect.catchTags({
-          McpServerNotFoundError: () =>
-            Effect.succeed(mcp.unconfirmed ? ("may-land-late" as const) : ("removed" as const)),
-          TimeoutError: (error) =>
-            mcp.unconfirmed ? Effect.succeed("may-land-late" as const) : Effect.fail(error),
+        Effect.map(() => {
+          registrations.removed(mcp);
+          return true;
         }),
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not remove an MCP server from OpenCode.", {
             server: mcp.name,
             errorTag: causeErrorTag(cause),
             reasonCount: cause.reasons.length,
-          }).pipe(Effect.as("failed" as const)),
+          }).pipe(Effect.as(false)),
         ),
       );
 
-    // User servers of unloaded threads whose removal is not confirmed, retried at shutdown.
-    const strandedUserMcp = new Map<string, McpRegistration.Registration>();
-
-    /**
-     * False when the removal failed. An add that may still land is watched in the background:
-     * turns wait for this, and a provider handoff fails when unloading takes too long.
-     */
-    const removeMcp = Effect.fnUntraced(function* (
-      mcp: Parameters<typeof requestMcpRemoval>[0],
-      retryAtShutdown: boolean,
-    ) {
-      const outcome = yield* requestMcpRemoval(mcp);
-      const key = McpRegistration.keyOf(mcp);
-      if (outcome === "removed") strandedUserMcp.delete(key);
-      if (outcome !== "may-land-late") return outcome === "removed";
-      if (retryAtShutdown) strandedUserMcp.set(key, mcp);
-      const fiber = yield* McpRegistration.removeLateAdd(
-        client,
-        mcp,
-        McpRegistration.LATE_ADD_CHECKS,
-      ).pipe(
-        Effect.tap((removed) =>
-          Effect.sync(() => {
-            if (removed) strandedUserMcp.delete(key);
-          }),
-        ),
-        Effect.forkIn(sessionScope),
-      );
-      lateMcpRemovals.set(key, fiber);
-      fiber.addObserver(() => {
-        if (lateMcpRemovals.get(key) === fiber) lateMcpRemovals.delete(key);
-      });
-      return true;
-    });
-
-    /** Adding a server again takes it back from a removal still waiting for an earlier add. */
-    const addMcp = Effect.fnUntraced(function* (
-      mcp: McpRegistration.Registration,
-      config: Mcp.ServerConfig,
-    ) {
-      const key = McpRegistration.keyOf(mcp);
-      const removal = lateMcpRemovals.get(key);
-      if (removal !== undefined) yield* Fiber.interrupt(removal);
-      strandedUserMcp.delete(key);
-      yield* McpRegistration.add(client, mcp, config);
-    });
+    const removeMcp = (mcp: Parameters<typeof requestMcpRemoval>[0]) => {
+      registrations.removing(mcp);
+      return requestMcpRemoval(mcp);
+    };
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
-        [
+        new Set([
           ...[...threads.values()].flatMap((state) => [
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...strandedUserMcp.values(),
-        ],
-        (mcp) =>
-          requestMcpRemoval(mcp).pipe(
-            Effect.flatMap((outcome) =>
-              outcome === "may-land-late"
-                ? McpRegistration.removeLateAdd(
-                    client,
-                    mcp,
-                    McpRegistration.SHUTDOWN_LATE_ADD_CHECKS,
-                  )
-                : Effect.void,
-            ),
-          ),
+          ...registrations.unsettled(),
+        ]),
+        requestMcpRemoval,
         { concurrency: 8, discard: true },
-      ),
+      ).pipe(Effect.ensuring(Effect.sync(registrations.close))),
     );
 
     /**
@@ -5786,7 +5738,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         (mcp) =>
           mcp.directory === directory && wanted.has(mcp.name)
             ? Effect.succeed(true)
-            : removeMcp(mcp, true).pipe(Effect.map((removed) => !removed)),
+            : removeMcp(mcp).pipe(Effect.map((removed) => !removed)),
         { concurrency: 8 },
       );
       let fresh = false;
@@ -5827,7 +5779,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   });
             const target = { server: mcp.name, location: { directory } };
             const reconnecting = yield* Deferred.make<void>();
-            const fiber = yield* addMcp(mcp, config).pipe(
+            const fiber = yield* registrations.add(client, mcp, config).pipe(
               Effect.andThen(client.mcp.list({ location: { directory } })),
               // The answer can get lost, and asking again changes nothing.
               Effect.retry({ times: 2 }),
@@ -5899,7 +5851,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       let settle = mcp.connected === undefined;
       // Idle Location eviction drops runtime MCP servers without clearing T3's cache.
       // Re-adding an unchanged config keeps its existing connection, or its failure.
-      yield* addMcp(
+      yield* registrations.add(
+        client,
         mcp,
         new Mcp.RemoteConfig({
           type: "remote",
@@ -5950,7 +5903,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           state.mcp.directory !== wanted.directory ||
           state.mcp.credential !== wanted.credential)
       ) {
-        yield* removeMcp(state.mcp, false);
+        yield* removeMcp(state.mcp);
         state.mcp = undefined;
       }
       let mcpAvailable = false;
@@ -7219,15 +7172,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        // Recorded before the first wait: the manager interrupts an unload that takes too long.
-        for (const mcp of state.userMcp) strandedUserMcp.set(McpRegistration.keyOf(mcp), mcp);
-        yield* Effect.all(
-          [
-            ...(state.mcp === undefined ? [] : [removeMcp(state.mcp, false)]),
-            ...state.userMcp.map((mcp) => removeMcp(mcp, true)),
-          ],
-          { concurrency: "unbounded", discard: true },
-        );
+        const servers = [...(state.mcp === undefined ? [] : [state.mcp]), ...state.userMcp];
+        // All recorded before the first wait: the manager interrupts an unload that takes too long.
+        servers.forEach(registrations.removing);
+        yield* Effect.forEach(servers, requestMcpRemoval, {
+          concurrency: "unbounded",
+          discard: true,
+        });
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
