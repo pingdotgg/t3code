@@ -1666,7 +1666,10 @@ const make = Effect.gen(function* () {
       if (snapshot.navStatus._tag === "Success")
         tab.caughtUp = ServerBrowserPage.orDialog(
           page,
-          tab.initialNavigation.then(() => page.waitForLoadState("domcontentloaded")),
+          tab.initialNavigation.then(() =>
+            // A sign-in prompt holds the page back until someone answers it.
+            tab.dialog ? undefined : page.waitForLoadState("domcontentloaded"),
+          ),
           Function.constVoid,
         ).catch(Function.constVoid);
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
@@ -2060,7 +2063,7 @@ const make = Effect.gen(function* () {
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
-  const agentAtTabLimit = (agentSessionId: string, unloadedTabs = 0) =>
+  const agentAtTabLimit = (agentSessionId: string, unloadedTabs: number) =>
     [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
       openingReservations().filter((pending) => pending.agentId === agentSessionId).length +
       unloadedTabs >=
@@ -2096,8 +2099,8 @@ const make = Effect.gen(function* () {
   // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
   // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
   // only when an agent needs one and has room for it.
-  const freeIdleAgentSlot = async (agentSessionId: string) => {
-    if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
+  const freeIdleAgentSlot = async () => {
+    if (!serverAtTabLimit()) return;
     const longestIdle = idleAgentTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
@@ -2123,14 +2126,6 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           if (input.automationOwner !== undefined) {
-            while (
-              options.reclaimIdleSlot &&
-              serverAtTabLimit() &&
-              !agentAtTabLimit(input.automationOwner) &&
-              idleAgentTabs().length > 0
-            ) {
-              await freeIdleAgentSlot(input.automationOwner);
-            }
             const sessions = await serverSessions(ThreadId.make(input.threadId));
             const unloaded = sessions.filter(
               (session) =>
@@ -2138,6 +2133,14 @@ const make = Effect.gen(function* () {
                 isUnloaded(session) &&
                 !pendingTabs.has(tabKey(session.threadId, session.tabId)),
             );
+            while (
+              options.reclaimIdleSlot &&
+              serverAtTabLimit() &&
+              !agentAtTabLimit(input.automationOwner, unloaded.length) &&
+              idleAgentTabs().length > 0
+            ) {
+              await freeIdleAgentSlot();
+            }
             assertTabCapacity(input.automationOwner, unloaded.length);
           }
           pendingTabs.set(key, reservation);

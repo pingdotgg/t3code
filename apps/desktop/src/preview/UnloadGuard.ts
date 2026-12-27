@@ -2,8 +2,10 @@ import { ipcRenderer } from "electron";
 
 import {
   KEEPS_PAGE_LOADED_GLOBAL,
+  PREPARE_UNLOAD_GLOBAL,
+  RESTORE_SESSION_STORAGE_CHANNEL,
   RESTORES_PAGE_ARGUMENT,
-  SESSION_STORAGE_CHANNEL,
+  SAVE_SESSION_STORAGE_CHANNEL,
   TEXT_FIELD_SELECTOR,
   type SavedSessionStorage,
 } from "./GuestProtocol.ts";
@@ -29,6 +31,12 @@ const guardsUnload = () => {
   return event.defaultPrevented || event.returnValue !== "";
 };
 
+const saveSessionStorage = () => {
+  if (sessionStorage.length === 0) return;
+  const saved: SavedSessionStorage = [location.origin, Object.entries(sessionStorage)];
+  ipcRenderer.sendSync(SAVE_SESSION_STORAGE_CHANNEL, saved);
+};
+
 /** Reports whether unloading a page someone used would lose what its saved history cannot bring back. */
 export function installUnloadGuard(): void {
   const edited = new Set<HTMLElement>();
@@ -44,13 +52,19 @@ export function installUnloadGuard(): void {
   );
   Object.assign(globalThis, {
     [KEEPS_PAGE_LOADED_GLOBAL]: () => [...edited].some(holdsText) || playsMedia() || guardsUnload(),
+    // Added this late, it runs after the page's own handlers, where sites save drafts.
+    [PREPARE_UNLOAD_GLOBAL]: () => window.addEventListener("pagehide", saveSessionStorage),
   });
 }
 
 /** Runs before the page's own scripts, which may look for a login or a wizard's earlier steps. */
 export function restoreSessionStorage(): void {
   if (!process.argv.includes(RESTORES_PAGE_ARGUMENT)) return;
-  const saved = ipcRenderer.sendSync(SESSION_STORAGE_CHANNEL) as SavedSessionStorage | null;
+  const saved = ipcRenderer.sendSync(RESTORE_SESSION_STORAGE_CHANNEL) as SavedSessionStorage | null;
   if (saved?.[0] !== location.origin) return;
-  for (const [key, value] of saved[1]) sessionStorage.setItem(key, value);
+  try {
+    for (const [key, value] of saved[1]) sessionStorage.setItem(key, value);
+  } catch {
+    // Blocked or over quota. The page starts without it, and the rest of the preload must still run.
+  }
 }

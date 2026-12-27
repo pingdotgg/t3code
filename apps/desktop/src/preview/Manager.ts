@@ -78,12 +78,14 @@ import {
   HUMAN_INPUT_CHANNEL,
   KEEPS_PAGE_LOADED_GLOBAL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
+  PREPARE_UNLOAD_GLOBAL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
   RECORDING_POINTER_CHANNEL,
+  RESTORE_SESSION_STORAGE_CHANNEL,
   RESTORES_PAGE_ARGUMENT,
-  SESSION_STORAGE_CHANNEL,
+  SAVE_SESSION_STORAGE_CHANNEL,
   START_PICK_CHANNEL,
   TEXT_FIELD_SELECTOR,
   THUMB_PRESS_CHANNEL,
@@ -161,19 +163,11 @@ const FRAME_KEEPS_PAGE_LOADED = `[...document.querySelectorAll("video, audio")].
       window.dispatchEvent(event);
       return event.defaultPrevented || event.returnValue !== "";
     })()))`;
-/** An opaque origin has none, and throws. */
-const READ_SESSION_STORAGE = `(() => {
-  try {
-    return [location.origin, Object.entries(sessionStorage)];
-  } catch {
-    return ["", []];
-  }
-})()`;
 /** The world Electron runs an isolated preload in. */
 const PRELOAD_WORLD_ID = 999;
 interface UnloadedPage {
   readonly history: Electron.RestoreOptions;
-  readonly sessionStorage: SavedSessionStorage;
+  readonly sessionStorage: SavedSessionStorage | null;
 }
 const PICTURE_IN_PICTURE_INITIAL_WIDTH = 480;
 const PICTURE_IN_PICTURE_INITIAL_HEIGHT = 320;
@@ -687,7 +681,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
-  /** By `src`, kept until the tab closes: a guest that dies while it restores needs the page again. */
+  /** By `src`, kept until its next guest registers: one that dies while it restores needs the page again. */
   const unloadedPages = new Map<string, UnloadedPage>();
   const restoringGuests = new WeakMap<Electron.WebContents, UnloadedPage>();
   const shownTabs = new Set<string>();
@@ -2176,6 +2170,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     yield* assertTabAudioMuted(tabId).pipe(Effect.ignore);
     runFork(restoreControlSession(tabId, wc));
     yield* emitIfCurrent(tabId, registered);
+    unloadedPages.delete(unloadedTabSrc(tabId));
     // Ownership checks dropped pre-attach audibility events; reconcile through the event path.
     yield* syncTabAudible(tabId, wc, yield* readAudible);
     yield* attempt({ operation: "registerWebview.sendTheme", tabId, webContentsId }, () => {
@@ -2216,10 +2211,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const page = unloadedPages.get(params["src"] ?? "");
     if (!page) return;
     params["src"] = "";
-    webPreferences.additionalArguments = [
-      ...(webPreferences.additionalArguments ?? []),
-      RESTORES_PAGE_ARGUMENT,
-    ];
+    if (page.sessionStorage !== null)
+      webPreferences.additionalArguments = [
+        ...(webPreferences.additionalArguments ?? []),
+        RESTORES_PAGE_ARGUMENT,
+      ];
     // Electron creates the guest as soon as this event returns.
     app.once("web-contents-created", (_event, guest) => restoringGuests.set(guest, page));
   };
@@ -2244,7 +2240,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
         const askPage = (code: string): Promise<unknown> =>
           wc.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]);
-        const sessionStorage = yield* attemptPromise(context, async () => {
+        const saved: { sessionStorage: SavedSessionStorage | null } = { sessionStorage: null };
+        wc.ipc.removeAllListeners(SAVE_SESSION_STORAGE_CHANNEL);
+        wc.ipc.on(SAVE_SESSION_STORAGE_CHANNEL, (event, sessionStorage: SavedSessionStorage) => {
+          saved.sessionStorage = sessionStorage;
+          event.returnValue = null;
+        });
+        const keepsPage = yield* attemptPromise(context, async () => {
           // Using an embedded frame also counts as using the page around it.
           if (await askPage("navigator.userActivation.hasBeenActive")) {
             const embedded = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
@@ -2253,16 +2255,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             );
             // Asked last: the page may react to its unsaved-changes guard as if it were leaving.
             if (held.includes(true) || (await askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}()`)))
-              return null;
+              return true;
           }
-          return askPage(READ_SESSION_STORAGE) as Promise<SavedSessionStorage>;
+          await askPage(`globalThis.${PREPARE_UNLOAD_GLOBAL}()`);
+          return false;
         }).pipe(
           Effect.timeoutOption(BUSY_PAGE_PROBE_MS),
-          Effect.map(Option.getOrNull),
+          Effect.map(Option.getOrElse(() => true)),
           // A frame that cannot run scripts may still hold an edited draft, so no answer keeps the page.
-          Effect.orElseSucceed(() => null),
+          Effect.orElseSucceed(() => true),
         );
-        if (sessionStorage === null || inUse()) return null;
+        if (keepsPage || inUse()) return null;
         const entries = yield* attempt(context, () => wc.navigationHistory.getAllEntries());
         if (entries.length === 0) return null;
         const index = wc.navigationHistory.getActiveIndex();
@@ -2275,7 +2278,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }).pipe(Effect.timeoutOption(PAGE_UNLOAD_TIMEOUT_MS));
         if (Option.isNone(destroyed)) return null;
         const src = unloadedTabSrc(tabId);
-        unloadedPages.set(src, { history: { entries, index }, sessionStorage });
+        unloadedPages.set(src, { history: { entries, index }, ...saved });
         return src;
       }),
     );
@@ -2340,8 +2343,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const webContentsId = wc.id;
     const unloaded = restoringGuests.get(wc);
     if (unloaded) {
-      let sessionStorage: SavedSessionStorage | null = unloaded.sessionStorage;
-      wc.ipc.on(SESSION_STORAGE_CHANNEL, (event) => {
+      let { sessionStorage } = unloaded;
+      wc.ipc.on(RESTORE_SESSION_STORAGE_CHANNEL, (event) => {
         event.returnValue = sessionStorage;
         // Later documents ask too, when the page may have cleared it, as signing out does.
         sessionStorage = null;
