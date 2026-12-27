@@ -273,11 +273,23 @@ const make = Effect.gen(function* () {
           const child = yield* threads.getThreadRecords(childThreadId, ["runs", "messages"], {
             messageRoles: ["user"],
           });
-          const sent = new Set(
-            child.messages.flatMap((message) =>
+          const questions = yield* threads.getThreadRecords(childThreadId, ["turnItems"], {
+            turnItemTypes: ["user_input_request"],
+            turnItemStatuses: ["completed"],
+          });
+          // An answer's message has no sender, only its question says who gave it.
+          const sent = new Set<string>([
+            ...child.messages.flatMap((message) =>
               message.senderThreadId === threadId ? [message.id] : [],
             ),
-          );
+            ...questions.turnItems.flatMap((item) =>
+              item.type === "user_input_request" &&
+              item.answeredBy?.threadId === threadId &&
+              (item.answeredBy.environmentId ?? here) === here
+                ? [`async-answer:${item.requestId}`]
+                : [],
+            ),
+          ]);
           for (const run of child.runs) {
             if (run.status !== "queued") continue;
             if (run.delegatedTaskId !== task.id && !sent.has(run.userMessageId)) continue;
