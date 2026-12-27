@@ -721,21 +721,25 @@ it.layer(
         const nodejsDir = NodePath.join(nvmHome, ".nodejs");
         NodeFS.symlinkSync(shimDir, nodejsDir, "junction");
 
-        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
-          packageToolUpdate,
-          {
+        const resolveWithActiveNode = (nodeDir: string) =>
+          resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
             binaryPath: NodePath.join(nodejsDir, "package-tool.exe"),
             env: { PATH: nodejsDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-          },
-        ).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          // `npm prefix -g` through the proxy names the active Node version's install.
-          Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            stdoutSpawner(() => `${prefix}\n`),
-          ),
+          }).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+            // The node.exe shim names the active Node version's folder.
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner(() => `${nodeDir}\n`),
+            ),
+          );
+
+        const capabilities = yield* resolveWithActiveNode(prefix);
+        const withoutPackage = yield* resolveWithActiveNode(
+          NodePath.join(nvmHome, "installs", "v24.0.0"),
         );
 
+        expect(withoutPackage.update).toBeNull();
         expect(capabilities.update).toMatchObject({
           executable: "npm",
           args: expect.arrayContaining(["--prefix", prefix, "@example/package-tool@latest"]),

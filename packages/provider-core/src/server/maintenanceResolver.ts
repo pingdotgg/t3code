@@ -1328,6 +1328,40 @@ const isVoltaPackageInstall = Effect.fn("isVoltaPackageInstall")(function* (
   );
 });
 
+/**
+ * The Node folder an NVM for Windows 2 shim launches this command from, or null. Every shim is a
+ * link to one proxy, so its path names no install. The proxy runs `<name>.exe`, else `<name>.cmd`,
+ * beside the active node.exe and ignores npm's configured prefix, so ask Node, not npm.
+ */
+const resolveNvmWindowsShimNodeDir = Effect.fn("resolveNvmWindowsShimNodeDir")(function* (
+  context: ProviderMaintenanceResolutionContext,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const launcher = path.parse(context.resolvedCommandPath);
+  // `.nodejs`, the folder NVM puts on PATH, links to `.shim`.
+  const shimDir = yield* fileSystem
+    .realPath(launcher.dir)
+    .pipe(Effect.orElseSucceed(() => launcher.dir));
+  if (path.basename(shimDir).toLowerCase() !== ".shim" || launcher.ext.toLowerCase() !== ".exe") {
+    return null;
+  }
+  const nodeDir = nonEmptyString(
+    yield* runProbe(
+      path.join(shimDir, "node.exe"),
+      ["-p", "require('node:path').dirname(process.execPath)"],
+      context.env,
+    ),
+  );
+  if (!nodeDir) return null;
+  const exists = (extension: string) =>
+    fileSystem
+      .exists(path.join(nodeDir, `${launcher.name}${extension}`))
+      .pipe(Effect.orElseSucceed(() => false));
+  // npm writes only the `.cmd`; an `.exe` there is another install that the proxy prefers.
+  return (yield* exists(".cmd")) && !(yield* exists(".exe")) ? nodeDir : null;
+});
+
 const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   context: ProviderMaintenanceResolutionContext,
   packageName: string,
@@ -1356,7 +1390,8 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
     .toLowerCase()
     .indexOf(`/node_modules/${packageName.toLowerCase()}/`);
   if (packageIndex <= 0) {
-    return null;
+    const nodeDir = yield* resolveNvmWindowsShimNodeDir(context);
+    return nodeDir && (yield* hasManifest(nodeDir)) ? nodeDir : null;
   }
   const prefix = context.realCommandPath.slice(0, packageIndex);
   const commandName = path.parse(context.realCommandPath).name;
