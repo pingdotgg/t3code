@@ -40,6 +40,8 @@ import { providerClients } from "./providerClients.ts";
 import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
   isBlankSecretDraft,
+  type SecretForUrl,
+  secretForUrlOrSaved,
   type SecretSettingDraft,
   secretSettingDraft,
   secretSettingDraftValue,
@@ -297,6 +299,26 @@ export function hasTextGeneratorInput(form: TextGeneratorForm): boolean {
 
 export type TextGeneratorProblem = "baseUrl" | "key";
 
+/** Why a generator can't be saved with this key, or null when it can. */
+export function textGeneratorKeyProblem(
+  key: Pick<SecretForUrl, "value" | "refused">,
+  required: boolean,
+  resolve: M = mSource,
+): string | null {
+  if (key.refused) {
+    return resolve(
+      msg(
+        "This secret was saved for the old URL. Pick another one, or remove this generator and add it again.",
+      ),
+    );
+  }
+  return required && key.value === "" ? resolve(msg("Enter the API key.")) : null;
+}
+
+/** Said while a new address leaves the saved key behind and none is entered. */
+export const textGeneratorKeyNote = (resolve: M = mSource): string =>
+  resolve(msg("The saved key isn't sent to a new URL. Enter it again if the new URL needs it."));
+
 /** What the form shows, from the environments as they are now. */
 export function textGeneratorView(
   form: TextGeneratorForm,
@@ -330,16 +352,17 @@ export function textGeneratorView(
     lists: ({ environmentId }) => editing === null || edits.has(environmentId),
   });
   const picked = targets.listed.flatMap((entry) => (entry.picked ? [entry.environment] : []));
+  // As they are now, or as they were when the form opened while an environment is offline.
+  const saved = picked.flatMap(({ environmentId, config }) => {
+    const cell = editing?.cells.find(
+      ({ environment }) => environment.environmentId === environmentId,
+    );
+    return cell === undefined
+      ? []
+      : [readGenerator(config?.settings.textGenerators ?? {}, cell.id) ?? cell.config];
+  });
   const secretSources =
-    picked.length === 1
-      ? settingSecretSources(
-          picked[0]!.config,
-          editing?.cells.find(
-            ({ environment }) => environment.environmentId === picked[0]!.environmentId,
-          )?.config.apiKey,
-          resolve,
-        )
-      : [];
+    picked.length === 1 ? settingSecretSources(picked[0]!.config, saved[0]?.apiKey, resolve) : [];
   const preset = presetOf(form.preset);
   const kind = editing?.config.kind ?? preset.kind;
   // Presets know their address; only a server of one's own asks for it.
@@ -364,20 +387,26 @@ export function textGeneratorView(
       secretSources.find(({ id }) => id === form.key.sourceId)?.invalidReferenceMessage ??
         resolve(msg("Enter a valid secret reference.")),
     );
-  } else if (needsKey && apiKey === "") {
-    problems.set("key", resolve(msg("Enter the API key.")));
   }
+  const keys = (saved.length === 0 ? [null] : saved).map((held) =>
+    secretForUrlOrSaved(held && { url: held.baseUrl, secret: held.apiKey }, baseUrl, apiKey ?? ""),
+  );
+  const keyProblem = keys
+    .map((key) => textGeneratorKeyProblem(key, needsKey, resolve))
+    .find((problem) => problem !== null);
+  if (keyProblem !== undefined && !problems.has("key")) problems.set("key", keyProblem);
   return {
     targets,
     secretSources,
     problems,
     asksBaseUrl,
     needsKey,
-    /** Whether a key is saved, which stays unless another is typed. */
-    storedKey:
-      editing?.cells.some(
-        ({ config }) => typeof config.apiKey === "string" && config.apiKey !== "",
-      ) ?? false,
+    /** Whether a key is saved for this address, which stays unless another is typed. */
+    storedKey: keys.some(({ stored }) => stored),
+    keyNote:
+      apiKey === "" && keys.some(({ leftBehind }) => leftBehind)
+        ? textGeneratorKeyNote(resolve)
+        : null,
     generator:
       problems.size > 0 || draft === null || apiKey === undefined ? null : { ...draft, apiKey },
   };
@@ -464,8 +493,11 @@ export async function saveTextGenerator(
     if (id === undefined || (editing !== null && saved === undefined)) return REMOVED;
     const next: TextGeneratorConfig = {
       ...generator,
-      // A saved key arrives as a marker, and sending the marker back keeps it.
-      apiKey: generator.apiKey === "" ? (saved?.apiKey ?? "") : generator.apiKey,
+      apiKey: secretForUrlOrSaved(
+        saved === undefined ? null : { url: saved.baseUrl, secret: saved.apiKey },
+        baseUrl,
+        generator.apiKey,
+      ).value,
       enabled: saved?.enabled ?? true,
     };
     const checked = await listModels({ environmentId, input: { id, config: next } });

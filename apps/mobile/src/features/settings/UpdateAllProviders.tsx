@@ -1,5 +1,6 @@
 import {
   getProviderUpdateRunToastView,
+  providerUpdateFooter,
   providerUpdateMachines,
   providerUpdateSummary,
   updateProvidersOn,
@@ -8,6 +9,7 @@ import type { ProvidersEnvironment } from "@t3tools/client-runtime/providers-mat
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
+import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -31,7 +33,6 @@ export function UpdateAllProviders({
   const [updating, setUpdating] = useState<string | null>(null);
   const running = useRef(false);
   const [failure, setFailure] = useState<{ title: string; reason: string } | null>(null);
-  if (machines.length === 0 && updating === null && failure === null) return null;
   const updateAll = async () => {
     if (running.current) return;
     running.current = true;
@@ -46,13 +47,21 @@ export function UpdateAllProviders({
     if (view?.type === "error") setFailure({ title: view.title, reason: view.description });
   };
   const canUpdate = machines.length > 0;
-  const summary = updating ?? (canUpdate ? providerUpdateSummary(machines, m) : undefined);
+  const summary = updating ?? (canUpdate ? providerUpdateSummary(machines, m) : null);
+  const footer = providerUpdateFooter(summary, environments, m);
+  if (summary === null && failure === null) {
+    return footer === null ? null : (
+      <Text textRole="footnote" className="px-2 text-foreground-muted">
+        {footer}
+      </Text>
+    );
+  }
   const press = () => {
     if (failure === null) void updateAll();
     else showReason(failure.title, failure.reason, canUpdate ? () => void updateAll() : undefined);
   };
   return (
-    <SettingsSection footer={summary}>
+    <SettingsSection footer={footer ?? undefined}>
       <ListActionRow
         icon="arrow.up.circle"
         label={updating === null ? gt`Update all` : gt`Updating…`}
