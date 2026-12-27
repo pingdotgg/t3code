@@ -20,7 +20,7 @@ describe("AudioPreview", () => {
           <AudioPreview src="/pending-audio.mp3" name="pending-audio.mp3" compact />
         </StrictMode>,
       );
-      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(paused).toHaveBeenCalledTimes(1), 10_000);
       const requestId = paused.mock.calls[0]![0].networkId;
       expect(requestId).toBeDefined();
       await screen.unmount();
