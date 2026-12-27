@@ -818,6 +818,24 @@ function svgFits(svg: string) {
     return false;
   }
 }
+const NOTEBOOK_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const NOTEBOOK_IMAGE_LIMIT = 4 * 1024 * 1024;
+// Jupyter saves a picture pasted into a Markdown cell with the cell, which shows it as
+// ![name](attachment:name). One that cannot be drawn keeps its alt text.
+function notebookAttachedImages(attachments: unknown) {
+  const images = new Map<string, string>();
+  for (const [name, attachment] of Object.entries(record(attachments))) {
+    const data = record(attachment);
+    for (const mime of NOTEBOOK_IMAGE_TYPES) {
+      const base64 = notebookText(data[mime], Infinity).replaceAll(/\s/g, "");
+      if (base64 && base64.length <= NOTEBOOK_IMAGE_LIMIT && base64ImageFits(base64)) {
+        images.set(name, `data:${mime};base64,${base64}`);
+        break;
+      }
+    }
+  }
+  return images.size > 0 ? images : undefined;
+}
 function notebookOutputText(output: Record<string, unknown>, data: Record<string, unknown>) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
   const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
@@ -875,6 +893,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      images: cell.cell_type === "markdown" ? notebookAttachedImages(cell.attachments) : undefined,
       outputs: Array.from(groups, (group) => {
         if (group.kind === "stream") {
           return {
@@ -884,9 +903,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const output = record(group.output);
         const data = record(output.data);
-        for (const mime of ["image/png", "image/jpeg", "image/gif", "image/webp"]) {
+        for (const mime of NOTEBOOK_IMAGE_TYPES) {
           if (data[mime]) {
-            const base64 = notebookText(data[mime], 4 * 1024 * 1024).replaceAll(/\s/g, "");
+            const base64 = notebookText(data[mime], NOTEBOOK_IMAGE_LIMIT).replaceAll(/\s/g, "");
             if (base64ImageFits(base64)) {
               // This text is optional; when oversized, keep the image instead of failing the preview.
               const raw = notebookText(data["text/plain"], Infinity);
