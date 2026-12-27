@@ -38,8 +38,9 @@ export function resolveUsageAccess(
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
   }
-  // A cached session can outlive its connection and bring back stale usage prompts.
-  if (input.connectionPhase !== "connected" || input.session === null) {
+  if (input.session === null) {
+    // An unprepared offline connection cannot finish its session check. Keep
+    // it out of pending totals until the connection starts another attempt.
     const isPending =
       input.connectionPhase === "connected" ||
       input.connectionPhase === "connecting" ||

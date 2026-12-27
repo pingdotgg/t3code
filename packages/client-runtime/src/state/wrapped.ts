@@ -325,7 +325,11 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         environments: shown,
         isPending,
         isLoading: shown.some(({ status }) => status === "loading"),
-        accessPrompts,
+        // An offline machine's cached summary still marks its spend incomplete, but it can't save an answer.
+        accessPrompts: accessPrompts.filter(
+          ({ environmentId }) =>
+            get(options.presentationsAtom).get(environmentId)?.connection.phase === "connected",
+        ),
         report:
           isPending || report === null ? null : { ...report, ...(machines ? { machines } : {}) },
       };
