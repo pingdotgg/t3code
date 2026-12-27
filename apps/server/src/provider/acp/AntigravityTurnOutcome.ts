@@ -252,9 +252,6 @@ function failureWarningMessage(text: string): string | undefined {
   return error !== null && error[0] === warning ? error[2]?.trim() : undefined;
 }
 
-export const isAntigravityFailureWarning = (text: string) =>
-  failureWarningMessage(text) !== undefined;
-
 function balancedJsonObject(text: string, start: number): string | undefined {
   let depth = 0;
   let inString = false;
@@ -567,8 +564,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       if (step?.type !== ERROR_STEP_TYPE) return failure;
       return {
         ...failure,
-        // The failure can cut, redact or reword the native message; the warning then says more.
+        // The failure can cut, redact or reword the native message, and clients show no message
+        // for a usage limit; the warning then says more.
         isRepeatedBy: ({ messageId, text }) =>
+          failure.failure.class !== "usage_limit" &&
           messageId === `step-${step.index}` &&
           failureWarningMessage(text) === failure.failure.message,
       };

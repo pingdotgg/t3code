@@ -1363,7 +1363,11 @@ describe("AntigravityAdapter prompt outcomes", () => {
       // Longer than a failure message can be, so the card loses the end.
       const longDetail = `INVALID_ARGUMENT (code 400): Invalid tool schema: ${"properties.items.".repeat(260)}missing required field customer_id`;
       const longWarning = `\n⚠ ${longDetail}\n`;
-      let scenario: "fails" | "recovers" | "failsLong" = "fails";
+      // Clients show no message for a usage limit.
+      const quotaDetail =
+        "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4m42s.";
+      const quotaWarning = `\n⚠ ${quotaDetail}\n`;
+      let scenario: "fails" | "recovers" | "failsLong" | "failsQuota" = "fails";
       const agy = yield* openAgyHarness({
         profileDirectory: profile.dir,
         runtime: {
@@ -1371,6 +1375,11 @@ describe("AntigravityAdapter prompt outcomes", () => {
             if (scenario === "failsLong") {
               yield* profile.appendStep(17, 3, longDetail);
               yield* ctrl.emitSessionUpdate(u.msg(longWarning, "step-5"));
+              return END_TURN;
+            }
+            if (scenario === "failsQuota") {
+              yield* profile.appendStep(17, 3, quotaDetail);
+              yield* ctrl.emitSessionUpdate(u.msg(quotaWarning, "step-6"));
               return END_TURN;
             }
             if (scenario === "recovers") {
@@ -1392,23 +1401,31 @@ describe("AntigravityAdapter prompt outcomes", () => {
         agy.harness
           .turnItems(turn)
           .filter((item) => item.type === "assistant_message")
-          .map((item) => [item.nativeItemRef?.nativeId?.split(":").at(-1), item.text]);
+          .map((item) => [item.nativeItemRef?.nativeId?.split(":").at(-1), item.status, item.text]);
 
       const failed = yield* agy.thread.startTurn("What went wrong?");
       const terminal = yield* failed.awaitTerminal();
       assert.equal(terminal.status, "failed");
       assert.equal(terminal.failure?.message, message);
-      assert.deepEqual(replies(failed), [["step-1", warning]]);
+      assert.deepEqual(replies(failed), [
+        ["step-1", "completed", warning],
+        ["step-2", "cancelled", ""],
+      ]);
 
       scenario = "recovers";
       const recovered = yield* agy.thread.startTurn("Try again.");
       assert.equal((yield* recovered.awaitTerminal()).status, "completed");
-      assert.deepEqual(replies(recovered), [["step-3", warning]]);
+      assert.deepEqual(replies(recovered), [["step-3", "completed", warning]]);
 
       scenario = "failsLong";
       const failedLong = yield* agy.thread.startTurn("Once more.");
       assert.equal((yield* failedLong.awaitTerminal()).status, "failed");
-      assert.deepEqual(replies(failedLong), [["step-5", longWarning]]);
+      assert.deepEqual(replies(failedLong), [["step-5", "completed", longWarning]]);
+
+      scenario = "failsQuota";
+      const failedQuota = yield* agy.thread.startTurn("And again.");
+      assert.equal((yield* failedQuota.awaitTerminal()).failure?.class, "usage_limit");
+      assert.deepEqual(replies(failedQuota), [["step-6", "completed", quotaWarning]]);
     }).pipe(Effect.provide(layerSession)),
   );
 
