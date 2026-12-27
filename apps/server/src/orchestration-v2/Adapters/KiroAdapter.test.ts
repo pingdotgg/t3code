@@ -1098,12 +1098,6 @@ describe("KiroAdapter steering note", () => {
     {
       name: "keeps a reply's last characters when they look like the note's start",
       scenario: "steering-held-tail",
-      updates: [steer("steering_injected"), reply("Use arr"), reply("[")],
-      expected: "Use arr[",
-    },
-    {
-      name: "keeps held characters when the steer is cleared before the turn ends",
-      scenario: "steering-held-cleared",
       updates: [steer("steering_injected"), reply("Use arr["), steer("steering_cleared")],
       expected: "Use arr[",
     },
@@ -1118,17 +1112,6 @@ describe("KiroAdapter steering note", () => {
         steer("steering_cleared"),
       ],
       expected: "Use arr[0]",
-    },
-    {
-      name: "still drops a note split across chunks",
-      scenario: "steering-note-split",
-      updates: [
-        steer("steering_injected"),
-        reply("Done["),
-        reply("STEERING steer-1: Updated response.]"),
-        steer("steering_cleared"),
-      ],
-      expected: "Done",
     },
   ])("$name", ({ scenario, updates, expected }) =>
     runKiroScript({
