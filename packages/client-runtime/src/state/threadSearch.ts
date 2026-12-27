@@ -180,19 +180,23 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * steps, and departed handoff copies. An unsettled delegate whose parent moved away
+ * has no other place, so search finds it.
  */
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
     readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
+    readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
+    readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
   },
 >(threads: ReadonlyArray<T>): T[] {
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
       thread.handoff?.state !== "departed" &&
-      thread.delegatedFrom == null &&
+      (thread.delegatedFrom == null ||
+        (thread.parentMoved === true && thread.settledOverride !== "settled")) &&
       isListedThreadLineage(thread.lineage),
   );
 }

@@ -26,11 +26,13 @@ import { applyShellStreamEvent } from "./shellReducer.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
+import { filterSearchableThreads } from "./threadSearch.ts";
 import { resolveThreadListRowStatus, resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -928,11 +930,52 @@ describe("v2 thread shell lists", () => {
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+
+    // Once the parent moved away, its copy here is hidden, so the task and what it asks get a row.
+    const moved = {
+      ...parent,
+      handoff: {
+        state: "departed" as const,
+        handoffId: "handoff",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: ThreadId.make("continuation"),
+      },
+    };
+    const asking = { ...helper, pendingRuntimeRequest: approval };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [moved] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...parent, id: moved.handoff.threadId }, task, asking],
+    });
+    expect(listed()).toEqual([
+      `${remoteEnvironmentId}/continuation`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    const visible = registry.get(threads.visibleThreadShellsAtom);
+    expect(
+      visible.filter((thread) => thread.pendingSubagentRequest !== null).map((thread) => thread.id),
+    ).toEqual([task.id]);
+    expect(filterSearchableThreads(visible).map((thread) => thread.id)).toEqual([
+      "continuation",
+      task.id,
+    ]);
+    expect(
+      resolveListedAncestorThreadRef(
+        { environmentId: remoteEnvironmentId, threadId: helper.id },
+        visible,
+      ),
+    ).toEqual({ environmentId: remoteEnvironmentId, threadId: task.id });
+
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     const catalog = registry.get(catalogValueAtom);
     const entries = new Map(catalog.entries);
     entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });
     registry.set(catalogValueAtom, { ...catalog, entries });
-    expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    expect(listed()).toEqual([
+      `${remoteEnvironmentId}/continuation`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
     disposeInputs();
     disposeParent();
     disposeNavigation();
