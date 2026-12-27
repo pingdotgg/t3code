@@ -280,9 +280,11 @@ describe("t3 pair", () => {
         Effect.gen(function* () {
           const fetch = yield* FetchHttpClient.Fetch;
           let routeName = "host-a.tail.ts.net";
+          let answering = false;
           const spawner = ChildProcessSpawner.make((command) => {
             const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
             const refused = args[0] === "serve" && args[1] !== "status";
+            if (refused) answering = true;
             const exitCode = ChildProcessSpawner.ExitCode(refused ? 1 : 0);
             const stdout =
               args[0] === "status"
@@ -333,10 +335,10 @@ describe("t3 pair", () => {
             Effect.provideService(HostProcess.Platform, "linux"),
             Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
               if (String(input).startsWith(origin)) return fetch(input, init);
-              return new Response(null, { status: 503 });
+              return answering
+                ? Response.json(testDescriptor)
+                : new Response(null, { status: 503 });
             }),
-            // The unreachable MagicDNS name may be probed again on a retry delay.
-            TestClock.withLive,
           );
           const output = yield* captureStdout(pair);
 
@@ -345,6 +347,7 @@ describe("t3 pair", () => {
 
           // A route under the machine's former name does not serve the current one.
           routeName = "former-name.tail.ts.net";
+          answering = false;
           const exit = yield* Effect.exit(pair);
           assert.isTrue(Exit.isFailure(exit));
           if (Exit.isFailure(exit)) {
