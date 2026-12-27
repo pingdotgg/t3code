@@ -157,7 +157,7 @@ export function PreviewAnnotationSpeech({
               void value.stop();
               break;
             case "cancel":
-              value.cancel();
+              value.requestCancel();
               break;
             case "settings":
               value.cancel();

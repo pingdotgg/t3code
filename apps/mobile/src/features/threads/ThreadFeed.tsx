@@ -2174,6 +2174,7 @@ function RunFoldButton({
             className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
           >
             {entry.label}
+            {!entry.expanded && entry.headline && !error ? ` · ${entry.headline}` : ""}
             {error ? ` · ${error}` : ""}
           </Text>
         )}

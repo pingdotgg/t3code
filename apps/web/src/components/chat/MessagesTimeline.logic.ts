@@ -1,3 +1,7 @@
+import {
+  deriveUpdateSections,
+  streamingUpdateStage,
+} from "@t3tools/client-runtime/work-log/update-sections";
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
@@ -673,6 +677,7 @@ type MessagesTimelineRowContent =
     }
   | {
       kind: "turn-fold";
+      headline?: string | undefined;
       agents?: TurnAgents | undefined;
       deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
@@ -862,6 +867,7 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
 }
 
 interface TurnFold {
+  headline?: string;
   runId: RunId;
   anchorEntryId: string;
   createdAt: string;
@@ -1451,6 +1457,7 @@ function separateSubagentWakeRunIds(
 }
 
 function deriveTurnFolds(input: {
+  sourceEntries: ReadonlyArray<TimelineEntry>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   turnGroups?: ReturnType<typeof groupTimelineEntriesByTurn>;
   terminalAssistantMessageIds: ReadonlySet<string>;
@@ -1665,6 +1672,37 @@ function deriveTurnFolds(input: {
             : resolve(msg("Continued")),
       });
     }
+  }
+  const sections = deriveUpdateSections(
+    input.timelineEntries,
+    input.sourceEntries,
+    {
+      runId: timelineEntryRunId,
+      message: (entry) => {
+        if (entry.kind !== "message" || entry.attempt?.status === "superseded") return undefined;
+        const item = entry.projectedItem?.item;
+        return item?.type === "assistant_message" && item.delivery === "async"
+          ? undefined
+          : entry.message;
+      },
+      items: (entry) => {
+        if (entry.kind === "event") return [entry.projectedItem.item];
+        return entry.kind === "work" && entry.entry.projectedItem
+          ? [entry.entry.projectedItem.item]
+          : [];
+      },
+    },
+    foldsByAnchorEntryId,
+    input.resolve,
+    (id) => input.unfoldedRunIds.has(id),
+  );
+  for (const { anchor, merged, fold } of sections) {
+    for (const id of merged.keys()) foldsByAnchorEntryId.delete(id);
+    const entryIds = new Set(fold.hiddenEntryIds);
+    for (const previous of merged.values()) {
+      for (const id of previous.entryIds) entryIds.add(id);
+    }
+    foldsByAnchorEntryId.set(anchor.id, { ...fold, anchorEntryId: anchor.id, entryIds });
   }
   return foldsByAnchorEntryId;
 }
@@ -1978,6 +2016,7 @@ function deriveTimelineTurnFolds(
     isWorking: input.isWorking,
   });
   return deriveTurnFolds({
+    sourceEntries: input.timelineEntries,
     timelineEntries,
     terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
     latestRun: input.latestRun ?? null,
@@ -2103,6 +2142,7 @@ export function deriveMessagesTimelineRows(
     turnGroups === null
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
+          sourceEntries: input.timelineEntries,
           timelineEntries: timelineEntries,
           turnGroups,
           terminalAssistantMessageIds,
@@ -2136,6 +2176,9 @@ export function deriveMessagesTimelineRows(
   const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
+    if (input.expandedRunIds?.has(fold.runId) && fold.headline !== undefined) {
+      for (const id of fold.hiddenEntryIds) collapsedEntryIds.delete(id);
+    }
     if (!input.expandedRunIds?.has(fold.runId)) {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedEntryIds.add(entryId);
@@ -2496,6 +2539,7 @@ export function deriveMessagesTimelineRows(
             ),
         runId: turnFold.runId,
         label: turnFold.label,
+        headline: turnFold.headline,
         agents: agentsByRun.get(turnFold.runId),
         expanded,
       });
@@ -3283,6 +3327,18 @@ function replaceStreamingMessageRows(
     )
       continue;
     if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
+    // A wake can replace the preceding answer as its first substantive text arrives.
+    if (
+      entry.message.runId &&
+      streamingUpdateStage(previousEntry.message) !== streamingUpdateStage(entry.message)
+    ) {
+      for (let cursor = index - 1; cursor >= 0; cursor--) {
+        const prior = timelineEntries[cursor]!;
+        if (prior.kind !== "message") continue;
+        if (prior.message.role === "user") break;
+        if (prior.message.runId && prior.message.runId !== entry.message.runId) return null;
+      }
+    }
     replacements.set(previousEntry.message, entry);
   }
   if (replacements.size === 0 && thoughts.size === 0 && plans.size === 0) return previous.rows;
@@ -3461,7 +3517,10 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
-        (a.kind !== "turn-fold" || (bf.kind === "turn-fold" && shallow(a.agents, bf.agents))) &&
+        (a.kind !== "turn-fold" ||
+          (bf.kind === "turn-fold" &&
+            a.headline === bf.headline &&
+            shallow(a.agents, bf.agents))) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );

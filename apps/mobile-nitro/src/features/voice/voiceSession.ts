@@ -20,6 +20,7 @@ import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
 import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { confirm } from "../../ui/uikit.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { whenLaunchSettled } from "../../platform/startupTrace.ts";
@@ -259,6 +260,20 @@ class GlobalVoiceSession {
 
   cancelPendingSend(ownerKey: string): void {
     if (this.snapshot.pendingSend?.ownerKey === ownerKey) this.setPendingSend(null);
+  }
+
+  requestCancel(ownerKey: string | null, m: ReturnType<typeof useMessages>): void {
+    if (ownerKey === null || this.target?.ownerKey !== ownerKey) return;
+    this.controller?.requestCancel((discard) => {
+      void confirm({
+        title: m(msg("Discard this recording?")),
+        message: m(msg("Your recording will continue until you discard it.")),
+        confirmText: m(msg("Discard")),
+        destructive: true,
+      }).then((confirmed) => {
+        if (confirmed) discard();
+      });
+    });
   }
 
   cancel(ownerKey?: string | null): void {
@@ -536,7 +551,7 @@ export function useGlobalVoiceInput() {
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),
-    cancel: () => globalVoiceSession.cancel(),
+    cancel: () => globalVoiceSession.requestCancel(snapshot.ownerKey, m),
     retry: () => void globalVoiceSession.retry(),
   };
 }

@@ -257,6 +257,7 @@ function RoundButton(props: {
   readonly icon: string;
   readonly title: string;
   readonly onPress: () => void;
+  readonly onLongPress?: (() => void) | undefined;
   readonly filled: boolean;
   readonly large?: boolean;
   readonly enabled?: boolean;
@@ -278,6 +279,7 @@ function RoundButton(props: {
       onPress={() => {
         if (enabled) props.onPress();
       }}
+      onLongPress={enabled ? props.onLongPress : undefined}
       // The menu over the button brings its own title.
       accessibilityTitle={props.menu ? undefined : props.title}
       layout={{
@@ -1861,6 +1863,7 @@ export const Composer = memo(function Composer(props: {
                 : m(msg("Start dictation"))
           }
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+          onLongPress={recording ? dictation.cancel : undefined}
           filled={false}
           large={usesLargeControls}
           enabled={!dictation.sendQueued && (recording || editable)}

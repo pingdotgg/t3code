@@ -13,6 +13,10 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings"
 import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
+import {
+  cancelVoiceInputWithConfirmation,
+  isVoiceCancelConfirmationOpen,
+} from "./voiceCancelConfirmation";
 import { backgroundVoiceInput } from "./voiceInputSession";
 
 const HOLD_THRESHOLD_MS = 300;
@@ -28,6 +32,8 @@ type SpeechActions = {
   stop(): Promise<void>;
   bindRecording(): { stop(): Promise<void>; cancel(): void };
   cancel(): void;
+  /** Cancels like `cancel`, but may ask first; runs `alsoOnCancel` once it does cancel. */
+  requestCancel?(alsoOnCancel: () => void): void;
 };
 
 export type DictationKeyHandlers = {
@@ -150,6 +156,7 @@ function releaseHold(event: KeyboardEvent | null) {
   if (event && (event.code || event.key) !== press.code && !press.modifiers.includes(event.key))
     return;
   endHold();
+  if (isVoiceCancelConfirmationOpen()) return;
   if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
     void press.starting.then(() => {
       if (holdGeneration === press.generation) return press.recording.stop();
@@ -205,6 +212,8 @@ export function useDictationShortcut(input: ShortcutInput) {
       composingIn = null;
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      // The discard dialog owns Escape while it's up: it closes it and the recording goes on.
+      if (isVoiceCancelConfirmationOpen()) return;
       if (!ownsShortcut(targets, id.current, view)) return;
       if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
@@ -219,18 +228,32 @@ export function useDictationShortcut(input: ShortcutInput) {
         !current.current.menuOpen &&
         !inOtherShortcutTarget(targets, id.current, event)
       ) {
+        const busy = speech.state.phase !== "idle" && speech.state.phase !== "error";
         // Switching routes can unmount the composer while its recording stays in the global pill.
-        const recording =
-          held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")
-            ? speech
-            : backgroundVoiceInput();
-        if (!recording) return;
+        const background = busy ? null : backgroundVoiceInput();
+        if (!busy && !background && !held) return;
         event.stopImmediatePropagation();
         // Some browsers drop isComposing on an Escape the input method still owns.
         if (event.target === composingIn) return;
         event.preventDefault();
-        recording.cancel();
-        cancelHold();
+        if (background) {
+          // A long recording asks before it's thrown away, even once its composer is gone.
+          const state = background.state;
+          cancelVoiceInputWithConfirmation({
+            state,
+            recordingStartedAt: background.getSnapshot().recordingStartedAt,
+            cancel: () => {
+              if (background.state !== state) return;
+              background.cancel();
+              cancelHold();
+            },
+          });
+        } else if (speech.requestCancel) {
+          speech.requestCancel(cancelHold);
+        } else {
+          speech.cancel();
+          cancelHold();
+        }
         return;
       }
       const { keybindings, terminalOpen, modelPickerOpen, disabled } = current.current;

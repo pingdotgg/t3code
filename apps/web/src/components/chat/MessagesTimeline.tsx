@@ -2439,8 +2439,10 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           onToggle={toggle}
           agents={row.agents}
           label={error ? `${row.label} · ${error}` : row.label}
+          headline={row.headline}
         />
         <TimelineRowTimestamp
+          alwaysVisible={row.headline !== undefined}
           createdAt={row.createdAt}
           timestampFormat={ctx.timestampFormat}
           className="ms-auto"

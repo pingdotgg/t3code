@@ -50,7 +50,7 @@ export function GlobalVoiceInputControl() {
       statusLabel,
       elapsedText,
       retryable,
-      onCancel: () => session.cancel(),
+      onCancel: () => session.requestCancel(voice.ownerKey, m),
       onStop: () => session.stop(),
       onRetry: () => {
         if (openSettings) {
@@ -61,7 +61,18 @@ export function GlobalVoiceInputControl() {
         void session.retry();
       },
     });
-  }, [visible, phase, label, statusLabel, elapsedText, retryable, openSettings, session]);
+  }, [
+    visible,
+    phase,
+    label,
+    statusLabel,
+    elapsedText,
+    retryable,
+    openSettings,
+    session,
+    voice.ownerKey,
+    m,
+  ]);
 
   useEffect(
     () => () => {

@@ -1349,7 +1349,7 @@ function TranscriptionTest(props: {
                 state={speech.state}
                 onStart={() => void speech.start()}
                 onStop={() => void speech.stop()}
-                onCancel={() => speech.cancel()}
+                onCancel={() => speech.requestCancel()}
                 onSkipPostProcessing={() => speech.skipPostProcessing()}
               />
             )}
@@ -1411,8 +1411,7 @@ function TranscriptionTest(props: {
               variant="ghost-muted"
               aria-label={gt`Close model test`}
               onClick={() => {
-                speech.cancel();
-                setShowTranscript(false);
+                speech.requestCancel(() => setShowTranscript(false));
               }}
             >
               <XIcon />

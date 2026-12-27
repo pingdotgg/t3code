@@ -1,11 +1,11 @@
-import { useMessages } from "gt-react-native";
+import { msg, useMessages } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { AudioModule, RecordingPresets, type RecordingStatus } from "expo-audio";
 import { File } from "expo-file-system";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useCallback, useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { Alert, Platform } from "react-native";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -265,7 +265,17 @@ export function useGlobalVoiceInput() {
     cancel: useCallback(() => {
       if (snapshot.state.phase === "error" && session.getSnapshot().state !== snapshot.state)
         return;
-      session.cancel(snapshot.ownerKey);
-    }, [session, snapshot.ownerKey, snapshot.state]),
+      if (snapshot.ownerKey === null || session.ownerKey !== snapshot.ownerKey) return;
+      session.controller.requestCancel((discard) => {
+        Alert.alert(
+          m(msg("Discard this recording?")),
+          m(msg("Your recording will continue until you discard it.")),
+          [
+            { text: m(msg("Keep recording")), style: "cancel" },
+            { text: m(msg("Discard")), style: "destructive", onPress: discard },
+          ],
+        );
+      });
+    }, [session, snapshot.ownerKey, snapshot.state, m]),
   };
 }

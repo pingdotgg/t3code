@@ -365,7 +365,9 @@ export function WorkDisclosure({
   onToggle,
   agents,
   label,
+  headline,
 }: {
+  headline?: string | undefined;
   expanded: boolean;
   loading?: boolean;
   onToggle: () => void;
@@ -384,7 +386,7 @@ export function WorkDisclosure({
       aria-busy={loading}
       className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
     >
-      <span>
+      <span className={headline ? "shrink-0 font-medium" : undefined}>
         {label}
         {!expanded && count > 0 ? (
           <>
@@ -395,6 +397,11 @@ export function WorkDisclosure({
         ) : null}
       </span>
       <Chevron className="size-3.5 shrink-0" />
+      {headline && !expanded ? (
+        <span dir="auto" className="ms-1 truncate text-start text-xs">
+          {headline}
+        </span>
+      ) : null}
     </button>
   );
 }

@@ -539,7 +539,9 @@ export function ReviewThreadCard({
                           allowEmpty: speech.blocksSubmission,
                           onSubmit: () => speech.submitAfterDictation((text) => void send(text)),
                           onCancel: () =>
-                            speech.state.phase === "idle" ? setReplying(false) : speech.cancel(),
+                            speech.state.phase === "idle"
+                              ? setReplying(false)
+                              : speech.requestCancel(),
                         })}
                       />
                     </TextFieldDictationCover>

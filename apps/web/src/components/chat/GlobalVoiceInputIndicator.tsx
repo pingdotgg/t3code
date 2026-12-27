@@ -9,6 +9,7 @@ import {
   useVoiceInputSessionSnapshot,
   useVoiceOwnerPresented,
 } from "../../speech/voiceInputSession";
+import { cancelVoiceInputWithConfirmation } from "../../speech/voiceCancelConfirmation";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
@@ -25,7 +26,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const gt = useGT();
   const m = useMessages();
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
-  const { state, target } = useVoiceInputSessionSnapshot(session);
+  const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
   const heardNothing = useQuietNoSpeech(
@@ -127,6 +128,22 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             <Spinner aria-hidden size="sm" tone="muted" />
           </span>
         )}
+        {recording ? (
+          <Button
+            type="button"
+            size="sm-pill"
+            variant="ghost"
+            onClick={() =>
+              cancelVoiceInputWithConfirmation({
+                state,
+                recordingStartedAt,
+                cancel: () => {
+                  if (session.state === state) session.cancel();
+                },
+              })
+            }
+          >{gt`Cancel`}</Button>
+        ) : null}
         {state.phase === "post-processing" ? (
           <Button
             type="button"

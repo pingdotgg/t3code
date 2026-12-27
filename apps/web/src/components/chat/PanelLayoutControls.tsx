@@ -5,6 +5,7 @@ import {
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
@@ -18,6 +19,11 @@ import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import {
+  SidebarAttentionBadge,
+  useChildThreadAttention,
+  useSidebarAttentionSummary,
+} from "../sidebar/SidebarAttentionBadge";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
@@ -33,6 +39,8 @@ export interface PanelLayoutControlsProps {
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
   threadPanelShortcutLabel: string | null;
+  /** Counts this thread's side chats that need you or finished unseen. */
+  threadPanelAttentionRef?: ScopedThreadRef | null;
   rightPanelAvailable: boolean;
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
@@ -53,6 +61,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   threadPanelPresentation,
   threadPanelPopoverHandle,
   threadPanelShortcutLabel,
+  threadPanelAttentionRef = null,
   rightPanelAvailable,
   rightPanelOpen,
   rightPanelShortcutLabel,
@@ -64,25 +73,42 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
+  const childAttention = useChildThreadAttention(
+    showThreadPanelControl && !threadPanelOpen ? threadPanelAttentionRef : null,
+  );
+  const childAttentionSummary = useSidebarAttentionSummary(childAttention);
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label={gt`Toggle thread details panel`}
+      aria-label={
+        childAttentionSummary
+          ? gt`Toggle thread details panel. Side chats: ${{ summary: childAttentionSummary }}`
+          : gt`Toggle thread details panel`
+      }
       variant="ghost"
       size="sm"
     >
       <SquareMenuIcon className="size-4" />
+      {/* The open panel lists them with their status, so only the closed one needs the count. */}
+      {threadPanelOpen ? null : <SidebarAttentionBadge attention={childAttention} />}
     </Toggle>
   );
   const threadPanelControl = (
     <SharedTooltipTrigger
       render={<span className="flex shrink-0" data-thread-panel-toggle />}
       label={
-        threadPanelShortcutLabel
-          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
-          : gt`Toggle thread details`
+        <>
+          {threadPanelShortcutLabel
+            ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
+            : gt`Toggle thread details`}
+          {childAttentionSummary ? (
+            <span className="block text-muted-foreground">
+              {gt`Side chats: ${{ summary: childAttentionSummary }}`}
+            </span>
+          ) : null}
+        </>
       }
       side="bottom"
     >

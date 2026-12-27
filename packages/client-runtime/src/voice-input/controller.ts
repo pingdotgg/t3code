@@ -1,3 +1,4 @@
+import { voiceCancelNeedsConfirmation } from "./cancelConfirmation.ts";
 import {
   messageFromError,
   resolveMarkedText,
@@ -410,6 +411,24 @@ export class VoiceInputController {
 
   constructor(dependencies: VoiceInputControllerDependencies) {
     this.dependencies = dependencies;
+  }
+
+  private recordingStartedAt: number | null = null;
+
+  requestCancel(confirm: (discard: () => void) => void): void {
+    const state = this.state;
+    if (
+      !voiceCancelNeedsConfirmation(
+        { state, recordingStartedAt: this.recordingStartedAt },
+        performance.now(),
+      )
+    ) {
+      this.cancel();
+      return;
+    }
+    confirm(() => {
+      if (this.state === state) this.cancel();
+    });
   }
 
   get currentState(): VoiceInputState {
@@ -904,6 +923,7 @@ export class VoiceInputController {
     if ((state.phase === "idle" || state.phase === "error") && this.sessionToken) {
       this.sessionToken.abandoned = true;
     }
+    this.recordingStartedAt = state.phase === "recording" ? performance.now() : null;
     this.state = state;
     this.dependencies.onStateChange(state);
   }

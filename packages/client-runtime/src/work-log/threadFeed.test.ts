@@ -471,7 +471,7 @@ it("folds settled subagent wakes into the response that launched them", () => {
   const settled = rowIds("completed");
   expect(settled.filter((id) => id.startsWith("run-fold:"))).toEqual(["run-fold:run-1"]);
   expect(settled.some((id) => id.includes("final"))).toBe(true);
-  expect(settled.some((id) => id.includes("command-notice"))).toBe(true);
+  expect(settled.some((id) => id.includes("command-notice"))).toBe(false);
   for (const hidden of ["launched", "ack-a", "item-command", "wake-a", "wake-b"]) {
     expect(settled.some((id) => id.includes(hidden))).toBe(false);
   }
@@ -479,10 +479,19 @@ it("folds settled subagent wakes into the response that launched them", () => {
     deriveThreadFeedPresentation(feed, latestRun("completed"), new Set()).find(
       (entry) => entry.id === "run-fold:run-1",
     ),
-  ).toMatchObject({ label: "Worked for 4s" });
+  ).toMatchObject({ label: "2 earlier updates" });
+  expect(
+    threadMessageJumpStep({
+      sourceId: "ack-a",
+      feed,
+      latestRun: latestRun("completed"),
+      presented: deriveThreadFeedPresentation(feed, latestRun("completed"), new Set()),
+      display: { toolCallVisibility: "showAll" },
+    }),
+  ).toMatchObject({ _tag: "unfold", fold: { runId } });
   // Expanded, the fold shows every row it hid.
   const expanded = rowIds("completed", new Set([runId]));
-  for (const shown of ["launched", "ack-a", "wake-a", "wake-b", "final"]) {
+  for (const shown of ["launched", "ack-a", "command-notice", "wake-a", "wake-b", "final"]) {
     expect(expanded.some((id) => id.includes(shown))).toBe(true);
   }
   // The wake still answering keeps its own rows until it settles.

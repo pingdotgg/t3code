@@ -29,6 +29,7 @@ import {
   turnItemNeedsDetailFetch,
   turnItemOutputText,
 } from "./itemDetail.ts";
+import { deriveUpdateSections } from "./updateSections.ts";
 import { nodesKeepAttempts } from "./attemptNodes.ts";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
@@ -315,6 +316,8 @@ type ThreadFeedEntryContent =
     }
   | {
       readonly type: "run-fold";
+      readonly headline?: string;
+      readonly updateEntryIds?: ReadonlySet<string>;
       readonly deferredWorkItemIds?: ReadonlyArray<string>;
       /** Only live turns with agents can toggle their work. */
       readonly workingSince?: string;
@@ -1482,6 +1485,7 @@ function threadFeedActivityIsVisible(
 }
 
 interface ThreadFeedRunFold {
+  readonly headline?: string;
   readonly deferredWorkItemIds?: ReadonlyArray<string>;
   readonly runId: RunId;
   readonly createdAt: string;
@@ -1548,7 +1552,11 @@ export function threadFeedEntryMatchesSource(
 export function messageFoldRunId(
   feed: ReadonlyArray<ThreadFeedEntry>,
   entryId: string,
-  presented: ReadonlyArray<{ readonly type: string; readonly runId?: RunId | null }>,
+  presented: ReadonlyArray<{
+    readonly type: string;
+    readonly runId?: RunId | null;
+    readonly updateEntryIds?: ReadonlySet<string>;
+  }>,
   latestRun: ThreadFeedLatestRun | null = null,
   display: ThreadFeedFoldDisplay = DEFAULT_THREAD_FEED_DISPLAY,
 ): RunId | null {
@@ -1574,6 +1582,8 @@ export function messageFoldRunId(
       }
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
     } else if (threadFeedEntryMatchesSource(entry, entryId)) {
+      const updates = presented.find((row) => row.updateEntryIds?.has(entry.id));
+      if (updates?.runId) return updates.runId;
       const ownRunId = feedEntryFoldRunId(entry, runlessKey);
       const runId = ownRunId === null ? null : foldKey(ownRunId);
       const steerId = runId === null ? undefined : lastSteerIdByRunId.get(runId);
@@ -1853,6 +1863,7 @@ function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
 }
 
 function deriveThreadFeedRunFolds(
+  source: ReadonlyArray<ThreadFeedEntry>,
   feed: ReadonlyArray<ThreadFeedEntry>,
   latestRun: ThreadFeedLatestRun | null,
   runlessWorkActive: boolean,
@@ -2056,6 +2067,33 @@ function deriveThreadFeedRunFolds(
       hiddenEntryIds,
       label: resolve(msg("Earlier work")),
       ...(deferredWorkItemIds.length > 0 && { deferredWorkItemIds }),
+    });
+  }
+  const sections = deriveUpdateSections(
+    feed,
+    source,
+    {
+      runId: feedEntryRunId,
+      message: (entry) =>
+        entry.type === "message" && !isAsyncFeedMessage(entry.message) ? entry.message : undefined,
+      items: (entry) =>
+        entry.type === "activity-group"
+          ? entry.activities.map((activity) => activity.projectedItem.item)
+          : [],
+    },
+    foldsByAnchorId,
+    resolve,
+    (id) => id === activeRunId,
+  );
+  for (const { anchor, lastHidden, merged, fold } of sections) {
+    for (const id of merged.keys()) foldsByAnchorId.delete(id);
+    const deferredWorkItemIds = [...merged.values()].flatMap(
+      (previous) => previous.deferredWorkItemIds ?? [],
+    );
+    foldsByAnchorId.set(anchor.id, {
+      ...fold,
+      historyEndOrdinal: feedEntryHistoryEndOrdinal(lastHidden),
+      ...(deferredWorkItemIds.length ? { deferredWorkItemIds } : {}),
     });
   }
   return foldsByAnchorId;
@@ -2698,6 +2736,7 @@ export function deriveThreadFeedPresentation(
   const foldsByAnchorId = zen
     ? new Map<string, ThreadFeedRunFold>()
     : deriveThreadFeedRunFolds(
+        feed,
         sourceFeed,
         latestRun,
         isWorking && runlessWorkActive,
@@ -2816,6 +2855,8 @@ export function deriveThreadFeedPresentation(
         row.createdAt !== fold.createdAt ||
         row.historyEndOrdinal !== historyEndOrdinal ||
         row.label !== fold.label ||
+        row.headline !== fold.headline ||
+        (row.updateEntryIds && !setsEqual(row.updateEntryIds, fold.hiddenEntryIds)) ||
         row.agents?.active !== agents?.counts.active ||
         row.agents?.total !== agents?.counts.total ||
         row.expanded !== expanded ||
@@ -2829,6 +2870,10 @@ export function deriveThreadFeedPresentation(
           historyEndOrdinal,
           runId: fold.runId,
           label: fold.label,
+          ...(fold.headline !== undefined && {
+            headline: fold.headline,
+            updateEntryIds: fold.hiddenEntryIds,
+          }),
           ...(agents && { agents: agents.counts }),
           expanded,
         };

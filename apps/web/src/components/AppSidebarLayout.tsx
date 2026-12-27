@@ -71,6 +71,12 @@ import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+import {
+  SidebarAttentionBadge,
+  useSidebarAttention,
+  useSidebarAttentionSummary,
+} from "./sidebar/SidebarAttentionBadge";
+
 function BottomRightSystemShortcut() {
   const gt = useGT();
   const router = useRouter();
@@ -359,6 +365,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const { toggleSidebar } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
+  const attention = useSidebarAttention(showSidebar && !isSidebarVisible);
+  const attentionSummary = useSidebarAttentionSummary(attention);
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
@@ -430,24 +438,37 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       data-sidebar-control=""
     >
       {showSidebar ? (
-        <SharedTooltipTrigger
-          render={
-            <SidebarTrigger
-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-              className={cn(
-                "pointer-events-auto",
-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-              )}
-              aria-label={gt`Toggle main sidebar`}
-            />
-          }
-          label={
-            shortcutLabel
-              ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
-              : gt`Toggle main sidebar`
-          }
-          side="bottom"
-        />
+        <span className="relative inline-flex">
+          <SharedTooltipTrigger
+            render={
+              <SidebarTrigger
+                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+                className={cn(
+                  "pointer-events-auto",
+                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                )}
+                aria-label={
+                  attentionSummary
+                    ? gt`Toggle main sidebar. ${{ summary: attentionSummary }}`
+                    : gt`Toggle main sidebar`
+                }
+              />
+            }
+            label={
+              <>
+                {shortcutLabel
+                  ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+                  : gt`Toggle main sidebar`}
+                {attentionSummary ? (
+                  <span className="block text-muted-foreground">{attentionSummary}</span>
+                ) : null}
+              </>
+            }
+            side="bottom"
+          />
+          {/* A collapsed sidebar hides its status column, so the toggle carries the count. */}
+          {isSidebarVisible ? null : <SidebarAttentionBadge attention={attention} />}
+        </span>
       ) : null}
     </div>
   );

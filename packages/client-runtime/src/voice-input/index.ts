@@ -1,4 +1,8 @@
 export {
+  CONFIRM_VOICE_CANCEL_AFTER_MS,
+  voiceCancelNeedsConfirmation,
+} from "./cancelConfirmation.ts";
+export {
   VoiceInputController,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,

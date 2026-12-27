@@ -145,7 +145,7 @@ export function DiffCommentAnnotation({
         }
         event.preventDefault();
         event.stopPropagation();
-        if (speech && speech.state.phase !== "idle") speech.cancel();
+        if (speech && speech.state.phase !== "idle") speech.requestCancel();
         else onCancel();
       }}
     >

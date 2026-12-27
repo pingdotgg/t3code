@@ -1,5 +1,9 @@
 import { resolveThreadConnectionStatus, type EnvironmentThreadShell } from "./models.ts";
-import { hasUnseenPermissionDenial, hasUnseenRunFailure } from "./threadSettled.ts";
+import {
+  effectiveSnoozed,
+  hasUnseenPermissionDenial,
+  hasUnseenRunFailure,
+} from "./threadSettled.ts";
 
 export type ThreadListStatus =
   | "connecting"
@@ -147,4 +151,56 @@ export function shouldRecedeThreadListRow(input: {
     return !input.isUnread && !input.isWoke;
   }
   return false;
+}
+
+// Adapted from Better T3 by Paolo Auletta (https://github.com/paolo-auletta/better-t3), MIT license.
+/** Most urgent first; the badge takes the color of the first kind with any threads. */
+const KINDS = ["approval", "input", "request", "failed", "done"] as const;
+type AttentionKind = (typeof KINDS)[number];
+
+export type SidebarAttention = Readonly<Record<AttentionKind, number>> & {
+  readonly total: number;
+  readonly kind: AttentionKind | null;
+};
+
+export function countThreadAttention(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  now: string,
+  include: (thread: EnvironmentThreadShell) => boolean,
+  lastVisit: (thread: EnvironmentThreadShell) => string | undefined,
+): SidebarAttention {
+  const counts: Record<AttentionKind, number> = {
+    approval: 0,
+    input: 0,
+    request: 0,
+    failed: 0,
+    done: 0,
+  };
+  for (const thread of threads) {
+    if (
+      thread.archivedAt !== null ||
+      thread.settledOverride === "settled" ||
+      effectiveSnoozed(thread, { now }) ||
+      !include(thread)
+    ) {
+      continue;
+    }
+    const lastVisitedAt = lastVisit(thread);
+    const row = lastVisitedAt === thread.lastVisitedAt ? thread : { ...thread, lastVisitedAt };
+    const status = resolveThreadListRowStatus(row);
+    if (status === "action") {
+      counts.input += 1;
+    } else if (
+      status === "approval" ||
+      status === "input" ||
+      status === "request" ||
+      status === "failed"
+    ) {
+      counts[status] += 1;
+    } else if (hasUnseenCompletion(row)) {
+      counts.done += 1;
+    }
+  }
+  const total = KINDS.reduce((sum, kind) => sum + counts[kind], 0);
+  return { ...counts, total, kind: KINDS.find((kind) => counts[kind] > 0) ?? null };
 }

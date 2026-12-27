@@ -85,6 +85,26 @@ function createHarness(
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("keeps recording at the cancellation threshold and ignores a stale discard", async () => {
+    using now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const { controller } = createHarness();
+    const confirm = vi.fn<(discard: () => void) => void>();
+    await controller.start();
+    now.mockReturnValue(10_000);
+    controller.requestCancel(confirm);
+    expect(controller.currentState.phase).toBe("recording");
+    const discard = confirm.mock.calls[0]![0];
+    discard();
+    expect(controller.currentState.phase).toBe("idle");
+    await controller.start();
+    discard();
+    expect(controller.currentState.phase).toBe("recording");
+    now.mockReturnValue(19_999);
+    controller.requestCancel(confirm);
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(controller.currentState.phase).toBe("idle");
+  });
+
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
     const getTranscriber = vi.fn(() => null);

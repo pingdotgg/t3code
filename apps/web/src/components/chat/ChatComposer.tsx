@@ -2614,7 +2614,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             (!speechInput.available && speechInput.state.errorAction !== "settings")
           }
           onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
+          onCancel={() => speechInput.requestCancel()}
           onCancelDownload={() => void speechInput.setup.cancelDownload()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
@@ -2629,7 +2629,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onStart={() => void speechInput.start()}
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
-            onCancel={() => speechInput.cancel()}
+            onCancel={() => speechInput.requestCancel()}
             onSkipPostProcessing={() => speechInput.skipPostProcessing()}
           />
         ) : null}

@@ -81,7 +81,9 @@ export function useDictation(draft: VoiceInputTarget & { readonly disabled: bool
       void globalVoiceSession.start(captured);
     },
     stop: () => globalVoiceSession.stop(),
-    cancel: () => globalVoiceSession.cancel(draft.ownerKey),
+    cancel: () => {
+      if (isOwner) global.cancel();
+    },
     sendQueued: pendingSend !== null,
     sendReady:
       pendingSend !== null &&

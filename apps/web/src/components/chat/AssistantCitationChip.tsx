@@ -1,3 +1,4 @@
+import { isVoiceCancelConfirmationOpen } from "../../speech/voiceCancelConfirmation";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
@@ -279,7 +280,7 @@ export function AssistantCitationChip({
     if (reason === "escape-key") {
       if (editorRef.current?.confirmDiscard()) return false;
       editorRef.current?.cancelDictation();
-      return settleDraft(reason);
+      return !isVoiceCancelConfirmationOpen() && settleDraft(reason);
     }
     const finishing = editorRef.current?.finish((comment) => {
       draftCommentRef.current = comment;
@@ -399,7 +400,10 @@ export function AssistantCitationChip({
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
-            if (!open && !settleDraftOnClose(eventDetails.reason)) {
+            if (
+              !open &&
+              (isVoiceCancelConfirmationOpen() || !settleDraftOnClose(eventDetails.reason))
+            ) {
               eventDetails.cancel();
               return;
             }

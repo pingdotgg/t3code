@@ -119,8 +119,7 @@ export function AssistantCitationCommentEditor({
     return true;
   };
   const discard = () => {
-    speech.cancel();
-    onCancel();
+    speech.requestCancel(onCancel);
   };
   const cancel = () => {
     if (!confirmDiscard()) discard();
@@ -138,7 +137,7 @@ export function AssistantCitationCommentEditor({
       });
       return true;
     },
-    cancelDictation: () => speech.cancel(),
+    cancelDictation: () => speech.requestCancel(),
     confirmDiscard,
   }));
   const commentTooLong = comment.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
@@ -170,7 +169,7 @@ export function AssistantCitationCommentEditor({
         if (event.key === "Escape") {
           event.preventDefault();
           if (confirmingDiscard) keepEditing();
-          else if (speech.state.phase !== "idle") speech.cancel();
+          else if (speech.state.phase !== "idle") speech.requestCancel();
           else cancel();
         }
       }}

@@ -1112,7 +1112,9 @@ const RunFold = memo(function RunFold(props: {
         }}`,
       )
     : error === null
-      ? entry.label
+      ? !entry.expanded && entry.headline
+        ? `${entry.label} · ${entry.headline}`
+        : entry.label
       : `${entry.label} · ${error}`;
   return (
     <View layout={RUN_FOLD_OUTER}>

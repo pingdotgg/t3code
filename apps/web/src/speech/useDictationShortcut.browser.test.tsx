@@ -7,9 +7,20 @@ import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
+import {
+  isVoiceCancelConfirmationOpen,
+  resolveVoiceCancelConfirmation,
+  subscribeVoiceCancelConfirmation,
+} from "./voiceCancelConfirmation";
+import type { VoiceInputSession } from "./voiceInputSession";
 
 const settings = vi.hoisted(() => ({ mode: "hold" as "hold" | "auto" | "toggle" }));
 vi.mock("../hooks/useSettings", () => ({ useClientSettings: () => settings.mode }));
+const background = vi.hoisted(() => ({ session: null as VoiceInputSession | null }));
+vi.mock("./voiceInputSession", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./voiceInputSession")>()),
+  backgroundVoiceInput: () => background.session,
+}));
 
 type ShortcutInput = Parameters<typeof useDictationShortcut>[0];
 
@@ -291,4 +302,24 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
+it("asks before Escape discards a long recording whose composer is gone", async () => {
+  const now = 1_800_000_000_000;
+  using _now = vi.spyOn(Date, "now").mockReturnValue(now);
+  const cancel = vi.fn();
+  background.session = {
+    state: { phase: "recording", error: null, errorAction: null },
+    getSnapshot: () => ({ recordingStartedAt: now - 42_000 }),
+    cancel,
+  } as unknown as VoiceInputSession;
+  using _background = { [Symbol.dispose]: () => (background.session = null) };
+  // Stands in for the mounted dialog host; unsubscribing closes any request it left open.
+  using _host = { [Symbol.dispose]: subscribeVoiceCancelConfirmation(() => {}) };
+  await using _screen = await render(<Probe speech={actions(true)} />);
+  expect(window.dispatchEvent(escape())).toBe(false);
+  expect(isVoiceCancelConfirmationOpen()).toBe(true);
+  expect(cancel).not.toHaveBeenCalled();
+  resolveVoiceCancelConfirmation(true);
+  expect(cancel).toHaveBeenCalledOnce();
 });
