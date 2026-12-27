@@ -4139,6 +4139,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       const selected = "pingdotgg/main";
       yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "fork/main"]);
+      // Git can read duplicate remote entries but refuses to overwrite them after setting merge.
+      yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "fork"]);
       const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
       yield* tracked.manager.createPullRequest({
         cwd: repoDir,
@@ -4152,6 +4154,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { headSelector: selected, baseRefName: "main" },
       ]);
       expect(yield* remoteHead(selected)).toBe(yield* localHead());
+      expect(
+        (yield* runGit(repoDir, ["config", "--get", `branch.${selected}.merge`], true)).exitCode,
+      ).toBe(1);
       yield* runGit(repoDir, ["remote", "remove", "fork"]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 

@@ -6717,14 +6717,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // `push -u` exits 0 without the upstream when another writer holds the config lock.
   const recordPushedUpstream = Effect.fn("recordPushedUpstream")(
     function* (cwd: string, branch: string, remoteName: string, publishBranch: string) {
-      // Without a prior upstream, Git ignores a merge ref with no remote, so losing the second
-      // write leaves none rather than a wrong one.
-      yield* writeConfigValue({
-        cwd,
-        key: `branch.${branch}.merge`,
-        value: `refs/heads/${publishBranch}`,
-      });
-      yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName });
+      const mergeKey = `branch.${branch}.merge`;
+      const mergeRef = `refs/heads/${publishBranch}`;
+      const previousMerge = yield* readConfigValue(cwd, mergeKey);
+      yield* writeConfigValue({ cwd, key: mergeKey, value: mergeRef });
+      yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName }).pipe(
+        // Don't pair the new branch with the old remote. Only clear the value we just wrote.
+        Effect.tapError(() =>
+          previousMerge === mergeRef
+            ? Effect.void
+            : executeGitWithStableDiagnostics(
+                "GitVcsDriver.pushCurrentBranch.clearPartialUpstream",
+                cwd,
+                ["config", "--fixed-value", "--unset", mergeKey, mergeRef],
+                { writesSharedConfig: true },
+              ).pipe(retryWhileConfigLocked, Effect.ignore),
+        ),
+      );
       // Matches what `push -u` sets for a remote upstream.
       const autoSetupRebase = yield* readConfigValue(cwd, "branch.autoSetupRebase");
       if (autoSetupRebase === "always" || autoSetupRebase === "remote") {
