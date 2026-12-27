@@ -3043,8 +3043,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
           canSteer,
         });
-      const capturedDetachedSend =
-        questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
+      const capturedDetachedSend = captureDetachedSend?.() ?? null;
+      const capturedQuestion = questionAttachmentTarget ? questionVoicePersistentDraft : undefined;
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
@@ -3057,6 +3057,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return;
         }
         if (!capturedDetachedSend || !capturedSendContext) return;
+        // The send acts on the request's current question, which may no longer be this one.
+        if (capturedQuestion?.isCurrentQuestion() === false) return;
         if (hasPendingKeys(queuedOwnerKey)) {
           toastManager.add({
             type: "info",

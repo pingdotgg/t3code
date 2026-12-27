@@ -159,6 +159,8 @@ export function createPendingUserInputVoicePersistentDraft(input: {
     commitStoredText: (text: string) => {
       writeStoredPendingUserInputCustomAnswer(environmentId, threadId, requestId, question, text);
     },
+    isCurrentQuestion: () =>
+      (usePendingUserInputQuestionIndex.getState()[requestKey] ?? 0) === questionIndex,
     open: () => {
       usePendingUserInputQuestionIndex.setState((existing) => ({
         ...existing,
