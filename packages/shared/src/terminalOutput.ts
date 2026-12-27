@@ -8,7 +8,7 @@ export const TERMINAL_OUTPUT_TAIL_CHARS = 64 * 1024;
 export interface TerminalOutputState {
   /** Text whose only escapes are colours and styles (SGR). */
   readonly text: string;
-  /** The cursor's place in the last line, if not its end, and any unfinished escape. */
+  /** The cursor's place in the last line, if not its end, and any unfinished emoji or escape. */
   readonly pending: string;
   /** Earlier output was dropped to keep the tail bounded. */
   readonly truncated: boolean;
@@ -49,11 +49,14 @@ const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${E
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
-/** Emoji presentation makes a narrow symbol such as ⚠ wide. */
-const EMOJI_PRESENTATION = /^\p{Emoji}\ufe0f$/u;
+const JOINER = "\u200d";
+/** Characters that all take one column, so most redrawn lines skip the width lookups. */
+const NOT_ONE_COLUMN = /[^\0-\u02ff\u2010-\u2027\u2190-\u2319\u2500-\u25fc\u2800-\u28ff]/u;
 /** The last character is drawn as part of the glyph before it: a mark, a jamo, a joined emoji. */
 const JOINED =
-  /(?:[\p{Mark}\p{Default_Ignorable_Code_Point}\u1160-\u11ff]|\p{Emoji_Modifier_Base}\ufe0f?\p{Emoji_Modifier}|\u200d\p{Extended_Pictographic})$/u;
+  /(?:[\p{Mark}\p{Default_Ignorable_Code_Point}\u1160-\u11ff]|\p{Emoji_Modifier_Base}\ufe0f?\p{Emoji_Modifier}|\p{Extended_Pictographic}[\ufe0f\p{Emoji_Modifier}]*\u200d\p{Extended_Pictographic})$/u;
+/** What was joined makes a narrow symbol such as ⚠ or ☝ a wide emoji. */
+const WIDENED = /(?:^\p{Emoji}\ufe0f|\p{Emoji_Modifier}|\u200d\p{Extended_Pictographic})$/u;
 /** Keeps a run of marks from growing one glyph, and the cost of testing it, without limit. */
 const MAX_GLYPH_CHARS = 32;
 
@@ -65,7 +68,60 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
 
 /** Blanks the wide glyph whose second column is `column`, before a write or erase cuts it in half. */
 function clearCutGlyph(characters: Array<string>, column: number): void {
-  if (characters[column] === "") characters[column - 1] = characters[column] = " ";
+  if (column < characters.length && characters[column] === "")
+    characters[column - 1] = characters[column] = " ";
+}
+
+function glyphBefore(characters: ReadonlyArray<string>, column: number): number {
+  return column > 0 && characters[column - 1] === "" ? column - 2 : column - 1;
+}
+
+/** Takes off a joiner left at `column` that would attach to the old emoji there when the line is
+ * read again. Returns it, for the emoji that may still be written after it. */
+function detachJoiner(characters: Array<string>, column: number): string {
+  const base = glyphBefore(characters, column);
+  const glyph = characters[base];
+  const next = characters[column];
+  if (!glyph?.endsWith(JOINER) || !next) return "";
+  if (!JOINED.test(glyph + String.fromCodePoint(next.codePointAt(0)!))) return "";
+  characters[base] = glyph.slice(0, -1);
+  return JOINER;
+}
+
+/** Writes text that may hold wide or joined characters and returns the column after it. */
+function writeGlyphs(
+  characters: Array<string>,
+  styles: Array<string>,
+  text: string,
+  style: string,
+  start: number,
+): number {
+  let column = start;
+  for (const character of text) {
+    const base = character < "\u0300" ? -1 : glyphBefore(characters, column);
+    const glyph = base < 0 ? undefined : characters[base];
+    if (glyph !== undefined && glyph.length < MAX_GLYPH_CHARS && JOINED.test(glyph + character)) {
+      characters[base] = glyph + character;
+      if (base === column - 1 && WIDENED.test(glyph + character)) {
+        clearCutGlyph(characters, column + 1);
+        characters[column] = "";
+        styles[column] = styles[base]!;
+        column += 1;
+      }
+      continue;
+    }
+    const width = character >= "\u1100" ? eastAsianWidth(character.codePointAt(0)!) : 1;
+    clearCutGlyph(characters, column);
+    clearCutGlyph(characters, column + width);
+    characters[column] = character;
+    styles[column] = style;
+    if (width === 2) {
+      characters[column + 1] = "";
+      styles[column + 1] = style;
+    }
+    column += width;
+  }
+  return column;
 }
 
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
@@ -75,6 +131,7 @@ function foldLine(line: string, linePen: Pen) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
     return { text: line, cursor: "", pen };
   }
+  const hasGlyphs = NOT_ONE_COLUMN.test(line);
   // One entry per terminal column; the second column of a wide glyph is "".
   const characters: Array<string> = [];
   const styles: Array<string> = [];
@@ -83,6 +140,9 @@ function foldLine(line: string, linePen: Pen) {
   let column = 0;
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
     const count = Math.max(1, Number(param));
+    if (hasGlyphs && (token === "\r" || token === "\b" || /[CDG]/u.test(final ?? ""))) {
+      detachJoiner(characters, column);
+    }
     if (final === "m") {
       pen = applySgr(pen, token);
       style = penSgr(pen);
@@ -105,37 +165,18 @@ function foldLine(line: string, linePen: Pen) {
         characters[blank] = " ";
         styles[blank] = PLAIN_SGR;
       }
+      if (hasGlyphs) {
+        column = writeGlyphs(characters, styles, token, style, column);
+        continue;
+      }
       for (const character of token) {
-        const base = characters[column - 1] === "" ? column - 2 : column - 1;
-        const glyph = characters[base];
-        if (
-          character >= "\u0300" &&
-          glyph !== undefined &&
-          glyph.length < MAX_GLYPH_CHARS &&
-          JOINED.test(glyph + character)
-        ) {
-          characters[base] = glyph + character;
-          if (base === column - 1 && EMOJI_PRESENTATION.test(glyph + character)) {
-            clearCutGlyph(characters, column + 1);
-            characters[column] = "";
-            styles[column] = styles[base]!;
-            column += 1;
-          }
-          continue;
-        }
-        const width = character >= "\u1100" ? eastAsianWidth(character.codePointAt(0)!) : 1;
-        clearCutGlyph(characters, column);
-        clearCutGlyph(characters, column + width);
         characters[column] = character;
         styles[column] = style;
-        if (width === 2) {
-          characters[column + 1] = "";
-          styles[column + 1] = style;
-        }
-        column += width;
+        column += 1;
       }
     }
   }
+  const joiner = detachJoiner(characters, column);
   let text = "";
   for (const [index, character] of characters.entries()) {
     if (styles[index] !== written) text += written = styles[index]!;
@@ -145,7 +186,7 @@ function foldLine(line: string, linePen: Pen) {
   const offset = column - characters.length;
   const cursor =
     offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
-  return { text, cursor, pen };
+  return { text, cursor: cursor + joiner, pen };
 }
 
 function foldTerminalOutput(
