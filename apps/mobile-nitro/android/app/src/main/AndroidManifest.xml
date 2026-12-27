@@ -7,7 +7,12 @@
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+  <!-- Google Play treats hardware implied by a permission as required unless it is marked optional,
+       and then hides the app on devices without it. -->
   <uses-feature android:name="android.hardware.camera" android:required="false" />
+  <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+  <uses-feature android:name="android.hardware.microphone" android:required="false" />
+  <uses-feature android:name="android.hardware.wifi" android:required="false" />
   <application
     android:label="@string/app_name"
     android:icon="@mipmap/ic_launcher"

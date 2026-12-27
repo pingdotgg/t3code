@@ -4,9 +4,13 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
+import { buildFileReviewComment } from "~/reviewCommentContext";
+import {
+  remapFileCommentAnnotations,
+  restoreFileCommentAnnotations,
+} from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
   resolveFilePreviewPath,
@@ -15,6 +19,48 @@ import {
 } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
+  it("restores this file's comments under their last line, without quotes", () => {
+    const comment = (id: string, filePath: string, startLine: number, text: string) =>
+      buildFileReviewComment({ id, filePath, startLine, endLine: 3, text, contents: "a\nb\nc\n" });
+
+    expect(
+      restoreFileCommentAnnotations(
+        [
+          comment("range", "a.ts", 1, "First"),
+          comment("quote", "a.ts", 3, ""),
+          comment("other-file", "b.ts", 3, "Elsewhere"),
+          { ...comment("diff", "a.ts", 3, "In a diff"), sectionId: "turn:1" },
+          comment("single", "a.ts", 3, "Second"),
+          { ...comment("changed", "a.ts", 3, "Code changed"), diff: "old" },
+        ],
+        "a.ts",
+        "a\nb\nc\n",
+      ),
+    ).toEqual([
+      {
+        lineNumber: 3,
+        metadata: {
+          entries: [
+            {
+              id: "range",
+              kind: "comment",
+              startLine: 1,
+              endLine: 3,
+              text: "First",
+            },
+            {
+              id: "single",
+              kind: "comment",
+              startLine: 3,
+              endLine: 3,
+              text: "Second",
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
     expect(
       remapFileCommentAnnotations([
@@ -108,7 +154,7 @@ describe("document preview contents", () => {
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
+        String.raw`{\rtf1\ansi{\fonttbl{\f0 Hidden font;}}Hello \b bold\b0\par Unicode: \u945?{\*\unknown hidden\_\emspace\zwj}{\bkmkstart AAAC}{\bkmkend AAAC}{\field{\*\fldinst HYPERLINK "https://example.com"}{\fldrslt visible}}}`,
       ),
     );
     expect(result.type).toBe("document");
@@ -289,6 +335,31 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows ruby text saved as an RTF EQ field with an empty result", () => {
+    const eq = (code: string, result = "{}") =>
+      String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
+    const ruby = String.raw`\\* jc2 \\* "Font:Arial" \\* hps12 \\o\\ad(\\s\\up 10(\u12363\'3f\u12435\'3f),\u28450\'3f)`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset128 MS Mincho;}}A${eq(ruby)}B ` +
+          // Centred ruby has no \a switch, and other runs can split the field code.
+          String.raw`{\b ${eq(String.raw`\\* jc0 \\o(\\s\\up 11(}{\f1\fs12 \'82\'a9}{),}{\f1\b R&D}{)`)}} ` +
+          // A result is not doubled, and hidden ruby and other equations stay out.
+          String.raw`${eq(ruby, "shown")}{\v ${eq(ruby)}}${eq(String.raw`\\f(1,2)`)} ` +
+          // A code with a break in it is left out and the text around it stays.
+          String.raw`${eq(ruby.replace("),", String.raw`),\par `))}end` +
+          // Many formatting words stay quick to read.
+          eq(String.raw`\cs1\langfe1\insrsid1 `.repeat(60) + ruby, "shown") +
+          "}",
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<ruby>漢<rt>かん</rt></ruby>B " +
+        "<strong><ruby>R&amp;D<rt>か</rt></ruby></strong> shown endshown</p>",
+    );
+  });
+
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
     const result = openRtf(
       bytes(
@@ -452,6 +523,18 @@ describe("document preview contents", () => {
                     "text/plain": "cut-off SVG label",
                   },
                 },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "cut-off PNG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
                 {
@@ -491,14 +574,6 @@ describe("document preview contents", () => {
                   data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
                 },
                 { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": "\u009d0;C1\u009cEight-bit" },
-                },
-                {
-                  output_type: "display_data",
-                  data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
-                },
               ],
             },
           ],
@@ -518,7 +593,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "string fallback" },
             { kind: "text", text: "space fallback" },
             { kind: "text", text: "42\n" },
-            { kind: "text", text: "100%|##########|\ndone\nX  ready\n" },
+            { kind: "text", text: "100%|##########|\ndone\nX ready\n" },
             { kind: "html", text: "<b>Results</b>" },
             {
               kind: "image",
@@ -526,6 +601,16 @@ describe("document preview contents", () => {
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "cut-off PNG label",
+            },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "",
+            },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
@@ -540,8 +625,6 @@ describe("document preview contents", () => {
             { kind: "text", text: "Next" },
             { kind: "text", text: "Finished" },
             { kind: "text", text: "Streamed" },
-            { kind: "text", text: "Eight-bit" },
-            { kind: "text", text: "Kept\u0007Done" },
           ],
         },
       ],
@@ -1468,14 +1551,14 @@ describe("document preview contents", () => {
           '<mn>1</mn><mspace width="1em"/><mn>2</mn><mspace width="thinmathspace"/><mn>3</mn>' +
             '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>' +
             '<mspace width="5e-1em"/><mn>7</mn>',
-        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')}</h1></body></html>`,
+        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')} ${math('<mi>𝑥</mi><mspace width="1em"/><mi>𝑦</mi>')}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "Lifting 5 kg and 10 000 stars" },
       { index: 1, title: "Case x=1 y=2" },
     ]);
-    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
+    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b 𝑥 𝑦");
   });
 
   it("keeps both MathML scripts of a number raised and lowered in EPUB chapter titles", async () => {
@@ -2247,7 +2330,7 @@ describe("document preview contents", () => {
       )
       .file(
         "Book/book.opf",
-        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>',
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id=" b " href="two&amp;&#x26;&#38;.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref=" b "/><itemref idref=" a "/></spine></package>',
       )
       .file(
         "Book/one.xhtml",

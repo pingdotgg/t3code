@@ -1,10 +1,11 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { use, useState } from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import ChatMarkdown from "~/components/ChatMarkdown";
-import type { MarkdownExtensions } from "~/markdown/wordsHast";
+import { MarkdownFindContext } from "~/components/chat/markdownFindContext";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import type { MarkdownPiece } from "./markdownPieces";
 
 /** The folder a Markdown file's relative links and images resolve from. */
 export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
@@ -17,30 +18,38 @@ export function fileMarkdownBaseDir(cwd: string, relativePath: string): string {
     : cwd;
 }
 
+/** One piece of a Markdown file; task offsets are file offsets. */
 export function FileMarkdownPreview(props: {
   readonly cwd: string;
   readonly relativePath: string;
-  readonly text: string;
+  readonly piece: MarkdownPiece;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceMutationId: string | null;
-  readonly className?: string;
-  readonly extensions?: MarkdownExtensions | undefined;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
 }) {
-  const imageBaseDir = fileMarkdownBaseDir(props.cwd, props.relativePath);
+  const { piece, onTaskListChange } = props;
+  // Every edit makes the pieces again. Keeping a tree that came out the same leaves the
+  // piece's DOM alone, and with it the reader's selection.
+  const next = use(MarkdownFindContext) ? piece.findTree : piece.tree;
+  const [tree, setTree] = useState(next);
+  if (tree !== next && JSON.stringify(tree) !== JSON.stringify(next)) setTree(next);
 
   return (
     <ChatMarkdown
-      text={maskMarkdownFrontmatter(props.text)}
+      text={piece.source}
+      tree={tree}
       cwd={props.cwd}
-      imageBaseDir={imageBaseDir}
+      imageBaseDir={fileMarkdownBaseDir(props.cwd, props.relativePath)}
       threadRef={props.threadRef}
       workspaceMutationId={props.workspaceMutationId}
-      className={props.className ?? "mx-auto max-w-4xl px-6 py-5"}
-      {...(props.extensions ? { extensions: props.extensions } : {})}
-      onTaskListChange={props.onTaskListChange}
+      className="mx-auto max-w-4xl px-6"
+      onTaskListChange={
+        onTaskListChange &&
+        (({ markerOffset, checked }) =>
+          onTaskListChange({ markerOffset: piece.start + markerOffset, checked }))
+      }
     />
   );
 }
