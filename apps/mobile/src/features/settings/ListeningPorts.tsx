@@ -51,12 +51,12 @@ export function ListeningPorts({
       : null,
   );
   const [busy, setBusy] = useState<number | null>(null);
-  const kill = async ({ port, pid }: ListeningPortEntry) => {
+  const kill = async ({ port, pid, startedAt, processName }: ListeningPortEntry) => {
     setBusy(pid);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.killPort,
-      { environmentId, input: { port, pid } },
+      { environmentId, input: { port, pid, startedAt, processName } },
       { reportFailure: false },
     );
     setBusy(null);

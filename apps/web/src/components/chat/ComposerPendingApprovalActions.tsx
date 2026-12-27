@@ -10,6 +10,7 @@ import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { SECURITY_SURFACE_PROPS } from "../ui/SecuritySurface";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
@@ -114,7 +115,13 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           >
             <EllipsisIcon />
           </MenuTrigger>
-          <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
+          <MenuPopup
+            {...composerFloatingLayerProps}
+            {...SECURITY_SURFACE_PROPS}
+            side="top"
+            align="end"
+            width="content"
+          >
             {moreOptions.map((option) => {
               const item = (
                 <MenuItem

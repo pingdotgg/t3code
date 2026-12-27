@@ -104,8 +104,11 @@ export function ListeningPortsPanel({ environmentId }: { readonly environmentId:
       canOpen={canOpen}
       onOpen={(entry) => void open(entry)}
       canKill={canKill}
-      onKill={async ({ port, pid }) => {
-        const result = await kill({ environmentId, input: { port, pid } });
+      onKill={async ({ port, pid, startedAt, processName }) => {
+        const result = await kill({
+          environmentId,
+          input: { port, pid, startedAt, processName },
+        });
         if (result._tag === "Failure")
           toastManager.add({
             type: "error",

@@ -24,7 +24,12 @@ export const ListListeningPortsInput = Schema.Struct({
 });
 export type ListListeningPortsInput = typeof ListListeningPortsInput.Type;
 
-export const KillPortInput = Schema.Struct({ port: Port, pid: PositiveInt });
+export const KillPortInput = Schema.Struct({
+  port: Port,
+  pid: PositiveInt,
+  startedAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
+  processName: Schema.optionalKey(Schema.String),
+});
 export type KillPortInput = typeof KillPortInput.Type;
 
 export class ListeningPortsError extends Schema.TaggedError<ListeningPortsError>()(

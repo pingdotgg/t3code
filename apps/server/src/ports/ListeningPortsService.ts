@@ -311,6 +311,9 @@ const make = Effect.gen(function* () {
       return yield* stale();
     const [entry] = yield* scan({}, input);
     if (!entry) return yield* stale();
+    if (input.startedAt !== undefined && entry.startedAt !== input.startedAt) return yield* stale();
+    if (input.processName !== undefined && entry.processName !== input.processName)
+      return yield* stale();
     const signal = (name: "SIGTERM" | "SIGKILL") =>
       Effect.try({
         try: () => process.kill(input.pid, name),

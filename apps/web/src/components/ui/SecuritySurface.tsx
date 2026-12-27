@@ -2,6 +2,8 @@
 import type { ComponentProps } from "react";
 import "./security-surface.css";
 
+export const SECURITY_SURFACE_PROPS = { "data-security-surface": "" } as const;
+
 export function SecuritySurface(props: ComponentProps<"div">) {
   return (
     <div

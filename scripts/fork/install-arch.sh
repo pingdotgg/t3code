@@ -74,17 +74,24 @@ if [[ "$MODE" == auto ]]; then
   if has_desktop; then MODE=all; else MODE=cli; fi
 fi
 
-repos=$(pacman-conf --repo-list)
-if grep -Fxq "$REPO_NAME" <<<"$repos"; then
-  if [[ "$(pacman-conf --repo "$REPO_NAME" Server)" != "$REPO_URL" ]]; then
-    echo "Error: [akcode] already uses a different server. Check ${PACMAN_CONF}." >&2
-    exit 1
+# Lock /etc/pacman.conf so concurrent runs never duplicate the [akcode] block.
+${SUDO} /usr/bin/sh -ec '
+  conf="$1"
+  name="$2"
+  url="$3"
+  exec 9>>"$conf"
+  flock 9
+  repos=$(pacman-conf -c "$conf" --repo-list)
+  if printf "%s\n" "$repos" | grep -Fxq "$name"; then
+    if [ "$(pacman-conf -c "$conf" --repo "$name" Server)" != "$url" ]; then
+      echo "Error: [$name] already uses a different server. Check $conf." >&2
+      exit 1
+    fi
+  else
+    echo "[akcode] Adding [$name] to $conf..."
+    printf "\n[%s]\nSigLevel = Optional TrustAll\nServer = %s\n" "$name" "$url" >&9
   fi
-else
-  echo "[akcode] Adding [akcode] to ${PACMAN_CONF}..."
-  printf '\n[%s]\nSigLevel = Optional TrustAll\nServer = %s\n' "$REPO_NAME" "$REPO_URL" \
-    | ${SUDO} tee -a "$PACMAN_CONF" >/dev/null
-fi
+' _ "$PACMAN_CONF" "$REPO_NAME" "$REPO_URL"
 
 case "$MODE" in
   repo-only)

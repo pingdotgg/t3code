@@ -1,8 +1,9 @@
 // Inspired by stablyai/orca (MIT) https://github.com/stablyai/orca
 // oxlint-disable effecttsgo/node-builtin-import -- SQLite immutable mode never creates a journal in the provider store.
 import * as DateTime from "effect/DateTime";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
 import * as NodeSqlite from "node:sqlite";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ExternalCliProvider } from "@t3tools/contracts/sessionImport";
@@ -148,6 +149,7 @@ function openCodeSession(
   model: string | null,
   sizeBytes: number,
   mtime: number,
+  truncated = false,
 ): Transcript | null {
   const sessionId = string(row.id);
   const cwd = string(row.directory);
@@ -163,15 +165,37 @@ function openCodeSession(
     sizeBytes,
     messages,
     messageCount: messages.length,
-    truncated: messages.length >= 200,
+    truncated: truncated || messages.length >= 200,
   };
 }
-async function openCodeDatabase(root: string, wanted?: string) {
+async function snapshotOpenCodeDatabase(root: string) {
   const file = NodePath.join(root, "opencode.db");
   await regularFile(file);
-  const db = new NodeSqlite.DatabaseSync(NodeURL.pathToFileURL(file).href + "?immutable=1", {
-    readOnly: true,
-  });
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "akcode-opencode-db-"));
+  try {
+    await NodeFSP.chmod(dir, 0o700).catch(() => undefined);
+    const snap = NodePath.join(dir, "opencode.db");
+    await NodeFSP.copyFile(file, snap);
+    for (const suffix of ["-wal", "-shm"]) {
+      const sidecar = file + suffix;
+      try {
+        await regularFile(sidecar);
+        await NodeFSP.copyFile(sidecar, snap + suffix);
+      } catch {
+        // Sidecar is optional when the database is not currently in WAL mode.
+      }
+    }
+    return { dir, file: snap };
+  } catch (error) {
+    await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+async function openCodeDatabase(root: string, wanted?: string) {
+  const snapshot = await snapshotOpenCodeDatabase(root);
+  // Open the disposable temp snapshot without readOnly so SQLite can recover an active WAL cleanly;
+  // query_only=ON keeps all subsequent statements strictly read-only.
+  const db = new NodeSqlite.DatabaseSync(snapshot.file);
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY");
     const sessions = db
@@ -179,35 +203,55 @@ async function openCodeDatabase(root: string, wanted?: string) {
         "SELECT id, substr(directory,1,4096) directory, substr(title,1,256) title, time_updated FROM session WHERE parent_id IS NULL AND length(id)<=256 AND (? IS NULL OR id=?) ORDER BY time_updated DESC LIMIT 200",
       )
       .all(wanted ?? null, wanted ?? null);
-    const parts =
-      db.prepare(`SELECT m.id, m.time_created, substr(m.data,1,65536) message, substr(p.data,1,131072) part, length(p.data) bytes
+    const parts = db.prepare(`SELECT m.id, m.time_created,
+  json_extract(m.data, '$.role') role,
+  json_extract(m.data, '$.modelID') modelId,
+  json_extract(p.data, '$.type') partType,
+  substr(json_extract(p.data, '$.text'), 1, 100001) partText,
+  length(json_extract(p.data, '$.text')) textLen,
+  length(p.data) bytes
   FROM message m JOIN part p ON p.message_id=m.id WHERE m.session_id=? AND p.session_id=m.session_id
-  ORDER BY m.time_created DESC,p.id DESC LIMIT 500`);
+  ORDER BY m.time_created DESC,p.id DESC LIMIT 501`);
     const results: Transcript[] = [];
     let remaining = 32 * 1024 * 1024;
     for (const row of sessions) {
       const messages = new Map<string, AgentSessionThreadMessage>();
       let model: string | null = null;
       let size = 0;
+      let truncated = false;
+      let partCount = 0;
       for (const field of parts.iterate(row.id!)) {
-        remaining -= String(field.message).length + String(field.part).length;
-        if (remaining < 0) break;
-        size += Number(field.bytes);
-        const part = json(String(field.part));
-        const message = json(String(field.message));
-        const role = message.role;
-        if (part.type !== "text" || !string(part.text) || (role !== "user" && role !== "assistant"))
+        partCount += 1;
+        if (partCount > 500) {
+          truncated = true;
+          break;
+        }
+        const rawText = typeof field.partText === "string" ? field.partText : "";
+        remaining -= rawText.length + 128;
+        if (remaining < 0) {
+          truncated = true;
+          break;
+        }
+        size += Number(field.bytes ?? 0);
+        const role = field.role;
+        const text = rawText.trim();
+        if (field.partType !== "text" || !text || (role !== "user" && role !== "assistant"))
           continue;
-        model ??= string(message.modelID) || null;
+        if (Number(field.textLen ?? 0) > 100000 || rawText.length > 100000) truncated = true;
+        model ??= string(field.modelId) || null;
         const key = String(field.id);
+        const existing = messages.get(key)?.text ?? "";
+        const combined = (text + (existing ? "\n" + existing : "")).trim();
+        if (combined.length > 100000) truncated = true;
         messages.set(key, {
           role,
-          text: (string(part.text) + "\n" + (messages.get(key)?.text ?? ""))
-            .trim()
-            .slice(0, 100000),
+          text: combined.slice(0, 100000),
           createdAt: DateTime.formatIso(DateTime.makeUnsafe(time(field.time_created, 0))),
         });
-        if (messages.size >= 200) break;
+        if (messages.size >= 200) {
+          truncated = true;
+          break;
+        }
       }
       const session = openCodeSession(
         row,
@@ -215,6 +259,7 @@ async function openCodeDatabase(root: string, wanted?: string) {
         model,
         size,
         time(row.time_updated, 0),
+        truncated,
       );
       if (session)
         results.push(wanted ? session : { ...session, messages: session.messages.slice(-1) });
@@ -223,6 +268,7 @@ async function openCodeDatabase(root: string, wanted?: string) {
     return results;
   } finally {
     db.close();
+    await NodeFSP.rm(snapshot.dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 async function openCodeFiles(root: string, wanted?: string) {

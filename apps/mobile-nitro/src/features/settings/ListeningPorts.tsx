@@ -57,7 +57,7 @@ export function ListeningPorts({
   const result = useOptionalAtomValue(canRead && foreground && focused ? atom : null);
   const entries = result && AsyncResult.getOrElse(result, () => null);
   const [busy, setBusy] = useState<number | null>(null);
-  const kill = async ({ port, pid, processName }: ListeningPortEntry) => {
+  const kill = async ({ port, pid, processName, startedAt }: ListeningPortEntry) => {
     if (
       !(await confirmAlert({
         title: m(msg`Kill port ${{ port: String(port) }}?`),
@@ -73,7 +73,7 @@ export function ListeningPorts({
     const response = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.killPort,
-      { environmentId, input: { port, pid } },
+      { environmentId, input: { port, pid, startedAt, processName } },
       { reportFailure: false },
     );
     setBusy(null);

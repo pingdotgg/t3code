@@ -277,7 +277,7 @@ const make = Effect.gen(function* () {
         ),
       );
   const cacheHost = Effect.gen(function* () {
-    const { volumes } = yield* storage();
+    const { volumes, projectRoots } = yield* storage();
     const dockerEndpoint = run("docker", [
       "context",
       "inspect",
@@ -300,12 +300,31 @@ const make = Effect.gen(function* () {
           ])
         : run("/bin/ps", ["-axww", "-o", platform === "darwin" ? "comm=" : "exe="])
     ).pipe(Effect.map((text) => text.split(/\r?\n/).map((line) => line.trim())));
+    const registeredWorktrees = Effect.gen(function* () {
+      const paths = new Set<string>();
+      for (const root of projectRoots) {
+        const hasGit = yield* fs
+          .exists(path.join(root, ".git"))
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!hasGit) continue;
+        const output = yield* run("git", ["-C", root, "worktree", "list", "--porcelain"]);
+        for (const line of output.split(/\r?\n/)) {
+          if (!line.startsWith("worktree ")) continue;
+          const wt = line.slice("worktree ".length).trim();
+          if (!wt) continue;
+          paths.add(wt);
+          paths.add(yield* fs.realPath(wt).pipe(Effect.orElseSucceed(() => wt)));
+        }
+      }
+      return paths as ReadonlySet<string>;
+    });
     return {
       volumes,
       platform,
       environment,
       home: volumes[0]?.home ?? home,
       runningExecutables,
+      registeredWorktrees,
       execSimctl: (args) => run("/usr/bin/xcrun", ["simctl", ...args], args.includes("delete")),
       dockerEndpoint,
       execDocker: (args) => run("docker", args, args.includes("prune")),
