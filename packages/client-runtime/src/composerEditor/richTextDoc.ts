@@ -636,7 +636,7 @@ type ListLinePrefix =
 function trackDiffHunk() {
   // Context consumes a line from both ranges. Additions and deletions consume one.
   let remaining = 0;
-  return (line: string) => {
+  const consume = (line: string) => {
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
     if (header) remaining = Number(header[1] ?? 1) + Number(header[2] ?? 1);
     else if (remaining <= 0) return false;
@@ -644,6 +644,11 @@ function trackDiffHunk() {
     else if (/^[+-]/.test(line)) remaining -= 1;
     else if (!line.startsWith("\\ ")) remaining = -1;
     return remaining >= 0;
+  };
+  return (source: string) => {
+    if (!source.includes("\n")) return consume(source);
+    // Editable math can hold several patch lines in a single paragraph.
+    return source.split("\n").every(consume);
   };
 }
 
@@ -1040,12 +1045,13 @@ export function buildTiptapContent(
     | { quote: { prefix: string; inline: InlineJson[] } }
     | { line: DocLine }
   )[] = [];
-  const restoreSources = (line: string) =>
-    line.split(sentinel).reduce((joined, piece, index) => {
-      if (index === 0) return piece;
-      atomIndex += 1;
-      return joined + atomSources[atomIndex - 1]! + piece;
-    }, "");
+  const restoreSources = (line: string, advance = true) => {
+    if (!line.includes(sentinel)) return line;
+    let cursor = atomIndex;
+    const source = line.replaceAll(sentinel, () => atomSources[cursor++]!);
+    if (advance) atomIndex = cursor;
+    return source;
+  };
 
   const inHunk = trackDiffHunk();
   for (let index = 0; index < sourceLines.length; index += 1) {
@@ -1056,7 +1062,7 @@ export function buildTiptapContent(
       });
       continue;
     }
-    if (blockSyntax && inHunk(line)) {
+    if (blockSyntax && inHunk(restoreSources(line, false))) {
       entries.push({ line: { list: null, inline: buildInline(line) } });
       continue;
     }
