@@ -302,6 +302,7 @@ function AskToMove(props: {
       const id = toastManager.add({
         type: "error",
         title: m(outcome.title),
+        timeout: 0,
         description: errorDisplayMessage(outcome.error, m) ?? undefined,
         actionProps: {
           children: m(msg("Try again")),
