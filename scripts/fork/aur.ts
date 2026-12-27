@@ -108,7 +108,7 @@ function pushToAur(pkgName: string, pkgDir: string, version: string) {
       cwd: tmpDir,
       stdio: "inherit",
     });
-    NodeChildProcess.execFileSync("git", ["push", "origin", "master"], {
+    NodeChildProcess.execFileSync("git", ["push", "-u", "origin", "HEAD:master"], {
       cwd: tmpDir,
       stdio: "inherit",
     });
