@@ -1690,6 +1690,12 @@ export const PullRequestCheckContextsRepositoryPullRequestPullRequest = Schema.S
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
+  /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
+  headRefName: Schema.String,
+  /** The owner of the repository associated with this pull request's head Ref. */
+  headRepositoryOwner: Schema.NullOr(RepositoryOwner),
+  /** The head and base repositories are different. */
+  isCrossRepository: Schema.Boolean,
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestCheckContextsRepositoryPullRequestCommitsPullRequestCommitConnection
 })
@@ -1714,7 +1720,7 @@ export const PullRequestCheckContexts = GraphQL.query("PullRequestCheckContexts"
       { name: "workflowRuns", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){state headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
