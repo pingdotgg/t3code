@@ -234,9 +234,8 @@ const make = Effect.gen(function* () {
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
       if (job.state && preferences.value.notificationsEnabled) {
         const { environmentId, threadId } = job.state;
-        const state =
-          states.find((row) => row.environmentId === environmentId && row.threadId === threadId) ??
-          (yield* rows.getForUserThread({ userId: job.userId, environmentId, threadId }));
+        // Read after the list above, so a relink, removal or newer state since then stops the alert.
+        const state = yield* rows.getForUserThread({ userId: job.userId, environmentId, threadId });
         if (
           !previousAggregate &&
           (!state || state.phase !== job.state.phase || state.updatedAt !== job.state.updatedAt)
