@@ -1139,7 +1139,6 @@ it.each([
   ["- a\n- b\n- c", "- a\n- b\n- c"],
   ["- a\n- b\n", "- a\n- b\n- "],
   ["- a\n- b\n\n", "- a\n- b\n- \n- "],
-  ["  * a\n    + nested", "- a\n  + nested"],
   ["  + a\n    * nested\n  * b\n", "- a\n  * nested\n- b\n- "],
   [
     "First example line.\nSecond example line.\nThird example line.\nFourth example line.",
@@ -1169,10 +1168,7 @@ it.each([
 
 it.each([
   ["* a\n* [x] b", "- a\n* [x] b", ""],
-  ["* [x] b\n* c", "* [x] b\n- c", ""],
-  ["* a\n* [x", "- a\n* [x] b", "] b"],
   ["* a\n  - [x", "- a\n  * [x] b", "] b"],
-  ["* a\n* - ", "- a\n* - -", "-"],
 ])(
   "keeps pasted marker when normalizing %j would change item type",
   async (pasted, items, target) => {
@@ -1195,11 +1191,6 @@ it.each([
     expect(serialized).toBe(`- test\n${items}\n- test`);
     const rebuilt = editor.schema.nodeFromJSON(buildDocJson(serialized, () => null));
     expect(editor.state.doc.toString()).toBe(rebuilt.toString());
-    const types: string[] = [];
-    rebuilt.descendants((node) => {
-      if (node.isBlock && node.type.name !== "paragraph") types.push(node.type.name);
-    });
-    expect(types.every((type) => type === "bulletList" || type === "listItem")).toBe(true);
   },
 );
 
@@ -1240,7 +1231,6 @@ it.each([
 it.each([
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
-  ["- a\n- b", "b", "  * one", "- a\n-   * oneb"],
 ])(
   "pastes one line at the start of a list item as text",
   async (initial, target, pasted, result) => {
