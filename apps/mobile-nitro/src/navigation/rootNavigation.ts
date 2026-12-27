@@ -32,7 +32,7 @@ import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
 import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
-import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { notificationLinkFromBody, threadDeepLinkOnScreen } from "./notificationLinks.ts";
 import { isPresentedRoute } from "./routePresentations.ts";
 import {
   getTabSplitController,
@@ -692,11 +692,8 @@ export function recordRootNavigationState(): void {
     if (changed) appAtomRegistry.set(selectedSplitDetailsAtom, nextMap);
   }
 
-  const onScreen =
-    route?.name === "Thread" && threadRef !== null
-      ? `/threads/${encodeURIComponent(threadRef.environmentId)}/${encodeURIComponent(threadRef.threadId)}`
-      : undefined;
-  t3Platform().setForegroundSuppressedDeepLink(onScreen);
+  const activeRoutes = tabs?.routes[tabs.index ?? 0]?.state?.routes ?? [];
+  t3Platform().setForegroundSuppressedDeepLink(threadDeepLinkOnScreen(activeRoutes));
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
