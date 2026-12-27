@@ -100,7 +100,8 @@ it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same 
   expect(reads).toBe(2);
   first();
 });
-it("lets a running read end while the workspace keeps changing, then reads once more", async () => {
+
+it("restarts an overtaken read once, then lets it end and reads once more", async () => {
   const setup = () => {
     const reads: Array<Deferred.Deferred<string>> = [];
     const query = Atom.make(
@@ -126,14 +127,6 @@ it("lets a running read end while the workspace keeps changing, then reads once 
     release = next;
     await Promise.resolve();
   };
-
-  const diff = setup();
-  const changeStatus = async (...insertions: ReadonlyArray<number>) => {
-    for (const count of insertions) {
-      const detail = workingTreeStatusRevision(status(count))!;
-      await change(revisionedQuery(diff.query, "mutation-3", { detail }));
-    }
-  };
   const end = async ({ reads, query }: ReturnType<typeof setup>, read: number) => {
     const settled = Promise.withResolvers<void>();
     const stop = registry.subscribe(query, (result) => {
@@ -144,33 +137,48 @@ it("lets a running read end while the workspace keeps changing, then reads once 
     await Promise.resolve();
     stop();
   };
-  // An agent's commands end before Git status first loads, then status follows its edits.
+
+  const diff = setup();
+  const changeStatus = async (...insertions: ReadonlyArray<number>) => {
+    for (const count of insertions) {
+      const detail = workingTreeStatusRevision(status(count))!;
+      await change(revisionedQuery(diff.query, "mutation-2", { detail }));
+    }
+  };
+  // One change does not wait for the read it overtook.
   await change(revisionedQuery(diff.query, "mutation-1"));
   await change(revisionedQuery(diff.query, "mutation-2"));
-  await changeStatus(1, 2);
-  expect(diff.reads).toHaveLength(1);
-  await end(diff, 0);
   expect(diff.reads).toHaveLength(2);
-
-  // Status goes back during a read that may have seen the change.
   await changeStatus(1, 2);
   expect(diff.reads).toHaveLength(2);
   await end(diff, 1);
   expect(diff.reads).toHaveLength(3);
+  // The workspace is still changing, also back to what this read started under.
+  await changeStatus(1, 2);
+  expect(diff.reads).toHaveLength(3);
+  await end(diff, 2);
+  expect(diff.reads).toHaveLength(4);
+  await end(diff, 3);
+  expect(diff.reads).toHaveLength(4);
 
-  // So does the revision, as when switching to another thread of the project and back.
-  const files = setup();
-  for (const revision of ["thread-1", "thread-2", "thread-1"]) {
-    await change(revisionedQuery(files.query, revision));
-  }
-  expect(files.reads).toHaveLength(1);
-  await end(files, 0);
-  expect(files.reads).toHaveLength(2);
+  // The readers that saw the changes close: one mounted all along starts the read they are owed.
+  const file = setup();
+  const closeFirst = registry.mount(revisionedQuery(file.query, "thread-1"));
+  await change(revisionedQuery(file.query, "thread-2"));
+  await change(revisionedQuery(file.query, "thread-3"));
+  release();
+  release = () => {};
+  await Promise.resolve();
+  expect(file.reads).toHaveLength(2);
+  await end(file, 1);
+  expect(file.reads).toHaveLength(3);
+  closeFirst();
 
-  // A subscription is always waiting, so it restarts at once.
+  // A subscription is always waiting, so every change restarts it.
   const live = setup();
-  await change(revisionedQuery(live.query, "mutation-1", { subscription: true }));
-  await change(revisionedQuery(live.query, "mutation-2", { subscription: true }));
-  expect(live.reads).toHaveLength(2);
+  for (const revision of ["mutation-1", "mutation-2", "mutation-3"]) {
+    await change(revisionedQuery(live.query, revision, { subscription: true }));
+  }
+  expect(live.reads).toHaveLength(3);
   release();
 });
