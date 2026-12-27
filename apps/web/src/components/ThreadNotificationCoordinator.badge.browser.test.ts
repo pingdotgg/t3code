@@ -662,9 +662,16 @@ it("notifies a side chat follow-up that ran entirely while disconnected", async 
   });
   state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
   // Notifications are delivered in order, so once a later result arrives a duplicate would have too.
-  state.shells.set("one", finished("third-turn", "2026-09-13T07:10:00.000Z"));
-  await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(1));
-  expect(TestNotification.sent).toHaveLength(2);
+  // It fails, so its notification cannot be mistaken for a replay of the second.
+  state.shells.set(
+    "one",
+    sideChat({ turnId: "third-turn", state: "error", completedAt: "2026-09-13T07:10:00.000Z" }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe("Thread failed"));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual([
+    "Thread completed",
+    "Thread failed",
+  ]);
 });
 
 it.each(["completed", "error"] as const)(
@@ -685,13 +692,15 @@ it.each(["completed", "error"] as const)(
     state.shells.set("one", result(1));
     app.start();
     state.shells.set("one", result(0));
-    // A later result is delivered after anything the cleared guest message would have sent.
+    // A later, different result is delivered after anything the cleared guest message would send.
+    const nextState = outcome === "completed" ? "error" : "completed";
+    const title = outcome === "completed" ? "Thread failed" : "Thread completed";
     state.shells.set(
       "one",
-      sideChat({ turnId: "next", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" }),
+      sideChat({ turnId: "next", state: nextState, completedAt: "2026-09-13T07:05:00.000Z" }),
     );
-    await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(0));
-    expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+    await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe(title));
+    expect(TestNotification.sent).toHaveLength(1);
   },
 );
 
