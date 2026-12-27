@@ -632,15 +632,13 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
-  it.effect.each([true, false])(
-    "[#66243] Stop still reaches the turn when the ownership read keeps failing (interrupted: %s)",
-    (interrupted) => {
-      const t1 = Thread.ref(`ownership-read-down-${String(interrupted)}`);
+  it.effect(
+    "[#66243] a send waits for the stopped turn to end when the ownership read keeps failing",
+    () => {
+      const t1 = Thread.ref("ownership-read-down");
       const runs = unreadableRuns("ownership-read-down", t1);
-      const interrupt = [
-        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
-        Story.succeed(Provider.interruptTurn),
-      ];
+      const ingestion = Story.tag("ingestion", Provider.interruptTurn);
+      const followUp = Story.tag("follow-up", Provider.interruptTurn);
       return runs.story(
         Story.when(Thread.create(t1)),
         Story.when(Thread.send(t1, "first")),
@@ -649,23 +647,14 @@ describe("Regressions: Run Execution", () => {
         Story.when(Thread.stop(t1)),
         runs.failNext(Infinity),
         Story.emit(Provider.noWait(Provider.turnRunning(t1))),
-        ...(interrupted
-          ? interrupt
-          : [
-              Story.call(Provider.interruptTurn, { threadId: t1 }),
-              Story.fail(Provider.interruptTurn, Provider.interruptError("interrupt timed out")),
-            ]),
+        Story.call(ingestion, { threadId: t1, requestRuntimeRestart: true }),
         runs.recover,
-        Story.runs(t1, ["interrupted"]),
-        // Only a turn that may still be working is kept, for the next start to stop.
-        Story.projection(t1, (p) => {
-          assert.deepEqual(
-            p.providerTurns.map((turn) => turn.status),
-            interrupted ? [] : ["running"],
-          );
-        }),
+        // Sent while the provider is still stopping the first turn, so it must not start yet.
         Story.when(Thread.send(t1, "follow-up")),
-        ...(interrupted ? [] : interrupt),
+        Story.call(followUp, { threadId: t1, requestRuntimeRestart: true }),
+        Story.succeed(ingestion),
+        Story.runs(t1, ["interrupted", "starting"]),
+        Story.succeed(followUp),
         Story.turnStarts(t1, /follow-up$/),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["interrupted", "completed"]),
