@@ -131,7 +131,12 @@ export class WorkflowAgents extends Context.Service<
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
       },
-      options?: { readonly once?: boolean; readonly reason?: string },
+      options?: {
+        readonly once?: boolean;
+        readonly reason?: string;
+        /** Also stop what the turn delegated and the turns those results woke. */
+        readonly delegated?: boolean;
+      },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
 >()("t3/workflows/WorkflowAgents") {}
