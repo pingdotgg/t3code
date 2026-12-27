@@ -410,6 +410,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     environmentId: EnvironmentId,
     accessToken: string,
   ) {
+    // Requests that share one renewal each report the same rejection. Only the first is news; a
+    // later version bump would keep that renewal's token from being saved.
+    if (rejectedTokens.get(environmentId) === accessToken) return;
     const cached = yield* tokenStore.get(environmentId);
     if (Option.isSome(cached) && cached.value.accessToken === accessToken) {
       rejectedTokens.set(environmentId, accessToken);
@@ -463,7 +466,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const outage = mapManagedRelayError(answer.failure);
       if (!ManagedRelay.isRelayOutage(answer.failure)) {
         // An outage that follows a refusal must not bring the earlier approval back.
-        if (outage._tag === "ConnectionBlockedError" && outage.hop === "relay") {
+        if (
+          (outage._tag === "ConnectionBlockedError" && outage.hop === "relay") ||
+          ManagedRelay.isUnrecognizedRelayRefusal(answer.failure)
+        ) {
           yield* approval.forget;
         }
         return yield* outage;

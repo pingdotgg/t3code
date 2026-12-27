@@ -531,6 +531,15 @@ export function isRelayOutage(error: ManagedRelayClientError): boolean {
   return error.status === undefined ? error.transportFailed === true : error.status >= 500;
 }
 
+/** A 401 or 403 whose reason this client does not know, as from a newer relay. */
+export function isUnrecognizedRelayRefusal(error: ManagedRelayClientError): boolean {
+  return (
+    error._tag === "ManagedRelayRequestFailedError" &&
+    error.relayError === undefined &&
+    (error.status === 401 || error.status === 403)
+  );
+}
+
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
   return (
     error._tag === "ManagedRelayRequestFailedError" &&

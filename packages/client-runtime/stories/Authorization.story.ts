@@ -573,35 +573,50 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   });
 
   it.effect.each([
-    { answer: "has no tunnel for the host", connectFault: { kind: "tunnel_not_enabled" } },
-    { answer: "no longer has the link", connectFault: null },
-    { answer: "limits requests", connectFault: { kind: "unavailable", status: 429 } },
-  ] as const)("never renews at the host when the relay $answer", ({ answer, connectFault }) =>
-    learnedLan(`learned-lan-refused-${answer}`)(
-      ...connectRelay(),
-      connectFault === null
-        ? Story.do("unlink the host at the relay", (state) =>
-            state.relay.unlinkHost(lanBox.environmentId),
-          )
-        : Auth.setRelay(lanBox, { connectFault }),
-      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
-      Auth.rememberCounts(lanBox),
-      Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint, expectFailure: {} }),
-      Auth.authorize(lanBox, { mode: "dpop", expectFailure: {} }),
-      ...(connectFault === null
-        ? [
-            // An outage right after the refusal does not bring the approval back.
-            Story.Relay.linkHost(lanBox),
-            Auth.setRelay(lanBox, { connectFault: { kind: "unavailable", status: 503 } }),
-            Auth.authorize(lanBox, {
-              mode: "dpop",
-              directEndpoint: lanEndpoint,
-              expectFailure: {},
-            }),
-          ]
-        : []),
-      Auth.expectCounts(lanBox, { tokenExchangesDelta: 0 }),
-    ),
+    {
+      answer: "has no tunnel for the host",
+      connectFault: { kind: "tunnel_not_enabled" },
+      forgets: false,
+    },
+    { answer: "no longer has the link", connectFault: null, forgets: true },
+    {
+      answer: "refuses for a reason only newer clients know",
+      connectFault: { kind: "unavailable", status: 403 },
+      forgets: true,
+    },
+    {
+      answer: "limits requests",
+      connectFault: { kind: "unavailable", status: 429 },
+      forgets: false,
+    },
+  ] as const)(
+    "never renews at the host when the relay $answer",
+    ({ answer, connectFault, forgets }) =>
+      learnedLan(`learned-lan-refused-${answer}`)(
+        ...connectRelay(),
+        connectFault === null
+          ? Story.do("unlink the host at the relay", (state) =>
+              state.relay.unlinkHost(lanBox.environmentId),
+            )
+          : Auth.setRelay(lanBox, { connectFault }),
+        Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+        Auth.rememberCounts(lanBox),
+        Auth.authorize(lanBox, { mode: "dpop", directEndpoint: lanEndpoint, expectFailure: {} }),
+        Auth.authorize(lanBox, { mode: "dpop", expectFailure: {} }),
+        ...(forgets
+          ? [
+              // An outage right after the refusal does not bring the approval back.
+              Story.Relay.linkHost(lanBox),
+              Auth.setRelay(lanBox, { connectFault: { kind: "unavailable", status: 503 } }),
+              Auth.authorize(lanBox, {
+                mode: "dpop",
+                directEndpoint: lanEndpoint,
+                expectFailure: {},
+              }),
+            ]
+          : []),
+        Auth.expectCounts(lanBox, { tokenExchangesDelta: 0 }),
+      ),
   );
 
   it.effect("a refusal on one route stops a renewal another route has under way", () => {
