@@ -353,3 +353,44 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "a GitLab issue's description edit previews its draft, and Write goes back to it, as apps/web (#66269)",
+  () => {
+    const github = initialMemoryIssues()[0]!;
+    const gitlab = {
+      detail: {
+        ...github.detail,
+        tracker: IssueTrackerKind.make("gitlab"),
+        host: "gitlab.com",
+        scope: "acme/api",
+        url: "https://gitlab.com/acme/api/-/issues/98",
+      },
+    };
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(issue98);
+      yield* play.click(HtmlLocator.role("button", { name: "Edit description" }));
+      const draft = HtmlLocator.role("textbox", { name: "Description" });
+      yield* play.type(draft, "");
+      yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+      yield* play.expect(Locator.text("Nothing to preview.")).toExist();
+      yield* play.expect(draft).toBeAbsent();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Write" }));
+      yield* play.type(draft, "See ![the crash](/uploads/abc/crash.png)");
+      yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+      yield* play.expect(draft).toBeAbsent();
+      yield* play.expect(Locator.text("See ![the crash](/uploads/abc/crash.png)")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Write" }));
+      yield* play.expect(draft).toHaveValue("See ![the crash](/uploads/abc/crash.png)");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({ url: "/issues", primary: { issues: { hosted: [gitlab] } } }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
+);

@@ -4,7 +4,9 @@ import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
+import { toTsv } from "@betteroffice/xlsx/headless";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { selectedTableCells } from "@t3tools/client-runtime/table-cell-selection";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -66,6 +68,8 @@ const Sheet = Schema.Struct({
   columns: Schema.Number,
   rowIndexes: Schema.NullOr(Schema.Array(Schema.Number)),
   columnIndexes: Schema.NullOr(Schema.Array(Schema.Number)),
+  /** Visible row and column offsets of signed numeric values. */
+  signedNumberColumns: Schema.Record(Schema.String, Schema.Array(Schema.Number)),
 });
 type Sheet = typeof Sheet.Type;
 
@@ -155,6 +159,7 @@ type WorkerResult =
         readonly columns: number;
         readonly rowIndexes: ReadonlyArray<number> | undefined;
         readonly columnIndexes: ReadonlyArray<number> | undefined;
+        readonly signedNumberColumns: Readonly<Record<number, ReadonlyArray<number>>>;
       }>;
     }
   | {
@@ -262,7 +267,7 @@ const TIMEOUT_CODE = "office-timeout";
 const VIEWER_CODE = "office-viewer";
 
 /** apps/web's ExtendedOfficeViewer worker, for one preview instance. */
-class OfficeWorker extends Context.Service<
+export class OfficeWorker extends Context.Service<
   OfficeWorker,
   PreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>
 >()("@t3tools/web-effect/components/files/OfficePreview/OfficeWorker") {
@@ -338,6 +343,7 @@ const replyMessage = (result: WorkerResult): OfficePreviewMessage | Component.No
           columns: sheet.columns,
           rowIndexes: fixedNull(sheet.rowIndexes),
           columnIndexes: fixedNull(sheet.columnIndexes),
+          signedNumberColumns: sheet.signedNumberColumns,
         })),
       });
     case "sheet-page":
@@ -349,6 +355,49 @@ const replyMessage = (result: WorkerResult): OfficePreviewMessage | Component.No
       return Component.noop;
   }
 };
+
+/** apps/web VirtualTablePreview: selected cells of the shown rows copy as rows and columns. */
+const MountSheetCopy = Mount.make(
+  "OfficeSheetCopy",
+  {
+    args: {
+      columns: Schema.Number,
+      first: Schema.Number,
+      rows: Schema.Array(Schema.Array(Schema.String)),
+      signedNumberColumns: Schema.Record(Schema.String, Schema.Array(Schema.Number)),
+    },
+  },
+  (node: HTMLTableElement, initial, changes) => {
+    let sheet = initial;
+    const copy = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || !event.clipboardData) return;
+      const selection = node.ownerDocument.getSelection();
+      if (selection?.rangeCount !== 1 || selection.isCollapsed) return;
+      const cells = selectedTableCells(node, selection.getRangeAt(0), {
+        columns: sheet.columns,
+        header: undefined,
+        rowAt: (index) => sheet.rows[index - sheet.first],
+        signedNumberColumns: sheet.signedNumberColumns,
+      });
+      if (cells === undefined) return;
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", toTsv(cells));
+    };
+    return Effect.acquireRelease(
+      Effect.sync(() => node.addEventListener("copy", copy)),
+      () => Effect.sync(() => node.removeEventListener("copy", copy)),
+    ).pipe(
+      Effect.andThen(
+        Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            sheet = args;
+          }),
+        ),
+      ),
+      Effect.andThen(Effect.never),
+    );
+  },
+);
 
 /** The answer to opening or unlocking the file: what it holds, a password ask, or an error. */
 const opens = (result: WorkerResult) =>
@@ -852,9 +901,17 @@ export const OfficePreviewNoDeps = Html.component({
                     `${props.name}: ${sheet.name ?? m(msg`Sheet ${{ number: String(model.page + 1) }}`)}`,
                   )
                   .class("min-w-full border-separate border-spacing-0 text-xs")
+                  .onMount(
+                    MountSheetCopy({
+                      columns: sheet.columns,
+                      first,
+                      rows,
+                      signedNumberColumns: sheet.signedNumberColumns,
+                    }),
+                  )
                   .children(
                     h.thead.class("sticky top-0 z-10 bg-muted").children(
-                      h.tr.children(
+                      h.tr.attr("role", "row").children(
                         h.th.class(
                           "sticky left-0 w-14 border-r border-b border-border bg-background",
                         ),
@@ -871,24 +928,29 @@ export const OfficePreviewNoDeps = Html.component({
                     ),
                     h.tbody.children(
                       rows.map((row, offset) =>
-                        h.tr.key(`r${first + offset}`).children(
-                          h.th
-                            .attr("scope", "row")
-                            .class(
-                              "sticky left-0 w-14 border-r border-b border-border/40 bg-background px-2 text-right font-normal text-muted-foreground tabular-nums",
-                            )
-                            .children(
-                              String((sheet.rowIndexes?.[first + offset] ?? first + offset) + 1),
-                            ),
-                          Array.from({ length: sheet.columns }, (_, column) =>
-                            h.td
-                              .key(`c${column}`)
+                        h.tr
+                          .key(`r${first + offset}`)
+                          .attr("role", "row")
+                          .attr("data-preview-row", String(first + offset))
+                          .children(
+                            h.th
+                              .attr("scope", "row")
                               .class(
-                                "max-w-80 truncate border-r border-b border-border/40 px-3 py-1.5 whitespace-pre",
+                                "sticky left-0 w-14 border-r border-b border-border/40 bg-background px-2 text-right font-normal text-muted-foreground tabular-nums",
                               )
-                              .children(row[column] ?? ""),
+                              .children(
+                                String((sheet.rowIndexes?.[first + offset] ?? first + offset) + 1),
+                              ),
+                            Array.from({ length: sheet.columns }, (_, column) =>
+                              h.td
+                                .key(`c${column}`)
+                                .attr("aria-colindex", String(column + 1))
+                                .class(
+                                  "max-w-80 truncate border-r border-b border-border/40 px-3 py-1.5 whitespace-pre",
+                                )
+                                .children(row[column] ?? ""),
+                            ),
                           ),
-                        ),
                       ),
                     ),
                   ),

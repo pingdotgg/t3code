@@ -420,3 +420,43 @@ it.live(
       ),
     ),
 );
+
+it.live.each([
+  { name: "a removed line", anchor: "L50", rows: ["50 change-deletion"] },
+  {
+    name: "a range from folded lines to a removed one",
+    anchor: "L40-L50",
+    rows: [
+      ...Array.from({ length: 7 }, (_, i) => `${40 + i} context-expanded`),
+      ...[47, 48, 49].map((line) => `${line} context`),
+      "50 change-deletion",
+    ],
+  },
+])("a diff link to $name selects it and shows it, as apps/web", ({ anchor, rows }) =>
+  Effect.gen(function* () {
+    const digest = yield* Effect.promise(() =>
+      crypto.subtle.digest("SHA-256", new TextEncoder().encode(CONTEXT_FILE)),
+    );
+    const hex = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const container = yield* mountTabWith(
+      { revealUrl: `https://github.com/pingdotgg/t3code/pull/50688/files#diff-${hex}${anchor}` },
+      makeHost(contextDiff),
+    );
+    const selected = () =>
+      [
+        ...(fileItem(container, CONTEXT_FILE)
+          ?.querySelector("diffs-container")
+          ?.shadowRoot?.querySelectorAll("[data-code] [data-line][data-selected-line]") ?? []),
+      ].map((line) => `${line.getAttribute("data-line")} ${line.getAttribute("data-line-type")}`);
+    yield* Effect.promise(() => poll(() => selected()).toEqual(rows));
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      sourceControlBrowserApp({
+        storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+      }),
+    ),
+  ),
+);

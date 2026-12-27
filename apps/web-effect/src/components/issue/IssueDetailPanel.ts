@@ -73,6 +73,7 @@ import {
   Menu,
   PlainButton,
   Popover,
+  SegmentedControl,
   Spinner,
   Textarea,
   Tooltip,
@@ -221,6 +222,8 @@ export const IssueDetailPanelModel = Schema.Struct({
   /** A title save just closed the editor, so Edit title takes focus back as it mounts. */
   titleSaved: Schema.Boolean,
   editingBody: Schema.NullOr(Schema.String),
+  /** The description editor shows the draft rendered, as apps/web's Write/Preview toggle. */
+  previewingBody: Schema.Boolean,
   commentDraft: Schema.String,
   /** apps/web's comment audience, where the issue keeps internal notes apart (`commentAudiences`). */
   audience: IssueCommentAudience,
@@ -266,6 +269,7 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   PressedCancelTitle: {},
   PressedEditBody: {},
   UpdatedBodyDraft: { value: Schema.String },
+  ChangedBodyMode: { preview: Schema.Boolean },
   PressedSaveBody: {},
   PressedCancelBody: {},
   UpdatedCommentDraft: { value: Schema.String },
@@ -647,6 +651,7 @@ export const IssueDetailPanel = Html.component({
         editingTitle: null,
         titleSaved: false,
         editingBody: null,
+        previewingBody: false,
         commentDraft: "",
         audience: "internal",
         audienceMenuOpen: false,
@@ -843,8 +848,10 @@ export const IssueDetailPanel = Html.component({
       },
       PressedCancelTitle: ($) =>
         $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton)),
-      PressedEditBody: ($) => $.evolve({ editingBody: issueOf($.queries.issue)?.body ?? "" }),
+      PressedEditBody: ($) =>
+        $.evolve({ editingBody: issueOf($.queries.issue)?.body ?? "", previewingBody: false }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
+      ChangedBodyMode: ($, { preview }) => $.evolve({ previewingBody: preview }),
       PressedSaveBody: ($) => {
         if ($.model.editingBody === null || $.model.pending !== null) return $;
         return $.evolve({ pending: "body" }).run(
@@ -1512,11 +1519,46 @@ export const IssueDetailPanel = Html.component({
                 h.div.class("flex flex-col gap-2").children(
                   model.editingBody !== null
                     ? h.div.class("flex flex-col gap-2").children(
-                        Textarea(h, { monospace: true })
-                          .attr("rows", "10")
-                          .attr("aria-label", m(msg("Description")))
-                          .value(model.editingBody)
-                          .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
+                        SegmentedControl(h, {
+                          key: "description-mode",
+                          label: m(msg("Markdown editor mode")),
+                          value: model.previewingBody ? "preview" : "write",
+                          disabled: pending === "body",
+                          options: [
+                            {
+                              value: "write",
+                              label: m(msg({ context: "verb, markdown editor mode" })`Write`),
+                            },
+                            {
+                              value: "preview",
+                              label: m(msg({ context: "markdown editor mode" })`Preview`),
+                            },
+                          ],
+                          onChange: (mode) => Msg.ChangedBodyMode({ preview: mode === "preview" }),
+                        }),
+                        model.previewingBody
+                          ? h.div
+                              .key("description-preview")
+                              .class("rounded-lg border border-border/60 px-3 py-2")
+                              .children(
+                                model.editingBody.trim().length === 0
+                                  ? h.p
+                                      .class("text-xs text-muted-foreground")
+                                      .children(m(msg("Nothing to preview.")))
+                                  : Markdown(h, {
+                                      key: `issue-body-preview:${detail.scope}:${detail.key}`,
+                                      markdown: model.editingBody,
+                                      theme: h.props.theme,
+                                      // Uploaded images resolve against the issue page, as in the saved description.
+                                      mediaPage: { provider: detail.tracker, url: detail.url },
+                                    }),
+                              )
+                          : Textarea(h, { monospace: true })
+                              .key("description-draft")
+                              .attr("rows", "10")
+                              .attr("aria-label", m(msg("Description")))
+                              .value(model.editingBody)
+                              .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
                         h.div.class("flex justify-end gap-2").children(
                           Button(h, {
                             variant: "outline",
