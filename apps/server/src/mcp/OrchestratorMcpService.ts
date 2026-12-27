@@ -2109,16 +2109,15 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * A steered run's attempt starts no provider turn and names the one it joined. Only the newest
-   * finished run is resolved, the one a linked task's follower reads its answer from, and only
-   * when it has no turn of its own: every other read loads nothing more.
+   * A steered run's attempt starts no provider turn and names the one it joined, which only
+   * its attempt can resolve.
    */
   const withJoinedTurn = Effect.fn("OrchestratorMcpService.withJoinedTurn")(function* (
     input: { readonly projectId: ProjectId; readonly threadId: ThreadId },
-    run: OrchestrationV2Run | undefined,
+    run: OrchestrationV2Run,
     providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
   ) {
-    const attemptId = run?.completedAt == null ? null : run.activeAttemptId;
+    const attemptId = run.completedAt === null ? null : run.activeAttemptId;
     if (attemptId === null || providerTurns.some((turn) => turn.runAttemptId === attemptId))
       return { providerTurns };
     const { attempts } = yield* threadManagement.getProjectThreadRecords(input, ["attempts"], {
@@ -4575,12 +4574,26 @@ const make = Effect.gen(function* () {
           : target.runs
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit);
-      const runTurns = yield* withJoinedTurn(
-        { projectId: shell.projectId, threadId: shell.id },
-        shownRuns[0],
-        target.providerTurns,
-      );
-      const recentRuns = shownRuns.map((run) => threadRun(runTurns, run));
+      const ownTurnRuns = shownRuns.map((run) => threadRun(target, run));
+      const newest = shownRuns[0];
+      // A linked task's follower takes its answer's model from the newest run. Nothing more is
+      // read unless that run finished without a model on a turn of its own.
+      const recentRuns =
+        scope.client?.linked === true &&
+        newest !== undefined &&
+        ownTurnRuns[0]?.executedModel === undefined
+          ? [
+              threadRun(
+                yield* withJoinedTurn(
+                  { projectId: shell.projectId, threadId: shell.id },
+                  newest,
+                  target.providerTurns,
+                ),
+                newest,
+              ),
+              ...ownTurnRuns.slice(1),
+            ]
+          : ownTurnRuns;
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(

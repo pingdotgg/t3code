@@ -679,13 +679,23 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const read = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+        const linked = {
+          ...makeScope(),
+          thread: undefined,
+          client: { sessionId: "peer", label: "peer", access: "auto" as const, linked: true },
+        };
+        const read = yield* service.readThread(linked, { threadId: parentThreadId });
         expect(read.recentRuns).toMatchObject([{ runId: steered.id, executedModel: joined.model }]);
 
-        // A run with a turn of its own reads no attempts.
+        // Only a linked task's follower needs it; a read made here loads no attempts.
+        reads.length = 0;
+        yield* service.readThread(makeScope(), { threadId: parentThreadId });
+        expect(reads.flat()).not.toContain("attempts");
+
+        // Nor does a linked read of a run with a turn of its own.
         runs = [original];
         reads.length = 0;
-        const own = yield* service.readThread(makeScope(), { threadId: parentThreadId });
+        const own = yield* service.readThread(linked, { threadId: parentThreadId });
         expect(own.recentRuns).toMatchObject([{ runId: original.id, executedModel: joined.model }]);
         expect(reads.flat()).not.toContain("attempts");
       }).pipe(Effect.provide(layer));
