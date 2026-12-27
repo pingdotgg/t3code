@@ -17,6 +17,8 @@ describe("classifyChangedFile", () => {
     ["lib/src/user.pbgrpc.dart", "generated"],
     ["api/user.pb.gw.go", "generated"],
     ["api/v1/zz_generated.deepcopy.go", "generated"],
+    ["graph/model/models_gen.go", "generated"],
+    ["cmd/docs_gen.go", "code"],
     ["Forms/MainForm.Designer.cs", "generated"],
     ["Forms/MainForm.Designer.vb", "generated"],
     ["Models/User.g.cs", "generated"],
