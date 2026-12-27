@@ -1,6 +1,6 @@
 import { ResearchStudio } from "./ResearchStudio";
 import { PlatformImport } from "./PlatformImport";
-import type { StudioSource, Destination } from "./researchStudio";
+import type { StudioSource, Destination } from "./manuscriptWorkflow";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";

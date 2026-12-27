@@ -10,7 +10,7 @@ import {
   plan,
   type Study,
   type Destination,
-} from "./researchStudio";
+} from "./manuscriptWorkflow";
 import { parseRecords, publicRequest, examples, type Platform } from "./researchPlatforms";
 import { evidenceAtSend } from "@t3tools/client-runtime/research-room";
 const draft = {

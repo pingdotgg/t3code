@@ -9,7 +9,7 @@ import {
   type Citation,
   type Platform,
 } from "./researchPlatforms";
-import type { StudioSource } from "./researchStudio";
+import type { StudioSource } from "./manuscriptWorkflow";
 
 export function PlatformImport({ save }: { save: (source: Omit<StudioSource, "id">) => void }) {
   const gt = useGT();

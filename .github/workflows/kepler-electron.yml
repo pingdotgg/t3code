@@ -8,7 +8,7 @@ on:
       - "kepler/electron.cjs"
       - "kepler/package.mjs"
       - "apps/web/src/components/ResearchStudio.tsx"
-      - "apps/web/src/components/researchStudio.ts"
+      - "apps/web/src/components/manuscriptWorkflow.ts"
       - "apps/web/src/components/researchPlatforms.ts"
 permissions:
   contents: read

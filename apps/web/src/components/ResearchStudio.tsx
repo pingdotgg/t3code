@@ -31,7 +31,7 @@ import {
   type StudioSource,
   type Study,
   type Task,
-} from "./researchStudio";
+} from "./manuscriptWorkflow";
 
 const box = "space-y-3 rounded-xl border p-3 min-w-0";
 const field = "w-full rounded-lg border bg-background p-2";
