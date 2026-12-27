@@ -154,6 +154,19 @@ function treeIds(node: Nodes): string[] {
   return [...(typeof id === "string" ? [id] : []), ...node.children.flatMap(treeIds)];
 }
 
+function hasMath(node: Nodes): boolean {
+  const pending: Nodes[] = [node];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (next.type === "element" && typeof next.properties.dataThreadFindMath === "string") {
+      return true;
+    }
+    if ("children" in next) {
+      for (const child of next.children) pending.push(child);
+    }
+  }
+  return false;
+}
+
 /** Builds a piece's tree when something first shows or searches it. */
 class LazyPiece implements MarkdownPiece {
   #content: Content | undefined;
@@ -211,14 +224,21 @@ export function markdownPieces(markdown: string, math: boolean): readonly Markdo
     blocks[index]!.tagName === undefined || isLargeWrapper(blocks[index]!);
   return groups(blocks, isCut).flatMap(([first, last]): MarkdownPiece[] => {
     if (isCut(first)) {
-      const parts = cut(read(first, last, math).children);
-      return parts.map((children) => {
+      const parts = cut(read(first, last, false).children);
+      let findParts: RootContent[][] | undefined;
+      return parts.map((children, partIndex) => {
         const tree: Root = { type: "root", children };
         const size = hastSize(tree);
         const content = toContent(tree, text);
+        const containsMath = math && hasMath(tree);
         return new LazyPiece(
           size,
-          () => content,
+          (mathSearch) => {
+            if (!mathSearch || !containsMath) return content;
+            findParts ??= cut(read(first, last, true).children);
+            const part = findParts[partIndex];
+            return part ? toContent({ type: "root", children: part }, text) : content;
+          },
           () => null,
         );
       });
