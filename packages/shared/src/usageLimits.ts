@@ -930,13 +930,13 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
 
 /** The next moment the pool refills, counting every account that resets then. */
 export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
-  for (const reset of pool.resets) {
-    if (reset.at <= now) continue;
-    const together = pool.resets.filter(({ at }) => at === reset.at);
+  for (const { at } of pool.resets) {
+    if (at <= now) continue;
+    const refills = pool.resets.filter((reset) => reset.at === at && reset.restoresExact > 0);
     const restoresPercent = Math.round(
-      together.reduce((sum, { restoresExact }) => sum + restoresExact, 0),
+      compensatedSum(refills.map((reset) => reset.restoresExact).sort((a, b) => a - b)),
     );
-    if (restoresPercent > 0) return { member: reset.member, at: reset.at, restoresPercent };
+    if (restoresPercent > 0) return { member: refills[0]!.member, at, restoresPercent };
   }
   return null;
 }
