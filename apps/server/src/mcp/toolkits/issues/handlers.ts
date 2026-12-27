@@ -315,7 +315,8 @@ const make = Effect.gen(function* () {
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         // The tracker's own address: one an agent built from a remote can lack the server's path.
         // What follows the path stays, because it can name a comment.
-        const url = `${issue.url}${/[?#].+/u.exec(target.url ?? "")?.[0] ?? ""}`;
+        const given = target.url === null ? null : new URL(target.url);
+        const url = given === null ? issue.url : `${issue.url}${given.search}${given.hash}`;
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,
