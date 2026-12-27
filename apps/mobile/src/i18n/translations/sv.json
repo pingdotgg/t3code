@@ -1808,6 +1808,8 @@
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
   "f969738f6417c716": "Snooza tills gränserna återställs",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
+  "4b7633215fa5791a": "Agenter ser användningsgränser",
+  "73f91917d5888813": "Låt agenter se hur mycket användning som återstår hos varje leverantör. De får också en varning när de delegerar till ett konto som är förbrukat.",
   "c3f360650bc87130": "Markera som klar automatiskt",
   "b30df6c651944a20": "Markera mergade trådar som klara automatiskt",
   "2cbe9321e5d8acd4": "Markera inaktiva trådar som klara automatiskt",

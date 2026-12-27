@@ -1808,6 +1808,8 @@
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki, gdy ich limity użycia się resetują. Możesz anulować automatyczne wznawianie w każdym wątku.",
   "f969738f6417c716": "Uśpij do resetu limitów",
   "a2311e0445c5d648": "Usypiaj wątki do czasu resetu ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
+  "4b7633215fa5791a": "Agenci widzą limity użycia",
+  "73f91917d5888813": "Pozwala agentom sprawdzać, ile użycia pozostało u każdego dostawcy. Agenci dostają też ostrzeżenie, gdy delegują zadanie na konto z wyczerpanym limitem.",
   "c3f360650bc87130": "Automatyczne dokańczanie",
   "b30df6c651944a20": "Automatycznie dokańczaj scalone wątki",
   "2cbe9321e5d8acd4": "Automatycznie dokańczaj nieaktywne wątki",

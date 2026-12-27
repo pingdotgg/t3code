@@ -1808,6 +1808,8 @@
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
   "f969738f6417c716": "Posponer hasta que se restablezcan los límites",
   "a2311e0445c5d648": "Pospone los hilos hasta que se restablezcan sus límites de uso. Activa la reanudación automática para que el agente continúe tras el restablecimiento.",
+  "4b7633215fa5791a": "Los agentes ven los límites de uso",
+  "73f91917d5888813": "Permite que los agentes consulten cuánto uso le queda a cada proveedor. También reciben un aviso cuando delegan en una cuenta agotada.",
   "c3f360650bc87130": "Resolver automáticamente",
   "b30df6c651944a20": "Resolver automáticamente los hilos fusionados",
   "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",

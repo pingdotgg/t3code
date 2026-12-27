@@ -1808,6 +1808,8 @@
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
   "f969738f6417c716": "Reporter jusqu’à la réinitialisation des limites",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
+  "4b7633215fa5791a": "Les agents voient les limites d’utilisation",
+  "73f91917d5888813": "Permet aux agents de vérifier l’utilisation restante de chaque fournisseur. Ils reçoivent aussi un avertissement lorsqu’ils délèguent à un compte épuisé.",
   "c3f360650bc87130": "Clôture automatique",
   "b30df6c651944a20": "Clore automatiquement les fils fusionnés",
   "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",

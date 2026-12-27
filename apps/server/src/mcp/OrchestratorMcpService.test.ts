@@ -2116,11 +2116,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           checkedAt: "2026-09-13T00:00:00.000Z",
         });
         let providers: ReadonlyArray<ServerProvider> = [
-          providerSnapshot({
-            instanceId: codexInstanceId,
-            driver: ProviderDriverKind.make("codex"),
-            model: "gpt-5.4",
-          }),
+          {
+            ...providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+            usageLimits: {
+              checkedAt: "2026-09-13T00:00:00.000Z",
+              windows: [
+                { id: "primary", kind: "session", label: "Session", usedPercent: 99.75 },
+                { id: "secondary", kind: "weekly", label: "Weekly", usedPercent: 100 },
+              ],
+            },
+          },
           providerSnapshot({
             instanceId: ProviderInstanceId.make("claudeAgent"),
             driver: ProviderDriverKind.make("claudeAgent"),
@@ -2213,6 +2222,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(entry!.constraints, []);
           }
 
+          // The used-up account above still reports canRunChildTask.
+          assert.deepEqual(byId.get(codexInstanceId)?.usage, {
+            checkedAt: "2026-09-13T00:00:00.000Z",
+            windows: [
+              { label: "Session", leftPercent: 1 },
+              { label: "Weekly", leftPercent: 0 },
+            ],
+          });
+
           const disabled = byId.get(disabledAntigravityInstanceId);
           assert.isDefined(disabled);
           assert.isFalse(disabled!.canRunChildTask);
@@ -2246,6 +2264,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           Effect.provide(
             layerOrchestratorMcp({
               settings: {
+                agentUsageLimitsVisible: true,
                 providerInstances: {
                   [ProviderInstanceId.make("pi")]: {
                     driver: ProviderDriverKind.make("pi"),
@@ -2976,92 +2995,115 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       ),
   );
 
-  it.effect("driver-only delegation skips an instance the project turned off", () =>
-    Effect.gen(function* () {
-      const altInstanceId = ProviderInstanceId.make("codex-alt");
-      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
-      const task = makeSubagent({
-        id: taskId,
-        threadId: parentThreadId,
-        runId: parentRunId,
-        parentNodeId,
-        providerInstanceId: altInstanceId,
-        childThreadId,
-        prompt: "Summarize the diff.",
-        model: "gpt-5.4",
-        status: "running",
-      });
-      let delegated = false;
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const result = yield* service.delegateTask(scope, {
-          task: "Summarize the diff.",
-          target: { driverKind: ProviderDriverKind.make("codex") },
-          mode: "async",
-          clientRequestId: "delegate-driver-skip-disabled-1",
+  it.effect.each([true, false])(
+    "driver-only delegation skips an instance the project turned off, and warns on a used-up account only when agents see usage (%s)",
+    (agentUsageLimitsVisible) =>
+      Effect.gen(function* () {
+        const altInstanceId = ProviderInstanceId.make("codex-alt");
+        const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          providerInstanceId: altInstanceId,
+          childThreadId,
+          prompt: "Summarize the diff.",
+          model: "gpt-5.4",
+          status: "running",
         });
-        assert.equal(result.status, "running");
-        const commands = yield* Ref.get(dispatched);
-        assert.equal(commands.length, 1);
-        const request = commands[0] as {
-          modelSelection: { instanceId: string; model: string };
-        };
-        assert.equal(request.modelSelection.instanceId, altInstanceId);
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorMcp({
-            providers: [
-              providerSnapshot({
-                instanceId: codexInstanceId,
-                driver: ProviderDriverKind.make("codex"),
-                model: "gpt-5.4",
-              }),
-              providerSnapshot({
-                instanceId: altInstanceId,
-                driver: ProviderDriverKind.make("codex"),
-                model: "gpt-5.4",
-              }),
-            ],
-            adapterInstanceIds: [codexInstanceId, altInstanceId],
-            wrapThreads: (real) =>
-              ThreadManagementService.ThreadManagementService.of({
-                ...real,
-                hasReceipt: () => Effect.succeed(false),
-                getThreadRecords: (threadId) =>
-                  Effect.succeed(
-                    threadId === parentThreadId
-                      ? parentProjection(delegated ? [task] : [])
-                      : childProjection,
-                  ),
-                isProviderInstanceEnabledForProject: ({ instanceId }) =>
-                  Effect.succeed(instanceId !== codexInstanceId),
-                assertProviderInstanceEnabled: ({ projectId, instanceId }) =>
-                  instanceId === codexInstanceId
-                    ? Effect.fail(
-                        new ThreadManagementService.ThreadManagementProviderInstanceDisabledError({
-                          projectId,
-                          instanceId,
+        let delegated = false;
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const result = yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("codex") },
+            mode: "async",
+            clientRequestId: "delegate-driver-skip-disabled-1",
+          });
+          assert.equal(result.status, "running");
+          assert.equal(result.usageWarning !== undefined, agentUsageLimitsVisible);
+          const { providers } = yield* service.capabilities(scope);
+          assert.equal(
+            providers.some((provider) => provider.usage !== undefined),
+            agentUsageLimitsVisible,
+          );
+          const commands = yield* Ref.get(dispatched);
+          assert.equal(commands.length, 1);
+          const request = commands[0] as {
+            modelSelection: { instanceId: string; model: string };
+          };
+          assert.equal(request.modelSelection.instanceId, altInstanceId);
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: { agentUsageLimitsVisible },
+              providers: [
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+                {
+                  ...providerSnapshot({
+                    instanceId: altInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                  usageLimits: {
+                    checkedAt: "2026-09-13T00:00:00.000Z",
+                    windows: [{ id: "primary", kind: "weekly", label: "Weekly", usedPercent: 100 }],
+                  },
+                },
+              ],
+              adapterInstanceIds: [codexInstanceId, altInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId
+                        ? parentProjection(delegated ? [task] : [])
+                        : {
+                            ...childProjection,
+                            thread: {
+                              ...childProjection.thread,
+                              modelSelection: { instanceId: altInstanceId, model: "gpt-5.4" },
+                            },
+                          },
+                    ),
+                  isProviderInstanceEnabledForProject: ({ instanceId }) =>
+                    Effect.succeed(instanceId !== codexInstanceId),
+                  assertProviderInstanceEnabled: ({ projectId, instanceId }) =>
+                    instanceId === codexInstanceId
+                      ? Effect.fail(
+                          new ThreadManagementService.ThreadManagementProviderInstanceDisabledError(
+                            {
+                              projectId,
+                              instanceId,
+                            },
+                          ),
+                        )
+                      : Effect.void,
+                  dispatch: (command) =>
+                    Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                      Effect.andThen(
+                        Effect.sync(() => {
+                          delegated = true;
                         }),
-                      )
-                    : Effect.void,
-                dispatch: (command) =>
-                  Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-                    Effect.andThen(
-                      Effect.sync(() => {
-                        delegated = true;
+                      ),
+                      Effect.as({
+                        sequence: 1,
+                        storedEvents: [subagentUpdatedEvent(1, task)],
                       }),
                     ),
-                    Effect.as({
-                      sequence: 1,
-                      storedEvents: [subagentUpdatedEvent(1, task)],
-                    }),
-                  ),
-              }),
-          }),
-        ),
-      );
-    }),
+                }),
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect.each(["async", "wait"] as const)(
