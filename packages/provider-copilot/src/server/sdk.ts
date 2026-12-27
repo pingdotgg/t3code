@@ -1033,7 +1033,8 @@ const openClient = Effect.fn("CopilotSdk.open")(function* (input: CopilotClientI
       const user =
         authInfo !== undefined && "copilotUser" in authInfo ? authInfo.copilotUser : undefined;
       return {
-        plan: user?.copilot_plan,
+        // GitHub can report Copilot Free as the `individual` plan, like Pro; the SKU tells them apart.
+        plan: user?.access_type_sku === "free_limited_copilot" ? "free" : user?.copilot_plan,
         quotaReset: user?.quota_reset_date_utc ?? user?.quota_reset_date,
         chatEnabled: user?.chat_enabled,
         canSignUp: user?.can_signup_for_limited,
