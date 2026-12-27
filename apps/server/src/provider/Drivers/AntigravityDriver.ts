@@ -1101,7 +1101,6 @@ export const AntigravityDriver: ProviderDriver<
         "getEvents" | "drainEvents" | "setModel"
       >,
     ) {
-      yield* provider.onSessionStarted(started);
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
         if (event._tag === "EventStreamBarrier") {
@@ -1135,6 +1134,7 @@ export const AntigravityDriver: ProviderDriver<
       // A new sign-in may be another account; drop any in-flight quota read first.
       onAuthenticated: (started, runtime) =>
         Effect.suspend(() => provider.onSignedIn).pipe(
+          Effect.andThen(() => provider.onSessionStarted(started)),
           Effect.andThen(publishCatalog(started, runtime)),
         ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
@@ -1389,10 +1389,10 @@ export const AntigravityDriver: ProviderDriver<
           models,
           supportsNativeGoals,
           profileDirectory,
-          onSessionStarted: (started, cwd, session) =>
+          observeSessionStart: (start, cwd, resumeSessionId) =>
             provider
-              .onSessionStarted(started, cwd, session)
-              .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+              .observeSessionStart(start, cwd, resumeSessionId)
+              .pipe(Effect.tap(() => authFlow.onSignedInElsewhere)),
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider.onConfigOptionsUpdated(event.configOptions);
@@ -1439,7 +1439,7 @@ export const AntigravityDriver: ProviderDriver<
             Scope.close(processScope, Exit.void),
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
-              const started = yield* runtime.start();
+              const started = yield* provider.observeSessionStart(runtime.start());
               yield* publishCatalog(started, runtime);
             }),
           )

@@ -262,6 +262,7 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  readonly authResetRevision: number;
   readonly supportsAudioInput: boolean;
   readonly runtimeModesEmail: string | undefined;
 }
@@ -366,6 +367,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    authResetRevision: 0,
     supportsAudioInput: false,
     runtimeModesEmail: options.rememberedRuntimeModes?.accountEmail,
   });
@@ -398,9 +400,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // One write at a time, each saving the state it finds, so a session's write cannot restore an
   // account that sign-out or revoked access has since cleared.
   const runtimeModesWrite = yield* Semaphore.make(1);
-  let savedRuntimeModes: RememberedRuntimeModes = {
-    modes: initialDraft.supportedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO,
-    accountEmail: options.rememberedRuntimeModes?.accountEmail,
+  let savedRuntimeModes: RememberedRuntimeModes = options.rememberedRuntimeModes ?? {
+    modes: RUNTIME_MODES_WITHOUT_AUTO,
   };
   const rememberRuntimeModes = Effect.gen(function* () {
     const { draft, runtimeModesEmail: accountEmail } = yield* SubscriptionRef.get(metadata);
@@ -687,8 +688,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
     session?: { readonly resumed?: boolean },
+    startup?: AntigravityProviderState,
   ) {
     if (!settings.enabled) return;
+    const before = yield* SubscriptionRef.get(metadata);
+    const { authRevision, draft: startDraft } = startup ?? before;
+    if (before.authResetRevision > authRevision) return;
     const fresh = session?.resumed !== true;
     const modelSlug = sessionModelSlug(started.sessionSetupResult);
     // A new chat can start at another level than the one the catalog probe recorded for the model.
@@ -699,22 +704,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         thinkingLevels.get(modelSlug)?.currentValue === undefined);
     const supportsAudioInput =
       started.initializeResult.agentCapabilities?.promptCapabilities?.audio === true;
-    if (fresh && modelSlug) defaultModelSlug = modelSlug;
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
-    const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const offeredRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
+    const current = yield* SubscriptionRef.get(metadata);
+    if (current.authResetRevision > authRevision) return;
+    const accountChanged =
+      current.authRevision === before.authRevision && isOtherAccount(current.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.update(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
-        return state;
-      }
+      if (state.authResetRevision > authRevision) return state;
+      if (fresh && modelSlug) defaultModelSlug = modelSlug;
+      observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
       const { message: _previousMessage, ...draft } = state.draft;
       // Access can be revoked while this session reads the address.
       const email = draft.usageLimits?.needsUsageAccess
@@ -724,10 +726,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : draft.auth.email;
       // An incomplete session can omit Auto while agy cannot load the account.
       const modeEmail = email?.toLowerCase();
-      const previousEmail = state.runtimeModesEmail ?? draft.auth.email?.toLowerCase();
+      const publishedEmail = draft.auth.email?.toLowerCase();
+      const startedEmail = startDraft.auth.email?.toLowerCase();
+      const readEmail = sessionEmail?.toLowerCase();
+      const staleModes =
+        publishedEmail !== undefined &&
+        (startedEmail !== publishedEmail ||
+          (state.authRevision !== before.authRevision &&
+            readEmail !== undefined &&
+            readEmail !== publishedEmail));
       const supportedRuntimeModes =
-        offeredRuntimeModes ??
-        (modeEmail && previousEmail && modeEmail !== previousEmail
+        (staleModes ? undefined : offeredRuntimeModes) ??
+        (modeEmail !== undefined && modeEmail !== state.runtimeModesEmail
           ? RUNTIME_MODES_WITHOUT_AUTO
           : draft.supportedRuntimeModes);
       const workspaces = draft.workspaceSnapshots ?? [];
@@ -738,7 +748,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft.slashCommands;
       return {
         ...state,
-        runtimeModesEmail: modeEmail ?? previousEmail,
+        runtimeModesEmail: supportedRuntimeModes?.includes("auto")
+          ? (modeEmail ?? state.runtimeModesEmail)
+          : undefined,
         authRevision: state.authRevision + 1,
         supportsAudioInput,
         draft: {
@@ -811,6 +823,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
   });
 
+  const observeSessionStart = Effect.fn("AntigravityProvider.observeSessionStart")(function* <E, R>(
+    start: Effect.Effect<AcpSessionRuntime.AcpSessionRuntimeStartResult, E, R>,
+    cwd?: string,
+    resumeSessionId?: string,
+  ) {
+    const startup = yield* SubscriptionRef.get(metadata);
+    const started = yield* start;
+    yield* onSessionStarted(
+      started,
+      cwd,
+      { resumed: started.sessionId === resumeSessionId },
+      startup,
+    );
+    return started;
+  });
+
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
     configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
     update?: { readonly fromCatalogProbe?: boolean },
@@ -871,30 +899,29 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* SubscriptionRef.update(metadata, (state) => {
-      return {
-        authRevision: state.authRevision + 1,
-        supportsAudioInput: false,
-        runtimeModesEmail: undefined,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
-          },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-          usageLimits: undefined,
+    yield* SubscriptionRef.update(metadata, (state): AntigravityProviderState => ({
+      authRevision: state.authRevision + 1,
+      authResetRevision: state.authRevision + 1,
+      supportsAudioInput: false,
+      runtimeModesEmail: undefined,
+      draft: {
+        ...state.draft,
+        auth: {
+          status: "unauthenticated",
+          ...(usesCredentials ? options.auth : {}),
         },
-      } satisfies AntigravityProviderState;
-    });
+        status: "warning",
+        message: signInMessage,
+        checkedAt: updatedAt,
+        models: [],
+        slashCommands: [],
+        skills: [],
+        workspaceSnapshots: [],
+        supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+        supportsTextGeneration: false,
+        usageLimits: undefined,
+      },
+    }));
     yield* rememberRuntimeModes;
     // Enrichment keeps published limits, so only a health check removes the old account's.
     yield* Deferred.await(republish).pipe(
@@ -968,6 +995,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
       }),
     } satisfies ManagedServerProvider,
+    observeSessionStart,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
@@ -981,6 +1009,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...state,
             runtimeModesEmail: undefined,
             authRevision: state.authRevision + 1,
+            authResetRevision: state.authRevision + 1,
             draft: { ...draft, supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO },
           };
         }),
