@@ -268,6 +268,26 @@ const make = Effect.gen(function* () {
                 remoteDispatch,
               }),
           });
+          // Stopping holds the child's queue for a later message. What this thread queued there is
+          // cancelled work, so only messages from anyone else stay.
+          const child = yield* threads.getThreadRecords(childThreadId, ["runs", "messages"], {
+            messageRoles: ["user"],
+          });
+          const sent = new Set(
+            child.messages.flatMap((message) =>
+              message.senderThreadId === threadId ? [message.id] : [],
+            ),
+          );
+          for (const run of child.runs) {
+            if (run.status !== "queued") continue;
+            if (run.delegatedTaskId !== task.id && !sent.has(run.userMessageId)) continue;
+            yield* threads.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`${commandId}:${run.id}`),
+              threadId: childThreadId,
+              runId: run.id,
+            });
+          }
         } else if (task.remoteChild !== undefined) {
           yield* threads.dispatch({
             type: "delegated_task.remote.complete",
