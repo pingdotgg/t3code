@@ -1,7 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import { isSearchReset } from "@t3tools/client-runtime/state/search-reset";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProjectListEntriesError, type ProjectEntry } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
@@ -116,14 +115,7 @@ export function useFileTreeEntries(input: {
   const { cwd, environmentId } = input;
   const searching = input.searchQuery.trim().length > 0;
   const query = input.searchQuery.trim().slice(0, 256);
-  const debouncedQuery = useDebouncedValue(query, 200);
-  const [wasReset, setWasReset] = useState(!searching);
-  const reset = isSearchReset({
-    isCleared: !searching,
-    wasReset,
-    isDebouncing: query !== debouncedQuery,
-  });
-  if (reset !== wasReset) setWasReset(reset);
+  const debouncedQuery = useDebouncedValue(query, 200, (value) => !value);
   const root = useEnvironmentQuery(
     cwd !== null && environmentId !== null
       ? projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath: "" } })
@@ -131,7 +123,7 @@ export function useFileTreeEntries(input: {
   );
   const { refresh: refreshRoot } = root;
   const search = useEnvironmentQuery(
-    !reset && debouncedQuery.length > 0 && cwd !== null && environmentId !== null
+    searching && debouncedQuery.length > 0 && cwd !== null && environmentId !== null
       ? projectEnvironment.searchEntries({
           environmentId,
           input: { cwd, query: debouncedQuery, limit: 200 },

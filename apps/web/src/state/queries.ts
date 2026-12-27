@@ -1,5 +1,4 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { isSearchReset } from "@t3tools/client-runtime/state/search-reset";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import {
@@ -95,8 +94,14 @@ const threadSearch = createThreadSearchResultsAtomFamily({
   labelPrefix: "web:thread-search",
 });
 
-export function useDebouncedValue<A>(value: A, delayMs: number): A {
+/** A value `isCleared` accepts skips the delay, so typing again at once cannot revive the old one. */
+export function useDebouncedValue<A>(
+  value: A,
+  delayMs: number,
+  isCleared?: (value: A) => boolean,
+): A {
   const [debounced, setDebounced] = useState(value);
+  if (isCleared?.(value) && !isCleared(debounced)) setDebounced(value);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that publishes the value after delayMs
   useEffect(() => {
@@ -378,13 +383,6 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
-function useSearchReset(isCleared: boolean, isDebouncing: boolean) {
-  const [wasReset, setWasReset] = useState(isCleared);
-  const reset = isSearchReset({ isCleared, wasReset, isDebouncing });
-  if (reset !== wasReset) setWasReset(reset);
-  return reset;
-}
-
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -401,14 +399,14 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
-  const cleared = !allowEmptyQuery && !normalizedTarget.query;
-  const isDebouncing = !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget);
-  const reset = useSearchReset(cleared, isDebouncing);
+  const debouncedTarget = useDebouncedValue(
+    normalizedTarget,
+    PROJECT_PATH_SEARCH_DEBOUNCE_MS,
+    allowEmptyQuery ? undefined : ({ query }) => !query,
+  );
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
-    !reset &&
     debouncedTarget.environmentId !== null &&
     debouncedTarget.cwd !== null &&
     debouncedTarget.query !== null &&
@@ -444,8 +442,8 @@ export function useProjectPathSearch(
     readonly data: NonNullable<typeof result.data>;
     readonly target: typeof debouncedTarget;
   } | null>(null);
-  if (cleared && settled !== null) {
-    setSettled(null);
+  if (!allowEmptyQuery && !normalizedTarget.query) {
+    if (settled !== null) setSettled(null);
   } else if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data, target: debouncedTarget });
   }
@@ -466,7 +464,8 @@ export function useProjectPathSearch(
           ? result.error
           : (fileAccess.error ?? resolve(msg("This connection cannot search host files."))),
     isPending:
-      (!cleared && isDebouncing) || (hasTarget && (fileAccess.isPending || result.isPending)),
+      !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
+      (hasTarget && (fileAccess.isPending || result.isPending)),
     searchedTarget: shownTarget,
     searchedQuery: shownTarget.query ?? "",
     truncated: shownData?.truncated ?? false,
@@ -511,13 +510,16 @@ export function useProjectContentSearch(
   const query = target.query;
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
-  const reset = useSearchReset(!hasQuery, query !== debouncedQuery);
+  const debouncedQuery = useDebouncedValue(
+    query,
+    PROJECT_CONTENT_SEARCH_DEBOUNCE_MS,
+    (value) => !value.trim(),
+  );
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
       target.cwd !== null &&
-      !reset &&
+      hasQuery &&
       !queryTooLong &&
       debouncedQuery.trim().length > 0 &&
       debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
@@ -547,8 +549,8 @@ export function useProjectContentSearch(
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
   } | null>(null);
-  if (!hasQuery && settled !== null) {
-    setSettled(null);
+  if (!hasQuery) {
+    if (settled !== null) setSettled(null);
   } else if (result.data !== null && settled?.data !== result.data) {
     setSettled({ sourceKey, data: result.data });
   }
