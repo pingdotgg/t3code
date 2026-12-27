@@ -8,6 +8,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  nextPoolRefill,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -203,7 +204,7 @@ function PoolWindowRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
-  const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const nextRefill = nextPoolRefill(pool, now);
   const refill = nextRefill
     ? refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)
     : null;

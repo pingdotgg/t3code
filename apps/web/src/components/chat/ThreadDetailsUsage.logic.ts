@@ -12,6 +12,7 @@ import {
   displayLimitWindows,
   hubRoutes,
   instanceHubs,
+  nextPoolRefill,
   sortUsageWindows,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -73,10 +74,8 @@ export function resolveThreadHttpQuotas(
 }
 
 export function nextPoolReset(window: LimitPoolWindow, now: number) {
-  const pooled = window.members.length > 1;
-  return (
-    window.resets.find((reset) => reset.at > now && (!pooled || reset.restoresPercent > 0)) ?? null
-  );
+  if (window.members.length > 1) return nextPoolRefill(window, now);
+  return window.resets.find((reset) => reset.at > now) ?? null;
 }
 
 function hubPool(

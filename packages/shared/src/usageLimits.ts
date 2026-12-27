@@ -623,6 +623,8 @@ export interface LimitPoolWindow {
     readonly member: LimitPoolMember;
     readonly at: number;
     readonly restoresPercent: number;
+    /** Unrounded, so accounts that reset together add up without drift. */
+    readonly restoresExact: number;
   }>;
 }
 
@@ -900,17 +902,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
+        const restoresExact = (member.refillPercent * weightOf.get(member)!) / totalWeight;
         return at === null
           ? []
-          : [
-              {
-                member,
-                at,
-                restoresPercent: Math.round(
-                  (member.refillPercent * weightOf.get(member)!) / totalWeight,
-                ),
-              },
-            ];
+          : [{ member, at, restoresPercent: Math.round(restoresExact), restoresExact }];
       })
       .sort((left, right) => left.at - right.at);
     const clampedUsed = Math.max(0, Math.min(100, usedPercent));
@@ -931,6 +926,19 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   });
   const driver = accounts[0]?.driver;
   return pools.sort((left, right) => compareUsageWindows(driver, left, right));
+}
+
+/** The next moment the pool refills, counting every account that resets then. */
+export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
+  for (const reset of pool.resets) {
+    if (reset.at <= now) continue;
+    const together = pool.resets.filter(({ at }) => at === reset.at);
+    const restoresPercent = Math.round(
+      together.reduce((sum, { restoresExact }) => sum + restoresExact, 0),
+    );
+    if (restoresPercent > 0) return { member: reset.member, at: reset.at, restoresPercent };
+  }
+  return null;
 }
 
 const DEFAULT_LIMIT_NOTICE_COPY = {
