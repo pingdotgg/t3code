@@ -609,7 +609,7 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
           })
           .pipe(Effect.flip);
         const mintError = yield* link.mintCredential({ proof: "unused-proof" }).pipe(Effect.flip);
-        assert.equal(applyError.message, "Example Corp's policy does not allow T3 Connect.");
+        assert.equal(applyError.message, "Example Corp's policy does not allow CabriCode Cloud.");
         assert.equal(mintError._tag, "ManagedPolicyRefusedError");
       }),
   ),

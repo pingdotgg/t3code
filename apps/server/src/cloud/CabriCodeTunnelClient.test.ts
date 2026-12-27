@@ -342,6 +342,33 @@ it.live("drops a cloud that breaks the protocol, and reconnects", () =>
   }),
 );
 
+it.live("reconnects after its org was suspended, and stops once the link is revoked", () =>
+  Effect.gen(function* () {
+    const server = yield* Effect.acquireRelease(
+      Effect.sync(() => new WebSocketServer({ port: 0, host: "127.0.0.1" })),
+      (opened) => Effect.sync(() => opened.close()),
+    );
+    yield* Effect.promise(() => NodeEvents.EventEmitter.once(server, "listening"));
+    const closeCodes = [CABRICODE_TUNNEL_CLOSE.suspended, CABRICODE_TUNNEL_CLOSE.revoked];
+    let connections = 0;
+    server.on("connection", (socket) => socket.close(closeCodes[connections++]));
+    const runtime = yield* makeTunnelRuntime({
+      machine: makeMachine(),
+      localPort: local.port,
+      relayUrl: `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`,
+      credential: "credential",
+    });
+    yield* runtime.applyConfig({
+      providerKind: "cabricode_tunnel",
+      connectorToken: "cctun_1_secret",
+      tunnelId: "tunnel",
+    });
+    // Asked for only when the connector gave up, which the first close must not cause.
+    yield* nextRecovery(runtime);
+    expect(connections).toBe(2);
+  }),
+);
+
 it("spaces reconnects by why the connection ended", () => {
   const delay = (end: Parameters<typeof CabriCodeTunnelClient.reconnectDelay>[0], failures = 0) =>
     CabriCodeTunnelClient.reconnectDelay(end, failures, 1);
@@ -353,6 +380,7 @@ it("spaces reconnects by why the connection ended", () => {
     { refused: 503 },
     { closed: 1006 },
     { closed: CABRICODE_TUNNEL_CLOSE.protocolError },
+    { closed: CABRICODE_TUNNEL_CLOSE.suspended },
   ]) {
     expect([0, 1, 2, 50].map((failures) => delay(end, failures))).toEqual([
       1_000, 2_000, 4_000, 60_000,
