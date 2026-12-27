@@ -25,8 +25,10 @@ import { protoFields } from "./AntigravityConfig.ts";
 export { protoFields };
 import {
   boundAntigravityToolText,
+  finishedAntigravityBackgroundTask,
   isCutAntigravityToolText,
   sanitizeAntigravityToolPayload,
+  withoutFabricatedAntigravityTaskNotices,
 } from "./AntigravityProtocol.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
@@ -872,7 +874,7 @@ export function transcriptToSubagentEntries(
         });
       }
 
-      const content = step.content?.trim();
+      const content = withoutFabricatedAntigravityTaskNotices(step.content ?? "").trim();
       if (content) {
         const capped = capText(content, ASSISTANT_TEXT_CAP);
         entries.push({
@@ -976,7 +978,12 @@ function transcriptSteps(
                 status: step.status ?? null,
                 text:
                   step.content !== undefined || step.error !== undefined
-                    ? capText(step.content ?? step.error ?? "", STEP_TEXT_CAP)
+                    ? capText(
+                        step.type === "PLANNER_RESPONSE" && step.content !== undefined
+                          ? withoutFabricatedAntigravityTaskNotices(step.content)
+                          : (step.content ?? step.error ?? ""),
+                        STEP_TEXT_CAP,
+                      )
                     : null,
                 toolCalls: (step.tool_calls ?? []).map((call) => ({
                   name: call.name,
@@ -1548,7 +1555,6 @@ interface DiskSwarmMember {
 }
 
 const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
-const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" finished with result:/u;
 const BACKGROUND_TASK_CANCELLED =
   /^(?:Created At: .*\nCompleted At: .*\n)*Task "([^"]+)" cancelled\.\s*$/u;
 const RUNNING_STEP_STATUSES = new Set(["RUNNING", "PENDING", "IN_PROGRESS"]);
@@ -1558,27 +1564,6 @@ const recordedSince = (step: TranscriptStep, agentStartedAt: number) => {
   const createdAt = parseTranscriptTimestamp(step.created_at);
   return createdAt !== undefined && DateTime.toEpochMillis(createdAt) >= agentStartedAt;
 };
-
-/**
- * The task a system finish notice is from. The notice's header is its first `[Message] ` line,
- * and the task sends it itself, so the sender is the task id. The result text after it can quote
- * anything.
- */
-function finishedBackgroundTask(content: string) {
-  const start = content.startsWith("[Message] ") ? 0 : content.indexOf("\n[Message] ") + 1;
-  if (start === 0 && !content.startsWith("[Message] ")) return undefined;
-  const end = content.indexOf("\n", start);
-  const header = content.slice(start, end === -1 ? undefined : end);
-  const contentAt = header.indexOf(" content=");
-  if (contentAt === -1) return undefined;
-  const sender = header
-    .slice(0, contentAt)
-    .split(" ")
-    .find((field) => field.startsWith("sender="))
-    ?.slice("sender=".length);
-  const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
-  return taskId !== undefined && taskId === sender ? taskId : undefined;
-}
 
 /**
  * agy returns a backgrounded command to the model as a `RUNNING` step that names a task id,
@@ -1599,7 +1584,7 @@ function hasLiveBackgroundTask(steps: ReadonlyArray<TranscriptStep>, agentStarte
       resultIndex = 0;
       const finished =
         step.type === "SYSTEM_MESSAGE" && step.content !== undefined
-          ? finishedBackgroundTask(step.content)
+          ? finishedAntigravityBackgroundTask(step.content)
           : undefined;
       if (finished !== undefined) live.delete(finished);
       continue;

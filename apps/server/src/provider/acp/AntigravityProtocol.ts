@@ -944,6 +944,191 @@ export function makeAntigravityUpdateStepsPlans() {
   };
 }
 
+const BACKGROUND_TASK_FINISHED = /^Task id "([^"]+)" finished with result:/u;
+
+/**
+ * The task a system finish notice is from. The notice's header is its first `[Message] ` line,
+ * and the task sends it itself, so the sender is the task id. The result text after it can quote
+ * anything.
+ */
+export function finishedAntigravityBackgroundTask(content: string) {
+  const start = content.startsWith("[Message] ") ? 0 : content.indexOf("\n[Message] ") + 1;
+  if (start === 0 && !content.startsWith("[Message] ")) return undefined;
+  const end = content.indexOf("\n", start);
+  const header = content.slice(start, end === -1 ? undefined : end);
+  const contentAt = header.indexOf(" content=");
+  if (contentAt === -1) return undefined;
+  const sender = header
+    .slice(0, contentAt)
+    .split(" ")
+    .find((field) => field.startsWith("sender="))
+    ?.slice("sender=".length);
+  const taskId = BACKGROUND_TASK_FINISHED.exec(header.slice(contentAt + " content=".length))?.[1];
+  return taskId !== undefined && taskId === sender ? taskId : undefined;
+}
+
+const SYSTEM_MESSAGE_OPEN = "<SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_PREAMBLE = "The following is a <SYSTEM_MESSAGE>";
+const SYSTEM_MESSAGE_HEADER = "[Message] ";
+// A real notice reaches its header's end in about 400 characters.
+const FABRICATED_NOTICE_HOLD = 1024;
+
+/** The index after `literal` at `at`, -1 when the text differs, `undefined` when it ends first. */
+function afterLiteral(text: string, at: number, literal: string) {
+  const available = text.length - at;
+  if (available >= literal.length) return text.startsWith(literal, at) ? at + literal.length : -1;
+  return text.startsWith(literal.slice(0, available), at) ? undefined : -1;
+}
+
+/**
+ * Where the header line of a task finish notice ends when `text` opens with one: the runtime's
+ * optional lead-in line, the opening tag, then a `[Message] ` header the task itself sends. -1
+ * when `text` opens with anything else, `undefined` while more text could still decide it.
+ */
+function fabricatedNoticeHeaderEnd(text: string, ended: boolean) {
+  let at = 0;
+  if (text.startsWith("T")) {
+    const preamble = afterLiteral(text, 0, SYSTEM_MESSAGE_PREAMBLE);
+    if (preamble === undefined || preamble === -1) return preamble;
+    at = text.indexOf("\n", preamble);
+    if (at === -1) return undefined;
+  }
+  for (const literal of [SYSTEM_MESSAGE_OPEN, SYSTEM_MESSAGE_HEADER]) {
+    while (at < text.length && " \t\r\n".includes(text[at]!)) at += 1;
+    const next = afterLiteral(text, at, literal);
+    if (next === undefined || next === -1) return next;
+    at = next;
+  }
+  const lineEnd = text.indexOf("\n", at);
+  if (lineEnd === -1 && !ended) return undefined;
+  const header = text.slice(
+    at - SYSTEM_MESSAGE_HEADER.length,
+    lineEnd === -1 ? undefined : lineEnd,
+  );
+  return finishedAntigravityBackgroundTask(header) === undefined
+    ? -1
+    : at - SYSTEM_MESSAGE_HEADER.length + header.length;
+}
+
+/**
+ * The model sometimes writes a finish notice for a task that is still running, in the runtime's
+ * own format. Only a block that starts a line outside a code fence and whose header names one
+ * task as sender and as finished is dropped, through its closing tag or the end of the reply.
+ * Anything else that mentions the tag is kept.
+ */
+function makeFabricatedNoticeFilter() {
+  // An undecided line start, or while dropping the tail a closing tag could straddle.
+  let pending = "";
+  let dropping = false;
+  // Backticks seen so far at the start of the current line; -1 once past the line's start.
+  let head = 0;
+  let fenced = false;
+  return {
+    push: (chunk: string) => {
+      const text = pending + chunk;
+      let candidate = pending !== "" && !dropping;
+      pending = "";
+      let out = "";
+      let at = 0;
+      for (;;) {
+        if (dropping) {
+          const close = text.indexOf(SYSTEM_MESSAGE_CLOSE, at);
+          if (close === -1) {
+            pending = text.slice(Math.max(at, text.length - SYSTEM_MESSAGE_CLOSE.length + 1));
+            return out;
+          }
+          dropping = false;
+          at = close + SYSTEM_MESSAGE_CLOSE.length;
+        } else if (candidate) {
+          const rest = text.slice(at, at + FABRICATED_NOTICE_HOLD + 1);
+          const end = fabricatedNoticeHeaderEnd(rest, false);
+          if (end === undefined && rest.length <= FABRICATED_NOTICE_HOLD) {
+            pending = rest;
+            return out;
+          }
+          candidate = false;
+          if (end !== undefined && end !== -1) {
+            dropping = true;
+            at += end;
+            continue;
+          }
+          out += text[at];
+          at += 1;
+        }
+        const from = at;
+        while (at < text.length) {
+          if (head >= 0) {
+            while (head < 3 && text[at] === "`") {
+              head += 1;
+              at += 1;
+            }
+            if (at === text.length && head < 3) break;
+            if (head === 3) fenced = !fenced;
+            candidate = head === 0 && !fenced && (text[at] === "T" || text[at] === "<");
+            head = -1;
+            if (candidate) break;
+          }
+          const newline = text.indexOf("\n", at);
+          at = newline === -1 ? text.length : newline + 1;
+          if (newline !== -1) head = 0;
+        }
+        out += text.slice(from, at);
+        if (!candidate) return out;
+      }
+    },
+    /** The reply is over: whatever was held back is decided on what there is. */
+    end: () => {
+      const headerEnd = dropping ? 0 : fabricatedNoticeHeaderEnd(pending, true);
+      const held = headerEnd === undefined || headerEnd === -1 ? pending : "";
+      pending = "";
+      dropping = false;
+      head = 0;
+      fenced = false;
+      return held;
+    },
+  };
+}
+
+export function withoutFabricatedAntigravityTaskNotices(text: string) {
+  if (!text.includes(SYSTEM_MESSAGE_OPEN)) return text;
+  const filter = makeFabricatedNoticeFilter();
+  return filter.push(text) + filter.end();
+}
+
+/**
+ * Keeps finish notices the model wrote itself out of its streamed reply. `usage_update` ends a
+ * reply; `end` covers a prompt that ends without one.
+ */
+export function makeAntigravityFabricatedTaskNotices() {
+  const filter = makeFabricatedNoticeFilter();
+  let last: EffectAcpSchema.SessionNotification | undefined;
+  const withText = (text: string): ReadonlyArray<EffectAcpSchema.SessionNotification> =>
+    text === "" || last === undefined
+      ? []
+      : [
+          {
+            ...last,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          },
+        ];
+  const end = () => withText(filter.end());
+  return {
+    apply: (
+      notification: EffectAcpSchema.SessionNotification,
+    ): ReadonlyArray<EffectAcpSchema.SessionNotification> => {
+      const update = notification.update;
+      if (update.sessionUpdate === "usage_update") return [...end(), notification];
+      if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
+        return [notification];
+      }
+      last = notification;
+      return withText(filter.push(update.content.text));
+    },
+    end,
+  };
+}
+
 function localImagePath(imagePath: string | undefined): string | undefined {
   if (!imagePath || imagePath.length > TOOL_TEXT_LIMIT) {
     return undefined;

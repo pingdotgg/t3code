@@ -1184,6 +1184,32 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     });
   });
 
+  it("keeps a finish notice the child's model wrote itself out of its reply, and a quoted one in", () => {
+    const notice =
+      '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T15:20:39Z sender=s/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id "s/task-7" finished with result:\nDuration: 1m10s\n</SYSTEM_MESSAGE>';
+    const quoted =
+      "The log stops here:\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=\n\nThe body is missing. Check the writer for a short write.";
+    const transcript = [
+      `Training is still running.\n\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n${notice}`,
+      quoted,
+    ]
+      .map((content, index) =>
+        JSON.stringify({
+          step_index: index + 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content,
+        }),
+      )
+      .join("\n");
+    expect(
+      transcriptToSubagentEntries(transcript, { prompt: "Train the model" }).map((entry) =>
+        entry.kind === "assistant_message" ? entry.text : entry.kind,
+      ),
+    ).toEqual(["Training is still running.", quoted]);
+  });
+
   it("does not project a swarm worker's opening board wake and assignment as follow-up user messages", () => {
     const brief = "Assigned slice: files 1-10. Fix the lint errors.";
     const transcript = [

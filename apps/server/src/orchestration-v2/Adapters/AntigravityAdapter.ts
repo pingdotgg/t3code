@@ -61,6 +61,7 @@ import {
   extractAntigravityElicitationForm,
   extractAntigravityUserInputQuestion,
   isAntigravityForwardedChildToolUpdate,
+  makeAntigravityFabricatedTaskNotices,
   makeAntigravityReadRepair,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
@@ -224,6 +225,16 @@ export function makeAntigravityAcpAdapterFlavor(
         .pipe(Effect.provideService(Scope.Scope, scope));
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
+          // A prompt can end with no usage_update, so text the filter still holds is shown now.
+          Effect.ensuring(
+            Effect.suspend(() =>
+              updates.withPermit(
+                Effect.forEach(notices.end(), (held) => projectUpdate?.(held) ?? Effect.void, {
+                  discard: true,
+                }),
+              ),
+            ).pipe(Effect.ignore),
+          ),
           Effect.catchTags({
             AcpProcessExitedError: (error) =>
               diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
@@ -234,6 +245,7 @@ export function makeAntigravityAcpAdapterFlavor(
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
+      const notices = makeAntigravityFabricatedTaskNotices();
       // Served reads are reported from the read handler, so they take turns with agent updates.
       const updates = yield* Semaphore.make(1);
       const startOrder = yield* Semaphore.make(1);
@@ -348,10 +360,10 @@ export function makeAntigravityAcpAdapterFlavor(
             const repaired = reads.repair(notification);
             if (isAntigravityForwardedChildToolUpdate(repaired)) return started;
             const update = plans(repaired);
+            if (update === undefined) return started;
+            const kept = notices.apply(update);
             return started.pipe(
-              Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
-              ),
+              Effect.andThen(updates.withPermit(Effect.forEach(kept, handler, { discard: true }))),
             );
           });
         },

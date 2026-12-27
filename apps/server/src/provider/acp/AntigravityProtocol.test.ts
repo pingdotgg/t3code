@@ -15,6 +15,7 @@ import {
   createAntigravityPromptSteerBoundary,
   isAntigravityForwardedChildToolUpdate,
   isAntigravityUserInputRequest,
+  makeAntigravityFabricatedTaskNotices,
   makeAntigravityUpdateStepsPlans,
   makeAntigravityUserInputResponse,
   normalizeAntigravitySessionUpdate,
@@ -1227,5 +1228,106 @@ describe("Antigravity forwarded child tool updates", () => {
         hasAssistantReply: true,
       }),
     ).toBe("finalize_prior_reply");
+  });
+});
+
+describe("finish notices the Antigravity model wrote itself", () => {
+  const LEAD = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.";
+  const HEADER =
+    '[Message] timestamp=2026-12-27T15:20:39Z sender=s/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id "s/task-1" finished with result:';
+  const NOTICE = `<SYSTEM_MESSAGE>\n${HEADER}\nDuration: 1m10s\n</SYSTEM_MESSAGE>`;
+
+  const streamed = (text: string, size: number, endsWithUsage = true) => {
+    const notices = makeAntigravityFabricatedTaskNotices();
+    const chunks: Array<EffectAcpSchema.SessionNotification> = [];
+    for (let at = 0; at < text.length; at += size) {
+      chunks.push({
+        sessionId: "s",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: text.slice(at, at + size) },
+        },
+      });
+    }
+    const usage: EffectAcpSchema.SessionNotification = {
+      sessionId: "s",
+      update: { sessionUpdate: "usage_update", used: 1, size: 2 },
+    };
+    return [
+      ...chunks.flatMap(notices.apply),
+      ...(endsWithUsage ? notices.apply(usage) : notices.end()),
+    ]
+      .map(({ update }) =>
+        update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+          ? update.content.text
+          : "",
+      )
+      .join("");
+  };
+
+  it.each([
+    [
+      "after a blank line with the lead-in",
+      `Still running.\n\n${LEAD}\n\n${NOTICE}`,
+      "Still running.\n\n",
+    ],
+    ["with prose after it", `Still running.\n${NOTICE}\n\nDone.`, "Still running.\n\n\nDone."],
+    ["as the whole reply", NOTICE, ""],
+    [
+      "cut off before its closing tag",
+      `Wait.\n<SYSTEM_MESSAGE>\n${HEADER}\nDuration: 3s`,
+      "Wait.\n",
+    ],
+    ["cut off inside its header", `Wait.\n<SYSTEM_MESSAGE>\n${HEADER}`, "Wait.\n"],
+    ["twice", `A\n${NOTICE}\nB\n${LEAD}\n${NOTICE}\nC`, "A\n\nB\n\nC"],
+  ])("drops one %s", (_name, reply, kept) => {
+    for (const size of [1, 11, reply.length]) {
+      expect(streamed(reply, size)).toBe(kept);
+      expect(streamed(reply, size, false)).toBe(kept);
+    }
+  });
+
+  it.each([
+    ["plain prose", "The task is running.\nThe following is a list:\n<b>bold</b> T"],
+    [
+      "a mention of the tag",
+      "The following is a <SYSTEM_MESSAGE> tag the runtime sends.\n\nIt wraps notices.",
+    ],
+    [
+      "a quoted message with no body",
+      "The log stops here:\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=\n\nThe body is missing. Check the writer for a short write.",
+    ],
+    [
+      "a message from another sender",
+      `<SYSTEM_MESSAGE>\n[Message] sender=root content=Task id "s/task-1" finished with result:\nok\n</SYSTEM_MESSAGE>`,
+    ],
+    [
+      "a message that is not a finish",
+      "<SYSTEM_MESSAGE>\n[Message] sender=root content=Also check CHANGELOG.md\n</SYSTEM_MESSAGE>",
+    ],
+    ["a tag with other text", "<SYSTEM_MESSAGE>\nReminder: work efficiently.\n</SYSTEM_MESSAGE>"],
+    [
+      "a notice in a code fence",
+      `It looked like this:\n\n\`\`\`text\n${LEAD}\n\n${NOTICE}\n\`\`\`\n`,
+    ],
+    ["a notice inside a line", `The runtime sends \`${NOTICE}\` to the model.`],
+    ["an opening that never ends its line", `<SYSTEM_MESSAGE>\n[Message] ${"x".repeat(1500)}`],
+    ["a reply that stops inside the tag", "Wait.\n<SYSTEM_MESS"],
+  ])("keeps %s", (_name, reply) => {
+    for (const size of [1, 11, reply.length]) {
+      expect(streamed(reply, size)).toBe(reply);
+      expect(streamed(reply, size, false)).toBe(reply);
+    }
+  });
+
+  it("starts the next reply fresh after one that ended inside a notice", () => {
+    const notices = makeAntigravityFabricatedTaskNotices();
+    const message = (text: string): EffectAcpSchema.SessionNotification => ({
+      sessionId: "s",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+    });
+    expect(notices.apply(message(`<SYSTEM_MESSAGE>\n${HEADER}\nDuration`))).toEqual([]);
+    expect(notices.end()).toEqual([]);
+    expect(notices.apply(message("It finished."))).toEqual([message("It finished.")]);
   });
 });
