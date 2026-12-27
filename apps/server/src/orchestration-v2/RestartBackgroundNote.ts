@@ -471,6 +471,25 @@ export function isQuietFollowup(
   );
 }
 
+/** The parent or the user also wrote into a follow-up's runs, so the parent is owed its result. */
+export function parentJoinedFollowup(
+  messages: ReadonlyArray<
+    Pick<
+      OrchestrationV2ConversationMessage,
+      "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+    >
+  >,
+  parentThreadId: OrchestrationV2AppThread["id"],
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "user" &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      (message.createdBy === "user" || message.senderThreadId === parentThreadId),
+  );
+}
+
 /** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
 export function delegatedTaskRuns(
   projection: {

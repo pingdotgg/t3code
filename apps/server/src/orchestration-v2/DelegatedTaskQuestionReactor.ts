@@ -21,7 +21,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { isQuietFollowup } from "./RestartBackgroundNote.ts";
+import { isQuietFollowup, parentJoinedFollowup } from "./RestartBackgroundNote.ts";
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -218,13 +218,22 @@ const make = Effect.gen(function* () {
       if (
         task === undefined ||
         parent.thread.archivedAt !== null ||
-        parent.thread.deletedAt !== null ||
-        isQuietFollowup(task, child)
+        parent.thread.deletedAt !== null
       ) {
         return;
       }
+      const quiet = isQuietFollowup(task, child);
+      if (quiet) {
+        if (run === undefined) return;
+        const { messages } = yield* projections.getThreadRecords(child.id, ["messages"], {
+          messageRoles: ["user"],
+          messageRunIds: [run.id],
+        });
+        if (!parentJoinedFollowup(messages, parentThreadId)) return;
+      }
       // A blocking delegate_task wait delivers the question itself.
       if (
+        !quiet &&
         task.completionWake === "settled_only" &&
         event.payload.responseCapability.type === "live" &&
         parent.runs.some((run) => run.id === task.runId)

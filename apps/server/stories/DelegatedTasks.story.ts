@@ -1229,4 +1229,46 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect.each(["steer", "promoted queue"])(
+    "[#65934] the parent's %s into a peer's follow-up wakes the parent",
+    (mode) => {
+      const parent = Thread.ref("followup-steered-parent");
+      const child = Thread.ref("followup-steered-child");
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.send(child, "peer check", {
+            ...agent,
+            senderThreadId: Thread.ref("followup-steered-peer"),
+          }),
+        ),
+        Story.turnStarts(child, /peer check/),
+        ...(mode === "steer"
+          ? [Story.when(Thread.steer(child, "also lint", { ...agent, senderThreadId: parent }))]
+          : [
+              Story.when(Thread.queue(child, "also lint", { ...agent, senderThreadId: parent })),
+              Story.when(Thread.promoteQueued(child)),
+            ]),
+        Story.call(Provider.steerTurn, { threadId: child }),
+        Story.succeed(Provider.steerTurn),
+        // The queued message's own task ends as it joins the running turn.
+        ...(mode === "steer"
+          ? []
+          : [Story.turnStarts(parent, /cancelled/), Story.emit(Provider.turnCompleted(parent))]),
+        Story.emit(Provider.assistantMessage(child, "LINTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /LINTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+      );
+    },
+  );
 });
