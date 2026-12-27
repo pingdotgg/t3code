@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestConsole from "effect/testing/TestConsole";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { runCliWith } from "../binCli.ts";
@@ -125,7 +126,10 @@ it.effect(
       );
 
       yield* runCli(["project", "add", workspaceRoot, "--title", "Alpha", "--base-dir", baseDir]);
+      const printed = yield* TestConsole.logLines;
       const added = (yield* readProjects(baseDir)).projects[0];
+      // Creating the database logs its migrations, which must stay out of the result.
+      assert.deepEqual(printed, [`Added project ${added?.id} (Alpha) at ${workspaceRoot}.`]);
       assert.equal(added?.title, "Alpha");
       assert.equal(added?.workspaceRoot, workspaceRoot);
 
