@@ -16,7 +16,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
+import { deviceEnvironment, mintDeviceHubAccess, useDeviceHubAccess } from "../../state/device.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -428,6 +428,7 @@ function OpenDevicePreview({
         buttonBorder: theme.border,
       }}
       onUnauthorized={refresh}
+      renewAccess={() => mintDeviceHubAccess(environmentId, session.hostId)}
       onInputConnected={onInputConnected}
     />
   ) : (

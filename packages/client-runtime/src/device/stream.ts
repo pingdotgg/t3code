@@ -1222,23 +1222,33 @@ export function createDeviceStreamClient(
     for (const panel of panelClients) panel.start();
   };
 
+  let accessRenewal: Promise<void> | null = null;
+  // Shared, and it outlives a lookup that ran out of time, so the next lookup has the new access.
+  const renewAccess = () =>
+    (accessRenewal ??= (async () => {
+      try {
+        access = (await events.renewAccess?.()) ?? access;
+      } finally {
+        accessRenewal = null;
+      }
+    })());
+
+  /** Undefined when it fails. The stream works without these answers, so that never stops it. */
   const fetchJson = async (getUrl: () => string, signal: AbortSignal): Promise<unknown> => {
     const read = () =>
       fetch(getUrl(), { credentials: access.credentials ? "include" : "same-origin", signal });
     const isRefused = ({ status }: Response) => status === 401 || status === 403;
     try {
       let response = await read();
-      const renewed = isRefused(response) ? await events.renewAccess?.() : null;
-      if (renewed) {
-        access = renewed;
+      if (events.renewAccess && isRefused(response)) {
+        signal.throwIfAborted();
+        await Promise.race([
+          renewAccess(),
+          new Promise((_, reject) => signal.addEventListener("abort", reject, { once: true })),
+        ]);
         response = await read();
       }
-      if (signal.aborted) return undefined;
-      if (isRefused(response)) {
-        handleUnauthorized();
-        return undefined;
-      }
-      return await response.json();
+      return signal.aborted || isRefused(response) ? undefined : await response.json();
     } catch {
       return undefined;
     }

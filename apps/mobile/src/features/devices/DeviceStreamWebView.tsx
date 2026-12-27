@@ -8,6 +8,7 @@ import {
   useState,
   type Ref,
 } from "react";
+import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
 import { isMarked, type Marked } from "@t3tools/client-runtime/errors";
 import { useMessages, msg, useGT } from "gt-react-native";
 import { Platform, View } from "react-native";
@@ -49,6 +50,7 @@ export interface DeviceStreamRef {
 type NativeStreamBridge = {
   readonly ref?: Ref<DeviceStreamRef>;
   readonly onUnauthorized: () => Promise<void>;
+  readonly renewAccess: () => Promise<DeviceHubAccess | null>;
   readonly onInputConnected: (connected: boolean) => Promise<void>;
 };
 
@@ -78,6 +80,7 @@ export function DeviceStreamWebView({
       baseUrl={deviceStreamBaseUrl(Platform.OS, props.platform, props.access.httpBase)}
       background={props.colors.background}
       onUnauthorized={props.onUnauthorized}
+      renewAccess={props.renewAccess}
       onInputConnected={props.onInputConnected}
       onRetry={() => {
         processRetried.current = false;
@@ -104,6 +107,7 @@ function DeviceStreamDocumentView({
   baseUrl,
   background,
   onUnauthorized,
+  renewAccess,
   onInputConnected,
   onRetry,
   onStreaming,
@@ -176,6 +180,12 @@ function DeviceStreamDocumentView({
     appSwitcher: () => command("appSwitcher"),
     rotate: () => command("rotate"),
   }));
+  const sendRenewedAccess = async () => {
+    const access = await renewAccess();
+    webView.current?.injectJavaScript(
+      `window.T3DeviceStream?.accessRenewed(${JSON.stringify(access)}); true;`,
+    );
+  };
   const processTerminated = () => {
     if (!active.current || failed.current) return;
     void onInputConnected(false);
@@ -205,6 +215,7 @@ function DeviceStreamDocumentView({
           if (!active.current || failed.current) return;
           const message = deviceStreamMessage(event.nativeEvent.data);
           if (message?.type === "unauthorized") void onUnauthorized();
+          else if (message?.type === "renewAccess") void sendRenewedAccess();
           else if (message?.type === "input") void onInputConnected(message.connected);
           else if (message?.type === "retry") onRetry();
           else if (message?.type === "status") {

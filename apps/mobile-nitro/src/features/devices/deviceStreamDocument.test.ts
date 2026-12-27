@@ -26,6 +26,9 @@ describe("deviceStreamDocument", () => {
     expect(deviceStreamMessage(JSON.stringify({ type: "unauthorized" }))).toEqual({
       type: "unauthorized",
     });
+    expect(deviceStreamMessage(JSON.stringify({ type: "renewAccess" }))).toEqual({
+      type: "renewAccess",
+    });
     expect(deviceStreamMessage(JSON.stringify({ type: "input", connected: true }))).toEqual({
       type: "input",
       connected: true,

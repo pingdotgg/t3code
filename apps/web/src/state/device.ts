@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import {
   type DeviceHubAccess,
+  readDeviceHubAccess,
   resolveDeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
@@ -13,7 +14,6 @@ import { useMessages } from "gt-react";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -102,7 +102,7 @@ export function renewDeviceHubAccess(
 ): Promise<DeviceHubAccess | null> {
   const atom = deviceHubAccessAtom(environmentId);
   appAtomRegistry.refresh(atom);
-  return readDeviceHubAccess(atom, hostId);
+  return readDeviceHubAccess(appAtomRegistry, atom, hostId);
 }
 
 /** Like `renewDeviceHubAccess`, but streams that use the shared access keep running. */
@@ -110,20 +110,7 @@ export function mintDeviceHubAccess(
   environmentId: EnvironmentId,
   hostId: string,
 ): Promise<DeviceHubAccess | null> {
-  return readDeviceHubAccess(createDeviceHubAccessAtom(environmentId), hostId);
-}
-
-function readDeviceHubAccess(
-  atom: ReturnType<typeof createDeviceHubAccessAtom>,
-  hostId: string,
-): Promise<DeviceHubAccess | null> {
-  return Effect.runPromise(
-    AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
-      Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),
-      Effect.timeout("10 seconds"),
-      Effect.orElseSucceed(() => null),
-    ),
-  );
+  return readDeviceHubAccess(appAtomRegistry, createDeviceHubAccessAtom(environmentId), hostId);
 }
 
 export interface DeviceDetailKey {

@@ -35,7 +35,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { deriveBottomControlInsets } from "../../lib/reserved-regions";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { uuidv4 } from "../../lib/uuid";
-import { deviceEnvironment, useDeviceHubAccess } from "../../state/device";
+import { deviceEnvironment, mintDeviceHubAccess, useDeviceHubAccess } from "../../state/device";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -421,6 +421,7 @@ function OpenDevicePreview({
         buttonBorder: themeVariables["--color-secondary-border"],
       }}
       onUnauthorized={onUnauthorized}
+      renewAccess={() => mintDeviceHubAccess(environmentId, session.hostId)}
       onInputConnected={onInputConnected}
     />
   ) : (

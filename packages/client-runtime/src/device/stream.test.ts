@@ -1,4 +1,5 @@
 import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
+import type { DeviceHubAccess } from "./hubAccess.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -340,6 +341,7 @@ describe("iOS key protocol", () => {
       openApp,
       setKeys,
       pid,
+      createAccess,
       expireTicket,
       onUnauthorized,
       renewAccess,
@@ -556,16 +558,56 @@ describe("iOS key protocol", () => {
       expect(renewAccess).toHaveBeenCalledOnce();
       expect(onUnauthorized).not.toHaveBeenCalled();
 
+      // Without new access, typing goes on with the layout it had.
       expireTicket();
       renewAccess.mockResolvedValueOnce(null);
-      const refused = new Promise<void>((resolve) => {
-        onUnauthorized.mockImplementationOnce(resolve);
+      renewAccess.mockResolvedValueOnce(null);
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      await expectPackets(["+14", "-14"]);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("gives up on a slow access renewal, and the next lookup uses it when it arrives", async () => {
+    const { client, tap, expectPackets, openApp, createAccess, expireTicket, renewAccess } =
+      await connectKeyboard(US_KEYS);
+    const timeouts: AbortController[] = [];
+    let timerStarted = () => {};
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      const timeout = new AbortController();
+      timeouts.push(timeout);
+      timerStarted();
+      return timeout.signal;
+    });
+    try {
+      expireTicket();
+      let renew!: (access: DeviceHubAccess) => void;
+      const renewal = new Promise<DeviceHubAccess>((resolve) => {
+        renew = resolve;
+      });
+      const renewalAsked = new Promise<void>((resolve) => {
+        renewAccess.mockImplementationOnce(() => {
+          resolve();
+          return renewal;
+        });
       });
       openApp((lastPid += 1));
       tap("KeyA", "q");
-      await refused;
+      await renewalAsked;
+      const layoutLookup = new Promise<void>((resolve) => {
+        timerStarted = resolve;
+      });
+      timeouts[0]!.abort();
+      await layoutLookup;
+      renew(createAccess());
+      await expectPackets(["+14", "-14"]);
+      expect(renewAccess).toHaveBeenCalledOnce();
     } finally {
       client.stop();
+      vi.restoreAllMocks();
     }
   });
 

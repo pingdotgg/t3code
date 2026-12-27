@@ -7,6 +7,9 @@
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type * as HttpClient from "effect/http/HttpClient";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -67,3 +70,18 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     };
   },
 );
+
+/** Waits for the atom's access outside React. Resolves null on failure. */
+export function readDeviceHubAccess<E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<DeviceHubAccess, E>>,
+  hostId: string,
+): Promise<DeviceHubAccess | null> {
+  return Effect.runPromise(
+    AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
+      Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),
+      Effect.timeout("10 seconds"),
+      Effect.orElseSucceed(() => null),
+    ),
+  );
+}
