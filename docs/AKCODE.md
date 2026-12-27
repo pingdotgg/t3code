@@ -178,12 +178,13 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ---
 
-## 13. Storage Analyzer & Recoverable File Manager
+## 13. Unified Storage Footprint, Build Artifact Cleaner (`npkill` · `flutterkill` · AOSP) & Host Dev Caches
 
 <p align="center">
-  <img src="./screenshots/storage.png" width="85%" alt="AK Code WizTree-style storage analyzer and file manager" />
+  <img src="./screenshots/ak-dark-storage-footprint.png" width="85%" alt="Unified AK Code storage footprint across all drives" />
 </p>
 
+- **All-drive AK Code / T3 footprint:** View `~/.t3` internal data (SQLite DB, attachments, logs, caches), all projects, and all Git worktrees across every mounted drive in one view with **All drives / This disk only** filtering, inline worktree sizes in **Settings → Worktrees**, and confirmed one-click **Clean safe worktrees** bulk reclaim.
 - **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), excluding nested mount points and private T3 internals.
 - **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
@@ -259,6 +260,20 @@ The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/Xcodes
 - **Safe Git worktree cleanup:** Inspect worktrees and remove merged checkouts while protecting dirty, locked, unmerged, or gitignored-untracked checkouts.
 - **Default Git clone folder:** Set your preferred base clone directory once in **Settings → Threads**.
 - **Antigravity Auto mode fix:** Auto mode honors automatic command tool approvals consistently instead of interrupting turns.
+
+---
+
+## 18. Issue Auto-Fix Automations (Programmatic Rules, Deduplication, Tier Fallback & Auto-Merge)
+
+<p align="center">
+  <img src="./screenshots/ak-dark-issue-autofix.png" width="49%" alt="Issue Auto-Fix rules and live runs" />
+  <img src="./screenshots/ak-dark-issue-autofix-editor.png" width="49%" alt="Edit Issue Auto-Fix rule with live match preview" />
+</p>
+
+- **Programmatic matching rules:** Configure title prefixes, safe RE2 title/body regex, required/excluded labels, author allowlists, debounce (`5–600s`), poll intervals (`10–3600s`), and target devices/environments under **Settings → Scheduled Tasks → Issue Auto-Fix** across Web/Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- **Automatic deduplication:** Checks open threads (linked issues + active runs) and open issues (normalized title + Jaccard similarity) before launching, with optional duplicate comments and cooldown/concurrency caps.
+- **Provider Fallback tiers & full PR lifecycle:** Picks the best available model with quota from your **Provider Fallback** tier list, launches an isolated Git worktree on a new branch, links the issue, opens a PR to `baseBranch`, arms **PR Auto-Fix CI**, optionally auto-merges on verified green CI (with SHA pinning), closes the issue, deletes the remote branch, and safely removes the merged worktree (`deleteWorktreeOnMerge`, enabled by default).
+- **Manual multi-select & CLI / MCP:** Enqueue selected issues directly from the Issues view on Web/Desktop/Mobile, via `akcode autofix list|create|test|run|runs|cancel|retry`, or via 6 MCP tools (`t3_issue_autofix_list`, `t3_issue_autofix_upsert`, `t3_issue_autofix_delete`, `t3_issue_autofix_test_match`, `t3_issue_autofix_enqueue`, `t3_issue_autofix_runs`).
 
 ---
 
