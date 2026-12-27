@@ -136,6 +136,29 @@ describe("copilotEnvironmentProvider", () => {
   });
 });
 
+it("offers Standard as a Fusion effort even when Copilot lists only Auto", () => {
+  const [model] = copilotProviderModels(
+    [{ id: "auto", name: "Auto", capabilities: { limits: {} } }],
+    [
+      {
+        id: "balance",
+        type: "auto",
+        fusionTier: "standard",
+        displayName: "Standard",
+        description: "",
+        status: { enabled: true },
+        isDefault: true,
+      },
+    ],
+  );
+  assert.equal(model?.name, "Copilot Fusion");
+  const effort = model?.capabilities?.optionDescriptors?.find(({ id }) => id === "autoTier");
+  assert.equal(effort?.role, "reasoning");
+  assert.deepEqual(effort?.type === "select" ? effort.options.map(({ id }) => id) : [], [
+    "balance",
+  ]);
+});
+
 describe("CopilotAdapter", () => {
   it.layer(COPILOT_TEST_LAYER)((it) => {
     it.effect("starts a session for a thread record that has none and keeps the record", () =>

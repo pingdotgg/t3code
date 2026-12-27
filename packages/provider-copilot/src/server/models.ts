@@ -183,24 +183,18 @@ export function copilotContextWindow(
   return contextTier(selection, model) === "long_context" ? (long ?? standard) : standard;
 }
 
-/**
- * Copilot still calls the model "Auto" where it runs as Fusion, and leaves the renaming to its
- * clients. A plan without the higher tiers gets Fusion too, with those tiers marked unavailable.
- */
-const isFusion = (tiers: ReadonlyArray<CopilotAutoTier>) =>
-  tiers.some(({ type }) => type === "fusion");
-
 const autoTierDescriptors = (
   tiers: ReadonlyArray<CopilotAutoTier>,
+  fusion: boolean,
 ): ReadonlyArray<ProviderOptionDescriptor> => {
   const usable = tiers.filter(({ status }) => status?.enabled === true);
   const preferred = usable.find(({ isDefault }) => isDefault) ?? usable[0];
-  return usable.length < (isFusion(tiers) ? 1 : 2)
+  return usable.length < (fusion ? 1 : 2)
     ? []
     : [
         {
           id: AUTO_TIER_OPTION_ID,
-          label: isFusion(tiers) ? "Effort Level" : "Tier",
+          ...(fusion ? { label: "Effort Level", role: "reasoning" as const } : { label: "Tier" }),
           type: "select",
           options: usable.map(({ id, displayName, description }) => ({
             id,
@@ -266,6 +260,9 @@ export function copilotProviderModels(
   models: ReadonlyArray<CopilotModel>,
   autoTiers: ReadonlyArray<CopilotAutoTier>,
 ): ReadonlyArray<ServerProviderModel> {
+  // Copilot leaves the Auto label to clients. Standard can be the only visible Fusion
+  // level and runs as "auto", so its fusionTier can be the only sign of Fusion.
+  const fusion = autoTiers.some(({ type, fusionTier }) => type === "fusion" || Boolean(fusionTier));
   return models.flatMap((model) => {
     // Copilot lists Fusion's higher levels as models too, but runs them as levels of Auto.
     if (model.policy?.state === "disabled" || needsExperimentalMode(model.id)) return [];
@@ -273,15 +270,14 @@ export function copilotProviderModels(
     return [
       {
         slug: model.id,
-        name:
-          model.id === COPILOT_AUTO_MODEL && isFusion(autoTiers) ? "Copilot Fusion" : model.name,
+        name: model.id === COPILOT_AUTO_MODEL && fusion ? "Copilot Fusion" : model.name,
         isCustom: false,
         ...(model.id === COPILOT_AUTO_MODEL ? { isDefault: true } : {}),
         ...(notice === undefined ? {} : { notice }),
         capabilities: createModelCapabilities({
           optionDescriptors:
             model.id === COPILOT_AUTO_MODEL
-              ? autoTierDescriptors(autoTiers)
+              ? autoTierDescriptors(autoTiers, fusion)
               : optionDescriptors(model),
         }),
       },
