@@ -585,6 +585,12 @@ export function queueComposerDraft(
   writeDraft(key, key, text);
 }
 
+/** Shows text typed on another device in the thread's composer, or saves it as its draft. */
+export function applySyncedDraft(ref: ScopedThreadRef, text: string): void {
+  const key = draftKeyOf(ref);
+  writeDraft(key, key, text);
+}
+
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
   const key = draftKeyOf(ref);

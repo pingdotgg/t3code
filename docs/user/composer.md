@@ -16,6 +16,12 @@ The composer renders Markdown live as you type and reveals raw markers when your
 - In lists/quotes, `Shift+Enter` continues (or exits on an empty line), and `Tab` / `Shift+Tab` indents or outdents.
 - In code blocks, `Enter` keeps indentation, `Tab` / `Shift+Tab` indents selected lines, and closing ` ``` ` + Enter (or two blank lines) exits the block.
 
+## Unsent drafts
+
+Text you leave unsent in a thread shows up in that thread on your other devices, and clears everywhere once you send it. This covers plain text: drafts with attachments or context chips, and drafts of threads you have not started yet, stay on the device you typed them on.
+
+If you edit the same draft on two devices at once, T3 Code keeps both versions, one after the other. Everyone who can send messages on a shared environment sees its drafts.
+
 ## Attach files
 
 Attach up to **100 files** per message:

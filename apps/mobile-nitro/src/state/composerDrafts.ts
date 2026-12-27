@@ -112,6 +112,16 @@ const state = Atom.make<{
 }>({ drafts: {}, ready: false }).pipe(Atom.keepAlive, Atom.withLabel("nitro:composer-drafts"));
 
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
+/** Unsent text by thread; null where the draft holds more than text. */
+export const composerDraftTextsAtom = Atom.map(composerDraftsAtom, (drafts) =>
+  Object.fromEntries(
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      draft.newChat || key.includes(QUEUED_EDIT_MARKER)
+        ? []
+        : [[key, draft.records.length > 0 ? null : draft.text]],
+    ),
+  ),
+);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
