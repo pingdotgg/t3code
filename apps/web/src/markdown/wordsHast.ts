@@ -1866,6 +1866,16 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
+function isMermaidCodeClass(className: unknown): boolean {
+  if (Array.isArray(className)) {
+    return className.some((value) => String(value).toLowerCase() === "language-mermaid");
+  }
+  return (
+    typeof className === "string" &&
+    className.split(/\s+/).some((value) => value.toLowerCase() === "language-mermaid")
+  );
+}
+
 /** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
@@ -1887,10 +1897,7 @@ function makeInert(node: Root | Element) {
       children[index] = { type: "text", value: textOf(child) };
       continue;
     }
-    if (
-      child.tagName === "code" &&
-      String(child.properties.className ?? "").includes("language-mermaid")
-    ) {
+    if (child.tagName === "code" && isMermaidCodeClass(child.properties.className)) {
       child.properties.className = ["language-text"];
     }
     makeInert(child);

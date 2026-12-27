@@ -2299,7 +2299,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
-    if (language === "mermaid") {
+    if (/^mermaid$/i.test(language)) {
       return (
         <MarkdownMermaidCodeBlock
           code={codeBlock.code}
