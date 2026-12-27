@@ -1575,7 +1575,7 @@ export function createDeviceStreamClient(
     (!avcc || (iosInputAdmitted && !iosInputUnavailable)) &&
     socket?.readyState === WebSocket.OPEN;
 
-  const runWaitingInput = () => {
+  const runWaitingInput = (now = performance.now()) => {
     while (iosKeyboardRequest === null && inputTimer === null) {
       const [next] = waitingInput;
       if (!next) return;
@@ -1586,7 +1586,7 @@ export function createDeviceStreamClient(
       // Input that waited keeps the time the user left around a touch.
       const nearTouch = next.kind === "touch" || lastInput.kind === "touch";
       const gap = nearTouch ? Math.min(next.at - lastInput.at, IOS_TOUCH_GAP_MS) : 0;
-      const wait = lastInput.ranAt + gap - performance.now();
+      const wait = lastInput.ranAt + gap - now;
       if (wait >= 1) {
         inputTimer = setTimeout(() => {
           inputTimer = null;
@@ -1596,14 +1596,15 @@ export function createDeviceStreamClient(
       }
       waitingInput.shift();
       // A key's release does not count, so the pause runs from when the key went down.
-      if (next.kind !== "other")
-        lastInput = { kind: next.kind, at: next.at, ranAt: performance.now() };
+      if (next.kind !== "other") lastInput = { kind: next.kind, at: next.at, ranAt: now };
       next.run();
     }
   };
   const runInOrder = (run: () => void, kind: Input["kind"] = "other") => {
-    waitingInput.push({ run, kind, at: performance.now() });
-    runWaitingInput();
+    // One time for both, or slow code between them would count as a wait.
+    const now = performance.now();
+    waitingInput.push({ run, kind, at: now });
+    runWaitingInput(now);
   };
   /** Runs while input is closed, so this sends nothing and only tracks which keys are held. */
   const dropWaitingInput = () => {

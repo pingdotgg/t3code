@@ -381,6 +381,23 @@ describe("iOS key protocol", () => {
     }
   });
 
+  it("sends touches at once on a slow computer", async () => {
+    const { client, readPackets } = await connectKeyboard(US_KEYS);
+    try {
+      vi.advanceTimersByTime(200);
+      const before = readPackets().length;
+      let now = 1_000_000;
+      vi.spyOn(performance, "now").mockImplementation(() => (now += 5));
+      client.sendTouch("begin", 0, 0);
+      client.sendTouch("move", 0.5, 0.5);
+      client.sendTouch("end", 0.5, 0.5);
+      expect(readPackets().slice(before)).toEqual(["touch", "touch", "touch"]);
+    } finally {
+      client.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("types another layout's characters on US keys", async () => {
     const { client, key, tap, readPackets, expectPackets, setInputAvailable } =
       await connectKeyboard(US_KEYS);
