@@ -504,7 +504,7 @@ export interface PullRequestProviderApi {
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<
-    Omit<PullRequestChecks, "observedAt" | "checks"> & {
+    Omit<PullRequestChecks, "checks"> & {
       readonly checks: ReadonlyArray<ProviderCheck>;
     },
     PullRequestProviderError

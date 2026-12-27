@@ -218,6 +218,7 @@ fragment PullRequestOverviewFields on PullRequest {
 fragment PullRequestCoreFields on PullRequest {
   ...PullRequestOverviewFields
   mergeStateStatus
+  isMergeQueueEnabled @include(if: $mergeQueue)
   viewerCanUpdateBranch
   commits(last: 1) {
     nodes {

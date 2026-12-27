@@ -64,8 +64,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
         gate: Semaphore.makeUnsafe(1),
         validators: new Map<string, Validator>(),
         head: null as typeof HeadSchema.Type | null,
-        value: null as PullRequestChecks | null,
-        readAt: 0,
+        value: null as (PullRequestChecks & { readonly observedAt: number }) | null,
         supported: true,
       })),
     { capacity: 128, timeToLive: () => "30 minutes" },
@@ -73,9 +72,8 @@ export const makeChecksRevalidator = Effect.gen(function* () {
   return (
     input: ProviderRepositoryRef & { readonly number: number },
     read: Effect.Effect<
-      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
-        workflowApprovalsRequired?: number;
-      },
+      Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> &
+        Pick<PullRequestChecks, "observedAt" | "workflowApprovalsRequired" | "viewerPermissions">,
       GitHubPullRequestApiError
     >,
   ) =>
@@ -182,7 +180,9 @@ export const makeChecksRevalidator = Effect.gen(function* () {
           );
           if (!available) return yield* read;
           const now = yield* Clock.currentTimeMillis;
-          if (entry.value !== null && now - entry.readAt < 5 * 60_000) return entry.value;
+          if (entry.value !== null && now - entry.value.observedAt < 5 * 60_000) {
+            return entry.value;
+          }
           const pages = runPages.map(
             (endpoint) => entry.validators.get(endpoint)?.workflowRuns ?? Option.none(),
           );
@@ -192,19 +192,14 @@ export const makeChecksRevalidator = Effect.gen(function* () {
                 runs: pages.flatMap((page) => (Option.isSome(page) ? page.value : [])),
               }
             : null;
-          const fresh = yield* read.pipe(Effect.provideService(KnownWorkflowRuns, known));
-          const value = {
-            state: fresh.state,
-            checks: fresh.checks,
-            ...(fresh.workflowApprovalsRequired === undefined
-              ? {}
-              : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),
-          };
+          const { headSha, ...checks } = yield* read.pipe(
+            Effect.provideService(KnownWorkflowRuns, known),
+          );
+          const value = { ...checks, observedAt: now };
           entry.value =
-            fresh.workflowApprovalsRequired !== undefined && fresh.headSha === head.head.sha
+            value.workflowApprovalsRequired !== undefined && headSha === head.head.sha
               ? value
               : null;
-          entry.readAt = now;
           return value;
         }),
       );

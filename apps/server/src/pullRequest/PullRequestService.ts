@@ -4092,11 +4092,18 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      const {
+        state,
+        checks,
+        observedAt = askedAt,
+        viewerPermissions,
+        workflowApprovalsRequired,
+      } = detail.value.value;
       return {
         state,
         checks,
         observedAt,
+        viewerPermissions,
         [checksAskedAt]: askedAt,
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
@@ -4118,16 +4125,12 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
                   observeRead,
-                  Effect.map(
-                    ({
-                      value,
-                      observedAt,
-                    }): PullRequestChecks & { readonly observedAt: number } => ({
-                      ...value,
-                      checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                      observedAt,
-                    }),
-                  ),
+                  Effect.map(({ value, observedAt }): HeldChecks => ({
+                    ...value,
+                    checks: value.checks.map(({ nativeId: _, ...check }) => check),
+                    observedAt: value.observedAt ?? observedAt,
+                    [checksAskedAt]: observedAt,
+                  })),
                   (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                 ),
         ),
@@ -4135,7 +4138,7 @@ const make = Effect.gen(function* () {
     },
     {
       capacity: DETAIL_CACHE_CAPACITY,
-      // Expire from the read's start so checks seeded from a slow detail read keep their age.
+      // Cached provider data keeps its observation time; expiry follows this cache's read.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
           ? Duration.zero
@@ -4195,6 +4198,7 @@ const make = Effect.gen(function* () {
                 state: value.state,
                 checks: value.checks,
                 observedAt: value.observedAt,
+                viewerPermissions: value.viewerPermissions,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -5050,11 +5054,11 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const read: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks?.(ref) ?? project.api.getChangeRequest(ref);
+    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined
