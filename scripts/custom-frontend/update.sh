@@ -20,9 +20,9 @@ lock=
 trap 'rc=$?; [ -z "${staging:-}" ] || rm -rf "$staging"; [ -z "${lock:-}" ] || [ "$(cat "$lock/pid" 2>/dev/null)" != "$$" ] || rm -rf "$lock"; [ "$FORCE" = 0 ] && exit 0; exit "$rc"' EXIT
 
 CONFLICT_PUSH=
-PUBLISH=
+RELEASE_REMOTE=
 # shellcheck source=/dev/null
-. "$STATE/config" || exit 1 # REPO, APP, BRANCH, NODE_VERSION, SERVICE_LABEL, CONFLICT_PUSH, PUBLISH
+. "$STATE/config" || exit 1 # REPO, APP, BRANCH, NODE_VERSION, SERVICE_LABEL, CONFLICT_PUSH, RELEASE_REMOTE
 
 log() { echo "[$(date '+%F %T')] $*"; }
 notify() {
@@ -56,32 +56,63 @@ NODE_BIN="$HOME/.nvm/versions/node/v$NODE_VERSION/bin/node"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-# Uploads the packed build for everyone who installed with get.sh. A failed upload keeps the pack,
-# and the next run tries again. The commit is pushed first, so its source is public too.
-publish_packed() {
-  [ -n "$PUBLISH" ] && [ -f "$STATE/publish/latest.json" ] || return 0
-  local url slug commit
-  url=$(git -C "$REPO" config --get "remote.$PUBLISH.url") || {
-    log "Couldn't publish: $REPO has no remote named $PUBLISH"
-    return 1
-  }
-  slug=$(sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##' <<<"$url")
-  commit=$(cut -d' ' -f2 "$STATE/built")
-  if git -C "$REPO" push "$PUBLISH" "$commit:refs/heads/$BRANCH" &&
-    "$NODE_BIN" "$REPO/apps/web/scripts/custom-frontend/frontendPublish.ts" upload "$STATE/publish" "$slug"; then
-    rm -rf "${STATE:?}/publish" "${STATE:?}/publish-failed"
-    log "Published $(cat "$STATE/built") to $slug"
-  else
-    log "Couldn't publish to $slug. Will retry."
-    [ -e "$STATE/publish-failed" ] || notify "Couldn't publish the build" "See $LOG. Will retry."
-    touch "$STATE/publish-failed"
-    return 1
+# Only the remote release tip and the installed upstream tag can enter a public build.
+publish_release() (
+  set -e
+  set +u
+  cd "$REPO"
+  remote=$RELEASE_REMOTE
+  url=$(git remote get-url "$remote")
+  slug=$(sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##' <<<"$url")
+  [[ "$slug" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] || exit 1
+  git fetch --no-tags "$remote" "+refs/heads/release:refs/better-t3/public"
+  base=$(git rev-parse refs/better-t3/public)
+  git fetch --no-tags upstream "+refs/tags/$tag:refs/better-t3/installed"
+  target=$(git rev-parse 'refs/better-t3/installed^{commit}')
+  candidate=$base
+  if ! git merge-base --is-ancestor "$target" "$base"; then
+    git -c merge.ours.driver=true merge-tree --write-tree "$base" "$target" >"$STATE/release-merge.log"
+    candidate=$(git commit-tree "$(head -1 "$STATE/release-merge.log")" -p "$base" -p "$target" -m "Merge installed T3 Code $tag into release")
   fi
-}
+  export NVM_DIR="$HOME/.nvm"
+  . "$NVM_DIR/nvm.sh"
+  nvm use "$NODE_VERSION"
+  . "$HOME/.config/vite-plus/env"
+  work=$(mktemp -d "$REPO-release-build.XXXXXX")
+  trap 'cd "$REPO"; git worktree remove "$work/source"; rm -rf "${work:?}/dist" "$work/pack"; rmdir "$work"' EXIT
+  git worktree add --detach "$work/source" "$candidate"
+  cd "$work/source"
+  vp i --frozen-lockfile
+  vp run check:changed "$base" --concurrency 1
+  node_modules/.bin/effect-tsgo tsrs -p apps/web/tsconfig.json --noEmit
+  node --test apps/web/scripts/custom-frontend/frontendDownload.test.ts
+  (cd apps/web && vp build --outDir "$work/dist")
+  test -s "$work/dist/index.html"
+  test -z "$(git status --porcelain)"
+  test "$(git rev-parse HEAD)" = "$candidate"
+  publisher=apps/web/scripts/custom-frontend/frontendPublish.ts
+  node "$publisher" pack "$work/dist" "$work/pack" "$version" "$candidate"
+  test "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version"
+  git push "$remote" "$candidate:refs/heads/release"
+  node "$publisher" upload "$work/pack" "$slug"
+  echo "$tag" >"$STATE/release-published"
+  rm -f "$STATE/release-failed"
+  log "Published $candidate for $tag"
+)
+
+if [ -n "${RELEASE_REMOTE:-}" ] && [ "$(cat "$STATE/release-published" 2>/dev/null)" != "$tag" ]; then
+  "$NODE_BIN" "$STATE/service/apps/web/scripts/custom-frontend/frontendSwitch.ts" refresh-standard
+  # A conditional call would disable errexit throughout the publisher.
+  publish_release
+  if [ "$?" != 0 ]; then
+    log "Release failed for $tag"
+    [ "$(cat "$STATE/release-failed" 2>/dev/null)" = "$tag" ] || notify "Better T3 release paused" "See $LOG"
+    echo "$tag" >"$STATE/release-failed"
+  fi
+fi
 
 if [ "$FORCE" = 0 ] && [ "$(cut -d' ' -f1 "$STATE/built" 2>/dev/null)" = "$tag" ] &&
   [ -f "$installed/index.html" ]; then
-  publish_packed
   exit 0
 fi
 head=$(git -C "$REPO" rev-parse HEAD 2>/dev/null) || {
@@ -209,14 +240,6 @@ cp scripts/custom-frontend/update.sh "$STATE/update.sh.next" && chmod 755 "$STAT
 cp apps/web/vite/githubContributionsData.ts "$STATE/service/apps/web/vite/"
 launchctl kickstart -k "gui/$(id -u)/$SERVICE_LABEL" 2>/dev/null
 
-if [ -n "$PUBLISH" ]; then
-  # pack writes latest.json last, so a pack that failed is never uploaded.
-  "$NODE_BIN" apps/web/scripts/custom-frontend/frontendPublish.ts pack "$staging" "$STATE/publish" "$version" "$head" || {
-    log "Couldn't pack the build, so it stays unpublished"
-    notify "Couldn't pack the build" "It works here but isn't published. See $LOG"
-  }
-fi
-
 # The build moves straight into place: no copy stays in the repo, and none touches ~/Documents.
 "$NODE_BIN" "$SWITCH" install-custom "$staging" --move || fail "Couldn't install the build" "See $LOG"
 
@@ -224,6 +247,5 @@ echo "$tag" >"$STATE/base-tag"
 echo "$want" >"$STATE/built"
 rm -f "$STATE/failed" "$STATE/conflict-thread"
 log "Built $tag"
-publish_packed
 [ "$base" != "$tag" ] && notify "Updated to $version" "Your custom frontend now matches the app"
 exit 0
