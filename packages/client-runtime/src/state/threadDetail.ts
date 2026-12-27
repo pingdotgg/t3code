@@ -1062,6 +1062,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
         Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.thread.lastVisitedAt ?? null,
     ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-last-visited:${key}`)),
   );
+  const catchingUpAtomFamily = stateFamily(
+    "environment-thread-catching-up",
+    () => (state) => state.catchingUp === true,
+  );
   const updatedAtAtomFamily = Atom.family((key: string) =>
     Atom.make(
       (get) => Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.updatedAt ?? null,
@@ -1123,6 +1127,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
     workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
       workspaceMutationIdAtomFamily(threadKey(ref)),
+    catchingUpAtom: (ref: ScopedThreadRef) => catchingUpAtomFamily(threadKey(ref)),
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),

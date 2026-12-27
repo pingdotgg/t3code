@@ -1976,14 +1976,21 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
  * The sync starts with the first reader and stops as soon as the last one leaves; its resume
- * snapshot outlives it for the thread snapshot idle TTL, so a warm return paints at once and
- * catches up from its cursor.
+ * snapshot outlives it for the thread snapshot idle TTL, so a warm return that missed nothing
+ * paints at once and catches up from its cursor.
  */
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /** The thread's state, then each change, for as long as the stream runs. */
-    readonly changes: (ref: ScopedThreadRef) => Stream.Stream<EnvironmentThreadState>;
+    /**
+     * The thread's state, then each change, for as long as the stream runs. A resume snapshot older
+     * than `listedUpdatedAt`, the time on the thread's live list row, waits briefly for its catch-up,
+     * so the thread does not open at its old end and then jump to the new one.
+     */
+    readonly changes: (
+      ref: ScopedThreadRef,
+      listedUpdatedAt?: DateTime.Utc,
+    ) => Stream.Stream<EnvironmentThreadState>;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
      * pages; through `throughEntryId`, loads until that entry. `detach` takes a far-back target's
@@ -2017,6 +2024,14 @@ export class EnvironmentThreads extends Context.Service<
     readonly forget: (ref: ScopedThreadRef, deletedAt: number) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
+
+// A slow link shows the kept messages after this instead of an empty thread.
+const CATCH_UP_HOLD = "500 millis";
+
+/** Whether a thread's kept state is older than its list row. */
+const isBehind = (state: EnvironmentThreadState, listedUpdatedAt: DateTime.Utc) =>
+  Option.isNone(state.error) &&
+  Option.exists(state.data, (thread) => DateTime.isLessThan(thread.updatedAt, listedUpdatedAt));
 
 const make = Effect.gen(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -2114,8 +2129,29 @@ const make = Effect.gen(function* () {
     idleTimeToLive: 0,
   });
   return EnvironmentThreads.of({
-    changes: (ref) =>
-      Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
+    changes: (ref, listedUpdatedAt) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const state = yield* RcMap.get(states, threadKey(ref));
+          const opened = yield* SubscriptionRef.get(state);
+          const current = SubscriptionRef.changes(state);
+          if (listedUpdatedAt === undefined || !isBehind(opened, listedUpdatedAt)) return current;
+          const caughtUp = current.pipe(
+            Stream.filter(
+              (next) => next.sequence !== opened.sequence || !isBehind(next, listedUpdatedAt),
+            ),
+            Stream.runHead,
+            Effect.timeoutOption(CATCH_UP_HOLD),
+          );
+          return Stream.concat(
+            Stream.make<[EnvironmentThreadState]>({
+              ...EMPTY_ENVIRONMENT_THREAD_STATE,
+              catchingUp: true,
+            }),
+            Stream.unwrap(Effect.as(caughtUp, current)),
+          );
+        }),
+      ),
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
       return yield* historyController.value.loadEarlier(

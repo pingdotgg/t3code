@@ -2297,6 +2297,48 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("a kept thread behind its list row opens once its missed events arrive (#67330)", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+      const threads = yield* harness.threads;
+      const firstOpen = yield* threads.changes(ref).pipe(
+        Stream.filter((value) => value.status === "live"),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* awaitSubscriptionCount(harness, 2);
+      yield* Queue.offer(harness.inputs, synchronized());
+      yield* Fiber.join(firstOpen);
+      const open = (listedUpdatedAt: DateTime.Utc) =>
+        threads.changes(ref, listedUpdatedAt).pipe(
+          Stream.filter((value) => value.catchingUp !== true),
+          Stream.runHead,
+          Effect.map((value) => Option.getOrThrow(Option.getOrThrow(value).data).thread.title),
+        );
+      const newer = DateTime.add(BASE_PROJECTION.updatedAt, { seconds: 1 });
+
+      // Nothing was missed, so the kept messages show at once.
+      expect(yield* open(BASE_PROJECTION.updatedAt)).toBe(BASE_PROJECTION.thread.title);
+
+      const slow = yield* open(newer).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("499 millis");
+      expect(slow.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(slow)).toBe(BASE_PROJECTION.thread.title);
+
+      const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
+      const behind = yield* open(newer).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* awaitSubscriptionCount(harness, subscriptions + 1);
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("Missed", CACHED_SNAPSHOT_SEQUENCE + 1),
+        synchronized(),
+      ]);
+      expect(yield* Fiber.join(behind)).toBe("Missed");
+    }),
+  );
+
   it.effect("falls back to the socket when the HTTP snapshot is only unavailable", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
