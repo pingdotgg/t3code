@@ -1026,6 +1026,16 @@ ${button}`,
     assert.deepEqual(result.changes, [{ kind: "remarks", remarks: [completed] }]);
     assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [completed]).changes, []);
 
+    // A review job run again between reads ends on the text already reported.
+    const sameText = { ...completed, editedAt: "2026-10-02T12:06:30Z" };
+    const rerunChecks = detail({
+      checks: [{ ...check("lint", "success"), url: `${run(2)}/job/2` }, check("test", "pending")],
+    });
+    assert.deepEqual(evaluatePullRequestWatch(result.next, detail(), [sameText]).changes, []);
+    assert.deepEqual(evaluatePullRequestWatch(result.next, rerunChecks, [sameText]).changes, [
+      { kind: "remarks", remarks: [sameText] },
+    ]);
+
     // A second review on the same commit ends on the text already reported.
     const rerunning = {
       ...codexSummary("running", null, "🔄 Running"),

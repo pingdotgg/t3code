@@ -192,8 +192,20 @@ function isRoutineBotUpdate(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
-const remarkDigest = (remark: PullRequestComment) =>
-  NodeCrypto.createHash("sha256").update(remark.body).digest("base64url").slice(0, 16);
+// A check run again gets a new URL where the host has one per attempt, and a status comment
+// repeated after it is a verdict on the new attempt.
+const checksKey = (detail: Pick<PullRequestDetail, "checks" | "reviewDecision">) =>
+  [
+    detail.reviewDecision ?? "",
+    ...detail.checks.map(({ name, status, url }) => JSON.stringify([name, status, url])).sort(),
+  ].join("\n");
+
+const remarkDigest = (remark: PullRequestComment, evidence: string) =>
+  NodeCrypto.createHash("sha256")
+    .update(evidence)
+    .update(remark.body)
+    .digest("base64url")
+    .slice(0, 16);
 
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
@@ -211,6 +223,7 @@ export function evaluatePullRequestWatch(
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
+    | "reviewDecision"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
@@ -424,13 +437,15 @@ export function evaluatePullRequestWatch(
   // Only status comments are saved that way; a vote can reuse its ID without being an edit.
   const reportedBefore = headMoved ? [] : (watch.reportedRemarks ?? []);
   const digests = new Map<string, string | null>();
+  let evidence: string | undefined;
   const actionable = fresh.filter((remark) => {
     const routine = isRoutineBotUpdate(remark, watch.reportedPreMergeFailures);
     if (remark.kind !== "issue-comment") return !routine;
     // A routine update in between makes a return to the reported text news again.
     digests.set(remark.id, null);
     if (routine) return false;
-    const digest = remarkDigest(remark);
+    evidence ??= checksKey(detail);
+    const digest = remarkDigest(remark, evidence);
     digests.set(remark.id, digest);
     return (
       remark.editedAt == null ||
