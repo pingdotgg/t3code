@@ -1663,47 +1663,95 @@ function decorateThreadLink(
   anchor.replaceChildren(icon, label);
 }
 
+// Each link whose drawing reads the server's origin, as written, so a late origin redraws only it.
+const writtenLinks = new WeakMap<HTMLAnchorElement, HTMLAnchorElement>();
+
 function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {
   for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if (anchor.dataset.fileChip !== undefined) continue;
-    const href = anchor.getAttribute("href") ?? "";
-    const threadLink = parseChatThreadLinkHref(href, input.serverOrigin);
-    if (threadLink !== null) {
-      const threadPath = threadLinkPath(threadLink);
-      decorateThreadLink(
-        anchor,
-        threadLink,
-        href,
-        resolve,
-        input.environmentLabels,
-        input.serverOrigin,
-      );
-      anchor.setAttribute("href", threadPath);
-      anchor.addEventListener("click", (event) => openThreadLink(event, threadPath));
-      continue;
-    }
-    // apps/web ChatMarkdown's workflow run Link: the run opens in the app, not a reloaded page.
-    const workflowRun = parseWorkflowRunHref(href);
-    if (workflowRun !== null) {
-      const runPath = `/workflows?${new URLSearchParams({ env: workflowRun.environmentId, run: workflowRun.runId })}`;
-      anchor.setAttribute("href", runPath);
-      if ((anchor.textContent ?? "").length === 0)
-        anchor.setAttribute("data-markdown-image-link", "");
-      anchor.addEventListener("click", (event) => openThreadLink(event, runPath));
-      continue;
-    }
-    const host = externalLinkHost(href);
-    if (host === null) continue;
-    anchor.setAttribute("target", "_blank");
-    anchor.setAttribute("rel", "noopener noreferrer");
-    const autolinked = anchor.dataset.pullRequestAutolink;
-    if (autolinked === "commit") anchor.classList.add("font-mono");
-    if ((anchor.textContent ?? "").length === 0) {
-      anchor.setAttribute("data-markdown-image-link", "");
-      continue;
-    }
-    if (autolinked === undefined) decorateExternalLink(anchor, host);
+    decorateLink(anchor, input, resolve);
   }
+}
+
+const threadLinkKey = (href: string, serverOrigin: string | undefined) => {
+  const link = parseChatThreadLinkHref(href, serverOrigin);
+  return link === null ? null : threadLinkPath(link);
+};
+
+/**
+ * The server's origin alone changed: the links it reads differently draw again from their written
+ * form, and the rest of the message, its text and any selection in it, stays as drawn.
+ */
+function redrawOriginLinks(node: HTMLElement, from: MarkdownInput, to: MarkdownInput) {
+  const resolve = messagesFor(to.locale);
+  for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const written = writtenLinks.get(anchor);
+    if (written === undefined) continue;
+    const href = written.getAttribute("href") ?? "";
+    const text = (written.textContent ?? "").trim();
+    if (
+      threadLinkKey(href, from.serverOrigin) === threadLinkKey(href, to.serverOrigin) &&
+      threadLinkKey(text, from.serverOrigin) === threadLinkKey(text, to.serverOrigin)
+    ) {
+      continue;
+    }
+    const fresh = written.cloneNode(true) as HTMLAnchorElement;
+    anchor.replaceWith(fresh);
+    decorateLink(fresh, to, resolve);
+  }
+  const blocks = drawnBlocks.get(node);
+  if (blocks !== undefined) drawnBlocks.set(node, { ...blocks, input: to });
+}
+
+/** `next` is what `drawn` drew but for the server's origin, whose links are redrawn in place. */
+function redrawnForOrigin(node: HTMLElement, drawn: MarkdownInput, next: MarkdownInput) {
+  if (drawn.serverOrigin === next.serverOrigin) return false;
+  if (!sameInput(drawn, { ...next, serverOrigin: drawn.serverOrigin })) return false;
+  redrawOriginLinks(node, drawn, next);
+  return true;
+}
+
+function decorateLink(anchor: HTMLAnchorElement, input: MarkdownInput, resolve: M) {
+  const href = anchor.getAttribute("href") ?? "";
+  const threadLink = parseChatThreadLinkHref(href, input.serverOrigin);
+  const host = externalLinkHost(href);
+  if (threadLink !== null || host !== null) {
+    writtenLinks.set(anchor, anchor.cloneNode(true) as HTMLAnchorElement);
+  }
+  if (threadLink !== null) {
+    const threadPath = threadLinkPath(threadLink);
+    decorateThreadLink(
+      anchor,
+      threadLink,
+      href,
+      resolve,
+      input.environmentLabels,
+      input.serverOrigin,
+    );
+    anchor.setAttribute("href", threadPath);
+    anchor.addEventListener("click", (event) => openThreadLink(event, threadPath));
+    return;
+  }
+  // apps/web ChatMarkdown's workflow run Link: the run opens in the app, not a reloaded page.
+  const workflowRun = parseWorkflowRunHref(href);
+  if (workflowRun !== null) {
+    const runPath = `/workflows?${new URLSearchParams({ env: workflowRun.environmentId, run: workflowRun.runId })}`;
+    anchor.setAttribute("href", runPath);
+    if ((anchor.textContent ?? "").length === 0)
+      anchor.setAttribute("data-markdown-image-link", "");
+    anchor.addEventListener("click", (event) => openThreadLink(event, runPath));
+    return;
+  }
+  if (host === null) return;
+  anchor.setAttribute("target", "_blank");
+  anchor.setAttribute("rel", "noopener noreferrer");
+  const autolinked = anchor.dataset.pullRequestAutolink;
+  if (autolinked === "commit") anchor.classList.add("font-mono");
+  if ((anchor.textContent ?? "").length === 0) {
+    anchor.setAttribute("data-markdown-image-link", "");
+    return;
+  }
+  if (autolinked === undefined) decorateExternalLink(anchor, host);
 }
 
 /** What a chip's click asks of its host; without a host chips stay inert, as before. */
@@ -2247,6 +2295,10 @@ export const MountWordsMarkdown = Mount.make(
         if (input === null || (next !== null && drawn !== null && sameInput(drawn, next))) {
           return Effect.void;
         }
+        if (next !== null && drawn !== null && redrawnForOrigin(node, drawn, next)) {
+          drawn = next;
+          return Effect.void;
+        }
         return draw(input)();
       }).pipe(Effect.as(Component.noop));
     });
@@ -2487,10 +2539,11 @@ export const DrawChatMarkdown = Mount.makeStream(
       });
       if (
         drawn !== null &&
-        sameInput(drawn, input) &&
         drawnActions === input.actions &&
-        drawnResolves === (input.images !== null)
+        drawnResolves === (input.images !== null) &&
+        (sameInput(drawn, input) || redrawnForOrigin(node, drawn, input))
       ) {
+        drawn = input;
         return () => showCopied;
       }
       drawn = input;
