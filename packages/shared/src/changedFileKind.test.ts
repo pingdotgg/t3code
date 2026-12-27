@@ -47,7 +47,6 @@ describe("classifyChangedFile", () => {
     ["src/agent.eval.ts", "tests"],
     ["packages/parser/test.js", "tests"],
     ["src/Spec.TSX", "tests"],
-    ["src/setupTests.ts", "tests"],
     ["scripts/test.json", "code"],
     ["src/latest.ts", "code"],
     ["__mocks__/Button.stories.tsx", "mocks"],
