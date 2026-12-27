@@ -1416,6 +1416,21 @@ const make = Effect.gen(function* () {
     );
   }, Effect.scoped);
 
+  // The run whose result a rerun of `source` inherits, as the orchestrator picks it.
+  const lostWorkOwner = Effect.fnUntraced(function* (
+    thread: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+    source: OrchestrationV2Run,
+  ) {
+    const ownerIds = otherLostWorkOwners(source);
+    if (ownerIds.length === 0) return source;
+    const { providerTurns } = yield* getProjectThreadRecords(thread, ["providerTurns"], {
+      providerTurnAttemptIds: source.activeAttemptId === null ? [] : [source.activeAttemptId],
+    });
+    if (!isRestartNoteSource(source, providerTurns)) return source;
+    const { runs: owners } = yield* getProjectThreadRecords(thread, ["runs"], { runIds: ownerIds });
+    return owners.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
+  });
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1535,7 +1550,7 @@ const make = Effect.gen(function* () {
         while (current.restartContinuationOfRunId !== undefined) {
           const source = (yield* readRunsById([current.restartContinuationOfRunId]))[0];
           if (source === undefined) break;
-          const owner = yield* lostWorkOwner(source);
+          const owner = yield* lostWorkOwner(input, source);
           if (followed.has(owner.id)) return rerun;
           if (owner.ordinal >= current.ordinal) break;
           current = owner;
@@ -1545,17 +1560,6 @@ const make = Effect.gen(function* () {
     });
     const readRunsById = (runIds: ReadonlyArray<RunId>) =>
       getProjectThreadRecords(input, ["runs"], { runIds }).pipe(Effect.map(({ runs }) => runs));
-    // The run whose result a rerun of `source` inherits, as the orchestrator picks it.
-    const lostWorkOwner = Effect.fnUntraced(function* (source: OrchestrationV2Run) {
-      const ownerIds = otherLostWorkOwners(source);
-      if (ownerIds.length === 0) return source;
-      const { providerTurns } = yield* getProjectThreadRecords(input, ["providerTurns"], {
-        providerTurnAttemptIds: source.activeAttemptId === null ? [] : [source.activeAttemptId],
-      });
-      if (!isRestartNoteSource(source, providerTurns)) return source;
-      const owners = yield* readRunsById(ownerIds);
-      return owners.toSorted((a, b) => b.ordinal - a.ordinal)[0] ?? source;
-    });
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const requestedId = input.runId ?? targetRunId;
       const found = runs.find((candidate) => candidate.id === requestedId);
@@ -2932,8 +2936,11 @@ const make = Effect.gen(function* () {
         // Only the message that started the turn: a result can also be steered into a turn that
         // someone else started.
         const wake = messages.find((message) => message.id === run.userMessageId);
+        // A restart can hang one run's lost work on a later run, so its link alone does not say
+        // whose work a continuation redoes.
+        const continued = runs.find((source) => source.id === run.restartContinuationOfRunId);
         const sources = [
-          run.restartContinuationOfRunId,
+          continued === undefined ? undefined : (yield* lostWorkOwner(input, continued)).id,
           wake?.delegatedCompletion?.parentRunId,
           wake?.notification?.sourceRunId,
         ];
