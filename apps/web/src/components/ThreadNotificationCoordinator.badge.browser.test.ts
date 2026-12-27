@@ -661,8 +661,10 @@ it("notifies a side chat follow-up that ran entirely while disconnected", async 
     status: "cached",
   });
   state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
-  await Promise.resolve();
-  expect(TestNotification.sent).toHaveLength(1);
+  // Notifications are delivered in order, so once a later result arrives a duplicate would have too.
+  state.shells.set("one", finished("third-turn", "2026-09-13T07:10:00.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(1));
+  expect(TestNotification.sent).toHaveLength(2);
 });
 
 it.each(["macOS notification", "toast"])(
