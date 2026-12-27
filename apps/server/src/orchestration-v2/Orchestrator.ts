@@ -6943,6 +6943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),
+                      ...(existing.endedWatch?.checksExpected && { checksExpected: true }),
                       remarksThrough: startedAt,
                       remarkIds: [],
                       wakes: 0,
@@ -18899,6 +18900,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      // Work the parent handed out before it was settled still wakes it; a follow-up that began
+      // afterwards is not its own, so the result is only recorded.
+      const { settledOverride, settledAt } = parentProjection.thread;
+      const followedUpAfterSettle =
+        task.id !== forkedFrom.nodeId &&
+        settledOverride === "settled" &&
+        settledAt !== null &&
+        task.startedAt !== null &&
+        DateTime.isLessThanOrEqualTo(settledAt, task.startedAt);
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
@@ -18907,11 +18917,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
-        ...(cancelled
-          ? {
-              cancelledRunId: childRun.id,
-              completionDelivery: { state: "disposed" as const, observedByRunId: null },
-            }
+        ...(cancelled ? { cancelledRunId: childRun.id } : {}),
+        ...(cancelled || followedUpAfterSettle
+          ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
           : {}),
       };
       const completionPlan = yield* planDelegatedCompletionDelivery({

@@ -146,8 +146,8 @@ function copyTail(text: string): string {
 }
 
 /** Keeps the end of the text in its colours, starting on a fresh line when one is near the cut. */
-function keepTail(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
+function keepTail(text: string, maxChars: number) {
+  if (text.length <= maxChars) return { text, truncated: false };
   let start = text.length - maxChars;
   const newline = text.indexOf("\n", start - 1);
   if (newline !== -1 && newline - start < maxChars / 4) {
@@ -158,9 +158,17 @@ function keepTail(text: string, maxChars: number): string {
     if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
   }
   let pen: Pen = {};
-  for (const [sequence] of text.slice(0, start).matchAll(SGR)) pen = applySgr(pen, sequence);
+  // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
+  let styleChars = 0;
+  for (const [sequence] of text.slice(0, start).matchAll(SGR)) {
+    pen = applySgr(pen, sequence);
+    styleChars += sequence.length;
+  }
   const style = penSgr(pen);
-  return (style === PLAIN_SGR ? "" : style) + text.slice(start);
+  return {
+    text: (style === PLAIN_SGR ? "" : style) + text.slice(start),
+    truncated: start > styleChars,
+  };
 }
 
 export function appendTerminalOutput(
@@ -175,13 +183,13 @@ export function appendTerminalOutput(
     state.linePen,
   );
   const full = state.text.slice(0, settled) + folded.text;
-  const text = keepTail(full, maxChars);
+  const { text, truncated } = keepTail(full, maxChars);
   const oversized = chunk.length > 2 * maxChars;
   return {
     text: oversized ? copyTail(text) : text,
     pending: oversized ? copyTail(folded.pending) : folded.pending,
     linePen: folded.linePen,
-    truncated: state.truncated || text.length < full.length,
+    truncated: state.truncated || truncated,
   };
 }
 
