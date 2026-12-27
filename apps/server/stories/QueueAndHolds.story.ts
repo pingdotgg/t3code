@@ -461,23 +461,21 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
-  it.effect("Send now starts a held command whose target turn just ended", () => {
+  it.effect("Send now starts only the held message whose target turn just ended", () => {
     const story = Story.make({ name: "send-now-held-after-target-ended" });
     const t1 = Thread.ref("held-after-target-ended");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "/compact")),
+      Story.when(Thread.queue(t1, "follow-up"), Thread.queue(t1, "still held")),
       Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
       Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
       Story.turnStarts(t1, /agent work/),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "queued:held", "completed"]),
+      Story.runs(t1, ["failed", "queued:held", "queued:held", "completed"]),
       Story.when(Thread.promoteQueued(t1, 0)),
-      Story.call(Provider.compactThread, { threadId: t1 }),
-      Story.succeed(Provider.compactThread),
-      Story.emit(Provider.turnRunning(t1)),
+      Story.turnStarts(t1, "follow-up"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "completed", "completed"]),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
   });
 });
