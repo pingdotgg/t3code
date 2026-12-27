@@ -342,6 +342,7 @@
       }
     ]
   ],
+  "87c2d7d732189ed7": "AK Code",
   "f5d52ecc6e4e824d": [
     "登录 ",
     [
@@ -356,6 +357,7 @@
     ]
   ],
   "46031a631d8ffd36": "正在加载智能体…",
+  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
   "715f10c75e69c6df": "账户",
   "018f9e5edf0f7b0a": [
     "打开 ",
@@ -761,6 +763,7 @@
   ],
   "adf5b34fa8c2558e": "无法保存视频",
   "5d9ec13a4496fad2": "无法保存图片",
+  "060315481699f838": "Allow AK Code to add photos in Settings.",
   "02a856cd05be1a3a": "分享",
   "a2abf7c762846f68": "图片",
   "0b303b3ba7026e1f": "文件",
@@ -3749,6 +3752,7 @@
   "8a8ff278f0e01f14": "刷新云环境",
   "27c4ea0622dd8d08": "尚未连接任何环境。",
   "20fb17df3ae85930": "轻点 + 添加一个。",
+  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
   "30744965b7824336": "关闭",
   "a0027242afc82925": "智能体不会向 T3 团队发送反馈。",
   "67b629d0f2dcabdb": "当我要求时",
@@ -6618,6 +6622,7 @@
   "6522a7e905640488": "中断智能体正在进行的操作",
   "80169c716c793021": "用此消息重新开始轮次",
   "1c536540feb64924": "更新排队消息",
+  "e5a415ec6e6134ad": "Queued",
   "9ee59ea32d0005e8": "工作中",
   "f138564b2bda6c10": "等待中",
   "63cba75f47f3e20a": "闲置",
@@ -7445,6 +7450,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "构建和依赖项缓存（npkill · flutterkill）",
   "9775810a912ece0a": [
@@ -12231,6 +12237,13 @@
   "b069ded57ef01684": "审阅新手引导文案",
   "01f591cca48d38b4": "将编辑器升级到新 API",
   "10205cfa484b5416": "找出在分屏视图中调整窗口大小时侧边栏跳动的原因",
+  "9f6c523d5c8281ea": "In progress",
+  "eea200a1bede92b3": [
+    [
+      "count"
+    ],
+    " waiting"
+  ],
   "654df89ca5d0cb31": "T3 Code 中的智能体将停止加载此服务器。原始配置会保留。你可以在“在你的智能体中找到”中重新启用它。",
   "cbf47c59b0ae22c4": "已登录",
   "a41f942a5d5544d7": "需要登录",
@@ -17296,6 +17309,8 @@
   "06b52c7c27f85367": "Slack 模板",
   "d129dfc48b8d5045": "下次安装时会重新下载缺失的软件包。",
   "163d778831999bac": "重新连接匹配的设备时，Xcode 会恢复调试符号。",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "Xcode 的 DerivedData 目录",
   "2e37b5c637d1802e": "请先退出 Xcode。它会按需重新生成项目索引和构建产物。",
   "8f2133b6403b34d6": "Xcode 缓存",
@@ -17333,6 +17348,8 @@
   "fc08b170b75b082d": "Bun 安装缓存",
   "b69500d68fb98426": "pnpm 存储区",
   "6ddb137f6b974348": "多个项目共用此存储区。离线安装可能会失败，链接的文件也可能仍占用空间。",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cargo 注册表缓存",
   "6fb3dd776bdf0c15": "Go 构建缓存",
   "e70d5f24aa833b2b": "下次构建时，Go 会重新编译之前缓存的软件包。",
@@ -22010,6 +22027,18 @@
     ]
   ],
   "1b6e1300ac4d6db6": "隐藏进度",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "23199986c111d044": "活动构建与通道",
   "660cc8dae49b790d": "无法发送排队消息",
   "5d10a3131a8d5949": "自动化",
@@ -24315,7 +24344,6 @@
   "3191668c53a48a74": "停止录像",
   "b3e9819921187846": "无法打开相机。",
   "ee904ce2d9eb12e8": "无法加载此图片。",
-  "3b4425712658dc07": "请在“设置”中允许 T3 Code 添加照片。",
   "9cbfb8fc9be6b579": [
     "正在监视拉取请求 ",
     [
@@ -24511,26 +24539,6 @@
   "b871ee0fa3883270": "2000px",
   "ff76abc4460e9be7": "原始分辨率",
   "d54b1c23533a3a4c": "原始尺寸",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " 个正在运行"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " 个正在运行"
-        ]
-      }
-    ]
-  ],
   "bbf04c5214fca9bb": "发送方式",
   "cb6e80b32c4159b4": "排队",
   "a49146194dd37d55": "等待当前轮次结束，然后开始新一轮。",
@@ -24752,11 +24760,9 @@
       }
     ]
   ],
-  "5743338afcf5b9ca": "让 T3 Code 中的智能体制作一个小组件",
   "16c8e9fab922a117": "此小组件已被删除",
   "78ec8705c8d14b46": "更新于 {time}",
   "90edb9eecfedfd91": "主屏幕小组件",
-  "ae51556a21bc11d2": "向智能体请求一个小组件，例如“显示我未关闭 PR 的小组件”。然后将 T3 Code 小组件添加到主屏幕并选择它。",
   "c543325e531ea56f": "小组件加载完成前连接已断开。",
   "4d7489f5c0d58939": "此环境的服务器尚不支持主屏幕小组件。",
   "1a6d5148c6afc7b2": "正在加载小组件…",
@@ -24906,21 +24912,21 @@
   "c9dfe145a351c5d0": "主屏幕小组件",
   "2c8c9a369371dbc7": "此应用不支持主屏幕小组件。",
   "6759f4c70136add9": "添加到主屏幕",
-  "24efeff49e81ac53": [
-    "在主屏幕的空白处长按，轻点“编辑”，然后轻点“添加小组件”。搜索 T3 Code 并添加 Custom Widget。然后长按该小组件，轻点“编辑小组件”，选择“",
+  "83138a74f5125654": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
     [
       "title"
     ],
-    "”。"
+    "”."
+  ],
+  "5b8523d117c4f03b": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    [
+      "title"
+    ],
+    "”."
   ],
   "4db0f99622091c2c": "无法加载此小组件。请检查其环境是否已连接。",
-  "443675ffe9650859": [
-    "在主屏幕的空白处长按，轻点“微件”，然后添加 T3 Code 的 Custom Widget。再选择“",
-    [
-      "title"
-    ],
-    "”。"
-  ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "184a922d82984a2b": "插入这些技能说明会使消息过长而无法发送。请缩短草稿或选择更短的技能。",
   "0a0aefcbfebac904": [

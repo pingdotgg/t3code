@@ -5875,6 +5875,7 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "9f6c523d5c8281ea": "In progress",
   "654df89ca5d0cb31": "Os agentes no T3 Code deixarão de carregar este servidor. A configuração original será mantida. Você pode reativá-lo em “Encontrados nos seus agentes”.",
   "b29ec552c308203a": "O T3 Code encerra a sessão, a menos que outra configuração a utilize.",
   "2cc08647bf57a097": [
@@ -10860,6 +10861,8 @@
   "06b52c7c27f85367": "Modelo do Slack",
   "d129dfc48b8d5045": "Os pacotes ausentes serão baixados novamente na próxima instalação.",
   "163d778831999bac": "O Xcode restaura os símbolos de depuração quando você reconecta um dispositivo compatível.",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "DerivedData do Xcode",
   "2e37b5c637d1802e": "Feche o Xcode primeiro. Ele recriará os índices dos projetos e os artefatos de build conforme necessário.",
   "8f2133b6403b34d6": "Caches do Xcode",
@@ -10897,6 +10900,8 @@
   "fc08b170b75b082d": "Cache de instalação do Bun",
   "b69500d68fb98426": "Armazenamento do pnpm",
   "6ddb137f6b974348": "Os projetos compartilham este armazenamento. As instalações offline podem falhar e os arquivos vinculados podem continuar ocupando espaço.",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cache do registro do Cargo",
   "6fb3dd776bdf0c15": "Cache de build do Go",
   "e70d5f24aa833b2b": "O Go recompilará os pacotes em cache no próximo build.",
@@ -20197,6 +20202,18 @@
   ],
   "1d697363bcb20fdf": "Progresso atual",
   "23199986c111d044": "Builds e faixas ativos",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "a66b999aad7ffc17": [
     "Tempo restante: ",
     [
@@ -27869,6 +27886,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Caches de build e dependências (npkill · flutterkill)",
   "f77ac1fe59643605": "Os headers precisam ser um JSON válido.",

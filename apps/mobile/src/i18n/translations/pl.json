@@ -412,6 +412,7 @@
       }
     ]
   ],
+  "87c2d7d732189ed7": "AK Code",
   "f5d52ecc6e4e824d": [
     "Zaloguj się do ",
     [
@@ -426,6 +427,7 @@
     ]
   ],
   "46031a631d8ffd36": "Ładowanie agentów…",
+  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": [
     "Otwórz ",
@@ -897,6 +899,7 @@
   ],
   "adf5b34fa8c2558e": "Nie udało się zapisać filmu",
   "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
+  "060315481699f838": "Allow AK Code to add photos in Settings.",
   "02a856cd05be1a3a": "Udostępnij",
   "a2abf7c762846f68": "Obraz",
   "0b303b3ba7026e1f": "Pliki",
@@ -4516,6 +4519,7 @@
   "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Dotknij +, aby dodać jedno.",
+  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
   "30744965b7824336": "Wyłączone",
   "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi T3.",
   "67b629d0f2dcabdb": "Gdy zapytam",
@@ -7639,6 +7643,7 @@
   "6522a7e905640488": "Przerwij to, co robi agent",
   "80169c716c793021": "Rozpocznij wymianę od nowa tą wiadomością",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
+  "e5a415ec6e6134ad": "Queued",
   "9ee59ea32d0005e8": "Działa",
   "f138564b2bda6c10": "Czeka",
   "63cba75f47f3e20a": "Bezczynny",
@@ -8609,6 +8614,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Pamięć podręczna kompilacji i zależności (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -18352,6 +18358,13 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "9f6c523d5c8281ea": "In progress",
+  "eea200a1bede92b3": [
+    [
+      "count"
+    ],
+    " waiting"
+  ],
   "654df89ca5d0cb31": "Agenci w T3 Code przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "cbf47c59b0ae22c4": "Zalogowano",
   "a41f942a5d5544d7": "Wymagają logowania",
@@ -24128,6 +24141,8 @@
   "06b52c7c27f85367": "Szablon Slacka",
   "d129dfc48b8d5045": "Brakujące pakiety zostaną ponownie pobrane przy następnej instalacji.",
   "163d778831999bac": "Xcode przywróci symbole debugowania, gdy ponownie podłączysz odpowiednie urządzenie.",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "Folder DerivedData w Xcode",
   "2e37b5c637d1802e": "Najpierw zamknij Xcode. W razie potrzeby program odtworzy indeksy projektów i wyniki kompilacji.",
   "8f2133b6403b34d6": "Pamięć podręczna Xcode",
@@ -24165,6 +24180,8 @@
   "fc08b170b75b082d": "Pamięć podręczna instalacji Bun",
   "b69500d68fb98426": "Magazyn pakietów pnpm",
   "6ddb137f6b974348": "Projekty korzystają ze wspólnego magazynu. Instalacje offline mogą się nie powieść, a pliki z dowiązaniami mogą nadal zajmować miejsce.",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Pamięć podręczna rejestru Cargo",
   "6fb3dd776bdf0c15": "Pamięć podręczna kompilacji Go",
   "e70d5f24aa833b2b": "Przy następnej kompilacji Go ponownie skompiluje pakiety z pamięci podręcznej.",
@@ -29687,6 +29704,18 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Ukryj postęp",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "23199986c111d044": "Aktywne kompilacje i ścieżki",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "5d10a3131a8d5949": "Automatyzacja",
@@ -32685,7 +32714,6 @@
   "3191668c53a48a74": "Zatrzymaj nagrywanie wideo",
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
-  "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
   "9cbfb8fc9be6b579": [
     "Obserwowanie pull requestów ",
     [
@@ -32923,38 +32951,6 @@
   "b871ee0fa3883270": "2000px",
   "ff76abc4460e9be7": "pełna rozdzielczość",
   "d54b1c23533a3a4c": "oryginalny rozmiar",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          [
-            "count"
-          ],
-          " działają"
-        ],
-        "many": [
-          [
-            "count"
-          ],
-          " działa"
-        ],
-        "one": [
-          [
-            "count"
-          ],
-          " działa"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " działa"
-        ]
-      }
-    ]
-  ],
   "bbf04c5214fca9bb": "Dostarczanie",
   "cb6e80b32c4159b4": "Kolejkuj",
   "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
@@ -33261,11 +33257,9 @@
       }
     ]
   ],
-  "5743338afcf5b9ca": "Poproś agenta w T3 Code o utworzenie widżetu",
   "16c8e9fab922a117": "Ten widżet został usunięty",
   "78ec8705c8d14b46": "Zaktualizowano {time}",
   "90edb9eecfedfd91": "Widżety na ekranie początkowym",
-  "ae51556a21bc11d2": "Poproś agenta o widżet, np. „widżet z moimi otwartymi PR-ami”. Następnie dodaj widżet T3 Code do ekranu początkowego i wybierz go.",
   "c543325e531ea56f": "Połączenie zostało przerwane przed załadowaniem widżetów.",
   "4d7489f5c0d58939": "Serwer tego środowiska nie obsługuje jeszcze widżetów na ekranie początkowym.",
   "1a6d5148c6afc7b2": "Ładowanie widżetów…",
@@ -33541,21 +33535,21 @@
   "c9dfe145a351c5d0": "Widżet ekranu głównego",
   "2c8c9a369371dbc7": "Widżety ekranu głównego nie są obsługiwane w tej aplikacji.",
   "6759f4c70136add9": "Dodaj do ekranu głównego",
-  "24efeff49e81ac53": [
-    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj T3 Code i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
+  "83138a74f5125654": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    [
+      "title"
+    ],
+    "”."
+  ],
+  "5b8523d117c4f03b": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
     [
       "title"
     ],
     "”."
   ],
   "4db0f99622091c2c": "Nie udało się wczytać tego widżetu. Sprawdź, czy jego środowisko jest połączone.",
-  "443675ffe9650859": [
-    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z T3 Code. Następnie wybierz „",
-    [
-      "title"
-    ],
-    "”."
-  ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "184a922d82984a2b": "Te instrukcje umiejętności sprawiłyby, że wiadomość byłaby zbyt długa do wysłania. Skróć wersję roboczą lub wybierz krótszą umiejętność.",
   "0a0aefcbfebac904": [

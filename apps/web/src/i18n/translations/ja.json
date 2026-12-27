@@ -4150,6 +4150,7 @@
   "b069ded57ef01684": "オンボーディングの文言を見直す",
   "01f591cca48d38b4": "エディターを新しい API に移行",
   "10205cfa484b5416": "分割表示でウィンドウをリサイズするとサイドバーが跳ねる原因を調べる",
+  "9f6c523d5c8281ea": "In progress",
   "654df89ca5d0cb31": "T3 Code のエージェントはこのサーバーを読み込まなくなります。元の設定は残ります。「エージェントで見つかったサーバー」で再度有効にできます。",
   "b29ec552c308203a": "他の設定でこのサインインを使用していない場合、T3 Code はサインアウトします。",
   "2cc08647bf57a097": [
@@ -8865,6 +8866,8 @@
   "06b52c7c27f85367": "Slack のテンプレート",
   "d129dfc48b8d5045": "不足しているパッケージは次回のインストール時に再ダウンロードされます。",
   "163d778831999bac": "対応するデバイスを再接続すると、Xcode がデバッグシンボルを復元します。",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "Xcode の DerivedData",
   "2e37b5c637d1802e": "先に Xcode を終了してください。プロジェクトのインデックスとビルド成果物は必要に応じて再作成されます。",
   "8f2133b6403b34d6": "Xcode のキャッシュ",
@@ -8902,6 +8905,8 @@
   "fc08b170b75b082d": "Bun のインストールキャッシュ",
   "b69500d68fb98426": "pnpm のストア",
   "6ddb137f6b974348": "このストアは複数のプロジェクトで共有されています。オフラインでのインストールに失敗したり、リンクされたファイルが引き続き容量を占めたりする場合があります。",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cargo レジストリのキャッシュ",
   "6fb3dd776bdf0c15": "Go のビルドキャッシュ",
   "e70d5f24aa833b2b": "次回のビルド時に Go がキャッシュにあったパッケージを再コンパイルします。",
@@ -17664,6 +17669,18 @@
   ],
   "1d697363bcb20fdf": "進行中の処理",
   "23199986c111d044": "実行中のビルドとレーン",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "a66b999aad7ffc17": [
     "残り時間の目安：",
     [
@@ -24769,6 +24786,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "ビルドと依存関係のキャッシュ（npkill · flutterkill）",
   "f77ac1fe59643605": "ヘッダーは有効な JSON である必要があります。",

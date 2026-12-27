@@ -5778,6 +5778,7 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "9f6c523d5c8281ea": "In progress",
   "654df89ca5d0cb31": "Agenten in T3 Code laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "b29ec552c308203a": "T3 Code meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
   "2cc08647bf57a097": [
@@ -10772,6 +10773,8 @@
   "06b52c7c27f85367": "Slack-Vorlage",
   "d129dfc48b8d5045": "Fehlende Pakete werden bei der nächsten Installation erneut heruntergeladen.",
   "163d778831999bac": "Xcode stellt die Debugsymbole wieder her, wenn du ein passendes Gerät erneut anschließt.",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "DerivedData von Xcode",
   "2e37b5c637d1802e": "Schließe zuerst Xcode. Bei Bedarf erstellt Xcode die Projektindizes und Build-Artefakte neu.",
   "8f2133b6403b34d6": "Xcode-Caches",
@@ -10809,6 +10812,8 @@
   "fc08b170b75b082d": "Installationscache von Bun",
   "b69500d68fb98426": "pnpm-Paketspeicher",
   "6ddb137f6b974348": "Mehrere Projekte nutzen diesen Speicher. Offline-Installationen können fehlschlagen und verknüpfte Dateien können weiterhin Speicherplatz belegen.",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cache der Cargo-Registry",
   "6fb3dd776bdf0c15": "Go-Build-Cache",
   "e70d5f24aa833b2b": "Beim nächsten Build kompiliert Go die zwischengespeicherten Pakete neu.",
@@ -20231,6 +20236,18 @@
   ],
   "1d697363bcb20fdf": "Laufende Vorgänge",
   "23199986c111d044": "Aktive Builds & Lanes",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "a66b999aad7ffc17": [
     "Restzeit: ",
     [
@@ -27917,6 +27934,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Build- und Abhängigkeits-Caches (npkill · flutterkill)",
   "f77ac1fe59643605": "Header müssen gültiges JSON sein.",

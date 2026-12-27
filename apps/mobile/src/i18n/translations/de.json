@@ -365,6 +365,7 @@
       }
     ]
   ],
+  "87c2d7d732189ed7": "AK Code",
   "f5d52ecc6e4e824d": [
     "Melde dich bei ",
     [
@@ -379,6 +380,7 @@
     " nicht erreichbar"
   ],
   "46031a631d8ffd36": "Agenten werden geladen…",
+  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": [
     "Öffne ",
@@ -809,6 +811,7 @@
   ],
   "adf5b34fa8c2558e": "Video konnte nicht gespeichert werden",
   "5d9ec13a4496fad2": "Bild konnte nicht gespeichert werden",
+  "060315481699f838": "Allow AK Code to add photos in Settings.",
   "02a856cd05be1a3a": "Teilen",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Dateien",
@@ -3945,6 +3948,7 @@
   "8a8ff278f0e01f14": "Cloud-Umgebungen aktualisieren",
   "27c4ea0622dd8d08": "Noch keine Umgebungen verbunden.",
   "20fb17df3ae85930": "Tippe auf +, um eine hinzuzufügen.",
+  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
   "30744965b7824336": "Aus",
   "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
   "67b629d0f2dcabdb": "Wenn ich darum bitte",
@@ -6907,6 +6911,7 @@
   "6522a7e905640488": "Unterbrechen, was der Agent gerade tut",
   "80169c716c793021": "Die Runde mit dieser Nachricht neu beginnen",
   "1c536540feb64924": "Nachricht in der Warteschlange aktualisieren",
+  "e5a415ec6e6134ad": "Queued",
   "9ee59ea32d0005e8": "Arbeitet",
   "f138564b2bda6c10": "Wartet",
   "63cba75f47f3e20a": "Inaktiv",
@@ -7792,6 +7797,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Build- und Abhängigkeits-Caches (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -14095,6 +14101,13 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "9f6c523d5c8281ea": "In progress",
+  "eea200a1bede92b3": [
+    [
+      "count"
+    ],
+    " waiting"
+  ],
   "654df89ca5d0cb31": "Agenten in T3 Code laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
   "cbf47c59b0ae22c4": "Angemeldet",
   "a41f942a5d5544d7": "Anmeldung erforderlich",
@@ -19390,6 +19403,8 @@
   "06b52c7c27f85367": "Slack-Vorlage",
   "d129dfc48b8d5045": "Fehlende Pakete werden bei der nächsten Installation erneut heruntergeladen.",
   "163d778831999bac": "Xcode stellt die Debugsymbole wieder her, wenn du ein passendes Gerät erneut anschließt.",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "DerivedData von Xcode",
   "2e37b5c637d1802e": "Schließe zuerst Xcode. Bei Bedarf erstellt Xcode die Projektindizes und Build-Artefakte neu.",
   "8f2133b6403b34d6": "Xcode-Caches",
@@ -19427,6 +19442,8 @@
   "fc08b170b75b082d": "Installationscache von Bun",
   "b69500d68fb98426": "pnpm-Paketspeicher",
   "6ddb137f6b974348": "Mehrere Projekte nutzen diesen Speicher. Offline-Installationen können fehlschlagen und verknüpfte Dateien können weiterhin Speicherplatz belegen.",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cache der Cargo-Registry",
   "6fb3dd776bdf0c15": "Go-Build-Cache",
   "e70d5f24aa833b2b": "Beim nächsten Build kompiliert Go die zwischengespeicherten Pakete neu.",
@@ -24434,6 +24451,18 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Fortschritt ausblenden",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "23199986c111d044": "Aktive Builds & Lanes",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
   "5d10a3131a8d5949": "Automatisierung",
@@ -26990,7 +27019,6 @@
   "3191668c53a48a74": "Videoaufnahme beenden",
   "b3e9819921187846": "Die Kamera konnte nicht geöffnet werden.",
   "ee904ce2d9eb12e8": "Dieses Bild konnte nicht geladen werden.",
-  "3b4425712658dc07": "Erlaube T3 Code in den Einstellungen, Fotos hinzuzufügen.",
   "9cbfb8fc9be6b579": [
     "Pull Requests ",
     [
@@ -27196,26 +27224,6 @@
   "b871ee0fa3883270": "2000px",
   "ff76abc4460e9be7": "volle auflösung",
   "d54b1c23533a3a4c": "originalgröße",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " läuft"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " laufen"
-        ]
-      }
-    ]
-  ],
   "bbf04c5214fca9bb": "Zustellung",
   "cb6e80b32c4159b4": "Einreihen",
   "a49146194dd37d55": "Wartet, bis die aktuelle Runde endet, und startet dann eine neue Runde.",
@@ -27462,11 +27470,9 @@
       }
     ]
   ],
-  "5743338afcf5b9ca": "Bitte einen Agenten in T3 Code, ein Widget zu erstellen",
   "16c8e9fab922a117": "Dieses Widget wurde gelöscht",
   "78ec8705c8d14b46": "Aktualisiert {time}",
   "90edb9eecfedfd91": "Home-Bildschirm-Widgets",
-  "ae51556a21bc11d2": "Bitte einen Agenten um ein Widget, etwa „ein Widget mit meinen offenen PRs“. Füge dann das T3 Code-Widget zu deinem Home-Bildschirm hinzu und wähle es aus.",
   "c543325e531ea56f": "Die Verbindung wurde getrennt, bevor die Widgets geladen wurden.",
   "4d7489f5c0d58939": "Der Server dieser Umgebung unterstützt noch keine Home-Bildschirm-Widgets.",
   "1a6d5148c6afc7b2": "Widgets werden geladen…",
@@ -27657,21 +27663,21 @@
   "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
   "2c8c9a369371dbc7": "Home-Bildschirm-Widgets werden in dieser App nicht unterstützt.",
   "6759f4c70136add9": "Zum Home-Bildschirm",
-  "24efeff49e81ac53": [
-    "Halte eine freie Stelle auf deinem Home-Bildschirm gedrückt, tippe auf „Bearbeiten“ und dann auf „Widget hinzufügen“. Suche nach T3 Code und füge „Custom Widget“ hinzu. Halte es dann gedrückt, tippe auf „Widget bearbeiten“ und wähle „",
+  "83138a74f5125654": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
     [
       "title"
     ],
-    "“."
+    "”."
+  ],
+  "5b8523d117c4f03b": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    [
+      "title"
+    ],
+    "”."
   ],
   "4db0f99622091c2c": "Dieses Widget konnte nicht geladen werden. Prüfe, ob seine Umgebung verbunden ist.",
-  "443675ffe9650859": [
-    "Halte eine freie Stelle auf deinem Startbildschirm gedrückt, tippe auf „Widgets“ und füge „Custom Widget“ von T3 Code hinzu. Wähle dann „",
-    [
-      "title"
-    ],
-    "“."
-  ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "184a922d82984a2b": "Diese Skill-Anweisungen würden die Nachricht zu lang zum Senden machen. Kürze den Entwurf oder wähle einen kürzeren Skill.",
   "0a0aefcbfebac904": [

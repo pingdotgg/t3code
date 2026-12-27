@@ -363,6 +363,7 @@
       }
     ]
   ],
+  "87c2d7d732189ed7": "AK Code",
   "f5d52ecc6e4e824d": [
     "Logga in på ",
     [
@@ -377,6 +378,7 @@
     ]
   ],
   "46031a631d8ffd36": "Läser in agenter…",
+  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": [
     "Öppna ",
@@ -801,6 +803,7 @@
   ],
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
+  "060315481699f838": "Allow AK Code to add photos in Settings.",
   "02a856cd05be1a3a": "Dela",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
@@ -3972,6 +3975,7 @@
   "8a8ff278f0e01f14": "Uppdatera molnmiljöer",
   "27c4ea0622dd8d08": "Inga miljöer anslutna än.",
   "20fb17df3ae85930": "Tryck på + för att lägga till en.",
+  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
   "30744965b7824336": "Av",
   "a0027242afc82925": "Agenter skickar ingen återkoppling till T3-teamet.",
   "67b629d0f2dcabdb": "När jag ber om det",
@@ -6948,6 +6952,7 @@
   "6522a7e905640488": "Avbryt det agenten gör",
   "80169c716c793021": "Börja om omgången med det här meddelandet",
   "1c536540feb64924": "Uppdatera köat meddelande",
+  "e5a415ec6e6134ad": "Queued",
   "9ee59ea32d0005e8": "Arbetar",
   "f138564b2bda6c10": "Väntar",
   "63cba75f47f3e20a": "Inaktiv",
@@ -7817,6 +7822,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Cache för byggen och beroenden (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -14215,6 +14221,13 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "9f6c523d5c8281ea": "In progress",
+  "eea200a1bede92b3": [
+    [
+      "count"
+    ],
+    " waiting"
+  ],
   "654df89ca5d0cb31": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "cbf47c59b0ae22c4": "Inloggad",
   "a41f942a5d5544d7": "Kräver inloggning",
@@ -19508,6 +19521,8 @@
   "06b52c7c27f85367": "Slack-mall",
   "d129dfc48b8d5045": "Paket som saknas hämtas igen vid nästa installation.",
   "163d778831999bac": "Xcode återställer felsökningssymbolerna när du ansluter en matchande enhet igen.",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "Mappen DerivedData i Xcode",
   "2e37b5c637d1802e": "Stäng Xcode först. Projektindex och byggresultat återskapas vid behov.",
   "8f2133b6403b34d6": "Cache för Xcode",
@@ -19545,6 +19560,8 @@
   "fc08b170b75b082d": "Installationscache för Bun",
   "b69500d68fb98426": "Paketlager för pnpm",
   "6ddb137f6b974348": "Flera projekt delar på lagret. Offlineinstallationer kan misslyckas och länkade filer kan fortfarande ta upp utrymme.",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cache för Cargo-registret",
   "6fb3dd776bdf0c15": "Byggcache för Go",
   "e70d5f24aa833b2b": "Vid nästa bygge kompilerar Go om de cachade paketen.",
@@ -24474,6 +24491,18 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Dölj förlopp",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "23199986c111d044": "Aktiva byggen och spår",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
   "5d10a3131a8d5949": "Automatisering",
@@ -27054,7 +27083,6 @@
   "3191668c53a48a74": "Stoppa videoinspelning",
   "b3e9819921187846": "Det gick inte att öppna kameran.",
   "ee904ce2d9eb12e8": "Det gick inte att läsa in den här bilden.",
-  "3b4425712658dc07": "Tillåt T3 Code att lägga till bilder i Inställningar.",
   "9cbfb8fc9be6b579": [
     "Bevakar pull requests ",
     [
@@ -27259,26 +27287,6 @@
   "b871ee0fa3883270": "2000px",
   "ff76abc4460e9be7": "full upplösning",
   "d54b1c23533a3a4c": "originalstorlek",
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          [
-            "count"
-          ],
-          " körs"
-        ],
-        "other": [
-          [
-            "count"
-          ],
-          " körs"
-        ]
-      }
-    ]
-  ],
   "bbf04c5214fca9bb": "Leverans",
   "cb6e80b32c4159b4": "Köa",
   "a49146194dd37d55": "Väntar tills den aktuella omgången är klar och startar sedan en ny omgång.",
@@ -27528,11 +27536,9 @@
       }
     ]
   ],
-  "5743338afcf5b9ca": "Be en agent i T3 Code att skapa en widget",
   "16c8e9fab922a117": "Den här widgeten har tagits bort",
   "78ec8705c8d14b46": "Uppdaterad {time}",
   "90edb9eecfedfd91": "Widgetar på hemskärmen",
-  "ae51556a21bc11d2": "Be en agent om en widget, till exempel ”en widget med mina öppna PR:er”. Lägg sedan till T3 Code-widgeten på hemskärmen och välj den.",
   "c543325e531ea56f": "Anslutningen bröts innan widgetarna lästes in.",
   "4d7489f5c0d58939": "Servern i den här miljön har inte stöd för widgetar på hemskärmen än.",
   "1a6d5148c6afc7b2": "Läser in widgetar…",
@@ -27724,21 +27730,21 @@
   "c9dfe145a351c5d0": "Hemskärmswidget",
   "2c8c9a369371dbc7": "Hemskärmswidgetar stöds inte i den här appen.",
   "6759f4c70136add9": "Lägg till på hemskärmen",
-  "24efeff49e81ac53": [
-    "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter T3 Code och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
+  "83138a74f5125654": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    [
+      "title"
+    ],
+    "”."
+  ],
+  "5b8523d117c4f03b": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
     [
       "title"
     ],
     "”."
   ],
   "4db0f99622091c2c": "Den här widgeten kunde inte läsas in. Kontrollera att dess miljö är ansluten.",
-  "443675ffe9650859": [
-    "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från T3 Code. Välj sedan ”",
-    [
-      "title"
-    ],
-    "”."
-  ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "184a922d82984a2b": "Färdighetens instruktioner skulle göra meddelandet för långt att skicka. Korta ner utkastet eller välj en kortare färdighet.",
   "0a0aefcbfebac904": [

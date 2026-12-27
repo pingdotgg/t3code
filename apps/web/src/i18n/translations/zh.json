@@ -4262,6 +4262,7 @@
   "b069ded57ef01684": "审阅新手引导文案",
   "01f591cca48d38b4": "将编辑器升级到新 API",
   "10205cfa484b5416": "找出在分屏视图中调整窗口大小时侧边栏跳动的原因",
+  "9f6c523d5c8281ea": "In progress",
   "654df89ca5d0cb31": "T3 Code 中的智能体将停止加载此服务器。原始配置会保留。你可以在“在你的智能体中找到”中重新启用它。",
   "b29ec552c308203a": "如果没有其他配置使用此登录，T3 Code 将退出登录。",
   "2cc08647bf57a097": [
@@ -9020,6 +9021,8 @@
   "06b52c7c27f85367": "Slack 模板",
   "d129dfc48b8d5045": "下次安装时会重新下载缺失的软件包。",
   "163d778831999bac": "重新连接匹配的设备时，Xcode 会恢复调试符号。",
+  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
+  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
   "e59457b01db9a4eb": "Xcode 的 DerivedData 目录",
   "2e37b5c637d1802e": "请先退出 Xcode。它会按需重新生成项目索引和构建产物。",
   "8f2133b6403b34d6": "Xcode 缓存",
@@ -9057,6 +9060,8 @@
   "fc08b170b75b082d": "Bun 安装缓存",
   "b69500d68fb98426": "pnpm 存储区",
   "6ddb137f6b974348": "多个项目共用此存储区。离线安装可能会失败，链接的文件也可能仍占用空间。",
+  "225084e6b99d922a": "ccache",
+  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
   "8c5e1bca48d918bf": "Cargo 注册表缓存",
   "6fb3dd776bdf0c15": "Go 构建缓存",
   "e70d5f24aa833b2b": "下次构建时，Go 会重新编译之前缓存的软件包。",
@@ -17810,6 +17815,18 @@
   ],
   "1d697363bcb20fdf": "当前进度",
   "23199986c111d044": "活动构建与通道",
+  "6f194e985c93827a": [
+    "Collapse lanes for ",
+    [
+      "build"
+    ]
+  ],
+  "2cb8386cd7118dd4": [
+    "Expand lanes for ",
+    [
+      "build"
+    ]
+  ],
   "a66b999aad7ffc17": [
     "预计剩余时间：",
     [
@@ -24958,6 +24975,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
+  "c82124b602d11b8f": "Android ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "构建和依赖项缓存（npkill · flutterkill）",
   "f77ac1fe59643605": "请求头必须是有效的 JSON。",
