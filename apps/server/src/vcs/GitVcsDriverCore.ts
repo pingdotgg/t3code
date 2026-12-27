@@ -5684,7 +5684,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (changes && untrackedRoots.length > 0) {
       const roots = new Set(untrackedRoots);
       for (const file of changes.untrackedFiles) {
-        let root = file.path;
+        // Numstat reports a nested repository as a gitlink without porcelain's trailing slash.
+        let root = roots.has(`${file.path}/`) ? `${file.path}/` : file.path;
         // Porcelain can collapse an entire untracked subtree into one selectable directory.
         while (!roots.has(root)) {
           const slash = root.lastIndexOf("/", root.length - 2);

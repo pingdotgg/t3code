@@ -7124,6 +7124,47 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("counts an untracked nested repository under its porcelain directory name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(NodePath.join(cwd, "subrepo"));
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "subrepo/", insertions: 1, deletions: 0 },
+        ]);
+        assert.equal(status.workingTree.insertions, 1);
+      }),
+    );
+
+    it.effect("counts an untracked rename as separate commit selections against HEAD", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(NodePath.join(cwd, "subrepo"));
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.rename(NodePath.join(cwd, "README.md"), NodePath.join(cwd, "moved.md"));
+        const index = NodePath.join(cwd, ".git", "index");
+        const before = yield* fs.readFile(index);
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(status.branchChanges, {
+          baseRef: null,
+          insertions: 1,
+          deletions: 0,
+        });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "moved.md", insertions: 1, deletions: 0 },
+          { path: "README.md", insertions: 0, deletions: 1 },
+          { path: "subrepo/", insertions: 1, deletions: 0 },
+        ]);
+        assert.equal(status.workingTree.insertions, 2);
+        assert.equal(status.workingTree.deletions, 1);
+        assert.deepStrictEqual(yield* fs.readFile(index), before);
+      }),
+    );
+
     it.effect("counts untracked commit selections before and after the first commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
