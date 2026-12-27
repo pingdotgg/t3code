@@ -286,21 +286,31 @@ export const handoffMenuTarget = (id: string): EnvironmentId | null | undefined 
       : undefined;
 
 /**
- * Links the thread's machine to `machine` ahead of its move. Null once the move can start, else
- * why not.
+ * Watches a thread while its machines link or its project is cloned: the server learns of the move
+ * only after that, so it cannot tell that a message came later. Called before the move starts, it
+ * says why the thread stays, or null.
  */
-export async function linkForHandoff(
-  input: Pick<Parameters<typeof linkWithMintedCode>[0], "machine" | "access" | "mint"> & {
-    readonly link: (create: PeerLinkCreateInput) => Promise<AtomCommandResult<unknown, unknown>>;
-    readonly thread: () => Pick<EnvironmentThreadShell, "source"> | null;
-  },
-  resolve: M = mSource,
-): Promise<string | null> {
+export function watchForMessages(
+  thread: () => Pick<EnvironmentThreadShell, "source"> | null,
+): (resolve?: M) => string | null {
   const lastWritten = () => {
-    const at = input.thread()?.source.latestUserAuthoredMessageAt;
+    const at = thread()?.source.latestUserAuthoredMessageAt;
     return at ? DateTime.toEpochMillis(at) : null;
   };
   const written = lastWritten();
+  return (resolve = mSource) =>
+    lastWritten() === written
+      ? null
+      : resolve(msg("A message sent in the meantime keeps this thread here."));
+}
+
+/** Links the thread's machine to `machine` ahead of its move. Null once linked, else why not. */
+export async function linkForHandoff(
+  input: Pick<Parameters<typeof linkWithMintedCode>[0], "machine" | "access" | "mint"> & {
+    readonly link: (create: PeerLinkCreateInput) => Promise<AtomCommandResult<unknown, unknown>>;
+  },
+  resolve: M = mSource,
+): Promise<string | null> {
   const outcome = await linkWithMintedCode({
     ...input,
     link: async (create) => {
@@ -311,11 +321,7 @@ export async function linkForHandoff(
         : Result.fail(squashAtomCommandFailure(result));
     },
   });
-  if (outcome.kind !== "linked") {
-    return outcome.detail ?? linkBatchFailureLabel(outcome.failure, resolve);
-  }
-  // The server learns of the move only now, so it cannot tell that a message came after it.
-  return lastWritten() === written
+  return outcome.kind === "linked"
     ? null
-    : resolve(msg("A message sent in the meantime keeps this thread here."));
+    : (outcome.detail ?? linkBatchFailureLabel(outcome.failure, resolve));
 }

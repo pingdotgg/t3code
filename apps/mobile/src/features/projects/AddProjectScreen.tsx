@@ -1,3 +1,4 @@
+import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -85,7 +86,12 @@ import * as Cause from "effect/Cause";
 import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { cn } from "../../lib/cn";
-import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
+import {
+  readThreadShell,
+  useProjects,
+  useServerConfigs,
+  waitForProject,
+} from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
@@ -1708,8 +1714,14 @@ export function AddProjectDestinationScreen(props: {
     setError(null);
     const handoff = props.handoff;
     const targetId = environment.environmentId;
+    const messaged = watchForMessages(() => (handoff ? readThreadShell(handoff) : null));
     const move = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
+      const stays = messaged(m);
+      if (stays !== null) {
+        setError(stays);
+        return;
+      }
       if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
         setError(
           gt`A message is still waiting to send from this device. Send or discard it first.`,

@@ -7,6 +7,7 @@ import {
   handoffMachines,
   type HandoffRequestItem,
   linkForHandoff,
+  watchForMessages,
 } from "@t3tools/client-runtime/handoff-request";
 import { threadMoveWaits } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -137,18 +138,19 @@ export function ThreadHandoffForm(props: {
       setError(message);
     };
     if (chosen.toLink !== null) {
+      const messaged = watchForMessages(() => readThreadShell(props.threadRef));
       const failure = await linkForHandoff(
         {
           machine: chosen.toLink,
           access,
           mint: mintPairingCodeOn,
           link: (input) => link({ environmentId, input }),
-          thread: () => readThreadShell(props.threadRef),
         },
         m,
       );
-      if (failure !== null) {
-        stop(failure);
+      const stays = failure ?? messaged(m);
+      if (stays !== null) {
+        stop(stays);
         return;
       }
       linked.refresh();

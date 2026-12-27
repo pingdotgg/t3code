@@ -8,6 +8,7 @@ import {
   handoffMachines,
   type HandoffRequestItem,
   linkForHandoff,
+  watchForMessages,
 } from "@t3tools/client-runtime/handoff-request";
 import { threadMoveWaits } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -208,6 +209,9 @@ export function ThreadHandoffForm(props: {
       setError(message);
     };
     if (chosen.toLink !== null) {
+      const messaged = watchForMessages(() =>
+        appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef)),
+      );
       const failure = await linkForHandoff(
         {
           machine: chosen.toLink,
@@ -220,13 +224,12 @@ export function ThreadHandoffForm(props: {
               { environmentId, input },
               { reportFailure: false, reportDefect: false },
             ),
-          thread: () =>
-            appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef)),
         },
         mNow,
       );
-      if (failure !== null) {
-        stop(failure);
+      const stays = failure ?? messaged(mNow);
+      if (stays !== null) {
+        stop(stays);
         return;
       }
       appAtomRegistry.refresh(linkedAtom);

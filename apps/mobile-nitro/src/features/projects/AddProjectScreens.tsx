@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
 import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -69,7 +70,7 @@ import {
 } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -745,8 +746,16 @@ export function AddProjectDestinationScreen() {
     }
     dismissKeyboard();
     setError(null);
+    const messaged = watchForMessages(() =>
+      handoff ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(handoff)) : null,
+    );
     const finishHandoff = async (projectId: ProjectId) => {
       if (!handoff) return;
+      const stays = messaged(mNow);
+      if (stays !== null) {
+        setError(stays);
+        return;
+      }
       const result = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,

@@ -1116,6 +1116,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(notFound),
     );
 
+  /** A held run, as a Stop leaves a subagent's report, starts nothing by itself. */
+  const keepsMoveWaiting = (run: OrchestrationV2Run) =>
+    run.queueHeld !== true &&
+    ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status);
+
   const hasQueuedInstructions = (threadId: ThreadId, runs: ReadonlyArray<OrchestrationV2Run>) => {
     const messageIds = runs.flatMap((run) => (run.status === "queued" ? [run.userMessageId] : []));
     return messageIds.length === 0
@@ -1153,6 +1158,24 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* requireMovable(records.thread);
+      const cwd =
+        records.thread.worktreePath ??
+        (yield* projects.getById(records.thread.projectId).pipe(
+          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+      const scratch =
+        notGit &&
+        records.thread.worktreePath !== null &&
+        (yield* managedFolders.isScratchProject(records.thread.projectId));
+      // The move would refuse it once accepted. Said here, no machine is linked for it either.
+      if (notGit && !scratch) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "This thread's folder is not a Git repository with a commit, so it cannot move.",
+        });
+      }
       const now = yield* DateTime.now;
       const listed = yield* (
         environmentId === undefined
@@ -1173,24 +1196,6 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      const cwd =
-        records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
-      const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
-      const scratch =
-        notGit &&
-        records.thread.worktreePath !== null &&
-        (yield* managedFolders.isScratchProject(records.thread.projectId));
-      // The move would refuse it once accepted. Said here, no machine is linked for it either.
-      if (notGit && !scratch) {
-        return yield* new ThreadHandoffError({
-          reason: "refused",
-          message: "This thread's folder is not a Git repository with a commit, so it cannot move.",
-        });
-      }
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1419,9 +1424,7 @@ const make = Effect.gen(function* () {
       // A turn that ended during the lookup may have brought a message that keeps the thread here.
       const busy =
         runs.at(-1)?.id !== records.runs.at(-1)?.id ||
-        [...records.runs, ...runs].some((run) =>
-          ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
-        );
+        [...records.runs, ...runs].some(keepsMoveWaiting);
       const base = {
         handoffId,
         environmentId: input.environmentId,
@@ -1558,24 +1561,21 @@ const make = Effect.gen(function* () {
             ? undefined
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
-        const writtenSince = records.messages.some(
+        const queued = new Set(
+          records.runs.flatMap((run) => (run.status === "queued" ? [run.userMessageId] : [])),
+        );
+        const keepsHere = records.messages.some(
           (message) =>
             bringsNewInstructions(message) &&
-            asked !== undefined &&
-            DateTime.isGreaterThan(message.createdAt, asked),
+            (queued.has(message.id) ||
+              (asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked))),
         );
-        if (writtenSince || (yield* hasQueuedInstructions(threadId, records.runs))) {
+        if (keepsHere) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
           return;
         }
-        // A subagent's queued report runs as a turn of its own first, so the move brings it. One
-        // that is held, as a Stop leaves it, starts no turn.
-        const works = records.runs.some(
-          (run) =>
-            run.queueHeld !== true &&
-            ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
-        );
-        if (works || (yield* subagentsStillWork(threadId))) return;
+        // A subagent's queued report runs as a turn of its own first, so the move brings it.
+        if (records.runs.some(keepsMoveWaiting) || (yield* subagentsStillWork(threadId))) return;
         const { acceptedAt: _accepted, ...moving } = handoff;
         yield* setHandoff(threadId, "pending", { ...moving, state: "departing" }, "departing");
       }

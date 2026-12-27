@@ -8,6 +8,7 @@ import {
   handoffMachines,
   type HandoffRequestItem,
   linkForHandoff,
+  watchForMessages,
 } from "@t3tools/client-runtime/handoff-request";
 import { threadMoveWaits } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -137,6 +138,14 @@ export function ThreadHandoffForm(props: {
   const submit = async () => {
     if (chosen === undefined || inFlight.current) return;
     begin();
+    const messaged = watchForMessages(() => readThreadShell(props.threadRef));
+    // Closing the dialog while it linked or cloned is a change of mind.
+    const stays = () => {
+      if (dialog && !dialog.isOpen()) return true;
+      const reason = messaged(m);
+      if (reason !== null) stop(reason);
+      return reason !== null;
+    };
     if (chosen.toLink !== null) {
       const failure = await linkForHandoff(
         {
@@ -144,7 +153,6 @@ export function ThreadHandoffForm(props: {
           access,
           mint: mintPairingCodeOn,
           link: (input) => link({ environmentId, input }),
-          thread: () => readThreadShell(props.threadRef),
         },
         m,
       );
@@ -153,16 +161,17 @@ export function ThreadHandoffForm(props: {
         return;
       }
       linked.refresh();
+      if (stays()) return;
     }
     if (project.clone) {
       stop(null);
-      project.clone((projectId) => void move(chosen, projectId));
+      project.clone((projectId) => {
+        if (!stays()) void move(chosen, projectId);
+      });
     } else await move(chosen, action.projectId);
   };
 
   const move = async (chosen: HandoffMachine, projectId: ProjectId | undefined) => {
-    // Closing the dialog while it linked or cloned is a change of mind.
-    if (dialog && !dialog.isOpen()) return;
     begin();
     dialog?.close();
     const result = await start({
