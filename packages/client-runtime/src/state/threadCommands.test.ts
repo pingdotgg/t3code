@@ -254,69 +254,90 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   };
 });
 
-it.effect("a queued run frees the next send before its dispatch reply arrives", () =>
-  Effect.gen(function* () {
-    const updates = yield* Queue.unbounded<EnvironmentThreadState>();
-    const h = yield* makeHarness({ threadChanges: Stream.fromQueue(updates) });
-    const threadId = v2Projection.thread.id;
-    const send = (messageId: MessageId) =>
-      h.commands.startTurn.run(h.registry, {
-        environmentId: ENVIRONMENT_ID,
-        input: {
-          threadId,
-          message: { messageId, role: "user", text: "Check the tests", attachments: [] },
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          dispatchMode: "queue",
-        },
-      });
-    const messageId = MessageId.make("first");
-    const first = yield* Effect.forkChild(send(messageId));
-    const pending = yield* Queue.take(h.requests);
-    const second = yield* Effect.forkChild(send(MessageId.make("second")));
-    const queued = {
-      id: RunId.make("queued"),
-      threadId,
-      ordinal: 2,
-      providerInstanceId: v2Projection.thread.providerInstanceId,
-      modelSelection: v2Projection.thread.modelSelection,
-      providerThreadId: null,
-      userMessageId: messageId,
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "queued" as const,
-      requestedAt: NOW,
-      startedAt: null,
-      completedAt: null,
-      checkpointId: null,
-      contextHandoffId: null,
-    };
-    const update = (
-      sequence: number,
-      status: "live" | "cached",
-      userMessageId: MessageId,
-      runStatus: "queued" | "running" = "queued",
-    ) =>
-      Queue.offer(updates, {
+it.effect.each(["queue", "auto", "steer"] as const)(
+  "%s releases the next send when the host shows both the queued run and its message",
+  (dispatchMode) =>
+    Effect.gen(function* () {
+      const threadId = v2Projection.thread.id;
+      const messageId = MessageId.make("first");
+      const queued = {
+        id: RunId.make("queued"),
+        threadId,
+        ordinal: 2,
+        providerInstanceId: v2Projection.thread.providerInstanceId,
+        modelSelection: v2Projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: messageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "queued" as const,
+        requestedAt: NOW,
+        startedAt: null,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const message = {
+        id: messageId,
+        threadId,
+        runId: queued.id,
+        nodeId: null,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        role: "user" as const,
+        text: "Check the tests",
+        attachments: [],
+        streaming: false,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
+      const update = (
+        sequence: number,
+        status: "live" | "cached",
+        userMessageId: MessageId,
+        runStatus: "queued" | "running" = "queued",
+        messages = [message],
+      ): EnvironmentThreadState => ({
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
         sequence,
         status,
         data: Option.some({
           ...v2Projection,
           runs: [{ ...queued, userMessageId, status: runStatus }],
+          messages,
         }),
       });
-    yield* update(0, "live", messageId, "running");
-    yield* update(1, "cached", messageId);
-    yield* update(2, "live", MessageId.make("unrelated"));
-    yield* update(3, "live", messageId);
-    expect(yield* Fiber.join(first)).toEqual({ sequence: 3 });
-    const next = yield* Queue.take(h.requests);
-    expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
-    yield* Deferred.succeed(pending.reply, { sequence: 3 });
-    yield* Deferred.succeed(next.reply, { sequence: 4 });
-    expect(yield* Fiber.join(second)).toEqual({ sequence: 4 });
-  }),
+      const ready = yield* Deferred.make<void>();
+      const threadChanges = Stream.make(
+        update(0, "live", messageId, "running"),
+        update(1, "cached", messageId),
+        update(2, "live", MessageId.make("unrelated")),
+        update(3, "live", messageId, "queued", []),
+        update(4, "live", messageId),
+      ).pipe(Stream.onStart(Deferred.await(ready)));
+      const h = yield* makeHarness({ threadChanges });
+      const send = (messageId: MessageId) =>
+        h.commands.startTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId,
+            message: { messageId, role: "user", text: "Check the tests", attachments: [] },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            dispatchMode,
+          },
+        });
+      const first = yield* Effect.forkChild(send(messageId));
+      const pending = yield* Queue.take(h.requests);
+      const second = yield* Effect.forkChild(send(MessageId.make("second")));
+      yield* Deferred.succeed(ready, undefined);
+      expect(yield* Fiber.join(first)).toEqual({ sequence: 4 });
+      const next = yield* Queue.take(h.requests);
+      expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
+      yield* Deferred.succeed(pending.reply, { sequence: 4 });
+      yield* Deferred.succeed(next.reply, { sequence: 5 });
+      expect(yield* Fiber.join(second)).toEqual({ sequence: 5 });
+    }),
 );
 
 describe("history loading", () => {

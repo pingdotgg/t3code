@@ -51,6 +51,8 @@ import { useEnvironmentScope } from "../../state/session";
 import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { acknowledgedThreadMessagesAtom } from "../../state/acknowledged-thread-messages";
+import { useThreadOutboxMessages } from "../../state/use-thread-outbox";
 import {
   beginQueuedRunEdit,
   isQueuedRunEditSaving,
@@ -175,7 +177,23 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
+  const outbox = useThreadOutboxMessages()[threadKey];
+  const acknowledged = useAtomValue(acknowledgedThreadMessagesAtom);
+  // A run can reach the sheet one update before its message. Keep the local
+  // preview until the server supplies the text and files used for editing.
+  const queuedRuns = (workflow?.queuedRuns ?? []).map((entry) => {
+    if (entry.message) return entry;
+    const local =
+      outbox?.find((row) => row.messageId === entry.messageId) ??
+      acknowledged.find(
+        (row) =>
+          row.environmentId === target.environmentId &&
+          row.threadId === target.threadId &&
+          row.messageId === entry.messageId,
+      );
+    if (!local) return entry;
+    return { ...entry, text: local.text || local.attachments.map((file) => file.name).join(", ") };
+  });
   const mentionedModels = useModelMentions(
     target.environmentId,
     queuedRuns.map(({ text }) => text).join("\n"),
@@ -200,6 +218,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (action === "edit") {
       if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
+      if (!entry.message) return;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -332,7 +351,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: editBlockedReason !== null || message === undefined,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,

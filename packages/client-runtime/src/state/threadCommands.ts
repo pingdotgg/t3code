@@ -158,21 +158,31 @@ export function createThreadEnvironmentAtoms<R, E>(
   }
 
   const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
-    if (input.bootstrap || input.dispatchMode !== "queue") return yield* startThreadTurn(input);
+    if (input.bootstrap || input.dispatchMode === "restart" || input.dispatchMode === "start")
+      return yield* startThreadTurn(input);
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
     const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
-    // A queued run already proves the host accepted this message. Waiting for it to finish
-    // would block the next send behind a delayed dispatch reply, possibly for a whole turn.
+    // The host can queue Auto and Steer too. The run can arrive before its message,
+    // so wait for both before the outbox drops its local text and attachments.
     const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
       Stream.filter(
         (state) =>
           state.status === "live" &&
-          Option.exists(state.data, (thread) =>
-            thread.runs.some(
+          Option.exists(state.data, (thread) => {
+            const queued = thread.runs.find(
               (run) => run.status === "queued" && run.userMessageId === input.message.messageId,
-            ),
-          ),
+            );
+            return (
+              queued !== undefined &&
+              thread.messages.some(
+                (message) =>
+                  message.id === queued.userMessageId &&
+                  message.runId === queued.id &&
+                  message.role === "user",
+              )
+            );
+          }),
       ),
       Stream.runHead,
       Effect.flatMap(
