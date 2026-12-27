@@ -7127,7 +7127,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     it.effect("counts untracked files against HEAD when the branch comparison pairs them", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
-        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let headReads = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("--numstat") &&
+            command.args.includes("--no-renames") &&
+            command.options.env?.GIT_INDEX_FILE !== undefined
+          ) {
+            headReads++;
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const read = () => driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
         yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["branch", "-M", "main"]);
         yield* writeTextFile(cwd, "restored.txt", "one\ntwo\n");
@@ -7136,17 +7152,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
         yield* git(cwd, ["rm", "restored.txt"]);
         yield* git(cwd, ["commit", "-m", "remove file"]);
-        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\nthree\n");
+        yield* writeTextFile(cwd, "restored.txt", "one\nthree\nfour\n");
         yield* initRepoWithCommit(NodePath.join(cwd, "subrepo"));
         const fs = yield* FileSystem.FileSystem;
         yield* fs.rename(NodePath.join(cwd, "README.md"), NodePath.join(cwd, "moved.md"));
         const index = NodePath.join(cwd, ".git", "index");
         const before = yield* fs.readFile(index);
-        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        const status = yield* read();
         assert.deepStrictEqual(status.branchChanges, {
           baseRef: "main",
-          insertions: 2,
-          deletions: 0,
+          insertions: 3,
+          deletions: 1,
         });
         assert.deepStrictEqual(status.workingTree.files, [
           { path: "moved.md", insertions: 1, deletions: 0 },
@@ -7156,6 +7172,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         ]);
         assert.equal(status.workingTree.insertions, 5);
         assert.deepStrictEqual(yield* fs.readFile(index), before);
+        assert.deepStrictEqual((yield* read()).workingTree, status.workingTree);
+        assert.equal(headReads, 1, "polls reuse the HEAD comparison");
+        yield* writeTextFile(cwd, "moved.md", "# test\nmore\n");
+        assert.equal((yield* read()).workingTree.insertions, 6);
       }),
     );
 
