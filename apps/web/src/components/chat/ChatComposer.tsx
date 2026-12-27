@@ -647,6 +647,8 @@ export interface ChatComposerProps {
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
     },
   ) => void;
+  /** Answers the open question once its dictation ends, even after the composer shows another thread. */
+  captureDetachedAnswer?: () => () => void;
   onResume: () => void;
   onInterrupt: () => void;
   onSelectActivePendingUserInputOption: (questionId: string, optionValue: string) => boolean;
@@ -823,6 +825,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onSteerNextQueuedMessage,
     threadOwesWork,
     captureDetachedSend,
+    captureDetachedAnswer,
     onResume,
     onInterrupt,
     onSelectActivePendingUserInputOption,
@@ -3043,7 +3046,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
           canSteer,
         });
-      const capturedDetachedSend = captureDetachedSend?.() ?? null;
+      const capturedDetachedSend =
+        questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
+      // An answer is read from the question's stored draft, so it needs no send context.
+      const capturedDetachedAnswer =
+        questionAttachmentTarget === null ? null : (captureDetachedAnswer?.() ?? null);
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
@@ -3055,7 +3062,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });
           return;
         }
-        if (!capturedDetachedSend || !capturedSendContext) return;
+        if (!capturedDetachedAnswer && (!capturedDetachedSend || !capturedSendContext)) return;
         if (hasPendingKeys(queuedOwnerKey)) {
           toastManager.add({
             type: "info",
@@ -3080,6 +3087,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
           onSend: (sendEvent) => {
+            if (capturedDetachedAnswer) {
+              capturedDetachedAnswer();
+              return true;
+            }
+            if (!capturedDetachedSend || !capturedSendContext) return false;
             capturedDetachedSend(sendEvent, resolvedDispatchMode, sendIntent, undefined, {
               prompt: transcribedText,
               sendContext: {

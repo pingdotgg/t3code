@@ -3658,7 +3658,7 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const { onSend, captureDetachedSend } = useComposerSend({
+  const { onSend, captureDetachedSend, captureDetachedAnswer } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
     routeThreadKey,
@@ -4671,6 +4671,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 threadOwesWork={threadOwesWorkStable}
                                 captureDetachedSend={captureDetachedSend}
+                                captureDetachedAnswer={captureDetachedAnswer}
                                 onResume={onComposerResumeStable}
                                 onInterrupt={onInterruptStable}
                                 onSelectActivePendingUserInputOption={

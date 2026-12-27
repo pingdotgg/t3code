@@ -1191,15 +1191,17 @@ export const Composer = memo(function Composer(props: {
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // Local commands never queue or steer.
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: draft,
-    holdsOnlyText: attachments.length === 0,
-    sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
-    usageLimits: local.offersUsageLimits,
-    codexFeedback: local.codexFeedback && !redirectsApproval,
-    fork: local.handlesFork,
-    freshSession: local.offersFreshSession && !redirectsApproval,
-  });
+  const runsLocally = (text: string, holdsOnlyText: boolean) =>
+    composerRunsDraftLocally({
+      text,
+      holdsOnlyText,
+      sideChat: props.run !== undefined && props.onSend === undefined && !redirectsApproval,
+      usageLimits: local.offersUsageLimits,
+      codexFeedback: local.codexFeedback && !redirectsApproval,
+      fork: local.handlesFork,
+      freshSession: local.offersFreshSession && !redirectsApproval,
+    });
+  const draftRunsLocally = runsLocally(draft, attachments.length === 0);
   const presentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
@@ -1550,19 +1552,20 @@ export const Composer = memo(function Composer(props: {
         return;
       const typed = readComposerDraft(draftKey).text;
       const text = trimMessageText(typed);
-      // A new chat, a queued-message edit, a command and an approval to decline need their
-      // screen: those stay in the draft.
+      const sending = readDraftAttachments(draftKey);
+      // A new chat, a queued-message edit, a command the composer runs itself and an approval
+      // to decline need their screen: those stay in the draft.
       if (
         thread === null ||
         queuedEdit !== null ||
-        (props.run?.approvals.length ?? 0) > 0 ||
+        redirectsApproval ||
         draftImportsPending(draftKey) ||
-        text.startsWith("/")
+        runsLocally(typed, sending.length === 0)
       )
         return;
       void performSend(
         followUp,
-        readDraftAttachments(draftKey),
+        sending,
         typed,
         text,
         composerDraftContext(draftKey, text),
@@ -1589,6 +1592,9 @@ export const Composer = memo(function Composer(props: {
     if (!dictation.takeQueuedSend()) return;
     queuedFollowUp.current = null;
     if (queued !== null && queued.draftKey !== draftKey) return;
+    // With the screen covered, an approval that arrived meanwhile was never seen, and sending
+    // would decline it: the text waits in the draft.
+    if (redirectsApproval && !navigation.isFocused()) return;
     void send(queued?.followUp);
   });
   // Wait until the render includes both the voice result and any late imports.

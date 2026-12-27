@@ -228,7 +228,7 @@ export interface ThreadComposerProps {
   readonly onResumeQueue: (() => Promise<void>) | null;
   /**
    * `stillSendable` reports whether the draft is unchanged after any wait before sending.
-   * `detached` marks a dictated send that finishes after this composer closed.
+   * `detached` marks a dictated send that finishes with this composer closed or its screen covered.
    */
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
@@ -426,15 +426,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       props.serverConfig?.usageLimitSources ?? [],
     );
   const handlesFork = queuedEdit === null && !props.redirectsApproval;
-  const draftRunsLocally = composerRunsDraftLocally({
+  const runsLocally = (draft: {
+    readonly text: string;
+    readonly attachments: ReadonlyArray<unknown>;
+    readonly context?: unknown;
+  }) =>
+    composerRunsDraftLocally({
+      text: draft.text,
+      holdsOnlyText: draft.attachments.length === 0,
+      // A redirect's text answers its approval, so `/side` there is that text.
+      sideChat: !props.redirectsApproval,
+      usageLimits: usageLimitsOffered,
+      codexFeedback: selectedProviderStatus?.driver === "codex",
+      fork: handlesFork && draft.context === undefined,
+      freshSession: props.onFreshSession !== undefined && draft.context === undefined,
+    });
+  const draftRunsLocally = runsLocally({
     text: draftMessage,
-    holdsOnlyText: draftAttachments.length === 0,
-    // A redirect's text answers its approval, so `/side` there is that text.
-    sideChat: !props.redirectsApproval,
-    usageLimits: usageLimitsOffered,
-    codexFeedback: selectedProviderStatus?.driver === "codex",
-    fork: handlesFork && draftContext === undefined,
-    freshSession: props.onFreshSession !== undefined && draftContext === undefined,
+    attachments: draftAttachments,
+    context: draftContext,
   });
   const sendPresentation = resolveComposerSendPresentation(
     {
@@ -835,7 +845,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    // Only a dictated send reaches here with the screen covered. An approval that arrived
+    // meanwhile was never seen, so that send must not decline it.
+    const sent = await settlePromise(() =>
+      onSendMessage(followUp, stillSendable, !navigation.isFocused()),
+    );
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
@@ -876,9 +890,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.queueSend(() => {
       if (shownDraftKeyRef.current === composerDraftKey) return sendFromComposer();
       // The composer closed or shows another thread, so the saved draft is sent as it is. A new
-      // task, a queued-message edit and a command need their screen: those stay in the draft.
+      // task, a queued-message edit and a command the composer runs itself need their screen:
+      // those stay in the draft.
       if (props.isDraft || queuedEdit !== null || nativePasteSubmit.isPending()) return;
-      if (getComposerDraftSnapshot(composerDraftKey).text.trimStart().startsWith("/")) return;
+      if (runsLocally(getComposerDraftSnapshot(composerDraftKey))) return;
       void onSendMessage(followUp, undefined, true);
     });
   };

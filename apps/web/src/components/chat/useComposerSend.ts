@@ -2109,5 +2109,7 @@ export function useComposerSend(input: ComposerSendInput) {
   // No load-balancing refresh: it bails once the draft is no longer displayed, which is the
   // only time a detached send runs, so the draft keeps the environment it was dictated for.
   const captureDetachedSend = useStableCallback(() => onSend);
-  return { onSend: onSendWithRouting, captureDetachedSend };
+  // This render's, so it still answers this thread's question once another thread is shown.
+  const captureDetachedAnswer = useStableCallback(() => onAdvanceActivePendingUserInput);
+  return { onSend: onSendWithRouting, captureDetachedSend, captureDetachedAnswer };
 }
