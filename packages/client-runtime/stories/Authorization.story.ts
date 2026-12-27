@@ -464,6 +464,20 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     ),
   );
 
+  it.effect("reconnects over the learned LAN address while T3 Connect is unreachable", () =>
+    learnedLan("learned-lan-relay-outage")(
+      ...connectLan(),
+      Auth.setRelay(lanBox, { connectFault: { kind: "silent" } }),
+      Auth.setRelayDpop(lanBox, { expiresInMs: -1_000 }),
+      Story.Client.restart(),
+      Story.advance("30 seconds"),
+      Story.Connection.expectState(lanBox, {
+        phase: "connected",
+        prepared: { httpBaseUrlContains: lanEndpoint.httpBaseUrl },
+      }),
+    ),
+  );
+
   it.effect("renews a live socket at the learned LAN address before expiry", () =>
     learnedLan("learned-lan-live-renewal")(
       ...connectLan(),
