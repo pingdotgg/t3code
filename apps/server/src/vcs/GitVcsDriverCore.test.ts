@@ -7124,6 +7124,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("counts untracked commit selections before and after the first commit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        const read = () => driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        yield* writeTextFile(cwd, "README.md", "one\ntwo\nthree\n");
+        yield* writeTextFile(cwd, "src/a.txt", "a\nb");
+        yield* writeTextFile(cwd, "src/sub/b.txt", "1\n2\n3\n4\n5\n");
+        const initial = yield* read();
+        assert.deepStrictEqual(initial.workingTree.files, [
+          { path: "README.md", insertions: 3, deletions: 0 },
+          { path: "src/", insertions: 7, deletions: 0 },
+        ]);
+        assert.equal(initial.workingTree.insertions, 10);
+        assert.equal(yield* git(cwd, ["ls-files"]), "");
+
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "-m",
+          "initial",
+        ]);
+        yield* writeTextFile(cwd, "README.md", "one\ntwo\nthree\nfour\nfive\n");
+        yield* writeTextFile(cwd, "new.txt", "1\n2\n3\n4\n");
+        const mixed = yield* read();
+        assert.equal(mixed.workingTree.insertions, 6);
+        assert.equal(mixed.workingTree.deletions, 0);
+        yield* git(cwd, ["add", "new.txt"]);
+        assert.deepStrictEqual((yield* read()).workingTree, mixed.workingTree);
+      }),
+    );
+
     it.effect("reads Changes totals with untracked files when requested", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7151,6 +7188,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 4,
           deletions: 0,
         });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "nested/", insertions: 2, deletions: 0 },
+          { path: "new [1].txt", insertions: 1, deletions: 0 },
+        ]);
+        assert.equal(status.workingTree.insertions, 3);
         yield* driver.ensureRemote({ cwd: alias, preferredName: "origin", url: cwd });
         assert.isTrue((yield* driver.statusDetailsLocal(alias)).hasOriginRemote);
         assert.isUndefined((yield* driver.statusDetailsLocal(cwd)).branchChanges);

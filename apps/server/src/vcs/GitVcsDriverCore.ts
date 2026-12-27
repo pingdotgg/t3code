@@ -5646,7 +5646,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
             Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS),
           );
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    const [baseAheadCount, changes] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
@@ -5679,9 +5679,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
+    const branchChanges = changes?.branchChanges;
+    const untrackedInsertions = new Map<string, number>();
+    if (changes && untrackedRoots.length > 0) {
+      const roots = new Set(untrackedRoots);
+      for (const file of changes.untrackedFiles) {
+        let root = file.path;
+        // Porcelain can collapse an entire untracked subtree into one selectable directory.
+        while (!roots.has(root)) {
+          const slash = root.lastIndexOf("/", root.length - 2);
+          if (slash < 0) break;
+          root = root.slice(0, slash + 1);
+        }
+        if (roots.has(root)) {
+          untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + file.additions);
+        }
+      }
+    }
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
-      files.push({ path: filePath, insertions: 0, deletions: 0 });
+      const count = untrackedInsertions.get(filePath) ?? 0;
+      insertions += count;
+      files.push({ path: filePath, insertions: count, deletions: 0 });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 
@@ -7969,7 +7988,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
-      return { baseRef, ...options.workingTreeTotals };
+      return { branchChanges: { baseRef, ...options.workingTreeTotals }, untrackedFiles: [] };
     }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
@@ -8061,12 +8080,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     untrackedTotalsFailures.delete(cwd);
     const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
-    const readNumstat = (ref: string) =>
+    const readNumstat = (ref: string, onlyUntracked = false) =>
       executeGit(
         "GitVcsDriver.readBranchChangeTotals",
         cwd,
         // Plumbing: porcelain diff refreshes and rewrites the real index, taking index.lock.
-        [...gitConfigArgs, ...pollStatConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...gitConfigArgs,
+          ...pollStatConfig,
+          "diff-index",
+          onlyUntracked ? "--no-renames" : "-M",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+          ...(onlyUntracked ? pathspecs : []),
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
@@ -8112,12 +8141,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
-    for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
+    const files = parseReviewNumstatWithMeta(result.stdout).files;
+    for (const file of files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    return { baseRef, insertions, deletions };
+    // A branch diff may include committed edits or pair a new file with a deletion.
+    // Reuse its temporary index but compare those paths to HEAD in that case.
+    let untrackedFiles = files;
+    if (
+      roots.length > 0 &&
+      ((mergeBase !== "HEAD" && mergeBase !== options?.headOid) ||
+        files.some((file) => file.previousPath !== null))
+    ) {
+      const worktree = yield* readNumstat(options?.headOid ?? "HEAD", true).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      untrackedFiles =
+        worktree?.exitCode === 0 ? parseReviewNumstatWithMeta(worktree.stdout).files : [];
+    }
+    return { branchChanges: { baseRef, insertions, deletions }, untrackedFiles };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>
