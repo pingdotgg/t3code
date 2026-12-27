@@ -252,6 +252,30 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("shows only the compaction row while /compact waits for its run", () => {
+    const createdAt = "2026-01-01T00:00:00Z";
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [],
+        optimisticMessages: [
+          {
+            id: MessageId.make("compact"),
+            role: "user",
+            text: "/compact",
+            runId: null,
+            createdAt,
+            updatedAt: createdAt,
+            streaming: false,
+          },
+        ],
+      }),
+      isWorking: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rows).toMatchObject([{ kind: "context-compaction", active: true }]);
+  });
+
   it.each([false])(
     "gives live compaction the activity slot and restores Thinking (runless: %s)",
     (runless) => {
