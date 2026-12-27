@@ -1876,12 +1876,12 @@ export const makeClaudeQueryRunner = (
     };
     /**
      * Which rows still carry `marker` (`NAME=value`) in their launch environment. On macOS also
-     * those in a session of `leaders`: Apple's own binaries, like `sleep` and `sh`, hide theirs.
+     * those in `inSession`: Apple's own binaries, like `sleep` and `sh`, hide theirs.
      */
     const withMarker = (
       rows: ReadonlyArray<ClaudeProcessRow>,
       marker: string,
-      leaders: ReadonlyMap<number, number>,
+      inSession: ReadonlySet<number>,
     ) => {
       if (rows.length === 0) return Effect.succeed([]);
       if (platform === "linux") {
@@ -1896,42 +1896,37 @@ export const makeClaudeQueryRunner = (
         ).pipe(Effect.map((marked) => marked.flat()));
       }
       // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      const pids = rows.map((row) => row.pid);
-      return Effect.all([
-        processRunner
-          .run({
-            command: "ps",
-            args: ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")],
-            timeout: "5 seconds",
-            maxOutputBytes: 8 * 1024 * 1024,
-          })
-          .pipe(
-            Effect.map((result) => result.stdout),
-            Effect.orElseSucceed(() => ""),
+      return processRunner
+        .run({
+          command: "ps",
+          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
+          timeout: "5 seconds",
+          maxOutputBytes: 8 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.map((result) => result.stdout),
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((psEnvOutput) =>
+            selectMarkedMacOsDescendants(
+              rows,
+              psEnvOutput,
+              marker,
+              (pids) =>
+                processRunner
+                  .run({
+                    command: "ps",
+                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+                    timeout: "5 seconds",
+                  })
+                  // `ps -p` exits 1 when any pid has exited but still lists the rest.
+                  .pipe(
+                    Effect.map((comm) => comm.stdout),
+                    Effect.orElseSucceed(() => ""),
+                  ),
+              inSession,
+            ),
           ),
-        MacProcessEnvironment.readMacProcessSessions(pids),
-      ]).pipe(
-        Effect.flatMap(([psEnvOutput, sessions]) =>
-          selectMarkedMacOsDescendants(
-            rows,
-            psEnvOutput,
-            marker,
-            (roots) =>
-              processRunner
-                .run({
-                  command: "ps",
-                  args: ["-ww", "-o", "pid=,comm=", "-p", roots.join(",")],
-                  timeout: "5 seconds",
-                })
-                // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                .pipe(
-                  Effect.map((comm) => comm.stdout),
-                  Effect.orElseSucceed(() => ""),
-                ),
-            selectMacOsSessionJobs(rows, sessions, leaders),
-          ),
-        ),
-      );
+        );
     };
     // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
     // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
@@ -1973,10 +1968,20 @@ export const makeClaudeQueryRunner = (
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
       // shell's group, so what started since the CLI is also checked for its marker and session.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(({ tracked, startedSince }) =>
-          killUnlessContainerHelper(tracked).pipe(
-            Effect.andThen(withMarker(startedSince, marker, leaders)),
-          ),
+        Effect.flatMap(
+          Effect.fnUntraced(function* ({ tracked, startedSince }) {
+            // Read before the tracked jobs are killed: they too show whose session it is.
+            const rows = platform === "darwin" ? [...tracked, ...startedSince] : [];
+            const sessions = yield* MacProcessEnvironment.readMacProcessSessions(
+              rows.map((row) => row.pid),
+            );
+            yield* killUnlessContainerHelper(tracked);
+            return yield* withMarker(
+              startedSince,
+              marker,
+              selectMacOsSessionJobs(rows, sessions, leaders),
+            );
+          }),
         ),
         Effect.flatMap(killUnlessContainerHelper),
       );

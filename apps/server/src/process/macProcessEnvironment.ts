@@ -93,7 +93,7 @@ function readSessions({ DataType, load }: Binding, pids: ReadonlyArray<number>) 
 export const readMacProcessSessions = Effect.fn("process.readMacProcessSessions")(function* (
   pids: ReadonlyArray<number>,
 ) {
-  const binding = yield* NativeBinding;
+  const binding = pids.length === 0 ? null : yield* NativeBinding;
   return binding === null ? new Map<number, number>() : readSessions(binding, pids);
 });
 
