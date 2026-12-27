@@ -1769,9 +1769,12 @@ export const make = Effect.gen(function* () {
     }),
     mailNext: Effect.fn("WorkflowStore.mailNext")(function* (addresses, passed = new Set()) {
       const at = yield* now;
+      const exclude =
+        passed.size === 0
+          ? sql``
+          : sql`AND signal_id NOT IN (SELECT value FROM json_each(${jsonText([...passed])}))`;
       // One query, so a newer signal to one address does not go before an older one to another.
-      // The first `passed.size + 1` rows hold at least one that was not passed.
-      const rows = yield* sql<{
+      const [mail] = yield* sql<{
         signal_id: string;
         address: string;
         value_json: string;
@@ -1779,9 +1782,9 @@ export const make = Effect.gen(function* () {
       }>`
         SELECT signal_id, address, value_json, sender_json FROM workflow_mail
         WHERE ${sql.in("address", addresses.map(mailAddress))} AND expires_at > ${at}
-        ORDER BY rowid LIMIT ${passed.size + 1}
+        ${exclude}
+        ORDER BY rowid LIMIT 1
       `.pipe(Effect.orDie);
-      const mail = rows.find((row) => !passed.has(row.signal_id));
       const address = addresses.find((each) => mailAddress(each) === mail?.address);
       if (mail === undefined || address === undefined) return undefined;
       return {
