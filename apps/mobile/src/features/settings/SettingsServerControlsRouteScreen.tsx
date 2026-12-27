@@ -161,7 +161,6 @@ const AUTO_SETTLE_SETTING_KEYS: ReadonlySet<string> = new Set([
   "sidebarAutoSettleAfterDays",
   "autoResumeLimitedThreads",
   "snoozeLimitedThreads",
-  "agentUsageLimitsVisible",
 ]);
 
 function planServerSettingsWrites(
