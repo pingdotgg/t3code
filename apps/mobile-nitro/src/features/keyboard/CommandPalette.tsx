@@ -479,7 +479,7 @@ function OpenCommandPaletteContent() {
         kind: "action",
         title: m(msg("Open Wrapped 2026")),
         searchTerms: ["wrapped", "year", "recap", "review", "stats", "share"],
-        run: () => openTabDetail("UsageTab", "Wrapped"),
+        run: () => openAppLink({ kind: "wrapped" }),
       },
       {
         key: "usage",
