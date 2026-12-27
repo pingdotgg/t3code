@@ -1,3 +1,4 @@
+import * as Swarms from "../../../swarm/SwarmService.ts";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,22 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.capabilities(scope, input);
+    }),
+  ),
+  swarm_propose: McpToolAccess.actsAsCaller((plan) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const caller = yield* McpInvocationContext.requireThreadScope(scope, "swarm_propose");
+      const swarms = yield* Swarms.SwarmService;
+      const { id, threadId, title, status } = yield* swarms
+        .propose({ threadId: caller.thread.threadId, plan })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+          ),
+        );
+      return { id, threadId, title, status };
     }),
   ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>

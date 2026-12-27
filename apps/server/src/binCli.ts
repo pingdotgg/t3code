@@ -43,6 +43,7 @@ import type { triageCommand } from "./cli/triage.ts";
 import type { uninstallCommand } from "./cli/uninstall.ts";
 import type { connectCommand, statusCommand, upCommand } from "./cli/up.ts";
 import type { updateCommand } from "./cli/update.ts";
+import type { swarmCommand } from "./cli/swarm.ts";
 import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import type { worktreeCommand } from "./cli/worktree.ts";
@@ -139,6 +140,7 @@ type LoadedCliSubcommand =
   | typeof fallbackCommand
   | typeof migrateCommand
   | typeof feedbackCommand
+  | typeof swarmCommand
   | typeof usageCommand
   | typeof workflowCommand
   | typeof upCommand
@@ -246,6 +248,11 @@ function makeSubcommandEntries(
       name: "thread",
       description: "Start, message, and read threads on the running server.",
       load: () => import("./cli/thread.ts").then((m) => m.threadCommand),
+    },
+    {
+      name: "swarm",
+      description: "Review, approve and control parallel agent swarms on the running server.",
+      load: () => import("./cli/swarm.ts").then((m) => m.swarmCommand),
     },
     {
       name: "usage",

@@ -178,6 +178,18 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
+## Run a swarm
+
+In a Git project, send a goal such as `/swarm add tests for the parser and renderer in parallel. Use Codex for both and Claude to verify. Try the parser first.` Review each task’s instructions, account, and model in **Swarm plan**. Ask for changes to replace the proposal, choose **Dismiss** to discard it, or **Approve** to launch the workers.
+
+Each worker gets a thread and a separate Git worktree based on the parent branch. Commit any changes the workers need first. A verifier runs in a separate thread on a different provider and checks the worker’s checkout. Open the worker or verifier thread to answer questions and review changes. You decide which branches to merge.
+
+Probes run first. A failed probe pauses the swarm until you choose **Resume** or **Cancel**. **Pause** lets active runs finish and holds new work. **Cancel** interrupts active runs and leaves their worktrees intact. Runs survive server restarts.
+
+The default is four concurrent runs, with a limit of eight across the server. New runs on an account wait when a reported usage window reaches the approved ceiling (80% by default). Active runs may take usage higher. Accounts without usage data are listed on the plan and run without this check.
+
+On the host, use `akcode swarm list` to find the plan ID and `akcode swarm status <id>` to review it. Approve with `akcode swarm start <id>`. Use `akcode swarm pause <id>`, `akcode swarm resume <id>`, or `akcode swarm cancel <id>` to control a run.
+
 ## Goals
 
 With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `/goal all tests in packages/api pass`) so the agent keeps working across turns until the goal is met.

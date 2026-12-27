@@ -11,6 +11,7 @@ import {
 } from "../ChatView.logic";
 import { FileLinkOpenerContext, openFileLinkFromChat } from "../files/fileLinkOpener";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { SwarmCard } from "./SwarmCard";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -65,6 +66,13 @@ export function ThreadTimeline({
   }, [activeThreadKey, detailLoading, entries]);
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
+      {threadDetailRef ? (
+        <SwarmCard
+          key={activeThreadKey}
+          threadRef={threadDetailRef}
+          onOpenThread={timelineProps.onOpenThread}
+        />
+      ) : null}
       <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
     </FileLinkOpenerContext>
   );

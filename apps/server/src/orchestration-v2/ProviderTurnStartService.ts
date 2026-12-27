@@ -61,6 +61,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import { swarmPrompt } from "../swarm/swarmPrompt.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -2079,13 +2080,24 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
-      const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
+      const {
+        promptText: rawPrompt,
+        promptAttachments,
+        carriedSteerMessageIds,
+      } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
         providerMessage: promptMessage,
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const promptText =
+        /^\s*\/swarm(?:\s|$)/i.test(rawPrompt) && providerMessage.createdBy === "user"
+          ? swarmPrompt(
+              rawPrompt,
+              Option.isSome(providerRegistry) ? yield* providerRegistry.value.getProviders : [],
+            )
+          : rawPrompt;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)

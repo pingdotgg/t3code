@@ -1,4 +1,14 @@
 import {
+  Swarm,
+  SwarmSummary,
+  SwarmView,
+  SwarmPropose,
+  SwarmControl,
+  SwarmThread,
+  SwarmGet,
+  SwarmError,
+} from "./swarm.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -759,6 +769,11 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  swarmSubscribe: "swarm.subscribe",
+  swarmList: "swarm.list",
+  swarmGet: "swarm.get",
+  swarmPropose: "swarm.propose",
+  swarmControl: "swarm.control",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   homeWidgetsSubscribe: "homeWidgets.subscribe",
   homeWidgetsDelete: "homeWidgets.delete",
@@ -2837,6 +2852,32 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsSwarmSubscribeRpc = Rpc.make(WS_METHODS.swarmSubscribe, {
+  payload: SwarmThread,
+  success: Schema.NullOr(SwarmView),
+  error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+const WsSwarmListRpc = Rpc.make(WS_METHODS.swarmList, {
+  payload: {},
+  success: Schema.Array(SwarmSummary),
+  error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
+});
+const WsSwarmGetRpc = Rpc.make(WS_METHODS.swarmGet, {
+  payload: SwarmGet,
+  success: Swarm,
+  error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
+});
+const WsSwarmProposeRpc = Rpc.make(WS_METHODS.swarmPropose, {
+  payload: SwarmPropose,
+  success: Swarm,
+  error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
+});
+const WsSwarmControlRpc = Rpc.make(WS_METHODS.swarmControl, {
+  payload: SwarmControl,
+  success: Swarm,
+  error: Schema.Union([SwarmError, EnvironmentAuthorizationError]),
+});
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -3069,6 +3110,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsSwarmSubscribeRpc,
+  WsSwarmListRpc,
+  WsSwarmGetRpc,
+  WsSwarmProposeRpc,
+  WsSwarmControlRpc,
   WsScheduledTasksSubscribeRpc,
   WsHomeWidgetsSubscribeRpc,
   WsHomeWidgetsDeleteRpc,

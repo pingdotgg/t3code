@@ -1,3 +1,5 @@
+import { SwarmPlan, SwarmSummary } from "@t3tools/contracts/swarm";
+import * as Swarms from "../../../swarm/SwarmService.ts";
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   OrchestrationV2StopWorkflowInput,
@@ -96,6 +98,19 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const SwarmTool = Tool.make("swarm_propose", {
+  description:
+    "Propose independent tasks in this project for user approval. Give each a self-contained prompt and a connected instanceId and model. Mark probes to run first. Optional verifier must use a different provider from all workers. Concurrency 1–8 (default 4), usageStopPercent 1–100 (default 80). Replaces any pending plan. No workers start until the user approves.",
+  parameters: SwarmPlan,
+  success: SwarmSummary,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Swarms.SwarmService],
+})
+  .annotate(Tool.Title, "Propose swarm plan")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
@@ -404,6 +419,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  SwarmTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,

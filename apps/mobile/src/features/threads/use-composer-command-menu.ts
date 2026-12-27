@@ -1,3 +1,4 @@
+import { SWARM_COMMAND_DESCRIPTION } from "@t3tools/client-runtime/swarm";
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   composerSearchQuery,
@@ -198,6 +199,15 @@ export function buildComposerSlashCommandItems(
 
   // Only the model picker and /secret work inside a message.
   if (!input.atMessageStart) return items;
+  if ("swarm".includes(query)) {
+    items.push({
+      id: "cmd:swarm",
+      type: "slash-command",
+      command: "swarm",
+      label: "/swarm",
+      description: resolve(SWARM_COMMAND_DESCRIPTION),
+    });
+  }
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],

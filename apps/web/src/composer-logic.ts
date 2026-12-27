@@ -30,6 +30,7 @@ export {
 export type ComposerSlashCommand =
   | "model"
   | "secret"
+  | "swarm"
   | "side"
   | "btw"
   | "clear"

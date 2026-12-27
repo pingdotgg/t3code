@@ -1870,6 +1870,14 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
+    swarmLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:swarm:live",
+      tag: WS_METHODS.swarmSubscribe,
+    }),
+    controlSwarm: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:swarm:control",
+      tag: WS_METHODS.swarmControl,
+    }),
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,

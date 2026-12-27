@@ -201,6 +201,7 @@ import {
   useThreadLifecycle,
 } from "./ThreadLifecycleRow.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { SwarmCard } from "./SwarmCard.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -1330,6 +1331,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             <ThreadProgressCard environmentId={environmentId} threadId={shell.id} />
           </>
         ) : null}
+        {shell ? <SwarmCard {...threadRef} /> : null}
         <ChildThreadApprovals threadRef={threadRef} />
         {guestShare !== null ? (
           <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />

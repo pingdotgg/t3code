@@ -1,3 +1,4 @@
+import { SWARM_COMMAND_DESCRIPTION } from "@t3tools/client-runtime/swarm";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { msg, useGT, useMessages } from "gt-react";
 import {
@@ -289,6 +290,13 @@ export function useComposerMenuItems({
           command: "model",
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
+        },
+        {
+          id: "slash:swarm",
+          type: "slash-command",
+          command: "swarm",
+          label: "/swarm",
+          description: messages(SWARM_COMMAND_DESCRIPTION),
         },
         {
           id: "slash:wrapped",
