@@ -75,6 +75,8 @@ const MIGRATION_SNAPSHOT_PATH =
   /ContextModelSnapshot\.cs$|(^|\/)meta\/(?:\d{4,}_snapshot|_journal)\.json$|(^|\/)\d{14}_[^/]+\/snapshot\.json$|(^|\/)db\/(?:\w+_)?(?:schema\.rb|structure\.sql)$/;
 // Android's Room exports each database version, such as `schemas/com.shop.AppDatabase/3.json`.
 const ROOM_SCHEMA_PATH = /(^|\/)schemas\/\w+(?:\.\w+)+\/\d+\.json$/;
+// `cargo sqlx prepare` saves one file per query for offline builds.
+const SQLX_QUERY_PATH = /(^|\/)\.sqlx\/query-[\da-f]+\.json$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
@@ -206,6 +208,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
+  if (SQLX_QUERY_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
