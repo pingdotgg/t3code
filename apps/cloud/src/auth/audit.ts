@@ -39,7 +39,6 @@ export const recordAudit = async (db: CloudDatabase, event: AuditEvent): Promise
   });
 };
 
-/** shortcut: scans the table; index `created_at` once a deletion takes noticeable time. */
 export const pruneAuditLogs = async (db: CloudDatabase, retentionDays: number): Promise<void> => {
   await db
     .delete(auditLogs)

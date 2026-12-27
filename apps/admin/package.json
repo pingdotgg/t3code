@@ -1,0 +1,32 @@
+{
+  "name": "@cabricode/admin",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.9.0",
+    "@t3tools/contracts": "workspace:*",
+    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-router": "^1.160.2",
+    "better-auth": "catalog:",
+    "clsx": "^2.1.1",
+    "effect": "catalog:",
+    "lucide-react": "^0.564.0",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tailwind-merge": "^3.4.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "tailwindcss": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

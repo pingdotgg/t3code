@@ -19,6 +19,7 @@
     "./baseSchemas": "./src/baseSchemas.ts",
     "./browserImport": "./src/browserImport.ts",
     "./browserProfile": "./src/browserProfile.ts",
+    "./cabricodeAdmin": "./src/cabricodeAdmin.ts",
     "./cabricodeCloud": "./src/cabricodeCloud.ts",
     "./cabricodeTunnel": "./src/cabricodeTunnel.ts",
     "./canonicalDigest": "./src/canonicalDigest.ts",

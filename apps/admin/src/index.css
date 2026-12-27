@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --background: light-dark(oklch(1 0 0), oklch(0.145 0 0));
+  --foreground: light-dark(oklch(0.205 0 0), oklch(0.97 0 0));
+  --muted-foreground: light-dark(oklch(0.5 0 0), oklch(0.72 0 0));
+  --border: light-dark(oklch(0.92 0 0), oklch(0.28 0 0));
+  --accent: light-dark(oklch(0.96 0 0), oklch(0.25 0 0));
+  --ring: light-dark(oklch(0.55 0 0), oklch(0.65 0 0));
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-accent: var(--accent);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+}
