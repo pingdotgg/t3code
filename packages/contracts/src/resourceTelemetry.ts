@@ -525,12 +525,20 @@ export const DesktopRendererGoneReport = Schema.Struct({
 });
 export type DesktopRendererGoneReport = typeof DesktopRendererGoneReport.Type;
 
+/** Shut down as on SIGTERM, which Windows cannot deliver. */
+export const DesktopStopRequest = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("desktopStop"),
+});
+export type DesktopStopRequest = typeof DesktopStopRequest.Type;
+
 export const DesktopHostTelemetryMessage = Schema.Union([
   DesktopHostTelemetryHello,
   DesktopShellEnvironmentSnapshot,
   DesktopHostTelemetrySnapshot,
   DesktopUpdateStatusReport,
   DesktopRendererGoneReport,
+  DesktopStopRequest,
 ]);
 export type DesktopHostTelemetryMessage = typeof DesktopHostTelemetryMessage.Type;
 

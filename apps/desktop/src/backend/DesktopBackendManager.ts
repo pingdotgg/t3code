@@ -29,6 +29,7 @@ import {
 } from "@t3tools/contracts/desktopBootstrap";
 import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import {
+  DesktopStopRequest,
   DesktopTelemetryControlMessage,
   type DesktopTelemetryControlMessage as DesktopTelemetryControlMessageValue,
 } from "@t3tools/contracts/resourceTelemetry";
@@ -37,6 +38,7 @@ import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe } from "@t3tools/tailscale";
@@ -512,6 +514,7 @@ function drainBackendOutput(
 }
 
 const encodeBootstrapJson = Schema.encodeEffect(Schema.fromJsonString(DesktopBackendBootstrap));
+const encodeStopRequest = Schema.encodeSync(Schema.fromJsonString(DesktopStopRequest));
 const decodeDesktopTelemetryControlLine = Schema.decodeUnknownEffect(
   Schema.fromJsonString(DesktopTelemetryControlMessage),
 );
@@ -532,6 +535,8 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         }),
     ),
   );
+  const platform = yield* HostProcess.Platform;
+  const stopRequested = yield* Deferred.make<void>();
   const onOutput = options.onOutput ?? (() => Effect.void);
   const bootstrapStream = Stream.encodeText(Stream.make(`${bootstrapJson}\n`));
   const additionalFds: Record<`fd${number}`, ChildProcess.AdditionalFdConfig> = {};
@@ -543,7 +548,16 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     if (options.bootstrap.desktopTelemetryFd !== undefined) {
       additionalFds[`fd${options.bootstrap.desktopTelemetryFd}`] = {
         type: "input",
-        stream: options.desktopTelemetryStream,
+        stream:
+          platform === "win32"
+            ? Stream.merge(
+                options.desktopTelemetryStream,
+                Stream.fromEffect(Deferred.await(stopRequested)).pipe(
+                  Stream.map(() => `${encodeStopRequest({ version: 1, type: "desktopStop" })}\n`),
+                  Stream.encodeText,
+                ),
+              )
+            : options.desktopTelemetryStream,
       };
     }
     if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
@@ -770,6 +784,21 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         );
   if (hostServeScope !== undefined) {
     yield* Effect.addFinalizer(() => stopHostServe);
+  }
+
+  if (platform === "win32") {
+    // Windows has no SIGTERM: releasing the handle kills the process tree at once. A server that
+    // is ready first gets the grace period to save its state.
+    yield* Effect.addFinalizer(() =>
+      Deferred.isDoneUnsafe(serverReady)
+        ? Deferred.succeed(stopRequested, undefined).pipe(
+            Effect.andThen(Effect.exit(handle.exitCode)),
+            Effect.interruptible,
+            Effect.timeoutOption(DEFAULT_BACKEND_TERMINATE_GRACE),
+            Effect.withSpan("desktop.backendProcess.requestStop"),
+          )
+        : Effect.void,
+    );
   }
 
   const exit = yield* handle.exitCode.pipe(

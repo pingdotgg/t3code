@@ -122,9 +122,6 @@ const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
-// Unfinished log copies, and the folders older versions made for them. The old log of a thread
-// called ".history-..." ends in ".log".
-const HISTORY_TEMP_NAME = /^\.history-(?:[a-zA-Z0-9]{6}|.+\.tmp)$/;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
 const SHELL_PREPARATION_TIMEOUT = "15 seconds";
@@ -2662,23 +2659,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
-  // A killed server leaves its unfinished copy, which deleting a thread's history would miss.
-  const historyTempPrefix = `.history-${managerId}-`;
-  yield* fileSystem.readDirectory(logsDir).pipe(
-    Effect.flatMap((names) =>
-      Effect.forEach(
-        names.filter((name) => HISTORY_TEMP_NAME.test(name) && !name.startsWith(historyTempPrefix)),
-        (name) =>
-          fileSystem
-            .remove(path.join(logsDir, name), { recursive: true, force: true })
-            .pipe(Effect.ignore({ log: true })),
-        { discard: true },
-      ),
-    ),
-    Effect.ignore({ log: true }),
-    Effect.forkIn(workerScope),
-  );
-
   const clock = yield* Clock.Clock;
   const pasteIdleMillis = 15_000;
   const pasteEndOverlap = TERMINAL_BRACKETED_PASTE_END.length - 1;
@@ -3099,24 +3079,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* registerKillFiber(process, fiber);
   });
 
-  let historyTempCounter = 0;
-  // The old log stays until the new one is complete, so a kill during the write cannot lose it.
-  // Untraced: the save or read that calls it has a span.
+  // Same length as the log's name, which filesystems may limit. The next copy replaces a leftover.
+  const historyCopyPath = (filePath: string) => filePath.replace(/\.log$/, ".tmp");
+  let stopping = false;
+  // Shutdown has a time limit, so the old log stays until its replacement is complete.
+  // Untraced: the save that calls it has a span.
   const replaceHistoryFile = Effect.fnUntraced(function* (filePath: string, contents: string) {
-    const temporaryPath = path.join(logsDir, `${historyTempPrefix}${++historyTempCounter}.tmp`);
-    const discardCopy = fileSystem
-      .remove(temporaryPath, { force: true })
-      .pipe(Effect.ignore({ log: true }));
-    // An interrupted save keeps its copy for the next start: removing it here could outlast the
-    // shutdown limit.
-    yield* fileSystem.writeFileString(temporaryPath, contents).pipe(
-      Effect.andThen(fileSystem.rename(temporaryPath, filePath)),
+    const copyPath = historyCopyPath(filePath);
+    yield* fileSystem.writeFileString(copyPath, contents);
+    yield* fileSystem.rename(copyPath, filePath).pipe(
       // Windows refuses the rename while a scanner or backup holds the log open.
       Effect.catchIf(
         (error) => platform === "win32" && isWindowsRenameLock(error),
-        () => fileSystem.writeFileString(filePath, contents).pipe(Effect.tap(() => discardCopy)),
+        () => fileSystem.writeFileString(filePath, contents),
       ),
-      Effect.tapError(() => discardCopy),
     );
   });
 
@@ -3174,9 +3150,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       persistedHistory.delete(request.history);
       const filePath = historyPath(threadId, terminalId);
       yield* (
-        update.append
-          ? fileSystem.writeFileString(filePath, update.data, { flag: "a" })
-          : replaceHistoryFile(filePath, update.data)
+        stopping && !update.append
+          ? replaceHistoryFile(filePath, update.data)
+          : fileSystem.writeFileString(filePath, update.data, { flag: update.append ? "a" : "w" })
       ).pipe(
         historyWrites.withPermits(1),
         Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
@@ -3294,7 +3270,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const history = new BoundedTerminalHistory(historyLineLimit, raw, historyByteLimit);
       const capped = history.value();
       if (migrating || truncated || capped !== raw) {
-        const write = replaceHistoryFile(nextPath, capped).pipe(
+        const write = Effect.gen(function* () {
+          const temporaryPath = yield* fileSystem.makeTempFileScoped({
+            directory: logsDir,
+            prefix: ".history-",
+          });
+          yield* fileSystem.writeFileString(temporaryPath, capped);
+          yield* fileSystem.rename(temporaryPath, nextPath);
+        }).pipe(
+          Effect.scoped,
           Effect.mapError(
             (cause) =>
               new TerminalHistoryError({
@@ -3338,7 +3322,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     terminalId: string,
   ) {
     yield* Effect.forEach(
-      historyPaths(threadId, terminalId),
+      [...historyPaths(threadId, terminalId), historyCopyPath(historyPath(threadId, terminalId))],
       (filePath) =>
         Effect.gen(function* () {
           if (yield* historyExists(filePath)) {
@@ -3368,7 +3352,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       entries.filter(
         (name) =>
           (hasLegacyHistoryName(threadId) && name === legacyHistoryName(threadId)) ||
-          threadParts.some((part) => name === `${part}.log` || name.startsWith(`${part}_`)),
+          threadParts.some(
+            (part) =>
+              name === `${part}.log` || name === `${part}.tmp` || name.startsWith(`${part}_`),
+          ),
       ),
       (name) =>
         fileSystem.remove(path.join(logsDir, name), { force: true }).pipe(
@@ -4169,6 +4156,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
+      stopping = true;
       const [sessions, pendingKills] = yield* modifyManagerState(
         (state) =>
           [

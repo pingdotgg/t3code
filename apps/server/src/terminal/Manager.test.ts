@@ -2579,8 +2579,7 @@ it.layer(
       const { join } = yield* Path.Path;
       const oldLogs = join(baseDir, "userdata", "logs", "terminals");
       yield* fs.makeDirectory(oldLogs, { recursive: true });
-      // The old log name of this thread looks like an unfinished save.
-      const migratedThread = ".history-demo";
+      const migratedThread = "migrated";
       yield* fs.writeFileString(join(oldLogs, `${migratedThread}.log`), "old history\n");
       const writes: string[] = [];
       const firstWrite = yield* Deferred.make<void>();

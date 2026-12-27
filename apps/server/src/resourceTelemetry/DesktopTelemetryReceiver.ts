@@ -628,6 +628,11 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           );
         }
 
+        if (message.type === "desktopStop") {
+          // runMain's listener interrupts the server, so its shutdown path runs.
+          return Effect.sync(() => void process.emit("SIGTERM"));
+        }
+
         if (message.type === "shellEnvironment") {
           return recordContact.pipe(Effect.andThen(shellEnvironment.apply(message)));
         }

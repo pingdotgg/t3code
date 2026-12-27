@@ -1106,4 +1106,68 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect.each([{ hangs: false }, { hangs: true }])(
+    "asks a Windows backend to stop before killing it (hangs: $hangs)",
+    ({ hangs }) =>
+      Effect.gen(function* () {
+        const events: string[] = [];
+        const ready = yield* Deferred.make<void>();
+        const asked = yield* Deferred.make<void>();
+        const exit = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const instance = yield* makeTestInstance({
+          onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                yield* Effect.addFinalizer(() =>
+                  Effect.suspend(() => {
+                    events.push("released");
+                    return Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1));
+                  }),
+                );
+                const fd4 =
+                  command._tag === "StandardCommand"
+                    ? command.options.additionalFds?.fd4
+                    : undefined;
+                assert.isTrue(typeof fd4 === "object" && fd4.type === "input");
+                if (typeof fd4 !== "object" || fd4.type !== "input" || !fd4.stream) {
+                  return yield* Effect.die("Expected a telemetry stream.");
+                }
+                yield* fd4.stream.pipe(
+                  Stream.decodeText(),
+                  Stream.runForEach((line) =>
+                    Effect.gen(function* () {
+                      events.push(line);
+                      yield* Deferred.succeed(asked, undefined);
+                      if (hangs) return;
+                      events.push("exited");
+                      yield* Deferred.succeed(exit, ChildProcessSpawner.ExitCode(0));
+                    }),
+                  ),
+                  Effect.forkScoped,
+                );
+                return makeProcess({ exitCode: Deferred.await(exit) });
+              }),
+            ),
+          ),
+        });
+        yield* instance.start;
+        yield* Deferred.await(ready);
+        const stopping = yield* instance.stop().pipe(Effect.forkChild);
+        yield* Deferred.await(asked);
+        if (hangs) yield* TestClock.adjust(Duration.seconds(5));
+        yield* Fiber.join(stopping);
+
+        assert.deepEqual(events, [
+          '{"version":1,"type":"desktopStop"}\n',
+          ...(hangs ? [] : ["exited"]),
+          "released",
+        ]);
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provide(TestClock.layer()),
+      ),
+  );
 });
