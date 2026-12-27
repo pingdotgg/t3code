@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CABRICODE_TRIAGE_PLAYBOOK } from "../../apps/server/src/triage/triagePrompt.ts";
+import { parseInvitationId } from "../../packages/client-runtime/src/relay/cabricodeInvitation.ts";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
 
@@ -25,8 +26,8 @@ const APPS = ["web", "desktop", "mobile", "mobile-nitro", "cloud", "server"];
 const CONFIG = [".env.example", "deploy", "package.json", "pnpm-workspace.yaml"];
 const SOURCES = [...CONFIG, ...APPS.map((app) => `apps/${app}`), "packages"];
 
-/** `path: line` of every match in our sources, new files included. git exits 1 without one. */
-const grep = (pattern: string, ...exclude: ReadonlyArray<string>) =>
+/** `path: line` of every match in `paths`, new files included. git exits 1 without one. */
+const grepIn = (paths: ReadonlyArray<string>, pattern: string, exclude: ReadonlyArray<string>) =>
   git(
     [
       "grep",
@@ -34,7 +35,7 @@ const grep = (pattern: string, ...exclude: ReadonlyArray<string>) =>
       "-IE",
       pattern,
       "--",
-      ...SOURCES,
+      ...paths,
       ...exclude.map((glob) => `:(exclude,glob)${glob}`),
     ],
     [0, 1],
@@ -42,6 +43,9 @@ const grep = (pattern: string, ...exclude: ReadonlyArray<string>) =>
     const [path, ...text] = line.split(":");
     return `${path}: ${text.join(":").trim()}`;
   });
+
+const grep = (pattern: string, ...exclude: ReadonlyArray<string>) =>
+  grepIn(SOURCES, pattern, exclude);
 
 const read = (path: string) => NodeFS.readFileSync(NodePath.join(ROOT, path), "utf8");
 
@@ -79,13 +83,78 @@ it("credits the source code it is based on", () => {
   );
 });
 
-const hasUpstream =
-  git(["rev-parse", "--verify", "--quiet", "upstream/main^{commit}"], [0, 1]).status === 0;
+describe("upstream's names", () => {
+  // Shared by every client, sent to other servers, or built into what we release.
+  const PUBLISHED = [
+    "packages/client-runtime/src",
+    "apps/server/src/mcp/McpClientOAuth.ts",
+    ".github/workflows/release*.yml",
+    "scripts/build-desktop-artifact.ts",
+  ];
+  const COMMENT = /^[^:]+: (\/\/|\/\*|\*|#)/;
+  const NAMES = "pingdotgg/t3code|com\\.t3tools|t3\\.codes|\\.t3/|T3 Code|T3 Connect";
+  /** Runs a job in upstream's repository only, so never in ours. */
+  const UPSTREAM_ONLY = "github.repository == 'pingdotgg/t3code'";
 
-describe.runIf(hasUpstream)("the Red Zone", () => {
+  it("are searched for where the code is", () => {
+    for (const path of PUBLISHED) expect(git(["ls-files", "--", path]).lines, path).not.toEqual([]);
+  });
+
+  it("are in nothing that users see or that a release is made with", () => {
+    const found = grepIn(PUBLISHED, NAMES, ["**/*.test.*"]).filter(
+      (line) => !COMMENT.test(line) && new RegExp(NAMES).test(line.replaceAll(UPSTREAM_ONLY, "")),
+    );
+    expect(found).toEqual([
+      // Counts stars for upstream's website, in a job with the guard above.
+      expect.stringMatching(/^\.github\/workflows\/release\.yml: "https:\/\/api\.github\.com\//),
+      // Parsed off the labels of linked machines, whose servers all write it.
+      'packages/client-runtime/src/accessMatrix.ts: const LINKED_MACHINE_PREFIX = "T3 Code · ";',
+      // Recognizes documentation links in the errors of servers.
+      'packages/client-runtime/src/state/server.ts: const T3_DOCS_PATH_PREFIX = "/pingdotgg/t3code/blob/main/docs/";',
+      // Sample threads for previews of the thread list.
+      ...Array(4).fill(
+        expect.stringMatching(/^packages\/client-runtime\/src\/threadRowPreviewThreads\.ts: /),
+      ),
+    ]);
+  });
+});
+
+it("invites with links that every client can read", () => {
+  const link = /`\$\{window\.location\.origin\}(\/accept-invitation\?id=)\$\{/.exec(
+    read("apps/web/src/components/clerk/InviteMember.tsx"),
+  );
+  expect(link, "the link that the web app shares").not.toBeNull();
+  // Ids are case-sensitive.
+  expect(parseInvitationId(`https://cloud.example.com${link![1]}AbC123xyz`)).toBe("AbC123xyz");
+  for (const client of [
+    "apps/mobile/src/features/cloud/AccountView.tsx",
+    "apps/mobile-nitro/src/features/settings/AccountSignInForm.tsx",
+  ]) {
+    expect(read(client), client).toMatch(
+      /import \{[^}]*\bparseInvitationId\b[^}]*\} from "@t3tools\/client-runtime\/relay"/,
+    );
+  }
+});
+
+describe("the Red Zone", () => {
+  /** The last synced commit of upstream's: its newer work is not our change. */
+  const baseline = /\*\*Current synced upstream baseline:\*\* `([0-9a-f]{7,40})`/.exec(
+    read("FORK.md"),
+  )?.[1];
+
+  it("is compared with the baseline that FORK.md and CI name", () => {
+    expect(baseline, "FORK.md names no baseline commit").toBeDefined();
+    // Never skipped: without the commit nothing below would be checked.
+    const { status } = git(["merge-base", "--is-ancestor", baseline!, "HEAD"], [0, 1, 128]);
+    expect(
+      status,
+      `HEAD does not contain the baseline ${baseline}. A shallow clone lacks it: git fetch --unshallow`,
+    ).toBe(0);
+    const inCi = /UPSTREAM_BASELINE: ([0-9a-f]{40})\n/.exec(read(".github/workflows/ci.yml"))?.[1];
+    expect(git(["rev-parse", `${baseline}^{commit}`]).lines).toEqual([inCi]);
+  });
+
   it("holds nothing of ours but the one documented exception", () => {
-    // Compared with the last synced commit: upstream's newer work is not our change.
-    const [base] = git(["merge-base", "upstream/main", "HEAD"]).lines;
     const zone = [
       "infra/relay",
       "apps/server/src/orchestration-v2",
@@ -94,7 +163,7 @@ describe.runIf(hasUpstream)("the Red Zone", () => {
       ":(glob)packages/source-control-*/**",
     ];
     for (const path of zone) expect(git(["ls-files", "--", path]).lines, path).not.toEqual([]);
-    const changed = git(["diff", "--name-only", "--no-renames", base!, "--", ...zone]).lines;
+    const changed = git(["diff", "--name-only", "--no-renames", baseline!, "--", ...zone]).lines;
     const added = git(["ls-files", "--others", "--exclude-standard", "--", ...zone]).lines;
     expect([...changed, ...added]).toEqual(["infra/relay/testkit/story/Runner.ts"]);
   });

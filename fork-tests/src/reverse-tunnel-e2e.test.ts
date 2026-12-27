@@ -5,6 +5,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- plays the visitors, and the servers on both machines.
 import * as NodeEvents from "node:events";
 import type * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+import * as NodeStream from "node:stream";
 import * as NodeStreamConsumers from "node:stream/consumers";
 
 import {
@@ -15,10 +17,15 @@ import {
   startCloud,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES } from "@t3tools/contracts/cabricodeTunnel";
+import {
+  CABRICODE_TUNNEL_CLOSE,
+  CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES,
+  encodeCabriCodeTunnelFrame,
+} from "@t3tools/contracts/cabricodeTunnel";
 import type { RelayEnvironmentLinkResponse } from "@t3tools/contracts/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP } from "@t3tools/shared/relayJwt";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import {
@@ -29,6 +36,9 @@ import {
 
 const { once } = NodeEvents.EventEmitter;
 const LARGE = CABRICODE_TUNNEL_INITIAL_WINDOW_BYTES * 2 + 17;
+/** Far more than the sockets on the way hold, so only a queue in the cloud could take it all. */
+const HUGE = 64 * 1024 * 1024;
+const PIECE = Buffer.alloc(64 * 1024, "x");
 
 /** Several visitors at once. */
 const together = <A, B>(items: ReadonlyArray<A>, run: (item: A, index: number) => Promise<B>) =>
@@ -42,11 +52,28 @@ beforeAll(async () => {
 });
 afterAll(() => cloud.stop());
 
+/** `HUGE` bytes, which counts what its reader has taken of them so far. */
+const huge = (taken: { bytes: number }) =>
+  NodeStream.Readable.from(
+    (function* () {
+      for (; taken.bytes < HUGE; taken.bytes += PIECE.byteLength) yield PIECE;
+    })(),
+    { objectMode: false },
+  );
+
+/** The bytes in `stream`, without holding on to them. */
+const countBytes = async (stream: AsyncIterable<Uint8Array>) => {
+  let bytes = 0;
+  for await (const chunk of stream) bytes += chunk.byteLength;
+  return bytes;
+};
+
 /** A machine's own server: names itself, streams on request, and answers the cloud's requests. */
 const localServer = (name: string, machine: Machine) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const streams: Array<NodeHttp.ServerResponse> = [];
+      const taken = { bytes: 0 };
       const local = await startLocalServer((request, response) => {
         if (request.url === "/whoami") {
           response.setHeader("set-cookie", [`${name}=1; Path=/`, "shared=2; Path=/"]);
@@ -54,6 +81,8 @@ const localServer = (name: string, machine: Machine) =>
         } else if (request.url === "/stream") {
           response.write(`${name}: first`);
           streams.push(response);
+        } else if (request.url === "/huge") {
+          huge(taken).pipe(response);
         } else if (request.url?.startsWith("/api/t3-connect/")) {
           void NodeStreamConsumers.text(request).then((body) => {
             response.setHeader("content-type", "application/json");
@@ -62,7 +91,7 @@ const localServer = (name: string, machine: Machine) =>
         } else return false;
         return true;
       });
-      return { ...local, streams };
+      return { ...local, streams, taken };
     }),
     (local) => Effect.sync(() => local.stop()),
   );
@@ -356,4 +385,142 @@ describe("a tunnel", () => {
       expect(internal.requests).toEqual([]);
     }),
   );
+});
+
+describe("a side that does not read", () => {
+  // Each time the same transfer beside it runs to its end, which is time enough for this one too.
+  it("holds the upload back, even from a machine that grants credit without reading", async () => {
+    const begin = async () => {
+      const online = await cloud.onlineMachine(ada);
+      const taken = { bytes: 0 };
+      const { request, response } = cloud.open("POST", "/upload", { host: online.hostname });
+      request.flushHeaders();
+      const { streamId } = await online.host.next("http.open");
+      online.host.send({ type: "window", streamId, credit: HUGE });
+      const finish = async () => {
+        expect((await online.host.body(streamId, HUGE)).byteLength).toBe(HUGE);
+        await online.host.next("http.end", streamId);
+        online.host.respond(streamId, "stored");
+        expect(await NodeStreamConsumers.text(await response)).toBe("stored");
+        online.host.disconnect();
+      };
+      return { host: online.host, taken, finish, send: () => huge(taken).pipe(request) };
+    };
+    const [stalled, reading] = await Promise.all([begin(), begin()]);
+    stalled.host.pause();
+    stalled.send();
+    reading.send();
+    await reading.finish();
+    expect(stalled.taken.bytes).toBeLessThan(HUGE / 2);
+
+    stalled.host.resume();
+    await stalled.finish();
+  });
+
+  it.live("holds the download back until its visitor reads on", () =>
+    Effect.gen(function* () {
+      const machines = yield* twoMachines;
+      yield* Effect.promise(async () => {
+        const [stalled, reading] = await together(machines, ({ hostname }) => {
+          const { request, response } = cloud.open("GET", "/huge", { host: hostname });
+          request.end();
+          return response;
+        });
+        expect(await countBytes(reading!)).toBe(HUGE);
+        expect(machines[0].local.taken.bytes).toBeLessThan(HUGE / 2);
+        expect(await countBytes(stalled!)).toBe(HUGE);
+      });
+    }),
+  );
+});
+
+describe("a WebSocket", () => {
+  const online = () => cloud.onlineMachine(ada);
+
+  it("gives its stream back when the visitor leaves before the machine answers", async () => {
+    const { host, hostname } = await online();
+    const upgrade = {
+      host: hostname,
+      headers: {
+        connection: "Upgrade",
+        upgrade: "websocket",
+        "sec-websocket-version": "13",
+        "sec-websocket-key": Buffer.alloc(16).toString("base64"),
+      },
+    };
+    // More visitors than a machine may have streams, in groups one address may open.
+    for (let group = 0; group < 21; group++) {
+      const visitors = Array.from({ length: 50 }, () => cloud.open("GET", "/ws", upgrade));
+      const streams: Array<number> = [];
+      for (const { request } of visitors) {
+        request.end();
+        streams.push((await host.next("ws.open")).streamId);
+      }
+      // Some close the connection, others lose it.
+      for (const [index, { request }] of visitors.entries()) {
+        if (index % 2 === 0) request.destroy();
+        else (request.socket as NodeNet.Socket).resetAndDestroy();
+      }
+      // A round trip, after which the cloud has seen them leave.
+      const reply = visit(hostname, "/");
+      host.respond((await host.next("http.open")).streamId, "home");
+      expect((await reply).status).toBe(200);
+      for (const streamId of streams) host.send({ type: "ws.opened", streamId, protocol: null });
+      for (const streamId of streams) {
+        expect(await host.next("http.abort", streamId)).toMatchObject({ code: "canceled" });
+      }
+    }
+    host.disconnect();
+  });
+
+  it("cannot be refused with a header that splits the response", async () => {
+    const refuse = async (value: string) => {
+      const { host, hostname } = await online();
+      const visitor = cloud.openSocket(hostname, "/ws");
+      visitor.on("error", () => {});
+      const refused = once(visitor, "unexpected-response");
+      const { streamId } = await host.next("ws.open");
+      // Encoded with a stand-in of the same length: our own encoder refuses the real value too.
+      const frame = Result.getOrThrow(
+        encodeCabriCodeTunnelFrame({
+          type: "http.response",
+          streamId,
+          status: 401,
+          headers: [["x-reason", "no@@@@x-injected: 1"]],
+        }),
+      );
+      const bytes = Buffer.from(frame);
+      bytes.write(value, bytes.indexOf("@@@@"));
+      host.sendRaw(bytes);
+      if (value === "@@@@") host.send({ type: "http.end", streamId });
+      const [, response] = (await refused) as [unknown, NodeHttp.IncomingMessage];
+      return { host, response };
+    };
+    const plain = await refuse("@@@@");
+    expect(plain.response).toMatchObject({
+      statusCode: 401,
+      headers: { "x-reason": "no@@@@x-injected: 1" },
+    });
+    plain.host.disconnect();
+
+    // Written as latin1, these two become a carriage return and a line feed.
+    const { host, response } = await refuse("\u010d\u010a");
+    expect(response.headers).not.toHaveProperty("x-injected");
+    expect(response.headers).not.toHaveProperty("x-reason");
+    expect(response.statusCode).toBeGreaterThanOrEqual(500);
+    expect(await host.closed).toBe(CABRICODE_TUNNEL_CLOSE.protocolError);
+  });
+
+  it("closes with a code and reason that may be sent, whatever the machine closed it with", async () => {
+    const { host, hostname } = await online();
+    const visitor = cloud.openSocket(hostname, "/ws");
+    const { streamId } = await host.next("ws.open");
+    host.send({ type: "ws.opened", streamId, protocol: null });
+    await once(visitor, "open");
+    const closed = once(visitor, "close");
+    host.send({ type: "ws.close", streamId, code: 2500, reason: "é".repeat(100) });
+    // At most 123 bytes, and no half of a character.
+    expect(await closed).toEqual([1011, Buffer.from("é".repeat(61))]);
+    host.disconnect();
+  });
 });

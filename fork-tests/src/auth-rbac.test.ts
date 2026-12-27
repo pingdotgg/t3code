@@ -14,6 +14,8 @@ import {
   startCloud,
 } from "@cabricode/cloud/testkit/cloudServer";
 import { CabriCodeCloudAuth } from "@t3tools/contracts/cabricodeCloud";
+import { RELAY_HOST_REQUEST_TYP } from "@t3tools/shared/relayJwt";
+import { hostKeyThumbprint } from "@t3tools/shared/hostRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
@@ -85,11 +87,11 @@ describe("invite-only registration", () => {
   });
   afterAll(() => cloud.stop());
 
-  const invite = async (email: string) => {
-    const reply = await root.auth("POST", "/api/auth/organization/invite-member", {
+  const invite = async (email: string, by = root) => {
+    const reply = await by.auth("POST", "/api/auth/organization/invite-member", {
       email,
       role: "member",
-      organizationId: root.orgId,
+      organizationId: by.orgId,
     });
     expect(reply.status, reply.text).toBe(200);
     return reply.json.id as string;
@@ -113,6 +115,20 @@ describe("invite-only registration", () => {
     // Being invited is not enough: the sign-up must hold the invitation.
     await expectDenied("ada@example.com");
     expect((await signUp("Ada@Example.com", invitation)).status).toBe(200);
+  });
+
+  it("takes an instance admin's word only: everyone else owns an org to invite to as well", async () => {
+    const invitation = await invite("hedy@example.com");
+    const hedy = await cloud.signUp("Hedy", { "x-cabricode-invitation-id": invitation });
+    await expectDenied("friend@example.com", await invite("friend@example.com", hedy));
+
+    const promoted = await root.auth("POST", "/api/auth/admin/set-role", {
+      userId: hedy.id,
+      role: "superadmin",
+    });
+    expect(promoted.status, promoted.text).toBe(200);
+    const asAdmin = await invite("colleague@example.com", hedy);
+    expect((await signUp("colleague@example.com", asAdmin)).status).toBe(200);
   });
 
   it("refuses an invitation that was used, canceled or has expired", async () => {
@@ -141,6 +157,43 @@ describe("invite-only registration", () => {
       `update invitation set expires_at = now() - interval '1 second' where id = '${expired}'`,
     );
     await expectDenied("ken@example.com", expired);
+  });
+});
+
+describe("session cookies", () => {
+  const cookiesAt = async (publicOrigin: string) => {
+    const cloud = await startCloud({ allowPublicSignup: true, publicOrigin });
+    try {
+      const anonymous = cloud.client(APP_ORIGIN);
+      const account = { name: "Cookie", email: "cookie@example.com", password: PASSWORD };
+      const signedUp = await anonymous("POST", "/api/auth/sign-up/email", account);
+      const signedIn = await anonymous("POST", "/api/auth/sign-in/email", account);
+      const cookies = [signedUp, signedIn].flatMap(({ headers }) => headers["set-cookie"] ?? []);
+      const session = cookies.findLast((cookie) => cookie.includes("cabricode.session_token="))!;
+      const cookie = session.split(";")[0]!;
+      const current = await cloud.client({ cookie })("GET", "/api/auth/get-session");
+      expect(current.json.user.email).toBe(account.email);
+      return cookies;
+    } finally {
+      await cloud.stop();
+    }
+  };
+
+  it("belong to the cloud's own host on https, so no tunnel page can plant one", async () => {
+    const cookies = await cookiesAt("https://cloud.test");
+    for (const cookie of cookies) {
+      expect(cookie).toMatch(/^__Host-cabricode\./);
+      const attributes = cookie.toLowerCase().split("; ").slice(1);
+      expect(attributes).toEqual(expect.arrayContaining(["secure", "httponly", "path=/"]));
+      expect(cookie).not.toMatch(/;\s*domain=/i);
+    }
+  });
+
+  it("work without https for local development", async () => {
+    for (const cookie of await cookiesAt("http://cloud.test")) {
+      expect(cookie).toMatch(/^cabricode\./);
+      expect(cookie).not.toMatch(/;\s*(domain=|secure)/i);
+    }
   });
 });
 
@@ -205,6 +258,73 @@ describe("an open instance", () => {
       expect((await user.auth("POST", "/api/auth/sign-out", {})).status).toBe(200);
       expect((await cloud.exchange(user.jwt, makeDpopKey())).status).toBe(401);
     });
+  });
+
+  describe("a DPoP token", () => {
+    const REVOCATIONS: Array<{ how: string; revoke: (user: CloudUser) => Promise<unknown> }> = [
+      {
+        how: "signs out",
+        revoke: async (user) =>
+          expect((await user.auth("POST", "/api/auth/sign-out", {})).status).toBe(200),
+      },
+      {
+        how: "revokes that session from another device",
+        revoke: async (user) => {
+          const other = await signIn(cloud, user.email);
+          const token = user.sessionToken.split(".")[0]!;
+          const reply = await other.auth("POST", "/api/auth/revoke-session", { token });
+          expect(reply.status, reply.text).toBe(200);
+        },
+      },
+    ];
+
+    it.each(REVOCATIONS)("ends at once when its user $how", async (row) => {
+      const user = await cloud.signUp(`Leaver${REVOCATIONS.indexOf(row)}`);
+      const elsewhere = await signIn(cloud, user.email);
+      const [call, callElsewhere] = [
+        await cloud.dpopClient(user),
+        await cloud.dpopClient(elsewhere),
+      ];
+      const path = `/v1/environments/${makeMachine().environmentId}/status`;
+      // Accepted, though nothing is linked under this id.
+      expect((await call(path)).status).toBe(403);
+      await row.revoke(user);
+      expect((await call(path)).status).toBe(401);
+      expect((await callElsewhere(path)).status).toBe(403);
+    });
+  });
+
+  it("refuses a forged page cursor as a bad request, not a failure of its own", async () => {
+    const user = await cloud.signUp("Curt");
+    const scope = "/v1/issue-scopes/CURSOR";
+    await user.api("POST", `/v1/orgs/${user.orgId}/issue-scopes`, { key: "CURSOR", name: "C" });
+    const issue = { title: "One", body: "", labels: [], assignees: [] };
+    const { key } = (await user.api("POST", `${scope}/issues`, issue)).json;
+    await user.api("POST", `${scope}/issues`, issue);
+    await Promise.all(
+      Array.from({ length: 51 }, () =>
+        user.api("POST", `${scope}/issues/${key}/comments`, { body: "Hi" }),
+      ),
+    );
+    const issues = `${scope}/issues?state=all&involvement=all&sort=created&limit=1`;
+    const comments = `${scope}/issues/${key}/comments?`;
+    const { nextCursor } = (await user.api("GET", issues)).json;
+    const { commentsCursor } = (await user.api("GET", `${scope}/issues/${key}`)).json;
+    const at = "2026-99-99T99:99:99.999Z";
+    const pages = [
+      [issues, nextCursor, [{ at }, { number: 2 ** 31 }, { number: -(2 ** 31) - 1 }]],
+      [comments, commentsCursor, [{ at }]],
+    ] as const;
+    for (const [path, cursor, forgeries] of pages) {
+      const page = async (text: string) =>
+        (await user.api("GET", `${path}&cursor=${encodeURIComponent(text)}`)).status;
+      expect(await page(cursor)).toBe(200);
+      const valid = JSON.parse(Buffer.from(cursor, "base64url").toString());
+      for (const change of forgeries) {
+        const forged = Buffer.from(JSON.stringify({ ...valid, ...change })).toString("base64url");
+        expect(await page(forged), JSON.stringify(change)).toBe(400);
+      }
+    }
   });
 
   describe("roles", () => {
@@ -497,12 +617,47 @@ describe("an open instance", () => {
       host.disconnect();
     });
 
+    it("belongs to the org its user has active, and is listed there only", async () => {
+      const boss = await cloud.signUp("Bonnie");
+      const user = await cloud.signUp("Dana");
+      await cloud.join(boss, user, "member");
+      const activate = async (organizationId: string) => {
+        const reply = await user.auth("POST", "/api/auth/organization/set-active", {
+          organizationId,
+        });
+        return reply.status;
+      };
+      const listed = async () =>
+        (await user.api("GET", "/v1/environments")).json.environments.map(
+          (environment: { environmentId: string }) => environment.environmentId,
+        );
+      const [own, work] = [makeMachine(), makeMachine()];
+      expect(await activate(user.orgId)).toBe(200);
+      await cloud.link(user, own);
+      expect(await activate(boss.orgId)).toBe(200);
+      await cloud.link(user, work);
+      expect(await listed()).toEqual([work.environmentId]);
+      expect(await activate(user.orgId)).toBe(200);
+      expect(await listed()).toEqual([own.environmentId]);
+      // No one can activate an org they are not in, and a stored one stops counting once they left.
+      const stranger = await cloud.signUp("Stan");
+      expect(await activate(stranger.orgId)).toBe(403);
+      expect(await activate(boss.orgId)).toBe(200);
+      await cloud.db.execute(
+        `delete from member where user_id = '${user.id}' and organization_id = '${boss.orgId}'`,
+      );
+      expect(await listed()).toEqual([own.environmentId]);
+    });
+
     const CUTOFFS: Array<{
       cutoff: string;
+      /** Of the owner's own calls; a ban ends the session, and with it the token. */
+      refusal: 401 | 403;
       cut: (user: CloudUser, id: string) => Promise<unknown>;
     }> = [
       {
         cutoff: "its owner is banned",
+        refusal: 401,
         cut: async ({ id: userId }) =>
           expect((await root.auth("POST", "/api/auth/admin/ban-user", { userId })).status).toBe(
             200,
@@ -510,16 +665,19 @@ describe("an open instance", () => {
       },
       {
         cutoff: "its org is suspended",
+        refusal: 403,
         cut: ({ orgId }) =>
           cloud.db.execute(`update organization set suspended_at = now() where id = '${orgId}'`),
       },
       {
         cutoff: "its owner left the org",
+        refusal: 403,
         cut: ({ orgId }) =>
           cloud.db.execute(`delete from member where organization_id = '${orgId}'`),
       },
       {
         cutoff: "it is unlinked",
+        refusal: 403,
         cut: async (user, id) =>
           expect((await user.api("DELETE", `/v1/client/environment-links/${id}`)).json).toEqual({
             ok: true,
@@ -547,9 +705,9 @@ describe("an open instance", () => {
       expect((await asMachine("GET", "/v1/orgs")).status).toBe(200);
 
       await row.cut(user, environmentId);
-      // The access token is still valid for half an hour; what it opened is not.
-      expect((await call(statusOf(environmentId))).status).toBe(403);
-      expect((await call(connectTo(environmentId))).status).toBe(403);
+      // The access token has not expired; what it opened is closed all the same.
+      expect((await call(statusOf(environmentId))).status).toBe(row.refusal);
+      expect((await call(connectTo(environmentId))).status).toBe(row.refusal);
       expect((await visit()).status).toBe(530);
       expect((await asMachine("GET", "/v1/orgs")).status).toBe(401);
       const again = cloud.connectHost(
@@ -623,5 +781,66 @@ describe("an open instance", () => {
       `select actor_user_id from cabricode_audit_logs where action = 'instance.bootstrapped'`,
     );
     expect(setup).toEqual({ actor_user_id: root.id });
+  });
+
+  it("audits what happens to machines, with the address and the client it came from", async () => {
+    const from = async (name: string, ip: string) => {
+      const user = await cloud.signUp(name);
+      const headers = { "x-forwarded-for": ip, "user-agent": `${name}/1.0` };
+      const api = cloud.client({ authorization: `Bearer ${user.jwt}`, ...headers });
+      const origin = { actor_user_id: user.id, ip_address: ip, user_agent: `${name}/1.0` };
+      return { user: { ...user, api }, api, origin };
+    };
+    const first = await from("Lena", "203.0.113.7");
+    const second = await from("Theo", "203.0.113.8");
+    const auditOf = (targetId: string) =>
+      rows(
+        cloud,
+        `select action, actor_user_id, ip_address, user_agent from cabricode_audit_logs
+         where target_id = '${targetId}' order by created_at`,
+      );
+
+    const machine = makeMachine();
+    await cloud.link(first.user, machine);
+    // Whoever holds the machine's key may link it to another account.
+    await cloud.link(second.user, machine);
+    const link = `/v1/client/environment-links/${machine.environmentId}`;
+    expect((await second.api("DELETE", link)).json).toEqual({ ok: true });
+    const audited = await auditOf(machine.environmentId);
+    expect(audited).toEqual(
+      expect.arrayContaining([
+        { action: "environment.linked", ...first.origin },
+        { action: "environment.taken_over", ...second.origin },
+        { action: "environment.linked", ...second.origin },
+        { action: "environment.unlinked", ...second.origin },
+      ]),
+    );
+
+    await cloud.db.execute(`update "user" set email_verified = true where id = '${first.user.id}'`);
+    for (const [decision, action] of [
+      ["approve", "host_request.approved"],
+      ["reject", "host_request.rejected"],
+    ]) {
+      const host = makeMachine();
+      const asked = await cloud.client()("POST", "/v1/host-requests", {
+        proof: host.sign(RELAY_HOST_REQUEST_TYP, {
+          action: "create",
+          environmentPublicKey: host.publicKeyPem,
+          address: first.user.email,
+          managedTunnelsEnabled: true,
+          reported: { hostName: "box-1", platform: "linux", arch: "x64", version: "1.0.0" },
+        }),
+      });
+      const { requestId } = asked.json;
+      const decided = await first.api(
+        "POST",
+        `/v1/client/host-requests/${requestId}/${decision}`,
+        decision === "approve"
+          ? { hostKeyThumbprint: hostKeyThumbprint(host.publicKeyPem)! }
+          : undefined,
+      );
+      expect(decided.status, decided.text).toBe(200);
+      expect(await auditOf(requestId)).toEqual([{ action, ...first.origin }]);
+    }
   });
 });
