@@ -4304,7 +4304,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (retry === undefined) return false;
     const { run, delayMs } = retry;
     const commandId = CommandId.make(`command:restart-continuation-retry:${run.id}`);
-    // A start retry is not a crash: carry the crash budget forward unchanged.
+    // A start retry is not a crash: carry the crash budget and waiting runs forward unchanged.
     const previous =
       run.restartContinuationOfRunId === undefined
         ? undefined
@@ -4313,8 +4313,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               `effect:restart-continuation:${run.restartContinuationOfRunId}`,
             ),
           )?.request;
-    const processLossCount =
-      previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
+    const { processLossCount, unheldQueuedRunIds } =
+      previous?.type === "provider-runtime.continue" ? previous : {};
     yield* writeSystemEvents(
       [],
       [
@@ -4326,6 +4326,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "provider-runtime.continue",
             sourceRunId: run.id,
             ...(processLossCount === undefined ? {} : { processLossCount }),
+            ...(unheldQueuedRunIds === undefined ? {} : { unheldQueuedRunIds }),
           },
           availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delayMs }),
         },
@@ -4370,74 +4371,59 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.catchCause((cause) => Effect.logWarning("Failed to end a restart load", { cause })),
   );
 
+  // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
+  // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
+  // A retried compaction also releases the messages that only its restart held.
   const releaseCompletedRunHolds = Effect.fn("Orchestrator.releaseCompletedRunHolds")(function* (
     threadId: ThreadId,
     completed: OrchestrationV2Run,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
     if (held.length === 0) return;
-    const messageIds = held.map((run) => run.userMessageId);
-    let sourceId = completed.restartContinuationOfRunId;
-    if (sourceId !== undefined) messageIds.push(completed.userMessageId);
-    const projection = yield* projectionStore.getThreadRecords(
+    const { runs, messages, turnItems, thread } = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
       {
-        messageIds,
-        turnItemTypes:
-          sourceId === undefined
-            ? ["run_interrupt_request"]
-            : ["run_interrupt_request", "compaction"],
-        turnItemStatuses: ["completed", "failed", "cancelled", "interrupted"],
+        messageIds: [completed.userMessageId, ...held.map((run) => run.userMessageId)],
+        turnItemTypes: ["run_interrupt_request", "compaction"],
         turnItemRunIds: [completed.id],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== completed.id ||
-      projection.turnItems.some(
+      latestExecutedRun(runs)?.id !== completed.id ||
+      turnItems.some(
         (item) => item.type === "run_interrupt_request" && item.status === "completed",
       ) ||
-      worktreeSetupPending(projection)
+      worktreeSetupPending({ thread, runs })
     )
       return;
-    const { messages, turnItems } = projection;
-    let released;
-    if (
-      sourceId !== undefined &&
+    const unattended = new Set(
+      messages
+        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
+        .map((message) => message.id),
+    );
+    const compacted =
       messages.some(
         (message) => message.id === completed.userMessageId && isCompactionCommandMessage(message),
-      )
-    ) {
+      ) &&
       // Claude can complete the turn even when the compaction failed.
-      if (turnItems.some((item) => item.type === "compaction" && item.status !== "completed"))
-        return;
-      const waitingForCompaction = new Set<RunId>();
-      // Each restart remembers only its own new holds. The first one may be several retries back.
-      for (let i = projection.runs.length - 1; i >= 0 && sourceId !== undefined; i--) {
-        const source = projection.runs[i];
-        if (source?.id !== sourceId) continue;
-        const request = Option.getOrUndefined(
-          yield* effectOutbox.get(`effect:restart-continuation:${sourceId}`),
-        )?.request;
-        if (request?.type === "provider-runtime.continue") {
-          for (const id of request.unheldQueuedRunIds ?? []) waitingForCompaction.add(id);
-        }
-        sourceId = source.restartContinuationOfRunId;
-      }
-      released = held.filter((run) => waitingForCompaction.has(run.id));
-    } else {
-      // Nobody reviews messages from agents, the server or scheduled tasks, so a later turn releases them.
-      const unattended = new Set(
-        messages
-          .filter(
-            (message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined,
-          )
-          .map((message) => message.id),
-      );
-      released = held.filter((run) => unattended.has(run.userMessageId));
-    }
+      !turnItems.some((item) => item.type === "compaction" && item.status !== "completed");
+    const restart =
+      compacted && completed.restartContinuationOfRunId !== undefined
+        ? Option.getOrUndefined(
+            yield* effectOutbox.get(
+              `effect:restart-continuation:${completed.restartContinuationOfRunId}`,
+            ),
+          )?.request
+        : undefined;
+    const heldByRestart = new Set(
+      restart?.type === "provider-runtime.continue" ? restart.unheldQueuedRunIds : [],
+    );
+    const released = held.filter(
+      (run) => unattended.has(run.userMessageId) || heldByRestart.has(run.id),
+    );
     if (released.length === 0) return;
     const now = yield* DateTime.now;
     yield* writeSystemEvents(
