@@ -40,7 +40,7 @@ import { desktopDownloadPage, desktopUpdateChannelOf } from "@t3tools/shared/cli
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import * as Equal from "effect/Equal";
 import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
-import { AboutApps } from "./AboutApps";
+import { AboutApps, BetterT3Section } from "./AboutApps";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
@@ -2052,6 +2052,7 @@ export function AboutSettingsPanel() {
         )}
       </SettingsSection>
 
+      <BetterT3Section />
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow
           {...setting("privacy-policy")}

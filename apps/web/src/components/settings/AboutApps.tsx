@@ -3,9 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { BETTER_T3_BUILD, BETTER_T3_URL, T3_CODE_REPOSITORY_URL } from "../../branding";
-import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { isMacPlatform } from "../../lib/utils";
 import { installBetterT3Update, useBetterT3Update } from "../../state/betterT3Update";
 import { Switch } from "../ui/switch";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
@@ -15,7 +13,9 @@ import { Button, InlineButton } from "../ui/button";
 import { KbdShortcut } from "../ui/kbd";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { useSettingsSearchTarget } from "./settingsLayout";
+import { SettingsRow, SettingsSection, useSettingsSearchTarget } from "./settingsLayout";
+
+const BETTER_T3_NAME = "Better T3";
 
 function CopyableVersion({ value, label }: { readonly value: string; readonly label: string }) {
   const gt = useGT();
@@ -95,32 +95,42 @@ function AppCard({
   );
 }
 
+function useBetterT3Action() {
+  const gt = useGT();
+  const [busy, setBusy] = useState(false);
+  const run = async (action: "install" | "standard" | "on" | "off") => {
+    setBusy(true);
+    const error = await installBetterT3Update(action).then(
+      () => null,
+      (reason: unknown) => (reason instanceof Error ? reason.message : String(reason)),
+    );
+    setBusy(false);
+    if (error === null) return true;
+    toastManager.add(
+      stackedThreadToast({ type: "error", title: gt`Update failed`, description: error }),
+    );
+    return false;
+  };
+  return { busy, run };
+}
+
 function BetterT3Card() {
   const gt = useGT();
   const status = useBetterT3Update(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const run = async (action: "install" | "standard" | "on" | "off") => {
-    setBusy(true);
-    setMessage("");
-    try {
-      await installBetterT3Update(action);
-      if (action === "install") setMessage(gt`Up to date`);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : gt`Update failed`);
-    }
-    setBusy(false);
-  };
+  const { busy, run } = useBetterT3Action();
+  const [checked, setChecked] = useState(false);
+  const updateLabel = busy
+    ? gt`Checking…`
+    : status?.ready
+      ? gt`Update now`
+      : checked
+        ? gt`Up to date`
+        : gt`Check for updates`;
   return (
     <AppCard
       mark={<BetterT3Mark className="size-full" />}
-      name="Better T3"
-      description={
-        <T>
-          The interface you are looking at: a calmer T3 Code for the Mac. Unofficial, and not made,
-          supported or endorsed by T3 Tools, Inc.
-        </T>
-      }
+      name={BETTER_T3_NAME}
+      description={<T>The interface you are looking at: a calmer T3 Code for the Mac.</T>}
       version={
         BETTER_T3_BUILD ? (
           <>
@@ -135,50 +145,22 @@ function BetterT3Card() {
         ) : null
       }
       note={
-        isElectron && isMacPlatform(navigator.platform) ? (
-          <div className="flex flex-col gap-2">
-            <span>
-              <T>
-                <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
-              </T>
-            </span>
-            {status?.target &&
-              (status.target === status.app ? (
-                <span>{gt`Matches T3 Code`}</span>
-              ) : (
-                <span>
-                  {gt`Built for T3 Code`} {status.target}
-                </span>
-              ))}
-            {status?.auto !== undefined && (
-              <label className="flex items-center justify-between gap-2">
-                {gt`Automatic updates`}
-                <Switch
-                  disabled={busy}
-                  checked={status.auto}
-                  onCheckedChange={(on) => void run(on ? "on" : "off")}
-                />
-              </label>
-            )}
-            {message && <span role="status">{message}</span>}
-          </div>
+        status?.target && status.target !== status.app ? (
+          <>
+            {gt`Built for T3 Code`} {status.target}
+          </>
         ) : undefined
       }
       actions={
         <>
           {status?.auto !== undefined && (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void run("install")}>
-              {gt`Update now`}
-            </Button>
-          )}
-          {status?.app && (
             <Button
               size="sm"
               variant="outline"
               disabled={busy}
-              onClick={() => void run("standard")}
+              onClick={() => void run("install").then(setChecked)}
             >
-              {gt`Use standard interface`}
+              {updateLabel}
             </Button>
           )}
           <Button
@@ -191,6 +173,48 @@ function BetterT3Card() {
         </>
       }
     />
+  );
+}
+
+/** Only where Better T3's background helper answers: the Mac app. */
+export function BetterT3Section() {
+  const gt = useGT();
+  const status = useBetterT3Update(null);
+  const { busy, run } = useBetterT3Action();
+  if (!status?.app) return null;
+  return (
+    <SettingsSection title={BETTER_T3_NAME}>
+      {status.auto !== undefined && (
+        <SettingsRow
+          title={gt`Automatic updates`}
+          description={gt`Installs new versions of Better T3 while you're away.`}
+          control={
+            <Switch
+              aria-label={gt`Automatic updates`}
+              disabled={busy}
+              checked={status.auto}
+              onCheckedChange={(on) => void run(on ? "on" : "off")}
+            />
+          }
+        />
+      )}
+      <SettingsRow
+        title={gt`Standard interface`}
+        description={
+          <T>
+            <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
+          </T>
+        }
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void run("standard")}
+          >{gt`Switch`}</Button>
+        }
+      />
+    </SettingsSection>
   );
 }
 
