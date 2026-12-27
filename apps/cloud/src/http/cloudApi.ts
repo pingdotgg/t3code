@@ -12,6 +12,7 @@ import * as Context from "effect/Context";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -169,6 +170,23 @@ const layerOrgs = HttpApiBuilder.group(
   }),
 );
 
+// shortcut: declared in the contract, not built yet; Phase 4 Stage 13B replaces every use.
+export const notImplemented = () => Effect.succeed(HttpServerResponse.empty({ status: 501 }));
+
+const layerAccount = HttpApiBuilder.group(CabriCodeCloudApi, "account", (handlers) =>
+  handlers
+    .handle("getActiveOrg", notImplemented)
+    .handle("setActiveOrg", notImplemented)
+    .handle("leaveOrg", notImplemented)
+    .handle("changePassword", notImplemented)
+    .handle("listSessions", notImplemented)
+    .handle("revokeSession", notImplemented),
+);
+
+const layerSsoDiscovery = HttpApiBuilder.group(CabriCodeCloudApi, "ssoDiscovery", (handlers) =>
+  handlers.handle("list", notImplemented),
+);
+
 /** Runs `use` as the caller. */
 const asCaller = <A, E>(use: (principal: IssueAccess.Principal) => Effect.Effect<A, E>) =>
   CabriCodePrincipal.pipe(Effect.flatMap(use), CloudDb.dieOnDatabaseError);
@@ -229,6 +247,7 @@ const layerIssues = HttpApiBuilder.group(
       .handle("candidates", ({ params, query }) =>
         asCaller((caller) => issues.candidates(caller, params.scopeKey, query.query)),
       )
+      .handle("templates", notImplemented)
       .handle("get", ({ params }) => asCaller((caller) => issues.get(caller, params)))
       .handle("update", ({ params, payload }) =>
         asCaller((caller) => issues.update(caller, params, payload)),
@@ -312,6 +331,8 @@ export const layer = HttpApiBuilder.layer(CabriCodeCloudApi).pipe(
     layerBootstrap,
     layerInvitations,
     layerOrgs,
+    layerAccount,
+    layerSsoDiscovery,
     layerIssueScopes,
     layerIssues,
     layerSharedThreads,

@@ -34,10 +34,12 @@ export const CABRICODE_TUNNEL_MAX_MESSAGE_BYTES = 16 * 1024 * 1024;
 export const CABRICODE_TUNNEL_CLOSE = {
   /** The peer broke the frame protocol: reconnect with backoff. */
   protocolError: 4400,
-  /** The environment was unlinked, or its owner or org suspended: stop. */
+  /** The environment was unlinked, or its owner suspended: stop. */
   revoked: 4403,
   /** A connector with an equal or newer generation took over: back off for minutes. */
   superseded: 4409,
+  /** The org is suspended, which can be undone: keep the link and retry slowly. */
+  suspended: 4423,
   /** The cloud is shutting down: reconnect with jitter. */
   restarting: 4503,
 } as const;

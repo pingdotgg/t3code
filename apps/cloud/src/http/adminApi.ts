@@ -7,6 +7,7 @@ import * as AdminAuth from "../admin/AdminAuth.ts";
 import * as AdminService from "../admin/AdminService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
+import { notImplemented } from "./cloudApi.ts";
 
 type Use<A, E> = (caller: AdminService.AdminCaller) => Effect.Effect<A, E>;
 
@@ -45,6 +46,8 @@ const layerOrganizations = HttpApiBuilder.group(
         asAdmin((caller) => admin.listOrgs(caller).pipe(Effect.map((orgs) => ({ orgs })))),
       )
       .handle("create", ({ payload }) => asAdmin((caller) => admin.createOrg(caller, payload)))
+      .handle("suspend", notImplemented)
+      .handle("unsuspend", notImplemented)
       .handle("listMembers", ({ params }) =>
         asAdmin((caller) =>
           admin.listMembers(caller, params.orgId).pipe(Effect.map((members) => ({ members }))),
@@ -79,6 +82,9 @@ const layerUsers = HttpApiBuilder.group(
     const admin = yield* AdminService.AdminService;
     return handlers
       .handle("list", ({ query }) => asAdmin((caller) => admin.listUsers(caller, query)))
+      .handle("create", notImplemented)
+      .handle("resetPassword", notImplemented)
+      .handle("delete", notImplemented)
       .handle("setRole", ({ params, payload }) =>
         asAdmin((caller) => admin.setUserRole(caller, params.userId, payload.role)),
       )
@@ -155,6 +161,29 @@ const layerSharedThreadSnapshots = HttpApiBuilder.group(
   }),
 );
 
+const layerSsoProviders = HttpApiBuilder.group(CabriCodeAdminApi, "ssoProviders", (handlers) =>
+  handlers
+    .handle("list", notImplemented)
+    .handle("create", notImplemented)
+    .handle("update", notImplemented)
+    .handle("delete", notImplemented),
+);
+
+const layerIssueConfig = HttpApiBuilder.group(CabriCodeAdminApi, "issueConfig", (handlers) =>
+  handlers
+    .handle("listScopes", notImplemented)
+    .handle("createScope", notImplemented)
+    .handle("getScope", notImplemented)
+    .handle("updateScope", notImplemented)
+    .handle("setStates", notImplemented)
+    .handle("createLabel", notImplemented)
+    .handle("updateLabel", notImplemented)
+    .handle("deleteLabel", notImplemented)
+    .handle("createTemplate", notImplemented)
+    .handle("replaceTemplate", notImplemented)
+    .handle("deleteTemplate", notImplemented),
+);
+
 export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
   Layer.provide([
     layerOverview,
@@ -164,6 +193,8 @@ export const layer = HttpApiBuilder.layer(CabriCodeAdminApi).pipe(
     layerGrants,
     layerAuditLogs,
     layerSharedThreadSnapshots,
+    layerSsoProviders,
+    layerIssueConfig,
   ]),
   Layer.provide(AdminAuth.layer),
 );

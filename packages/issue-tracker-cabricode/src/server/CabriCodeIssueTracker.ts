@@ -33,8 +33,7 @@ const CAPABILITIES: IssueCapabilities = {
   reactions: true,
   events: true,
   search: true,
-  // Nothing can author a template before the Admin Dashboard.
-  templates: false,
+  templates: true,
   // The contract needs each change request's title and state; the cloud stores only its URL.
   linkedPullRequests: false,
 };
@@ -189,6 +188,11 @@ export const make = Effect.gen(function* () {
       return yield* call("listCandidates", (client) =>
         client.issues.candidates({ params, query: { query: input.query } }),
       );
+    }),
+
+    listTemplates: Effect.fn("CabriCodeIssueTracker.listTemplates")(function* (input) {
+      const params = yield* CabriCodeApi.scopeParams("listTemplates", input.scope);
+      return yield* call("listTemplates", (client) => client.issues.templates({ params }));
     }),
   } satisfies StandaloneIssueTrackerApi;
   return api;

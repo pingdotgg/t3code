@@ -280,6 +280,8 @@ const selectOrgs = async (
       name: organization.name,
       slug: organization.slug,
       createdAt: organization.createdAt,
+      suspendedAt: organization.suspendedAt,
+      suspendedReason: organization.suspendedReason,
     })
     .from(organization)
     .where(within(organization.id, scope))
@@ -308,6 +310,8 @@ const selectOrgs = async (
     createdAt: instant(org.createdAt),
     memberCount: members(org.id),
     environmentCount: environments(org.id),
+    suspendedAt: org.suspendedAt && instant(org.suspendedAt),
+    suspendedReason: org.suspendedReason,
   }));
 };
 

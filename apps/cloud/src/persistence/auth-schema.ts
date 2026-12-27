@@ -100,6 +100,7 @@ export const organization = pgTable(
     createdAt: timestamp("created_at").notNull(),
     metadata: text("metadata"),
     suspendedAt: timestamp("suspended_at"),
+    suspendedReason: text("suspended_reason"),
   },
   (table) => [uniqueIndex("organization_slug_uidx").on(table.slug)],
 );

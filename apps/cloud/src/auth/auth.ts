@@ -378,7 +378,7 @@ export const makeAuth = (
     plugins: [
       organization({
         roles: { ...defaultRoles, viewer: memberAc },
-        // Its issues and linked machines would go with it. Phase 2 suspends orgs instead.
+        // Its issues and linked machines would go with it. Suspending the org is reversible.
         disableOrganizationDeletion: true,
         invitationExpiresIn: 7 * 24 * 60 * 60,
         cancelPendingInvitationsOnReInvite: true,
@@ -386,6 +386,7 @@ export const makeAuth = (
           organization: {
             additionalFields: {
               suspendedAt: { type: "date", required: false, input: false, returned: false },
+              suspendedReason: { type: "string", required: false, input: false, returned: false },
             },
           },
         },

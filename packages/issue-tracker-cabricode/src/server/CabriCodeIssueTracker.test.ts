@@ -222,3 +222,56 @@ it.effect("tells a rate limit and an unreachable cloud apart", () =>
     });
   }),
 );
+
+it.effect("reads a scope's templates, and explains why it could not", () =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const answering = (answer: () => Response) =>
+      trackerWith(credential("key"), () =>
+        HttpClient.make((request) => {
+          urls.push(request.url);
+          return Effect.sync(() => HttpClientResponse.fromWeb(request, answer()));
+        }),
+      );
+    const list = {
+      templates: [
+        {
+          key: "t1",
+          name: "Bug",
+          about: "Something is broken",
+          title: "Bug: ",
+          body: "Steps",
+          labels: ["bug"],
+          assignees: [],
+        },
+      ],
+      blankIssuesEnabled: true,
+    };
+    const tracker = yield* answering(() => Response.json(list));
+    expect(tracker.capabilities.templates).toBe(true);
+    expect(yield* tracker.listTemplates({ ...target, scope: "web" })).toEqual(list);
+    expect(urls).toEqual([`${SERVER}/v1/issue-scopes/WEB/templates`]);
+
+    // Refused here: a scope that cannot exist is never put into a URL.
+    expect(
+      yield* Effect.flip(tracker.listTemplates({ ...target, scope: "not/a scope" })),
+    ).toMatchObject({ reason: "not-found" });
+    expect(urls).toHaveLength(1);
+
+    const failing = (answer: () => Response) =>
+      answering(answer).pipe(Effect.flatMap((api) => Effect.flip(api.listTemplates(target))));
+    expect(
+      yield* failing(() =>
+        Response.json(
+          { _tag: "CabriCodeNotFoundError", detail: "Issue scope not found." },
+          { status: 404 },
+        ),
+      ),
+    ).toMatchObject({ reason: "not-found", detail: "Issue scope not found." });
+    // A cloud from before templates.
+    expect(yield* failing(() => new Response("", { status: 404 }))).toMatchObject({
+      reason: "failed",
+      detail: "CabriCode Cloud returned HTTP 404.",
+    });
+  }),
+);

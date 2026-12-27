@@ -1,6 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import {
+  type ServerConfig,
+  type ServerConfigStreamEvent,
+  updatingTroubleshootingUrl,
+} from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -239,13 +243,17 @@ describe("server state projection", () => {
     }),
   );
 
-  it("splits a trailing T3 docs More info link and rejects other or unsafe URLs", () => {
-    const url =
-      "https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#update-refused-old-service-launcher";
-    expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
-      text: "Server update failed: Restart first.",
-      moreInfoUrl: url,
-    });
+  it("splits a trailing docs More info link and rejects other or unsafe URLs", () => {
+    for (const url of [
+      updatingTroubleshootingUrl("update-refused-old-service-launcher"),
+      // What upstream's servers link to.
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/updating.md#update-refused-old-service-launcher",
+    ]) {
+      expect(splitMoreInfoLink(`Server update failed: Restart first. More info: ${url}`)).toEqual({
+        text: "Server update failed: Restart first.",
+        moreInfoUrl: url,
+      });
+    }
     expect(splitMoreInfoLink("Server update failed: Disk full.")).toEqual({
       text: "Server update failed: Disk full.",
       moreInfoUrl: null,

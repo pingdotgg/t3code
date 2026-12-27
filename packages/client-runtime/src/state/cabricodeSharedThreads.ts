@@ -9,8 +9,6 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CabriCodeAuthError,
-  CabriCodeCloudApi,
   type CabriCodeOrgId,
   type CabriCodeRepoKey,
   type CabriCodeSharedThreadContent,
@@ -27,23 +25,20 @@ import type {
 } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg } from "gt-i18n";
 
 import { managedCapabilityDenial } from "../contractLabels.ts";
-import { ManagedRelayUrlInvalidError } from "../relay/managedRelay.ts";
 import { type ManagedRelaySession, managedRelaySessionAtom } from "../relay/managedRelayState.ts";
 import { resolveUserMessagePresentation } from "../userMessage.ts";
+import { makeCloudClient, signedInTarget } from "./cabricodeCloudClient.ts";
 import { createRuntimeCommand } from "./runtime.ts";
 
 /** Room in a create request for the ids and titles beside the content. */
@@ -129,17 +124,6 @@ const cleanTitle = (title: string) =>
   // Cut last, so that no secret is cut into something the patterns miss.
   (cleanLine(title) ?? "Untitled").slice(0, SHARED_THREAD_TITLE_MAX_LENGTH).toWellFormed().trim();
 
-const makeClient = Effect.fnUntraced(function* (relayUrl: string, token: string | null) {
-  const baseUrl = normalizeSecureRelayUrl(relayUrl);
-  if (baseUrl === null) return yield* new ManagedRelayUrlInvalidError({ relayUrl });
-  return yield* HttpApiClient.make(CabriCodeCloudApi, {
-    baseUrl,
-    ...(token === null
-      ? {}
-      : { transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)) }),
-  });
-});
-
 interface SharedThreadsTarget {
   readonly relayUrl: string;
   /** From `/api/auth/token`. The cloud refuses API keys and machine credentials here. */
@@ -151,7 +135,7 @@ export const createSharedThreadSnapshot = Effect.fn("sharedThreads.create")(func
   target: SharedThreadsTarget,
   input: CabriCodeSharedThreadCreateInput,
 ) {
-  const client = yield* makeClient(target.relayUrl, target.sessionJwt);
+  const client = yield* makeCloudClient(target.relayUrl, target.sessionJwt);
   return yield* client.sharedThreads.create({
     params: { orgId: target.orgId },
     payload: {
@@ -166,7 +150,7 @@ const listSharedThreadSnapshots = Effect.fn("sharedThreads.list")(function* (
   target: SharedThreadsTarget,
   query: CabriCodeSharedThreadListQuery = {},
 ) {
-  const client = yield* makeClient(target.relayUrl, target.sessionJwt);
+  const client = yield* makeCloudClient(target.relayUrl, target.sessionJwt);
   return yield* client.sharedThreads.list({ params: { orgId: target.orgId }, query });
 });
 
@@ -174,7 +158,7 @@ const revokeSharedThreadSnapshot = Effect.fn("sharedThreads.revoke")(function* (
   target: SharedThreadsTarget,
   snapshotId: string,
 ) {
-  const client = yield* makeClient(target.relayUrl, target.sessionJwt);
+  const client = yield* makeCloudClient(target.relayUrl, target.sessionJwt);
   return yield* client.sharedThreads.revoke({ params: { orgId: target.orgId, snapshotId } });
 });
 
@@ -184,20 +168,11 @@ export const fetchSharedThreadSnapshot = Effect.fn("sharedThreads.read")(functio
   /** A session JWT, or the `cabshare_` secret of the link. */
   readonly credential: string | null;
 }) {
-  const client = yield* makeClient(input.relayUrl, input.credential);
+  const client = yield* makeCloudClient(input.relayUrl, input.credential);
   return yield* client.sharedThreadReader.read({
     params: { snapshotId: input.snapshotId },
     headers: {},
   });
-});
-
-const signedInTarget = Effect.fnUntraced(function* (
-  relayUrl: string,
-  session: ManagedRelaySession | null,
-) {
-  const token = session && (yield* session.readClerkToken());
-  if (!token) return yield* new CabriCodeAuthError({ detail: "Sign in to CabriCode Cloud." });
-  return { relayUrl, sessionJwt: token };
 });
 
 /** What the signed-in user can share with, what is shared there, and the ways to change it. */
@@ -211,7 +186,7 @@ export function createSharedThreadAtoms<R, E>(
     session: ManagedRelaySession | null,
   ) {
     const target = yield* signedInTarget(relayUrl(), session);
-    const client = yield* makeClient(target.relayUrl, target.sessionJwt);
+    const client = yield* makeCloudClient(target.relayUrl, target.sessionJwt);
     return (yield* client.orgs.list()).orgs;
   });
   const organizationsAtom = runtime
@@ -315,6 +290,7 @@ export const SHARED_ITEM_LABELS: Record<CabriCodeSharedThreadItem["kind"], strin
   plan: msg({ context: "part of a shared conversation" })`Plan`,
 };
 
+/** For any refusal of the cloud API, which writes them for people. */
 export function sharedThreadErrorMessage(error: unknown, m: M): string {
   const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
   switch (tag) {
@@ -324,6 +300,7 @@ export function sharedThreadErrorMessage(error: unknown, m: M): string {
     case "CabriCodeNotFoundError":
     case "CabriCodeConflictError":
     case "CabriCodeValidationError":
+    case "CabriCodeRateLimitError":
       return (error as Error).message;
     default:
       return m(msg("Could not reach the server. Check your connection, then try again."));

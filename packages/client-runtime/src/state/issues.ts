@@ -12,6 +12,7 @@ import {
   type IssueListEntry,
   type IssueListInput,
   type IssueRef,
+  type IssueScopeRef,
   type IssueState,
   type IssueSummary,
   type IssueCandidatesInput,
@@ -407,6 +408,15 @@ export function createIssueEnvironmentAtoms<R, E>(
       return revision === baseline ? null : revision;
     });
   };
+  /** What a scope offers its issues, which changes in the tracker without any issue changing. */
+  const scopeRefreshTrigger = ({
+    environmentId,
+    input,
+  }: {
+    readonly environmentId: EnvironmentId;
+    readonly input: IssueScopeRef;
+  }) =>
+    input.tracker === LIVE_TRACKER ? cloudRefreshTrigger(environmentId, () => true) : undefined;
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
@@ -603,12 +613,14 @@ export function createIssueEnvironmentAtoms<R, E>(
       label: "environment-data:issues:templates",
       tag: WS_METHODS.issuesTemplates,
       staleTimeMs: 5 * 60_000,
+      refreshTrigger: scopeRefreshTrigger,
     }),
     /** Read when a label or assignee picker opens, not with every issue. */
     candidates: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:issues:candidates",
       tag: WS_METHODS.issuesCandidates,
       staleTimeMs: 60_000,
+      refreshTrigger: scopeRefreshTrigger,
     }),
     create: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:create",
