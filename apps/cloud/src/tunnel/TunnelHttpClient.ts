@@ -33,11 +33,12 @@ export const layer = Layer.effect(
           const stream = tunnel.openHttp({
             method: request.method,
             path: url.pathname + url.search,
-            headers: [
-              ...Object.entries(request.headers),
-              ["host", url.host],
-              ["content-length", String(body.byteLength)],
-            ],
+            // Replaced, not appended: Node refuses a request that names its length twice.
+            headers: Object.entries({
+              ...request.headers,
+              host: url.host,
+              "content-length": String(body.byteLength),
+            }),
           });
           signal.addEventListener("abort", () => stream.destroy(), { once: true });
           stream.end(body);
