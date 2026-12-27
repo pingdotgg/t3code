@@ -12,8 +12,10 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -24,12 +26,17 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { claudeRateLimitEventToUpdate } from "../provider/claudeUsageLimits.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -195,6 +202,96 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("a delegate starts once Claude runs on paid credits past a full weekly limit", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.add(now, { days: 3 });
+    const resetsAt = DateTime.formatIso(resetAt);
+    const checkedAt = DateTime.formatIso(now);
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      installed: true,
+      version: "test",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 100, resetsAt }],
+      },
+    };
+    const published = yield* SubscriptionRef.make<ReadonlyArray<ServerProvider>>([provider]);
+    const layerRegistry = Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+        ...registry,
+        getProviders: SubscriptionRef.get(published),
+        streamChanges: SubscriptionRef.changes(published).pipe(Stream.drop(1)),
+      })),
+    ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* launches.observe(instanceId, {
+        id: TurnItemId.make("weekly-limit"),
+        providerThreadId,
+        startedAt: now,
+        updatedAt: now,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          code: null,
+          message: "You've hit your weekly limit",
+          resetAt: resetsAt,
+          retryable: true,
+        },
+      });
+      const delegate = yield* launches
+        .acquire(instanceId, threadId, RunAttemptId.make("delegate"), {
+          capacity: 1,
+          release: Effect.void,
+        })
+        .pipe(Effect.scoped, Effect.forkScoped);
+      yield* TestClock.adjust("1 minute");
+      assert.isUndefined(delegate.pollUnsafe());
+
+      // A foreground turn succeeds on extra usage: Claude still reports the full weekly window.
+      const update = claudeRateLimitEventToUpdate(
+        {
+          status: "rejected",
+          rateLimitType: "seven_day",
+          utilization: 1,
+          resetsAt: DateTime.toEpochMillis(resetAt) / 1000,
+          overageStatus: "allowed",
+          isUsingOverage: true,
+        },
+        { overageIncluded: undefined },
+      );
+      const usageLimits = applyUsageLimitsUpdate({
+        previous: provider.usageLimits,
+        update: update!,
+        checkedAt: DateTime.formatIso(yield* DateTime.now),
+      })!;
+      yield* SubscriptionRef.set(published, [{ ...provider, usageLimits }]);
+      yield* launches.finish(RunAttemptId.make("foreground"), true);
+      yield* TestClock.adjust("1 minute");
+      assert.isDefined(delegate.pollUnsafe(), "the delegate is still waiting for the weekly reset");
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
+        ),
+      ),
+    );
+  }),
 );
 
 const lockedIndexMessage =
