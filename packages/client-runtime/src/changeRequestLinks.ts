@@ -44,6 +44,18 @@ export function findProjectOnChangeRequestHost<Project extends ChangeRequestProj
   );
 }
 
+/** The link's repository as the API of the host of `project`, which reads it, names it. */
+function apiRepositoryOfLink(
+  project: ChangeRequestProject | undefined,
+  link: ChangeRequestLink,
+): string {
+  const identity = project?.repositoryIdentity;
+  return identity?.provider === undefined
+    ? link.repository
+    : (sourceControlClients.get(identity.provider).apiRepositoryOfLink?.(identity, link) ??
+        link.repository);
+}
+
 /**
  * Where every client opens a change request link in the app, or null for the browser. A link
  * opened into a pull request view may borrow any project on its host, so a mirror's or a
@@ -97,7 +109,7 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
     project,
-    repository: link.repository,
+    repository: apiRepositoryOfLink(project, link),
     number: link.number,
     host: link.authority ?? link.host,
   };
@@ -139,7 +151,7 @@ export function resolvePullRequestPreviewTarget({
         (ownProject === undefined
           ? null
           : sourceControlClients.repositorySelector(ownProject.repositoryIdentity)) ??
-        parsed.repository,
+        apiRepositoryOfLink(project, parsed),
       number: parsed.number,
     },
   };

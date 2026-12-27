@@ -415,6 +415,14 @@ export interface SourceControlDefinition {
     identity: ChangeRequestProjectIdentity,
     link: ChangeRequestLink | CommitLink,
   ) => boolean;
+  /**
+   * The name the host's API has for the repository of a link read through `identity`'s project,
+   * where a web address spells it apart from the API. Absent means the link's own name.
+   */
+  readonly apiRepositoryOfLink?: (
+    identity: ChangeRequestProjectIdentity,
+    link: ChangeRequestLink,
+  ) => string;
   readonly canReadChangeRequestOnHost: (
     identity: ChangeRequestProjectIdentity,
     link: ChangeRequestLink,

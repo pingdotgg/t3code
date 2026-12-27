@@ -130,6 +130,28 @@ describe("a GitLab served below a path", () => {
     });
   });
 
+  it.each([
+    { registered: "both checkouts", projects: [namedLikePath, app], reader: app },
+    {
+      registered: "only the one called like the path",
+      projects: [namedLikePath],
+      reader: namedLikePath,
+    },
+  ])(
+    "opens a clicked link as the API names it with $registered registered",
+    ({ projects, reader }) => {
+      expect(
+        resolveChangeRequestLinkTarget({
+          url: "https://code.example.com/gitlab/team/app/-/merge_requests/7",
+          projects,
+          configLoaded: () => true,
+          projectId: namedLikePath.id,
+          lendHostProject: true,
+        }),
+      ).toEqual({ project: reader, repository: "team/app", number: 7, host: "code.example.com" });
+    },
+  );
+
   it("builds a merge request's address below the path before its detail loads", () => {
     expect(projectChangeRequestUrl(app.repositoryIdentity, "team/app", 7)).toBe(
       "https://code.example.com/gitlab/team/app/-/merge_requests/7",

@@ -165,6 +165,15 @@ export const definition = defineSourceControl({
       repository.slice(serverPath.length + 1).includes("/");
     return repository === remoteName.toLowerCase() && !isWebNameOfAnother;
   },
+  // Every web address on the project's server starts with the path it is mounted below.
+  apiRepositoryOfLink: (saved, link) => {
+    const serverPath = serverPathOf(withCanonicalKey(saved));
+    if (serverPath === null || !link.repository.toLowerCase().startsWith(`${serverPath}/`)) {
+      return link.repository;
+    }
+    const name = link.repository.slice(serverPath.length + 1);
+    return name.includes("/") ? name : link.repository;
+  },
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);

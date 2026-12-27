@@ -539,6 +539,33 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
+  // The SSH key reads the private `gitlab/team/app`; the glab account does not see it.
+  it.effect(
+    "never reads an SSH remote's name as a web name, even for a project it cannot see",
+    () =>
+      Effect.gen(function* () {
+        const { glab, calls } = yield* gitLabBelowPath(
+          { subfolder: "gitlab" },
+          { "team/app": [7] },
+        );
+        yield* glab.keepProjectName(HOST.host, "gitlab/team/app");
+
+        const read = yield* Effect.result(
+          glab.execute({ ...HOST, args: ["api", "projects/gitlab%2Fteam%2Fapp/merge_requests/7"] }),
+        );
+        const closed = yield* Effect.result(
+          glab.execute({ ...HOST, args: ["mr", "close", "7", "--repo", "gitlab/team/app"] }),
+        );
+
+        assert.strictEqual(read._tag, "Failure");
+        assert.strictEqual(closed._tag, "Failure");
+        assert.deepStrictEqual(calls, [
+          "api projects/gitlab%2Fteam%2Fapp/merge_requests/7",
+          "mr close 7 --repo gitlab/team/app",
+        ]);
+      }),
+  );
+
   it.effect.each([
     { case: "the server has no path", settings: {}, name: "group/team/app" },
     { case: "the name is not below the path", settings: { subfolder: "gitlab" }, name: "a/b/c" },

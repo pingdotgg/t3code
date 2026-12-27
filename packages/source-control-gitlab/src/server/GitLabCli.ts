@@ -341,6 +341,12 @@ export class GitLabCli extends Context.Service<
      */
     readonly serverPath: (host: string) => Effect.Effect<string, GitLabCliError>;
 
+    /**
+     * Marks `name` as the API's own name for a project on `host`, as an SSH remote has it. Such a
+     * name is never read as a web address, whatever GitLab answers for it.
+     */
+    readonly keepProjectName: (host: string, name: string) => Effect.Effect<void>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -738,6 +744,17 @@ export const make = Effect.gen(function* () {
 
   /** Per host: web names whose project GitLab has only without the path, with that name. */
   const apiNames = new Map<string, Map<string, string>>();
+  /** Per host: names of SSH remotes. A project the account cannot see is missing to it too. */
+  const keptNames = new Map<string, Set<string>>();
+  const keepProjectName: GitLabCli["Service"]["keepProjectName"] = (host, name) =>
+    Effect.sync(() => {
+      const key = host.toLowerCase();
+      const names = keptNames.get(key) ?? new Set<string>();
+      if (names.size >= WEB_NAME_CAPACITY) names.delete(names.values().next().value!);
+      names.add(name.toLowerCase());
+      keptNames.set(key, names);
+      apiNames.get(key)?.delete(name.toLowerCase());
+    });
 
   /** Runs a command and tells whether GitLab answered that it has no such project. */
   const runNamed = Effect.fnUntraced(function* (input: ExecuteInput) {
@@ -773,6 +790,7 @@ export const make = Effect.gen(function* () {
     if (!first.isProjectMissing && !isMergeRequestCommand) return yield* fail;
     const project = namedProject(input);
     if (project === null || project.name.split("/").length < 3) return yield* fail;
+    if (keptNames.get(host)?.has(project.name.toLowerCase())) return yield* fail;
     const apiName = withoutServerPath(
       project.name,
       yield* serverPath(host).pipe(Effect.orElseSucceed(() => "")),
@@ -851,6 +869,7 @@ export const make = Effect.gen(function* () {
   return GitLabCli.of({
     execute,
     serverPath,
+    keepProjectName,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;

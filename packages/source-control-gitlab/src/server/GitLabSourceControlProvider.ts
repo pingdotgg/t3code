@@ -315,9 +315,9 @@ export const make = Effect.gen(function* () {
           return identity;
         }
         const serverPath = yield* gitlab.serverPath(host).pipe(Effect.orElseSucceed(() => ""));
-        return serverPath === ""
-          ? identity
-          : { ...identity, webUrl: `https://${host}/${serverPath}/${name.join("/")}` };
+        if (serverPath === "") return identity;
+        yield* gitlab.keepProjectName(host, name.join("/"));
+        return { ...identity, webUrl: `https://${host}/${serverPath}/${name.join("/")}` };
       },
     ),
     resolveLink: (input) => {

@@ -54,8 +54,10 @@ self-hosted.example.test
 // regression: #15395 self-hosted GitLab remotes resolve bare MR numbers once glab is signed in
 it.effect("gives an SSH checkout the web address below its server's path", () =>
   Effect.gen(function* () {
+    const kept: Array<string> = [];
     const provider = yield* makeProvider({
       serverPath: (host) => Effect.succeed(host === "code.example.test" ? "gitlab" : ""),
+      keepProjectName: (host, name) => Effect.sync(() => void kept.push(`${host}/${name}`)),
     });
     const identity = (remoteUrl: string) => ({
       canonicalKey: normalizeGitRemoteUrl(remoteUrl),
@@ -84,6 +86,7 @@ it.effect("gives an SSH checkout the web address below its server's path", () =>
     // An HTTPS remote has the path, and a server without one needs nothing.
     assert.isUndefined((yield* refine("https://code.example.test/gitlab/team/repo.git")).webUrl);
     assert.isUndefined((yield* refine("git@other.example.test:team/repo.git")).webUrl);
+    assert.deepStrictEqual(kept, ["code.example.test/team/repo"]);
   }),
 );
 
