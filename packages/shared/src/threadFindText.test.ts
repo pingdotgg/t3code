@@ -79,6 +79,13 @@ it("names a chip's folder only for a same-named file that is also shown as a chi
   expect(
     assistantSegments("见https://e.com/docs，改了[x.json](a/x.json)和`b/x.json`。", "/repo"),
   ).toEqual(["见https://e.com/docs，改了x.json · repo/a和x.json · repo/b。"]);
+  // After Unicode the mark stays in the URL, which takes the bracket and leaves the image a chip.
+  expect(
+    assistantSegments(
+      "https://e.com/日，[Open ![alt](a/x.json)](https://e.org) [x.json](b/x.json)",
+      "/repo",
+    )?.join("\n"),
+  ).toMatch(/x\.json · repo\/a.*x\.json · repo\/b/);
 });
 
 it("tells apart same-named files cited in a footnote's continuation paragraph", () => {

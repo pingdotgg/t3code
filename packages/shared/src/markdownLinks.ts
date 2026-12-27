@@ -1199,7 +1199,7 @@ function visitLinkTails(
     to: number,
     start: number,
     image: boolean,
-    inLabel: boolean,
+    openLabels: ReadonlyArray<{ readonly start: number }>,
   ) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
@@ -1259,7 +1259,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image, openers.length > 0);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, openers);
     }
   }
 }
@@ -1311,20 +1311,50 @@ export function extractMarkdownLinkHrefs(text: string, { chips = false } = {}): 
   if (!text.includes("](")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   const hrefs: Array<{ href: string; offset: number; start: number }> = [];
-  visitLinkTails(markdown, (href, from, _to, start, image, inLabel) => {
-    if ((hrefs.at(-1)?.offset ?? -Infinity) > start) {
-      if (chips && !inLabel && mayEndBareUrl(markdown, start)) {
-        // The URL takes this bracket and all up to its end, so only what starts later is shown.
-        const nested: typeof hrefs = [];
-        while ((hrefs.at(-1)?.offset ?? -Infinity) > start) nested.push(hrefs.pop()!);
-        for (const entry of nested.reverse()) {
-          if (BARE_URL_END.test(markdown.slice(start, entry.start))) hrefs.push(entry);
-        }
-        return;
+  // Where the links so far end, without those inside the one being visited.
+  const ends: number[] = [];
+  const bareUrlEnd = (start: number, labelStart: number) => {
+    let low = 0;
+    let high = ends.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (ends[middle]! <= start) low = middle + 1;
+      else high = middle;
+    }
+    return bareUrlEndAfter(markdown, start, ends[low - 1] ?? 0, labelStart);
+  };
+  visitLinkTails(markdown, (href, from, to, start, image, openLabels) => {
+    while ((ends.at(-1) ?? -1) > start) ends.pop();
+    const nested = (hrefs.at(-1)?.offset ?? -Infinity) > start;
+    let urlEnd = NO_BARE_URL;
+    if (chips && nested) {
+      // A bracket that a bare URL took opens no label. Only a few are looked at.
+      let open = 0;
+      while (
+        open < openLabels.length &&
+        open < 8 &&
+        bareUrlEnd(openLabels[open]!.start, Infinity) !== NO_BARE_URL
+      ) {
+        open++;
       }
-      if (image || (chips && !UNSURE_LINK_LABEL.test(markdown.slice(start + 1, from - 1)))) {
-        while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
-      }
+      urlEnd = bareUrlEnd(start, openLabels[open]?.start ?? Infinity);
+    }
+    if (urlEnd >= 0) {
+      // The URL takes this bracket and all up to its end, so only what starts later is shown.
+      const inside: typeof hrefs = [];
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) inside.push(hrefs.pop()!);
+      for (const entry of inside.reverse()) if (entry.start >= urlEnd) hrefs.push(entry);
+      return;
+    }
+    ends.push(to);
+    if (
+      nested &&
+      (image ||
+        (chips &&
+          urlEnd === NO_BARE_URL &&
+          !UNSURE_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
+    ) {
+      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
     if (href) hrefs.push({ href, offset: from, start });
   });
@@ -1396,16 +1426,48 @@ export function scriptPunctuationAfterAscii(text: string): number {
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
 }
 
-const BARE_URL_START = /(?:(?<![a-z])https?:\/\/|(?<![^\s(*_~])www\.)[\p{L}\p{N}]/iu;
-const BARE_URL_END = new RegExp(`[\\s<|\\]]|${SCRIPT_PUNCTUATION.source}`, "u");
+const BARE_URL_START = /(?:(?<![a-z])https?:\/\/|(?<![^\s(*_~[\]|>])www\.)[\p{L}\p{N}]/giu;
+// A `]` ends the URL only where it could close a label.
+const BARE_URL_STOP = /^(?:[\s<]|\](?:[\s([]|$))/;
+const NO_BARE_URL = -1;
+const UNSURE_BARE_URL = -2;
 
-/** Whether a bare URL runs up to `start`. Outside a label, the parser reads a bracket in it as text. */
-function mayEndBareUrl(markdown: string, start: number): boolean {
+/**
+ * Where the bare URL that runs over `start` ends, as the renderer ends it, or NO_BARE_URL. It
+ * starts after `floor`, the end of the last link, and before `labelStart`, since a label open
+ * before a URL keeps the parser from reading one. A `|` ends it only in a table: UNSURE_BARE_URL.
+ */
+function bareUrlEndAfter(
+  markdown: string,
+  start: number,
+  floor: number,
+  labelStart: number,
+): number {
   let from = start;
-  while (from > 0 && !BARE_URL_END.test(markdown[from - 1]!)) from--;
-  // `](` starts a destination, and a URL in one is not bare.
-  if (from === start || (markdown[from - 1] === "]" && markdown[from] === "(")) return false;
-  return BARE_URL_START.test(markdown.slice(Math.max(0, from - 1), start));
+  while (from > floor && !BARE_URL_STOP.test(markdown.slice(from - 1, from + 1))) from--;
+  if (from === start) return NO_BARE_URL;
+  BARE_URL_START.lastIndex = Math.max(0, from - 1);
+  const before = Math.min(start, labelStart);
+  for (let url = BARE_URL_START.exec(markdown); url && url.index < before;) {
+    let end = url.index;
+    let ascii = true;
+    // `www.` starts a URL after `|` or `>` only where those open a cell or a quote.
+    let unsure = url.index > 0 && /[|>]/.test(markdown[url.index - 1]!);
+    for (; end < markdown.length && !BARE_URL_STOP.test(markdown.slice(end, end + 2)); end++) {
+      const char = markdown[end]!;
+      if (char === "|") {
+        if (end > start) break;
+        unsure = true;
+      }
+      if (!ascii || (char >= "!" && char <= "~")) continue;
+      if (SCRIPT_PUNCTUATION.test(char)) break;
+      ascii = false;
+    }
+    if (end > start) return unsure ? UNSURE_BARE_URL : end;
+    BARE_URL_START.lastIndex = end;
+    url = BARE_URL_START.exec(markdown);
+  }
+  return NO_BARE_URL;
 }
 
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.

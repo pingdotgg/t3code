@@ -249,9 +249,12 @@ describe("extractMarkdownLinkHrefs for file chips", () => {
       "https://e.com/![outer ![inner](a/x.json)](o.png) [![alt](a/x.json)](https://e.org)",
       ["a/x.json", "https://e.org"],
     ],
-    // A table cell and script punctuation end the URL before the bracket.
-    ["|https://e.com|[![alt](a/x.json)](https://e.org)|", ["https://e.org"]],
+    // A `|` ends the URL only in a table, so past one the image is kept as it was.
+    ["|https://e.com|[![alt](a/x.json)](https://e.org)|", ["a/x.json", "https://e.org"]],
+    // Script punctuation after ASCII ends the URL before the bracket.
     ["见https://e.com/docs，[![alt](a/x.json)](https://e.org)", ["https://e.org"]],
+    // Script punctuation after Unicode stays in the URL, which then takes the bracket.
+    ["https://e.com/日，[Open ![alt](a/x.json)](https://e.org)", ["a/x.json"]],
   ])("keeps an image whose bracket a bare URL may take: %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown, { chips: true })).toEqual(hrefs);
   });
