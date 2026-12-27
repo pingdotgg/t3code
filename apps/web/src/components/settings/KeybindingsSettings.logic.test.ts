@@ -109,6 +109,22 @@ describe("KeybindingsSettings.logic", () => {
     ).toBe("mod+shift+k");
   });
 
+  it("captures Option+Space, which macOS reports as a non-breaking space", () => {
+    expect(
+      keybindingFromKeyboardEvent(
+        {
+          key: "\u00a0",
+          code: "Space",
+          metaKey: false,
+          ctrlKey: false,
+          altKey: true,
+          shiftKey: false,
+        },
+        "MacIntel",
+      ),
+    ).toBe("alt+space");
+  });
+
   it("captures Insert like the other named keys", () => {
     expect(
       keybindingFromKeyboardEvent(

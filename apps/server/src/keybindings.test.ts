@@ -459,6 +459,22 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("refuses to save a shortcut it could not read back", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const existing = { key: "f9", command: "chat.new" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [existing]);
+
+      const error = yield* keybindings
+        .upsertKeybindingRule({ key: "alt+", command: "chat.new" })
+        .pipe(Effect.flip);
+
+      assert.strictEqual(error._tag, "KeybindingsConfigParseError");
+      assert.deepEqual(yield* readKeybindingsConfig(keybindingsConfigPath), [existing]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("preserves sibling shortcuts when editing an inherited shortcut", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

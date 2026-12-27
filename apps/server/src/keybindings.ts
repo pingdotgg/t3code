@@ -821,13 +821,16 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
           const rule = keybindingRuleFromInput(input);
+          if (decodeResolvedKeybindingFromConfigExit(rule)._tag !== "Success") {
+            return yield* new KeybindingsConfigError({
+              configPath: keybindingsConfigPath,
+              detail: "This shortcut or its condition is not valid.",
+            });
+          }
           const replaceTarget = replaceTargetFromUpsertInput(input);
           // A saved rule overrides every inherited default for its command.
           let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
-          if (
-            !customConfig.some(({ rule: entry }) => entry?.command === rule.command) &&
-            decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
-          ) {
+          if (!customConfig.some(({ rule: entry }) => entry?.command === rule.command)) {
             const customRules = customConfig.flatMap(({ rule: entry }) => (entry ? [entry] : []));
             const visibleBindings = mergeWithDefaultKeybindings(
               compileResolvedKeybindingsConfig(customRules),
