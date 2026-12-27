@@ -158,8 +158,7 @@ function keepTail(text: string, maxChars: number) {
     if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
   }
   let pen: Pen = {};
-  // Restoring a style can add more bytes than the original escape used.
-  // Count what was dropped before adding it back.
+  // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
   let styleChars = 0;
   for (const [sequence] of text.slice(0, start).matchAll(SGR)) {
     pen = applySgr(pen, sequence);
