@@ -33,6 +33,7 @@ const cancelled = (requestId: Message["id"]) => ({
   method: "notifications/cancelled",
   params: { requestId },
 });
+// Claude drops an event stream after about 300 silent seconds and does not reopen it.
 const heartbeat = Stream.tick("1 minute").pipe(
   Stream.map(() => ": ping\n\n"),
   Stream.encodeText,
