@@ -101,6 +101,7 @@ export const Connection = {
     patch: {
       readonly origin?: string;
       readonly httpDelay?: Duration.Input | null;
+      readonly descriptorStatus?: number | null;
       readonly socketOpenDelay?: Duration.Input | null;
       readonly failSocketOpen?: boolean;
       readonly suppressPong?: boolean;

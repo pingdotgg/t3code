@@ -812,11 +812,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >;
     let staleRelayDescriptor: ConnectionBlockedError | undefined;
+    const requestTicket = (issued: IssuedDpopToken, timeoutMs?: number) =>
+      createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
-      timeoutMs?: number,
+      socket: ReturnType<typeof requestTicket> = requestTicket(issued),
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
-      const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
       const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
@@ -868,20 +869,22 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     if (!initial.fromCache) return yield* openRenewed(initial);
 
     let renewalRequired = false;
-    const cachedRequest = yield* openSocket(
+    const cachedTicket = yield* requestTicket(
       initial,
       endpoint === undefined ? undefined : CACHED_ENDPOINT_PATIENCE_MS,
-    ).pipe(
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    const cachedRequest = yield* openSocket(initial, Fiber.join(cachedTicket)).pipe(
       Effect.flatMap(Effect.fromResult),
       Effect.tapError((error) => {
-        // Once the cached route fails, the next retry needs this renewal even if setup expires.
-        // A failed descriptor read is transient here: the token's ticket already succeeded.
+        // Only a failed ticket or the wrong host counts against the token. A failed descriptor
+        // read (transient) does not, nor does a direct route that is unreachable.
         renewalRequired =
-          (error._tag !== "ConnectionBlockedError" && error._tag !== "ConnectionTransientError") ||
-          error === staleRelayDescriptor;
-        return error._tag === "EnvironmentAuthInvalidError" || error === staleRelayDescriptor
-          ? evict(initial.token.accessToken)
-          : Effect.void;
+          error === staleRelayDescriptor ||
+          error._tag === "EnvironmentAuthInvalidError" ||
+          (endpoint === undefined &&
+            error._tag !== "ConnectionBlockedError" &&
+            error._tag !== "ConnectionTransientError");
+        return renewalRequired ? evict(initial.token.accessToken) : Effect.void;
       }),
       Effect.result,
       Effect.forkScoped({ startImmediately: true }),
@@ -894,9 +897,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const hedge = { cachedAccessToken: initial.token.accessToken };
       return yield* Effect.raceFirst(
         Fiber.join(cachedRequest).pipe(
-          Effect.flatMap(() => (renewalRequired ? Effect.never : Effect.void)),
+          Effect.flatMap((cached) => (Result.isSuccess(cached) ? Effect.void : Effect.never)),
         ),
         getDpopToken(request, hedge).pipe(
+          // Once the cached ticket fails, the next retry needs this renewal even if setup expires.
           Effect.onInterrupt(() =>
             renewalRequired ? Effect.void : abandonHedge(input.expectedEnvironmentId, hedge),
           ),
@@ -907,7 +911,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     const refreshed =
       endpoint === undefined
-        ? yield* Fiber.join(cachedRequest).pipe(
+        ? yield* Fiber.join(cachedTicket).pipe(
             Effect.asVoid,
             Effect.timeoutOrElse({
               duration: CACHED_ENDPOINT_PATIENCE_MS,
@@ -929,15 +933,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               if (Option.isNone(stored)) yield* persistToken(initial.token, initial.identity);
             }),
           )
-          .pipe(Effect.uninterruptible);
+          .pipe(Effect.ignore, Effect.forkIn(serviceScope, { startImmediately: true }));
       }
       return cached.success;
     }
-    // A failed direct route says nothing about the token on the tunnel.
-    if (
-      !renewalRequired ||
-      (endpoint !== undefined && cached.failure._tag !== "EnvironmentAuthInvalidError")
-    ) {
+    if (!renewalRequired) {
       return yield* mapDpopSocketError(cached.failure, connectionMethod);
     }
     if (refreshed) return yield* refreshed.failure;

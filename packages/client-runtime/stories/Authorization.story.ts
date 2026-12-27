@@ -514,6 +514,24 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Story.advance("3 seconds"),
       Story.Client.awaitConnected(box),
       Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 1 }),
+
+      // A failed descriptor read must not cancel a renewal that can still connect.
+      Story.Connection.setEndpoint(box, {
+        origin: rotated,
+        httpDelay: "4 seconds",
+        descriptorStatus: 503,
+      }),
+      Story.Connection.setEndpoint(box, { origin, httpSilent: false, httpDelay: null }),
+      Auth.setRelay(box, {
+        endpoint: { httpBaseUrl: origin, wsBaseUrl: "wss://slow.example.test" },
+        gate: "hold",
+      }),
+      Auth.startAttempt(box, { as: "renewing", kind: "dpop" }),
+      Story.settle(),
+      Story.advance("9 seconds"),
+      Auth.expectAttempt("renewing", "pending"),
+      Auth.setRelay(box, { gate: "release" }),
+      Auth.expectAttempt("renewing", { sharedToken: { count: 1 } }),
     );
   });
 
