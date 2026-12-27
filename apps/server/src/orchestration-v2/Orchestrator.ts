@@ -14399,6 +14399,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             streaming: false,
             createdBy: userReply.createdBy,
             creationSource: userReply.creationSource,
+            ...(command.sentFrom === undefined ? {} : { sentFrom: command.sentFrom }),
             createdAt: now,
             updatedAt: now,
           },
@@ -14438,6 +14439,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             attachments: [],
             createdBy: userReply.createdBy,
             creationSource: userReply.creationSource,
+            ...(command.sentFrom === undefined ? {} : { sentFrom: command.sentFrom }),
           },
         });
       }

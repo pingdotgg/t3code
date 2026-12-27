@@ -54,6 +54,7 @@ import {
   createWorkRowCopyCoordinator,
   type ThreadFeedCache,
   deriveThreadFeedPresentation,
+  feedShowsAnotherClient,
   failedFeedRunIds,
   feedReplyIsInProgress,
   isContextCompactionActivityGroup,
@@ -63,10 +64,7 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import {
-  isFromAnotherClient,
-  resolveUserMessageGrouping,
-} from "@t3tools/client-runtime/user-message";
+import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -1591,11 +1589,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
   const sessionId = useEnvironmentSessionId(environmentId);
-  const namingSessionId = items.some(
-    ({ item }) => item.type === "user_message" && isFromAnotherClient(item, sessionId),
-  )
-    ? sessionId
-    : null;
+  const namingSessionId = feedShowsAnotherClient(items, sessionId) ? sessionId : null;
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";

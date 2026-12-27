@@ -110,7 +110,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel, systemNoticeLabel } from "../contractLabels.ts";
-import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
+import {
+  IDLE_COMPACTION_TITLES,
+  IDLE_COMPACTING_LABELS,
+  isFromAnotherClient,
+} from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -3530,6 +3534,28 @@ function firstChangedIndex<T>(previous: ReadonlyArray<T>, next: ReadonlyArray<T>
   while (index < limit && previous[index] === next[index]) index += 1;
   return index;
 }
+
+/**
+ * Whether the feed shows a message from another client. Queued messages, and answers folded into
+ * their question's card, have no bubble to label.
+ */
+export const feedShowsAnotherClient = (
+  rows: ReadonlyArray<ThreadHistoryRow>,
+  sessionId: string | null,
+): boolean =>
+  rows.some(
+    ({ item }) =>
+      item.type === "user_message" &&
+      isFromAnotherClient(item, sessionId) &&
+      !(item.inputIntent === "queued_turn" && item.status === "pending") &&
+      !rows.some(
+        ({ item: question }) =>
+          question.type === "user_input_request" &&
+          question.questionAnswer !== undefined &&
+          question.runId === item.runId &&
+          item.messageId === `async-answer:${question.questionAnswer.requestId}`,
+      ),
+  );
 
 export function buildThreadFeed(
   visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
