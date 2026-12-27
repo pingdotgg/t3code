@@ -56,19 +56,25 @@ function closeDevTools(tabId: string): void {
   withDesktopTab(tabId, async () => previewBridge?.closeDevTools(tabId));
 }
 
-/** A missing row alone proves nothing: idle subagents are listed only while something reads them. */
+/**
+ * Settled and removed differ, so archiving a settled thread is a change of its own.
+ * A missing row alone proves nothing: idle subagents are listed only while something reads them.
+ */
 const threadClosedAtom = (ref: ScopedThreadRef) =>
-  Atom.make((get) => {
+  Atom.make((get): "settled" | "removed" | null => {
     const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-    return shell === null
-      ? get(environmentShell.stateValueAtom(ref.environmentId)).removedAt.has(ref.threadId)
-      : shell.archivedAt !== null || shell.settledOverride === "settled";
+    const removed =
+      shell === null
+        ? get(environmentShell.stateValueAtom(ref.environmentId)).removedAt.has(ref.threadId)
+        : shell.archivedAt !== null;
+    if (removed) return "removed";
+    return shell?.settledOverride === "settled" ? "settled" : null;
   });
 
 /** Runs when the thread is settled, archived or deleted, not when it already was. */
 export function onThreadClosed(ref: ScopedThreadRef, listener: () => void): () => void {
   return appAtomRegistry.subscribe(threadClosedAtom(ref), (closed) => {
-    if (closed) listener();
+    if (closed !== null) listener();
   });
 }
 
