@@ -5,6 +5,7 @@ import {
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
   TERMINAL_PALETTES,
+  TerminalOutputBuffer,
   terminalOutputPlainText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -95,6 +96,27 @@ describe("appendTerminalOutput", () => {
           .join(""),
       ).toMatch(/^a*b*c+$/u);
     }
+  });
+});
+
+describe("TerminalOutputBuffer", () => {
+  it.each([
+    ["short lines", (i: number) => `line ${i}\n`],
+    ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
+    ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
+    ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
+  ])("keeps what appending each chunk would: %s", (_name, chunk) => {
+    const buffer = new TerminalOutputBuffer(200);
+    let state = EMPTY_TERMINAL_OUTPUT;
+    for (let index = 0; index < 400; index += 1) {
+      buffer.append(chunk(index));
+      state = appendTerminalOutput(state, chunk(index), 200);
+      expect(buffer.truncated).toBe(state.truncated);
+      // Reading compacts the buffer, so most writes go unread.
+      if (index % 37 === 0) expect(buffer.read()).toEqual(state);
+    }
+    expect(buffer.read()).toEqual(state);
   });
 });
 
