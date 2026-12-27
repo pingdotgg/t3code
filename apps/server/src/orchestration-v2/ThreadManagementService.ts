@@ -1470,11 +1470,11 @@ const make = Effect.gen(function* () {
       readonly afterSequence: number;
     }>(1);
     let watchedSteerRunId: RunId | undefined;
-    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
-    // Work counts from the run that answers, so sends queued after it are left out.
-    let anchorRun = selectedRun;
     // Set once the wait depends on the answer to a cut run's question.
     let followsAnswers = false;
+    // Work counts from the run that answers, so sends queued after it are left out.
+    let anchorRun = selectedRun;
+    const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     /** The runs, with their continuations, that the answers to a cut run's questions started. */
     const readAnswerRuns = Effect.fnUntraced(function* (cut: OrchestrationV2Run) {
       const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
