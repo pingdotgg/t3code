@@ -73,11 +73,7 @@ import {
   orchestratorMcpQueueSendNext,
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
-import {
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  ProviderRequestKind,
-} from "@t3tools/contracts/providerPolicy";
+import { type ProviderInteractionMode, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
@@ -144,6 +140,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import { isApprovalRequestKind } from "../orchestration-v2/delegatedTaskRequest.ts";
 import type {
   ActiveThreadListEntry,
   ProjectionRecordField,
@@ -812,8 +809,6 @@ function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
     isTerminalTaskStatus(result.status)
   );
 }
-
-const isApprovalRequestKind = Schema.is(ProviderRequestKind);
 
 function pendingTaskApproval(
   child: Pick<OrchestrationV2ThreadProjection, "runs" | "nodes" | "runtimeRequests">,
