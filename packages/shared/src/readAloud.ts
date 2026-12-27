@@ -66,11 +66,13 @@ const RESTART_END = new RegExp(
   "gu",
 );
 const SPACE = /\s/;
-// Initials ("e.g", "z. B", "J") and short forms that a name, number or example follows.
-// Not the last letter of a contraction ("can't") or of a word written with combining marks.
+// Short forms that do not end a sentence. Ones that also can, such as "etc.", "p.m." or a single
+// letter ("option B."), are left out: a joined sentence is replayed when the speed changes.
 const ABBREVIATION =
-  /(?:^|[^\p{L}\p{M}\p{N}'’])(?:(?:\p{L}\.)*\p{L}|Dr|Mr|Mrs|Ms|Prof|St|Sr|Sra|vs|cf|ca|approx|Fig|Nr)$/u;
-const LOWERCASE_NEXT = /^["'“‘„«([]*\p{Ll}/u;
+  /(?:^|[^\p{L}\p{N}])(?:[Ee]\.g|[Ii]\.e|z\.\s?B|d\.\s?h|Dr|Mr|Mrs|Ms|Prof|Sr|Sra|vs|cf|ca|approx)$/u;
+const NUMBER_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:No|Nr|Fig)$/u;
+// The first period of the German "z. B." and "d. h.", tested without its space.
+const SPACED_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:z\.B|d\.h)\.$/u;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
 const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
@@ -711,10 +713,13 @@ const MAX_LEAD_IN = 400;
 /** Whether the `RESTART_END` match at `index` is a period inside a sentence, such as in "e.g. this". */
 function isPeriodInSentence(text: string, index: number, matched: string) {
   if (!matched.startsWith(".") || matched.includes("\n")) return false;
-  const next = text.slice(index + matched.length, index + matched.length + 8);
-  if (LOWERCASE_NEXT.test(next)) return true;
   const before = text.slice(Math.max(0, index - 12), index);
-  return ABBREVIATION.test(before) || (/\bNo$/.test(before) && /^\d/.test(next));
+  const next = text.slice(index + matched.length, index + matched.length + 2);
+  return (
+    ABBREVIATION.test(before) ||
+    (NUMBER_ABBREVIATION.test(before) && /^\d/.test(next)) ||
+    SPACED_ABBREVIATION.test(`${before}.${next}`)
+  );
 }
 
 /**
