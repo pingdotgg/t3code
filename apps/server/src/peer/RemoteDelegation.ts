@@ -73,8 +73,6 @@ const PENDING_WAIT_MS = 15 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
-/** How long one finished task's stop may hold up the others owed to the same environment. */
-const FINISHED_STOP_TIMEOUT = Duration.seconds(30);
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -187,7 +185,6 @@ const make = Effect.gen(function* () {
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
-  const finishedStopLocks = yield* KeyedLock.make<EnvironmentId>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -677,19 +674,9 @@ const make = Effect.gen(function* () {
     remote: OrchestrationV2RemoteTaskChild,
     key: string,
     reason?: string,
-    owedAt?: number,
   ) => {
     const runId = remote.runId;
-    if (runId === undefined && owedAt === undefined) return stopThere(scope, remote, key, reason);
-    const stopRun = (id: RunId, requestId: string) =>
-      forwarding
-        .interruptThread(scope, remote.environmentId, {
-          threadId: remote.threadId,
-          runId: id,
-          ...(reason === undefined ? {} : { reason }),
-          clientRequestId: requestId,
-        })
-        .pipe(Effect.asVoid);
+    if (runId === undefined) return stopThere(scope, remote, key, reason);
     return forwarding
       .readThread(scope, remote.environmentId, {
         threadId: remote.threadId,
@@ -697,26 +684,24 @@ const make = Effect.gen(function* () {
         runLimit: 50,
       })
       .pipe(
-        Effect.flatMap(({ thread, recentRuns }) => {
-          const isNewer = (run: OrchestratorMcpThreadRun) =>
-            owedAt !== undefined && Date.parse(run.requestedAt) > owedAt;
-          if (recentRuns.some(isNewer)) {
-            // The stop waited its turn, so spare what was started there since. The newest run from
-            // before is named even if it ended: that also stops it where a restart continued it.
-            return Effect.forEach(
-              recentRuns
-                .filter((run) => !isNewer(run))
-                .filter((run, index) => index === 0 || !isTerminal(run.status)),
-              (run) => stopRun(run.runId, `${key}:${remote.threadId}:${run.runId}`),
-              { discard: true },
-            );
-          }
-          const own = recentRuns.find((run) => run.runId === runId);
-          return runId !== undefined &&
-            (own?.status === "queued" || (own === undefined && thread.activeRunId !== runId))
-            ? stopRun(runId, `${key}:${remote.threadId}`)
-            : stopThere(scope, remote, key, reason);
-        }),
+        Effect.map(
+          (read) =>
+            read.recentRuns.find((run) => run.runId === runId)?.status === "queued" ||
+            (read.thread.activeRunId !== runId &&
+              !read.recentRuns.some((run) => run.runId === runId)),
+        ),
+        Effect.flatMap((runScoped) =>
+          runScoped
+            ? forwarding
+                .interruptThread(scope, remote.environmentId, {
+                  threadId: remote.threadId,
+                  runId,
+                  ...(reason === undefined ? {} : { reason }),
+                  clientRequestId: `${key}:${remote.threadId}`,
+                })
+                .pipe(Effect.asVoid)
+            : stopThere(scope, remote, key, reason),
+        ),
       );
   };
 
@@ -1073,7 +1058,7 @@ const make = Effect.gen(function* () {
         const count = remote.stopCount === undefined ? "stop" : `stop-${remote.stopCount}`;
         // Named for its run too: a follow-up task shares the thread there and counts its own stops.
         const key = remote.runId === undefined ? count : `${count}:${remote.runId}`;
-        const stop = stopTaskThere(scope, remote, key, undefined, remote.stopOwedAt).pipe(
+        yield* stopTaskThere(scope, remote, key).pipe(
           // Its thread there now runs above what this side may touch, say
           // because the parent here was lowered since; no retry changes that.
           Effect.catchIf(isModeRefusal, (error) =>
@@ -1082,31 +1067,15 @@ const make = Effect.gen(function* () {
               reason: error.message,
             }),
           ),
-          Effect.andThen(
-            complete(
-              parentThreadId,
-              taskId,
-              terminalStatus(task.status),
-              task.result,
-              "stopped",
-              remote.stopCount,
-            ),
-          ),
         );
-        // One Stop can owe thousands of finished tasks a stop at once, which would hold up every
-        // thread here, so those take turns. A task that Stop ended itself goes ahead of them.
-        yield* remote.stoppedThere === false
-          ? finishedStopLocks.withLock(
-              remote.environmentId,
-              Effect.gen(function* () {
-                // A cancel or another Stop may have got there while this one waited.
-                const { task: current } = yield* readTask(parentThreadId, taskId);
-                const owed = current?.remoteChild;
-                if (owed?.stoppedThere !== false || owed.stopCount !== remote.stopCount) return;
-                yield* stop.pipe(Effect.timeout(FINISHED_STOP_TIMEOUT));
-              }),
-            )
-          : stop;
+        yield* complete(
+          parentThreadId,
+          taskId,
+          terminalStatus(task.status),
+          task.result,
+          "stopped",
+          remote.stopCount,
+        );
         return yield* settled(parentThreadId, taskId);
       }
       return true;

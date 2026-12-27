@@ -2621,7 +2621,7 @@ const make = Effect.gen(function* () {
         : [],
     );
     const stoppedChildThreadIds = new Set<ThreadId>();
-    const finishedRemoteTaskIds: Array<NodeId> = [];
+    const finishedRemoteTasks: Array<(typeof subagents)[number]> = [];
     for (const task of subagents) {
       if (task.origin !== "app_owned") continue;
       if (task.childThreadId === null) {
@@ -2629,7 +2629,7 @@ const make = Effect.gen(function* () {
         // One with its result keeps it, but its thread there may run follow-up work.
         if (task.remoteChild === undefined) continue;
         if (task.result !== null) {
-          finishedRemoteTaskIds.push(task.id);
+          finishedRemoteTasks.push(task);
           continue;
         }
         yield* (input.remoteDispatch ?? dispatch)({
@@ -2716,7 +2716,19 @@ const make = Effect.gen(function* () {
     // A coordinator can have thousands of these, so they share writes, after the work still
     // running here. The newest go first, being likeliest to have follow-up work there.
     yield* Effect.gen(function* () {
-      let owed = finishedRemoteTaskIds.toReversed();
+      let owed: ReadonlyArray<NodeId> = yield* Effect.filter(
+        finishedRemoteTasks.toReversed(),
+        (task) =>
+          // One this Stop itself ended on an earlier try was stopped there then.
+          task.status !== "interrupted"
+            ? Effect.succeed(true)
+            : receipts.getByCommandId(CommandId.make(`${input.commandId}:stop:${task.id}`)).pipe(
+                Effect.map(
+                  (receipt) => Option.isNone(receipt) || receipt.value.status !== "accepted",
+                ),
+                Effect.orElseSucceed(() => true),
+              ),
+      ).pipe(Effect.map((tasks) => tasks.map((task) => task.id)));
       for (let batch = 0; owed.length > 0; batch += 1) {
         const { storedEvents } = yield* (input.remoteDispatch ?? dispatch)({
           type: "delegated_task.remote.stop",

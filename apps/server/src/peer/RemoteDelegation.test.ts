@@ -44,7 +44,6 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -159,7 +158,6 @@ interface BoxThread {
   readonly releaseRead: Deferred.Deferred<void>;
   /** Messages sent to the thread there after its launch, each starting a later run. */
   readonly sent: Ref.Ref<ReadonlyArray<string>>;
-  readonly sentAt: Ref.Ref<DateTime.Utc>;
   readonly queuedStarted: Deferred.Deferred<"started" | "promoted">;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
@@ -201,7 +199,6 @@ const makeBoxThread = Effect.gen(function* () {
     readStarted: yield* Deferred.make<void>(),
     releaseRead: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
-    sentAt: yield* Ref.make(DateTime.makeUnsafe(0)),
     queuedStarted: yield* Deferred.make<"started" | "promoted">(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
@@ -346,12 +343,7 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
               runOf(status),
               ...(sent.length === 0
                 ? []
-                : [
-                    {
-                      ...runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2),
-                      requestedAt: yield* Ref.get(thread.sentAt),
-                    },
-                  ]),
+                : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
             ],
         providerTurns: model === null ? [] : [providerTurnOf(model)],
       };
@@ -637,8 +629,6 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
       Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.andThen(DateTime.now),
-        Effect.flatMap((now) => Ref.set(thread.sentAt, now)),
         Effect.as({
           dispatch: { sequence: 0, storedEvents: [] },
           message: {
@@ -2182,28 +2172,18 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("finished tasks are stopped there one at a time, past one the box never answers", () =>
+it.effect("a stop the box never answers does not delay the other finished tasks' stops", () =>
   Effect.gen(function* () {
     const nativeFetch = yield* FetchHttpClient.Fetch;
     const unanswered = Promise.withResolvers<string | undefined>();
     let sent = 0;
-    let open = 0;
-    let mostOpen = 0;
     const fetch: typeof globalThis.fetch = async (input, init) => {
       const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
       if (!body.includes("t3_thread_interrupt")) return nativeFetch(input, init);
       sent += 1;
-      open += 1;
-      mostOpen = Math.max(mostOpen, open);
-      try {
-        if (sent > 1) return await nativeFetch(input, init);
-        const aborted = Promise.withResolvers<never>();
-        init?.signal?.addEventListener("abort", () => aborted.reject(init.signal?.reason));
-        unanswered.resolve(JSON.parse(body).params.arguments.runId);
-        return await aborted.promise;
-      } finally {
-        open -= 1;
-      }
+      if (sent > 1) return nativeFetch(input, init);
+      unanswered.resolve(JSON.parse(body).params.arguments.runId);
+      return Promise.withResolvers<never>().promise;
     };
     yield* Effect.scoped(
       Effect.gen(function* () {
@@ -2234,79 +2214,9 @@ it.effect("finished tasks are stopped there one at a time, past one the box neve
         });
         const heldRunId = yield* Effect.promise(() => unanswered.promise);
         const held = copies.find((id) => id === heldRunId) ?? delegated.taskId;
-        yield* TestClock.adjust("30 seconds");
         for (const taskId of [delegated.taskId, ...copies]) {
           if (taskId !== held) yield* stoppedThere(a, taskId);
         }
-        expect(mostOpen).toBe(1);
-      }),
-    ).pipe(
-      Effect.provide(NodeHttpServer.layerTest),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
-    );
-  }),
-);
-
-it.effect("a stop that waited its turn spares a follow-up sent to the box since", () =>
-  Effect.gen(function* () {
-    const nativeFetch = yield* FetchHttpClient.Fetch;
-    const slowThreadId = ThreadId.make("thread:box-slow");
-    const held = Promise.withResolvers<void>();
-    const released = Promise.withResolvers<void>();
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
-      if (body.includes(slowThreadId)) {
-        held.resolve();
-        await released.promise;
-      }
-      return nativeFetch(input, init);
-    };
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { thread, a } = yield* setupDelegation({ startRemote: true });
-        const delegated = yield* delegateToBox(a);
-        yield* Ref.set(thread.status, "completed");
-        yield* Deferred.succeed(thread.finished, undefined);
-        const task = yield* taskResult(a, delegated.taskId);
-        const slowId = NodeId.make("task-slow");
-        yield* a.sink.write({
-          commandId: CommandId.make("command:seed:slow-task"),
-          events: [
-            {
-              id: EventId.make("event:seed:slow-task"),
-              type: "subagent.updated",
-              threadId: parentThreadId,
-              occurredAt: yield* DateTime.now,
-              payload: {
-                ...task!,
-                id: slowId,
-                remoteChild: { ...task!.remoteChild!, threadId: slowThreadId },
-              },
-            },
-          ],
-        });
-        const stop = (taskId: NodeId) =>
-          a.threads.dispatch({
-            type: "delegated_task.remote.stop",
-            commandId: CommandId.make(`command:stop:${taskId}`),
-            parentThreadId,
-            taskIds: [taskId],
-          });
-        yield* stop(slowId);
-        yield* Effect.promise(() => held.promise);
-        // Work from before the Stop, which the new run does not shield.
-        yield* Ref.set(thread.status, "running");
-        yield* stop(delegated.taskId);
-        yield* TestClock.adjust("5 seconds");
-        const sent = yield* a.call("t3_thread_send", {
-          environmentId: box.environmentId,
-          threadId: delegated.remoteChild.threadId,
-          message: "Now run the slow suite too.",
-        });
-        expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
-        yield* Effect.sync(() => released.resolve());
-        yield* stoppedThere(a, delegated.taskId);
-        expect(yield* Ref.get(thread.stops)).toEqual(["interrupt"]);
       }),
     ).pipe(
       Effect.provide(NodeHttpServer.layerTest),
