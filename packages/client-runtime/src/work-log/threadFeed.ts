@@ -354,13 +354,15 @@ export interface ThreadFeedLatestRun {
 
 /** Long Android headers can ANR despite one-line display; cap labels only, preserving expanded and copied text. */
 const WORK_LOG_LABEL_MAX_LENGTH = 200;
+// Leaves room for markers and whitespace that the label drops, without scanning a whole thought.
+const THOUGHT_LABEL_SOURCE_MAX_LENGTH = 1_024;
 
 function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
 function compactThoughtText(detail = ""): string {
-  return compactWorkEntryText(stripBoldMarkers(detail));
+  return compactWorkEntryText(stripBoldMarkers(detail.slice(0, THOUGHT_LABEL_SOURCE_MAX_LENGTH)));
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {

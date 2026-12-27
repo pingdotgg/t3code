@@ -20,6 +20,7 @@ import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-
 import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
+  stripBoldMarkers,
   toolGroupAction,
   workEntryViewedImageDimensions,
   workEntryViewedImagePath,
@@ -708,7 +709,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-secondary-label"
         : "text-foreground/80";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
-  const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
+  const accessibleThought = thoughtPreview === null ? "" : stripBoldMarkers(thoughtPreview).trim();
+  const accessiblePreview = [accessibleThought || (threadLabel?.text ?? previewText), answerPreview]
     .filter(Boolean)
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
