@@ -68,6 +68,9 @@ it.effect(
       expect(
         (yield* call("enqueue", { ruleId: "bugs", issueKeys: [7] })).structuredContent,
       ).toMatchObject({ runs: [{ status: "queued" }] });
+      expect(
+        (yield* call("status", { name: rule.name }, "read-only", true)).structuredContent,
+      ).toMatchObject({ busy: false, claimed: false });
       const runs = yield* call("runs", {}, "read-only");
       expect(runs.structuredContent).toMatchObject({ runs: [{ status: "queued" }] });
       const runId = (runs.structuredContent as { runs: [{ id: string }] }).runs[0].id;

@@ -1,3 +1,4 @@
+import { issueAutoFixDevices } from "@t3tools/contracts/issueAutoFix";
 import { useAtomValue } from "@effect/atom-react";
 import {
   effectiveProviderFallbackPolicy,
@@ -77,8 +78,13 @@ function summary(
     modelPolicy.useProviderFallbackTiers
       ? m(msg("Fallback tiers on"))
       : m(msg("Fallback tiers off")),
-    workflow.autoMergeOnCiPass ? m(msg("Auto-merge on")) : m(msg("Auto-merge off")),
-    workflow.deleteWorktreeOnMerge
+    modelPolicy.fallbackModelSelection?.model,
+    workflow.goalMode && m(msg("Goal mode")),
+    workflow.yoloMode && m(msg("YOLO mode")),
+    workflow.yoloMode || workflow.autoMergeOnCiPass
+      ? m(msg("Auto-merge on"))
+      : m(msg("Auto-merge off")),
+    workflow.yoloMode || workflow.deleteWorktreeOnMerge
       ? m(msg("Delete worktree after merge"))
       : m(msg("Keep worktree after merge")),
   ]
@@ -240,7 +246,7 @@ function EnvironmentRules(
             <Note>{m(msg("No rules yet. Create one to watch for new issues."))}</Note>
           ) : null}
           {data?.rules.map((rule) => {
-            const ids = rule.allowedEnvironmentIds;
+            const ids = issueAutoFixDevices(rule, environmentId);
             const enabledHere = !ids.length || ids.includes(environmentId);
             const input = { ruleId: rule.id };
             return (
@@ -461,7 +467,9 @@ export function TestMatches({
         <Note>{m(msg("Testing open issues…"))}</Note>
       ) : null}
       {result && !result.environmentAllowed ? (
-        <Note tone="danger">{m(msg("This rule cannot run on this environment."))}</Note>
+        <Note tone="danger">
+          {m(msg("This host is excluded or waiting for a higher priority device."))}
+        </Note>
       ) : null}
       {result?.matches.length === 0 ? <Note>{m(msg("No open issues."))}</Note> : null}
       {result?.matches.slice(0, limit).map((match) => (

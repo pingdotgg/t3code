@@ -1,3 +1,4 @@
+import type { ServerConfig } from "@t3tools/contracts/server";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueAutoFixRule } from "@t3tools/contracts/issueAutoFix";
@@ -12,6 +13,11 @@ export type TestParams = { environmentId: EnvironmentId; ruleId: string };
 type Container = { children: ReactNode };
 export type Controls = {
   Page: ComponentType<Container>;
+  Config: ComponentType<{
+    environmentId: EnvironmentId;
+    children: (config: ServerConfig | null) => ReactNode;
+  }>;
+  Confirmation: ComponentType<Container & { title: string; close: () => void }>;
   Section: ComponentType<
     Container & { title?: string; footer?: string; problem?: string; separated?: boolean }
   >;

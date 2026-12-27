@@ -2,7 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ISSUE_AUTO_FIX_DEFAULTS } from "@t3tools/contracts/issueAutoFix";
+import {
+  autoFixLaunchOptions,
+  autoFixTarget,
+  type AutoFixLaunchOptions,
+} from "@t3tools/client-runtime/issueAutoFix";
+import { useProjects } from "~/state/entities";
+import { AutoFixModel, DeviceOptions, ExecutionOptions } from "../settings/IssueAutoFixRuleDialog";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
@@ -37,17 +43,18 @@ export function AutoFixSelected({
   const resolve = useMessages();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [autoMergeOnCiPass, setMerge] = useState<boolean>(
-    ISSUE_AUTO_FIX_DEFAULTS.workflow.autoMergeOnCiPass,
-  );
-  const [deleteWorktreeOnMerge, setCleanup] = useState<boolean>(
-    ISSUE_AUTO_FIX_DEFAULTS.workflow.deleteWorktreeOnMerge,
-  );
+  const [options, setOptions] = useState(() => autoFixLaunchOptions());
+  const projects = useProjects();
+  const { workflow } = options;
+  const change = (patch: Partial<AutoFixLaunchOptions>) => setOptions({ ...options, ...patch });
+  const flow = (patch: Partial<typeof workflow>) => change({ workflow: { ...workflow, ...patch } });
   const ids = [...new Set(issues.map((issue) => issue.environmentId))];
-  const allowed = useAtomValue(permissions(environmentIdsKey(ids)));
+  const allowed = useAtomValue(permissions(environmentIdsKey(supported)));
+  const available = supported.filter((_, index) => allowed[index]);
   const enqueue = useAtomCommand(issueAutoFixCommands.enqueueIssues);
-  if (!ids.length || !ids.every((id, index) => supported.includes(id) && allowed[index]))
-    return null;
+  if (!ids.length || !ids.every((id) => available.includes(id))) return null;
+  const first = issues[0]!;
+  const target = autoFixTarget(first, options, projects, available);
   const start = async () => {
     if (pending) return;
     setOpen(false);
@@ -60,7 +67,13 @@ export function AutoFixSelected({
       JSON.stringify([item.environmentId, item.projectId, item.host, item.tracker, item.scope]),
     );
     for (const group of groups.values()) {
-      const { environmentId, projectId, scope, projectTitle } = group[0]!;
+      const { scope, projectTitle } = group[0]!;
+      const destination = autoFixTarget(group[0]!, options, projects, available);
+      if (!destination) {
+        errors.push(gt`No matching project on an available device for ${{ projectTitle }}.`);
+        continue;
+      }
+      const { environmentId, projectId } = destination;
       for (let offset = 0; offset < group.length; offset += 100) {
         const result = await enqueue({
           environmentId,
@@ -68,7 +81,7 @@ export function AutoFixSelected({
             projectId,
             issueKeys: group.slice(offset, offset + 100).map((issue) => issue.key),
             skipDebounce: true,
-            options: { scope, workflow: { autoMergeOnCiPass, deleteWorktreeOnMerge } },
+            options: { scope, ...options },
           },
         });
         if (result._tag === "Failure") {
@@ -106,25 +119,56 @@ export function AutoFixSelected({
         <BotIcon />
         {gt`Auto-Fix selected`}
       </PopoverTrigger>
-      <PopoverPopup width="md" align="end">
-        <div className="grid gap-3">
+      <PopoverPopup width="lg" align="end">
+        <div className="grid max-h-[75dvh] gap-3 overflow-y-auto">
           <PopoverTitle>{gt`Auto-Fix selected`}</PopoverTitle>
           {closed ? (
             <p className="text-sm text-muted-foreground">{gt`Select only open issues to start Auto-Fix.`}</p>
           ) : (
             <>
-              <p className="text-xs text-muted-foreground">{gt`Start one worktree per issue with project defaults. Skip debounce and check for duplicates.`}</p>
+              <DeviceOptions
+                quick
+                environmentId={first.environmentId}
+                options={options}
+                change={change}
+              />
+              {target ? (
+                <AutoFixModel {...target} options={options} change={change} />
+              ) : (
+                <p className="text-xs text-warning-foreground">{gt`Choose a device with the same repository and permission to start fixes.`}</p>
+              )}
+              <ExecutionOptions workflow={workflow} change={flow} />
               <Label>
-                <Switch size="sm" checked={autoMergeOnCiPass} onCheckedChange={setMerge} />
-                {gt`Auto-merge on CI pass`}
+                <Switch
+                  size="sm"
+                  checked={workflow.openPr}
+                  onCheckedChange={(openPr) => flow({ openPr })}
+                />
+                {gt`Open a pull request`}
               </Label>
-              <Label>
-                <Switch size="sm" checked={deleteWorktreeOnMerge} onCheckedChange={setCleanup} />
-                {gt`Delete worktree after merge`}
-              </Label>
+              {workflow.openPr && !workflow.yoloMode && (
+                <>
+                  <Label>
+                    <Switch
+                      size="sm"
+                      checked={workflow.autoMergeOnCiPass}
+                      onCheckedChange={(autoMergeOnCiPass) => flow({ autoMergeOnCiPass })}
+                    />
+                    {gt`Auto-merge on CI pass`}
+                  </Label>
+                  <Label>
+                    <Switch
+                      size="sm"
+                      checked={workflow.deleteWorktreeOnMerge}
+                      onCheckedChange={(deleteWorktreeOnMerge) => flow({ deleteWorktreeOnMerge })}
+                    />
+                    {gt`Delete worktree after merge`}
+                  </Label>
+                </>
+              )}
               <Button
                 size="sm"
-                disabled={pending}
+                disabled={pending || !target}
                 onClick={() => void start()}
               >{gt`Start Auto-Fix (${{ count: issues.length }})`}</Button>
             </>

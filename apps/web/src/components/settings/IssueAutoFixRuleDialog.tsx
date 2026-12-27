@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  changeAutoFixDefault,
+  changeAutoFixFallback,
+  type AutoFixLaunchOptions,
+} from "@t3tools/client-runtime/issueAutoFix";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueAutoFixMatchesResult, IssueAutoFixRule } from "@t3tools/contracts/issueAutoFix";
-import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -20,6 +24,7 @@ import { useEnvironments } from "~/state/environments";
 import { issueAutoFixCommands, providersIgnoringCheckedAtAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { textDirection } from "~/textDirection";
+import { TraitsPicker } from "../chat/TraitsPicker";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Badge } from "../ui/badge";
@@ -151,7 +156,7 @@ function Choice<T extends string>({
         value={value}
         disabled={disabled}
         onValueChange={(next) => {
-          if (next) change(next);
+          if (next !== null) change(next);
         }}
       >
         <SelectTrigger size="sm" aria-label={label}>
@@ -169,50 +174,121 @@ function Choice<T extends string>({
   );
 }
 
-function FallbackModel({
+type LaunchProps = {
+  environmentId: EnvironmentId;
+  options: AutoFixLaunchOptions;
+  change: (patch: Partial<AutoFixLaunchOptions>) => void;
+};
+
+export function AutoFixModel({
   environmentId,
   projectId,
-  value,
+  options,
   change,
-}: {
-  environmentId: EnvironmentId;
-  projectId: ProjectId;
-  value: ModelSelection | null;
-  change: (value: ModelSelection | null) => void;
-}) {
+}: LaunchProps & { projectId: ProjectId }) {
   const gt = useGT();
   const settings = useEnvironmentSettings(environmentId);
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const { modelPolicy } = options;
+  const { fallbackModelSelection: value, useProviderFallbackTiers } = modelPolicy;
   const instanceId = value?.instanceId ?? entries[0]?.instanceId;
+  const entry = entries.find((item) => item.instanceId === instanceId);
+  const update = (patch: Partial<typeof modelPolicy>) =>
+    change({ modelPolicy: { ...modelPolicy, ...patch } });
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      {gt`Fallback model`}
-      {instanceId ? (
-        <ProviderModelPicker
-          environmentId={environmentId}
-          activeInstanceId={instanceId}
-          model={value?.model ?? ""}
-          lockedProvider={null}
-          instanceEntries={entries}
-          modelOptionsByInstance={getCustomModelOptionsByInstance(
-            settings,
-            providers,
-            instanceId,
-            value?.model,
-            { keepHiddenSelection: true },
-          )}
-          isComposerOwned={false}
-          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-          {...(!value && { triggerLabel: gt`Project default` })}
-          onInstanceModelChange={(id, model) => change(createModelSelection(id, model))}
-        />
-      ) : (
-        gt`Project default`
+    <>
+      <OptionSwitch
+        label={gt`Use Provider Fallback tiers`}
+        checked={useProviderFallbackTiers}
+        change={(next) => update({ useProviderFallbackTiers: next })}
+      />
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {useProviderFallbackTiers ? gt`Preferred model` : gt`Provider and model`}
+        {instanceId ? (
+          <ProviderModelPicker
+            environmentId={environmentId}
+            activeInstanceId={instanceId}
+            model={value?.model ?? ""}
+            lockedProvider={null}
+            instanceEntries={entries}
+            modelOptionsByInstance={getCustomModelOptionsByInstance(
+              settings,
+              providers,
+              instanceId,
+              value?.model,
+              { keepHiddenSelection: true },
+            )}
+            isComposerOwned={false}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            {...(!value && { triggerLabel: gt`Project default` })}
+            onInstanceModelChange={(id, model) =>
+              update({ fallbackModelSelection: createModelSelection(id, model) })
+            }
+          />
+        ) : (
+          gt`Project default`
+        )}
+        {entry && value && (
+          <TraitsPicker
+            provider={entry.driverKind}
+            instanceId={value.instanceId}
+            models={entry.models}
+            model={value.model}
+            modelOptions={value.options ?? []}
+            size="xs"
+            disabled={false}
+            allowPromptInjectedEffort={false}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            onModelOptionsChange={(traits) =>
+              update({
+                fallbackModelSelection: createModelSelection(value.instanceId, value.model, traits),
+              })
+            }
+          />
+        )}
+        {value && (
+          <Button
+            variant="ghost-muted"
+            size="xs"
+            onClick={() => update({ fallbackModelSelection: null })}
+          >{gt`Reset`}</Button>
+        )}
+      </div>
+      {useProviderFallbackTiers && (
+        <p className="text-xs text-muted-foreground">{gt`Prefer this model when its tier has quota. Otherwise use the first eligible tier.`}</p>
       )}
-      {value && (
-        <Button variant="ghost-muted" size="xs" onClick={() => change(null)}>{gt`Reset`}</Button>
-      )}
+    </>
+  );
+}
+
+export function ExecutionOptions({
+  workflow,
+  change,
+}: {
+  workflow: RuleDraft["workflow"];
+  change: (patch: Partial<RuleDraft["workflow"]>) => void;
+}) {
+  const gt = useGT();
+  return (
+    <div className="grid gap-2.5">
+      <OptionSwitch
+        label={gt`Goal mode (persistent)`}
+        checked={workflow.goalMode}
+        change={(goalMode) => change({ goalMode })}
+      />
+      <OptionSwitch
+        label={gt`YOLO mode`}
+        checked={workflow.yoloMode}
+        change={(yoloMode) => change({ yoloMode })}
+      />
+      <p className="text-xs text-muted-foreground">{gt`YOLO skips manual device tests, commits and pushes, merges eligible PRs, closes the issue and removes the clean worktree.`}</p>
+      <OptionSwitch
+        label={gt`Settle thread when done`}
+        checked={workflow.yoloMode || workflow.settleThreadOnDone}
+        disabled={workflow.yoloMode}
+        change={(settleThreadOnDone) => change({ settleThreadOnDone })}
+      />
     </div>
   );
 }
@@ -236,7 +312,7 @@ export function MatchPreview({
         <span className="text-muted-foreground">{gt`${{ count: matches.filter((item) => item.matched).length }} of ${{ total: matches.length }} matched`}</span>
       </div>
       {!environmentAllowed && (
-        <p className="text-warning-foreground">{gt`This environment is outside the selected devices. The rule cannot run here.`}</p>
+        <p className="text-warning-foreground">{gt`This host is excluded or waiting for a higher priority device.`}</p>
       )}
       <div className="max-h-64 divide-y divide-border/50 overflow-y-auto rounded-lg border bg-muted/20">
         {!matches.length && (
@@ -272,43 +348,99 @@ export function MatchPreview({
   );
 }
 
-function DeviceOptions({
-  ids,
+export function DeviceOptions({
+  options,
   change,
   environmentId,
-}: {
-  ids: readonly string[];
-  change: (ids: string[]) => void;
-  environmentId: EnvironmentId;
+  legacy,
+  quick,
+}: LaunchProps & {
+  legacy?: { ids: readonly string[]; change: (ids: string[]) => void };
+  quick?: boolean;
 }) {
   const gt = useGT();
   const { environments } = useEnvironments();
+  const { defaultEnvironmentId: primary, fallbackEnvironmentIds: ids } = options;
   const devices = new Map<string, string>(
     environments
       .filter((item) => item.connection.phase === "connected")
       .map((item) => [item.environmentId, item.label]),
   );
-  for (const id of ids) if (!devices.has(id)) devices.set(id, gt`${{ id }} (offline)`);
+  for (const id of [primary, ...ids, ...(legacy?.ids ?? [])])
+    if (id && !devices.has(id)) devices.set(id, gt`${{ id }} (offline)`);
+  const remaining = [...devices].filter(
+    ([id]) => id !== (primary ?? environmentId) && !ids.includes(id),
+  );
+  const edit = (id: string, action: "toggle" | "up") =>
+    change({ fallbackEnvironmentIds: changeAutoFixFallback(ids, id, action) });
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {[...devices].map(([id, name]) => (
-          <Label key={id}>
-            <Checkbox
-              checked={ids.includes(id)}
-              onCheckedChange={() => change(toggleDevice(ids, id))}
-            />
-            <bdi className="wrap-anywhere">{name}</bdi>
-          </Label>
-        ))}
+    <div className="grid gap-2">
+      <div className="grid grid-cols-2 gap-3">
+        <Choice
+          label={gt`Default device`}
+          value={primary ?? ""}
+          choices={[
+            { value: "", label: gt`Current host` },
+            ...[...devices].map(([value, label]) => ({ value, label })),
+          ]}
+          change={(id) => change(changeAutoFixDefault(options, id || null, environmentId))}
+        />
+        <Choice
+          label={gt`Fallback devices`}
+          value=""
+          disabled={!remaining.length}
+          choices={[
+            {
+              value: "",
+              label: remaining.length
+                ? gt`Add device`
+                : ids.length
+                  ? gt`${{ count: ids.length }} selected`
+                  : gt`None available`,
+            },
+            ...remaining.map(([value, label]) => ({ value, label })),
+          ]}
+          change={(id) => {
+            if (id) edit(id, "toggle");
+          }}
+        />
       </div>
-      <p className="text-xs text-muted-foreground">
-        {!ids.length
-          ? gt`Leave all devices unchecked to run only on this device.`
-          : ids.includes(environmentId)
-            ? gt`Only selected devices can run this rule. Save it on each device separately.`
-            : gt`This device is excluded. The rule won’t run here.`}
-      </p>
+      {ids.map((id, index) => (
+        <div key={id} className="flex items-center gap-2 text-xs">
+          <span className="min-w-0 flex-1 truncate">
+            {index + 1}. {devices.get(id)}
+          </span>
+          {index > 0 && (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              onClick={() => edit(id, "up")}
+            >{gt`Move up`}</Button>
+          )}
+          <Button
+            variant="ghost-muted"
+            size="xs"
+            onClick={() => edit(id, "toggle")}
+          >{gt`Remove`}</Button>
+        </div>
+      ))}
+      {!quick && (
+        <p className="text-xs text-muted-foreground">{gt`Save the same rule and device order on each linked host. Fallbacks run in order when earlier hosts are offline or busy.`}</p>
+      )}
+      {legacy && legacy.ids.length > 0 && !primary && !ids.length && (
+        <div className="flex flex-wrap gap-3 text-xs">
+          {gt`Allowed devices`}
+          {[...devices].map(([id, name]) => (
+            <Label key={id}>
+              <Checkbox
+                checked={legacy.ids.includes(id)}
+                onCheckedChange={() => legacy.change(toggleDevice(legacy.ids, id))}
+              />
+              {name}
+            </Label>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -355,14 +487,14 @@ function WorkflowFields({
         />
         <OptionSwitch
           label={gt`Auto-merge on CI pass`}
-          checked={workflow.autoMergeOnCiPass}
-          disabled={!workflow.openPr}
+          checked={workflow.yoloMode || workflow.autoMergeOnCiPass}
+          disabled={!workflow.openPr || workflow.yoloMode}
           change={(autoMergeOnCiPass) => change({ autoMergeOnCiPass })}
         />
         <Choice
           label={gt`Merge method`}
           value={workflow.mergeMethod}
-          disabled={!workflow.openPr || !workflow.autoMergeOnCiPass}
+          disabled={!workflow.openPr || (!workflow.autoMergeOnCiPass && !workflow.yoloMode)}
           choices={[
             { value: "squash", label: gt`Squash` },
             { value: "merge", label: gt`Merge` },
@@ -380,14 +512,14 @@ function WorkflowFields({
         />
         <OptionSwitch
           label={gt`Delete worktree after merge`}
-          checked={workflow.deleteWorktreeOnMerge}
-          disabled={!workflow.openPr}
+          checked={workflow.yoloMode || workflow.deleteWorktreeOnMerge}
+          disabled={!workflow.openPr || workflow.yoloMode}
           change={(deleteWorktreeOnMerge) => change({ deleteWorktreeOnMerge })}
         />
         <OptionSwitch
           label={gt`Close issue after merge`}
-          checked={workflow.closeIssueOnMerge}
-          disabled={!workflow.openPr}
+          checked={workflow.yoloMode || workflow.closeIssueOnMerge}
+          disabled={!workflow.openPr || workflow.yoloMode}
           change={(closeIssueOnMerge) => change({ closeIssueOnMerge })}
         />
       </div>
@@ -502,8 +634,12 @@ export function IssueAutoFixRuleDialog({
                 </div>
                 <DeviceOptions
                   environmentId={environmentId}
-                  ids={draft.allowedEnvironmentIds}
-                  change={(allowedEnvironmentIds) => change({ allowedEnvironmentIds })}
+                  options={draft}
+                  change={change}
+                  legacy={{
+                    ids: draft.allowedEnvironmentIds,
+                    change: (allowedEnvironmentIds) => change({ allowedEnvironmentIds }),
+                  }}
                 />
                 <div className="grid grid-cols-3 gap-3">
                   <OptionSwitch
@@ -664,22 +800,21 @@ export function IssueAutoFixRuleDialog({
                 />
               </Group>
               <Group title={gt`Model selection`} icon={<LayersIcon />}>
-                <OptionSwitch
-                  label={gt`Use Provider Fallback tiers`}
-                  checked={modelPolicy.useProviderFallbackTiers}
-                  change={(useProviderFallbackTiers) => changeModel({ useProviderFallbackTiers })}
-                />
-                <p className="text-xs text-muted-foreground">{gt`Use the first model with available quota in Settings → Providers → Provider fallback.`}</p>
-                <FallbackModel
+                <AutoFixModel
                   environmentId={environmentId}
                   projectId={draft.projectId}
-                  value={modelPolicy.fallbackModelSelection}
-                  change={(fallbackModelSelection) => changeModel({ fallbackModelSelection })}
+                  options={draft}
+                  change={change}
+                />
+                <ExecutionOptions
+                  workflow={workflow}
+                  change={(patch) => change({ workflow: { ...workflow, ...patch } })}
                 />
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Choice
                     label={gt`Runtime mode`}
-                    value={modelPolicy.runtimeMode}
+                    disabled={workflow.yoloMode}
+                    value={workflow.yoloMode ? "full-access" : modelPolicy.runtimeMode}
                     choices={[
                       { value: "approval-required", label: gt`Approval required` },
                       { value: "auto-accept-edits", label: gt`Auto-accept edits` },
@@ -690,7 +825,8 @@ export function IssueAutoFixRuleDialog({
                   />
                   <Choice
                     label={gt`Interaction mode`}
-                    value={modelPolicy.interactionMode}
+                    disabled={workflow.yoloMode}
+                    value={workflow.yoloMode ? "default" : modelPolicy.interactionMode}
                     choices={[
                       { value: "default", label: gt`Default` },
                       { value: "plan", label: gt`Plan` },

@@ -21,6 +21,8 @@ export function ruleDraft(projectId: ProjectId, rule?: IssueAutoFixRule) {
     enabled: source.enabled,
     scope: source.scope,
     allowedEnvironmentIds: source.allowedEnvironmentIds,
+    defaultEnvironmentId: source.defaultEnvironmentId,
+    fallbackEnvironmentIds: source.fallbackEnvironmentIds,
     modelPolicy: source.modelPolicy,
     workflow: source.workflow,
     projectId,
@@ -68,6 +70,8 @@ export function serializeRule(draft: RuleDraft) {
   const options = {
     scope: draft.scope,
     allowedEnvironmentIds: draft.allowedEnvironmentIds,
+    defaultEnvironmentId: draft.defaultEnvironmentId,
+    fallbackEnvironmentIds: draft.fallbackEnvironmentIds,
     debounceSeconds: number(draft.debounceSeconds),
     pollIntervalSeconds: number(draft.pollIntervalSeconds),
     matcher: {

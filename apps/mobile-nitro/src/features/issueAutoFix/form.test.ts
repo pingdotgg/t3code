@@ -1,6 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import { resolveIssueAutoFixRule, type IssueAutoFixRun } from "@t3tools/contracts/issueAutoFix";
+import {
+  ISSUE_AUTO_FIX_DEFAULTS,
+  resolveIssueAutoFixRule,
+  type IssueAutoFixRun,
+} from "@t3tools/contracts/issueAutoFix";
 import * as Effect from "effect/Effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { mSource } from "gt-i18n";
@@ -18,6 +22,8 @@ it("keeps an edited rule on its original project and device and preserves explic
       projectId,
       scope: "acme/app",
       allowedEnvironmentIds: ["workstation"],
+      defaultEnvironmentId: "desktop",
+      fallbackEnvironmentIds: ["workstation", "other"],
       enabled: false,
       matcher: { titlePrefixes: ["Bug", "Crash"], bodyRegex: "trace", requiredLabels: ["triaged"] },
       modelPolicy: {
@@ -74,7 +80,10 @@ it("splits large selections by environment, project and tracker scope before sen
     projectId,
     options: {
       scope: "acme/api",
-      workflow: { autoMergeOnCiPass: false, deleteWorktreeOnMerge: true },
+      defaultEnvironmentId: null,
+      fallbackEnvironmentIds: [],
+      modelPolicy: ISSUE_AUTO_FIX_DEFAULTS.modelPolicy,
+      workflow: ISSUE_AUTO_FIX_DEFAULTS.workflow,
     },
     issueKeys: ["1"],
     skipDebounce: true,
@@ -111,7 +120,7 @@ it("applies manual merge and cleanup choices to a saved preset without changing 
     ],
     {
       ...selectionOptions(rule),
-      workflow: { autoMergeOnCiPass: true, deleteWorktreeOnMerge: false },
+      workflow: { ...rule.workflow, autoMergeOnCiPass: true, deleteWorktreeOnMerge: false },
     },
   );
   expect(batch?.target.input).not.toHaveProperty("ruleId");

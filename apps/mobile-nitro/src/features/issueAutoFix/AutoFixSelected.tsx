@@ -1,3 +1,6 @@
+import type { AutoFixLaunchOptions } from "@t3tools/client-runtime/issueAutoFix";
+import { issueAutoFixDevices } from "@t3tools/contracts/issueAutoFix";
+import { LaunchOptions } from "./LaunchOptions.tsx";
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { IssueAutoFixRule } from "@t3tools/contracts/issueAutoFix";
 import { msg } from "gt-i18n";
@@ -6,6 +9,7 @@ import type { ScreenProps } from "./controls.ts";
 import { type autoFixSelection, selectionOptions } from "./selection.ts";
 
 type Props = Pick<ScreenProps, "ui" | "m" | "registry" | "commands"> & {
+  devices: readonly Pick<ScreenProps["targets"][number], "environmentId" | "label">[];
   action: ReturnType<typeof autoFixSelection>;
   alert: (title: string, message: string) => void;
   children: ReactNode;
@@ -39,20 +43,24 @@ export function AutoFixSelected(props: Props) {
 }
 
 function Confirmation({
-  action: { project, count, start },
+  action: { project, count, start, first, target },
+  devices,
   commands: { listRules },
   registry,
   m,
   alert,
   close,
-  ui: { Section, Picker, Toggle, Actions, Button, Note },
+  ui,
 }: Props & { action: NonNullable<Props["action"]>; close: () => void }) {
-  const [options, setOptions] = useState(() => selectionOptions(null));
+  const { Section, Picker, Toggle, Actions, Button, Note, Confirmation: Container } = ui;
+  const [launch, setLaunch] = useState(() => selectionOptions(null));
   const [rules, setRules] = useState<readonly IssueAutoFixRule[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const { workflow, rule } = options;
+  const { rule, workflow } = launch;
+  const chosen = target(launch);
+  const update = (patch: Partial<AutoFixLaunchOptions>) => setLaunch({ ...launch, ...patch });
   const updateWorkflow = (patch: Partial<typeof workflow>) =>
-    setOptions((current) => ({ ...current, workflow: { ...current.workflow, ...patch } }));
+    update({ workflow: { ...workflow, ...patch } });
   const { environmentId, projectId, scope } = project ?? {};
   // Fetch presets only while reviewing a selection from one project.
   useEffect(() => {
@@ -74,8 +82,8 @@ function Confirmation({
             (item) =>
               item.projectId === projectId &&
               (item.scope === null || item.scope === scope) &&
-              (!item.allowedEnvironmentIds.length ||
-                item.allowedEnvironmentIds.includes(environmentId)),
+              (!issueAutoFixDevices(item, environmentId).length ||
+                issueAutoFixDevices(item, environmentId).includes(environmentId)),
           ),
         );
     });
@@ -83,9 +91,9 @@ function Confirmation({
   }, [registry, listRules, environmentId, projectId, scope, m]);
   const defaults = m(msg("Project defaults"));
   return (
-    <>
-      <Section separated>
-        {rules.length ? (
+    <Container title={m(msg("Auto-Fix selected"))} close={close}>
+      {rules.length ? (
+        <Section separated>
           <Picker
             label={m(msg("Saved rule"))}
             value={rule?.name ?? defaults}
@@ -93,19 +101,43 @@ function Confirmation({
               { id: "", title: defaults, selected: !rule },
               ...rules.map(({ id, name }) => ({ id, title: name, selected: id === rule?.id })),
             ]}
-            onSelect={(id) =>
-              setOptions(selectionOptions(rules.find((item) => item.id === id) ?? null))
-            }
+            onSelect={(id) => {
+              const selected = rules.find((item) => item.id === id);
+              setLaunch(selectionOptions(selected ?? null));
+            }}
           />
-        ) : null}
+        </Section>
+      ) : null}
+      <LaunchOptions
+        quick
+        ui={ui}
+        m={m}
+        options={launch}
+        update={update}
+        {...(chosen ?? first)}
+        devices={devices}
+      />
+      {!chosen && (
+        <Note tone="danger">
+          {m(msg("Choose a device with the same repository and permission to start fixes."))}
+        </Note>
+      )}
+      <Section separated>
+        <Toggle
+          title={m(msg("Open pull request"))}
+          value={workflow.openPr}
+          onChange={(openPr) => updateWorkflow({ openPr })}
+        />
         <Toggle
           title={m(msg("Auto-merge on CI pass"))}
-          value={workflow.autoMergeOnCiPass}
+          value={workflow.yoloMode || workflow.autoMergeOnCiPass}
+          disabled={workflow.yoloMode || !workflow.openPr}
           onChange={(autoMergeOnCiPass) => updateWorkflow({ autoMergeOnCiPass })}
         />
         <Toggle
           title={m(msg("Delete worktree after merge"))}
-          value={workflow.deleteWorktreeOnMerge}
+          value={workflow.yoloMode || workflow.deleteWorktreeOnMerge}
+          disabled={workflow.yoloMode || !workflow.openPr}
           onChange={(deleteWorktreeOnMerge) => updateWorkflow({ deleteWorktreeOnMerge })}
         />
       </Section>
@@ -114,13 +146,14 @@ function Confirmation({
         <Button tone="text" label={m(msg("Cancel"))} onPress={close} />
         <Button
           tone="primary"
+          disabled={!chosen}
           label={m(msg`Start Auto-Fix (${{ count }})`)}
           onPress={() => {
             close();
-            void start(options).then((message) => alert(m(msg("Issue Auto-Fix")), message));
+            void start(launch).then((message) => alert(m(msg("Issue Auto-Fix")), message));
           }}
         />
       </Actions>
-    </>
+    </Container>
   );
 }

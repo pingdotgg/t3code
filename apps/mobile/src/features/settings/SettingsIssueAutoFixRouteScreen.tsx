@@ -19,7 +19,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useAppForeground } from "../../lib/appState";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useProjects } from "../../state/entities";
+import { Sheet } from "../../components/ui/Sheet";
+import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { issueAutoFix } from "../../state/server";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -29,6 +30,19 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { pushSettingsPage } from "./settings-navigation";
 
 export const issueAutoFixControls: Controls = {
+  Config({ environmentId, children }) {
+    return children(useEnvironmentServerConfig(environmentId));
+  },
+  Confirmation: ({ title, close, children }) => (
+    <Sheet title={title} onClose={close} fullHeight>
+      <ScreenScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerClassName="gap-4 p-4"
+      >
+        {children}
+      </ScreenScrollView>
+    </Sheet>
+  ),
   Page({ children }) {
     const insets = useSafeAreaInsets();
     return (

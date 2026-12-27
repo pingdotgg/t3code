@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/issue";
 import {
   IssueAutoFixError,
+  issueAutoFixDevices,
   IssueAutoFixRule,
   IssueAutoFixRun,
   resolveIssueAutoFixRule,
@@ -21,6 +22,10 @@ import {
   normalizeIssueTitle,
   validateSafeRegex,
 } from "@t3tools/shared/issueAutoFix";
+import {
+  IssueAutoFixPeerStatus,
+  type IssueAutoFixPeerStatusInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -33,6 +38,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Issues from "../issue/IssueService.ts";
 import * as Links from "../orchestration-v2/ThreadIssueService.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 
 import { makeWorkflow } from "./workflow.ts";
@@ -45,7 +52,12 @@ export class IssueAutoFixService extends Context.Service<
     readonly [K in keyof Operations]: (
       input: Input<K>,
     ) => Effect.Effect<Operations[K][1]["Type"], IssueAutoFixError>;
-  } & { readonly sweep: () => Effect.Effect<void, IssueAutoFixError> }
+  } & {
+    readonly peerStatus: (
+      input: typeof IssueAutoFixPeerStatusInput.Type,
+    ) => Effect.Effect<typeof IssueAutoFixPeerStatus.Type, IssueAutoFixError>;
+    readonly sweep: () => Effect.Effect<void, IssueAutoFixError>;
+  }
 >()("t3/issueAutoFix/IssueAutoFixService") {}
 
 const ruleJson = Schema.fromJsonString(IssueAutoFixRule);
@@ -101,8 +113,72 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const environmentId = yield* environment.getEnvironmentId;
-  const allowed = (rule: IssueAutoFixRule) =>
-    !rule.allowedEnvironmentIds.length || rule.allowedEnvironmentIds.includes(environmentId);
+  const peers = yield* PeerLinks.PeerLinks;
+  const client = yield* PeerMcpClient.PeerMcpClient;
+  // A peer reads only local claims, outside the dispatch semaphore. Reciprocal links cannot recurse.
+  const peerStatus = Effect.fn("IssueAutoFixService.peerStatus")(function* ({
+    name,
+    issue,
+  }: typeof IssueAutoFixPeerStatusInput.Type) {
+    const key = issue ? threadIssueKeyOf(issue) : null;
+    const [state] = yield* sql<{ busy: number; claimed: number }>`
+      WITH active AS (
+        SELECT issue_key,rule_id,project_id,rule FROM issue_autofix_runs
+        WHERE next_check IS NOT NULL AND status!='queued'
+      )
+      SELECT EXISTS(SELECT 1 FROM active WHERE issue_key=${key}) AS claimed,
+        EXISTS(SELECT 1 FROM active WHERE json_extract(rule,'$.name')=${name}
+          GROUP BY project_id,rule_id
+          HAVING COUNT(*) >= MIN(json_extract(rule,'$.dedupe.maxConcurrentRuns'))) AS busy`;
+    return { busy: state?.busy === 1, claimed: state?.claimed === 1 };
+  }, mapFailure);
+  const allowed = (rule: IssueAutoFixRule) => {
+    const ids = issueAutoFixDevices(rule, environmentId);
+    return !ids.length || ids.includes(environmentId);
+  };
+  const preferred = Effect.fn("IssueAutoFixService.preferred")(function* (
+    rule: IssueAutoFixRule,
+    issue?: ThreadIssueKey,
+  ) {
+    if (!allowed(rule)) return false;
+    if (!rule.defaultEnvironmentId && !rule.fallbackEnvironmentIds.length) return true;
+    const order = issueAutoFixDevices(rule, environmentId);
+    const rank = order.indexOf(environmentId);
+    if (order.length === 1 || (!issue && rank === 0)) return true;
+    const links = yield* peers.list;
+    // An absent link says nothing about reachability. Only take over a saved rule from known peers.
+    if (order.slice(0, rank).some((id) => !links.some((link) => link.environmentId === id)))
+      return false;
+    const reachable = links.filter(
+      (link) =>
+        link.status === "reachable" &&
+        link.environmentId !== environmentId &&
+        order.includes(link.environmentId) &&
+        (issue || order.indexOf(link.environmentId) < rank),
+    );
+    const blocked = yield* Effect.forEach(
+      reachable,
+      (link) =>
+        Effect.gen(function* () {
+          const status = yield* client
+            .call({
+              environmentId: link.environmentId,
+              tool: "t3_issue_autofix_status",
+              arguments: { name: rule.name, ...(issue ? { issue } : {}) },
+              limits: { runtimeMode: "approval-required", interactionMode: "default" },
+              success: IssueAutoFixPeerStatus,
+            })
+            .pipe(Effect.timeout("4 seconds"), Effect.option);
+          // An older peer can still own the issue. Do not overtake a reachable host on an unknown response.
+          if (status._tag === "None") return true;
+          return (
+            status.value.claimed || (!status.value.busy && order.indexOf(link.environmentId) < rank)
+          );
+        }),
+      { concurrency: 4 },
+    );
+    return !blocked.some(Boolean);
+  });
   const issues = yield* Issues.IssueService;
   const links = yield* Links.ThreadIssueService;
   const workflow = yield* makeWorkflow;
@@ -149,7 +225,11 @@ const make = Effect.gen(function* () {
     const snapshot = yield* encodeRule(rule);
     yield* sql`INSERT INTO issue_autofix_rules(id,project_id,enabled,next_poll,snapshot) VALUES(${rule.id},${rule.projectId},${Number(rule.enabled)},0,${snapshot})
       ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,next_poll=0,snapshot=excluded.snapshot`;
-    if (!rule.enabled || !rule.workflow.autoMergeOnCiPass || !rule.workflow.enablePrAutoFixCi) {
+    if (
+      !rule.enabled ||
+      (!rule.workflow.autoMergeOnCiPass && !rule.workflow.yoloMode) ||
+      !rule.workflow.enablePrAutoFixCi
+    ) {
       const watching = yield* sql<{ id: string }>`SELECT id FROM issue_autofix_runs
         WHERE rule_id=${rule.id} AND project_id=${rule.projectId} AND status='ci_watching'`;
       for (const { id } of watching) {
@@ -369,7 +449,7 @@ const make = Effect.gen(function* () {
         }),
       { concurrency: 4 },
     );
-    return { matches, environmentAllowed: allowed(rule) };
+    return { matches, environmentAllowed: yield* preferred(rule) };
   }, mapFailure);
 
   const process = Effect.fn("IssueAutoFixService.process")(function* (
@@ -448,6 +528,20 @@ const make = Effect.gen(function* () {
           branch,
           modelSelection,
           threadId: ThreadId.make("autofix:" + run.id),
+        },
+        rule,
+      );
+    }
+    // A restart can interrupt the peer check after saving our claim. Only a created thread owns it.
+    const recovering =
+      run.status === "launching" && run.threadId && (yield* workflow.getThreadShell(run.threadId));
+    if (!recovering && !(yield* preferred(rule, run.issue))) {
+      return yield* save(
+        {
+          ...run,
+          threadId: null,
+          status: "duplicate",
+          error: "Another device has priority or may already be working on this issue.",
         },
         rule,
       );
@@ -538,7 +632,7 @@ const make = Effect.gen(function* () {
   });
   const poll = Effect.fn("IssueAutoFixService.poll")(function* (rule: IssueAutoFixRule) {
     const runs: IssueAutoFixRun[] = [];
-    if (!allowed(rule)) return { runs };
+    if (!(yield* preferred(rule))) return { runs };
     const entries = yield* openIssues(rule);
     const summaryMatcher = { ...rule.matcher, bodyRegex: null };
     for (const entry of entries.toReversed()) {
@@ -568,7 +662,8 @@ const make = Effect.gen(function* () {
   const enqueueIssues = Effect.fn("IssueAutoFixService.enqueueIssues")(
     function* (input: Input<"enqueueIssues">) {
       const rule = yield* selectRule(input);
-      if (!allowed(rule)) return yield* invalid("This environment is not allowed to run the rule.");
+      if (!(yield* preferred(rule)))
+        return yield* invalid("This host is excluded or a higher priority device is available.");
       const entries = yield* selected(rule, input.issueKeys);
       const runs: IssueAutoFixRun[] = [];
       const batch = new Map<string, readonly IssueSummary[]>();
@@ -606,7 +701,7 @@ const make = Effect.gen(function* () {
       const rule = run.ruleId ? yield* requireRule(run.ruleId) : original;
       if (rule.projectId !== run.projectId)
         return yield* invalid("The rule belongs to another project.");
-      if (!allowed(rule))
+      if (!(yield* preferred(rule)))
         return yield* invalid("This environment is not allowed to retry the run.");
       const issue = yield* issues.detail({ ...run.issue, projectId: run.projectId, refresh: true });
       const retry = yield* enqueue(rule, run.ruleId, issue, true, issue);
@@ -671,6 +766,7 @@ const make = Effect.gen(function* () {
     mapFailure,
   );
   return IssueAutoFixService.of({
+    peerStatus,
     listRules,
     upsertRule,
     deleteRule,

@@ -196,8 +196,8 @@ Open **Listening ports** from a thread or choose **System → Ports** to find de
       <br /><sub>Issue Auto-Fix rules, device targeting, Provider Fallback tiers &amp; live PR/CI/worktree status</sub>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/ak-dark-issue-autofix-editor.png" alt="Edit Issue Auto-Fix rule dialog with live open-issue match preview" />
-      <br /><sub>Programmatic prefix/regex rules, deduplication, auto-merge &amp; live Test Matches preview</sub>
+      <img src="./docs/screenshots/ak-dark-autofix-yolo.png" alt="Issue Auto-Fix rule with ordered devices, a pinned model, goal mode and YOLO enabled" />
+      <br /><sub>Ordered fallback devices, model and effort selection, goal mode &amp; optional YOLO delivery</sub>
     </td>
   </tr>
   <tr>
