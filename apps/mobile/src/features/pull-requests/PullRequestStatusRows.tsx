@@ -21,6 +21,7 @@ import { PullRequestGlyph } from "./pullRequestGlyphs";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import { allowedPullRequestUpdateMethods } from "@t3tools/client-runtime/pull-request-actions";
+import { keyPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { PR_ACTION_ICONS, pullRequestActionLabel } from "./pullRequestActions";
 import {
   checkStatus,
@@ -185,24 +186,25 @@ export function PullRequestChecksRow(props: RowProps) {
               }
             />
           ) : null}
-          {[...props.pr.checks]
-            .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check, index) => {
-              const status = checkStatus(check, m);
-              const url = check.url;
-              return (
-                <PullRequestCardRow
-                  // oxlint-disable-next-line react/no-array-index-key -- Check names and URLs can repeat; these rows have no local state.
-                  key={`${index}:${check.name}:${url}`}
-                  title={check.name}
-                  icon={status.icon}
-                  tint={status.tint}
-                  value={status.label}
-                  detail={check.description ?? undefined}
-                  onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
-                />
-              );
-            })}
+          {keyPullRequestChecks(
+            [...props.pr.checks].sort(
+              (a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status],
+            ),
+          ).map(({ check, key }) => {
+            const status = checkStatus(check, m);
+            const url = check.url;
+            return (
+              <PullRequestCardRow
+                key={key}
+                title={check.name}
+                icon={status.icon}
+                tint={status.tint}
+                value={status.label}
+                detail={check.description ?? undefined}
+                onPress={url ? () => void tryOpenExternalUrl(url, "pull-request") : undefined}
+              />
+            );
+          })}
           {!props.pr.checks.length ? (
             <Text className="px-4 py-3 text-xs text-foreground-muted">
               <T>No checks reported.</T>

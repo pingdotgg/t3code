@@ -1,7 +1,7 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import { keyPullRequestChecks, resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
@@ -66,5 +66,18 @@ describe("resolvePullRequestDetailChecks", () => {
     ).toBe(1);
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
+  });
+});
+
+describe("keyPullRequestChecks", () => {
+  it("gives distinct keys to repeated same-named checks with equal or null URLs", () => {
+    const checks: PullRequestCheck[] = [
+      { name: "ci", status: "failure", url: null, description: null },
+      { name: "ci", status: "success", url: null, description: null },
+      { name: "a:b", status: "success", url: "c", description: null },
+      { name: "a", status: "success", url: "b:c", description: null },
+    ];
+    const keys = keyPullRequestChecks(checks).map((entry) => entry.key);
+    expect(new Set(keys).size).toBe(checks.length);
   });
 });
