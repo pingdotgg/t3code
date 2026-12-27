@@ -1,4 +1,6 @@
 import { messagingPushPath } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { parseActiveThreadPath } from "../keyboard/hardwareKeyboardCommands";
+
 function dataFromNotificationResponse(response: unknown): Record<string, unknown> | null {
   if (typeof response !== "object" || response === null) {
     return null;
@@ -74,12 +76,10 @@ function normalizeThreadDeepLink(value: string): string | null {
   }
 }
 
+/** Encoded like the links in alerts; navigation paths leave characters such as `:` plain. */
 export function threadDeepLinkOnScreen(pathname: string): string | null {
-  const match = /^\/threads\/([^/]+)\/([^/]+)(?:\/|$)/.exec(pathname);
-  if (!match?.[1] || !match[2]) {
-    return null;
-  }
-  return `/threads/${match[1]}/${match[2]}`;
+  const thread = parseActiveThreadPath(pathname);
+  return thread && encodeThreadDeepLink(thread);
 }
 
 export function extractAgentNotificationDeepLink(response: unknown): string | null {

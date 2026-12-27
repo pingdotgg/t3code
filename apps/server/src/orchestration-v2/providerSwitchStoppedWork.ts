@@ -11,7 +11,7 @@ import { cancelledRosterTaskWork, cancelledTurnItemWork } from "./RestartBackgro
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 
-export { BACKGROUND_WORK_BLOCKS_SWITCH_CODE } from "@t3tools/shared/orchestrationV2ThreadError";
+export { isBackgroundWorkStopCode } from "@t3tools/shared/orchestrationV2ThreadError";
 
 /** Turn items that can be background work, and the statuses they have while it runs. */
 export const BACKGROUND_WORK_ITEM_TYPES: ReadonlyArray<OrchestrationV2TurnItem["type"]> = [

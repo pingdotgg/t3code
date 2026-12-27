@@ -275,7 +275,8 @@ export class ClaudeAgentSdkQueryRunnerError extends Schema.TaggedError<ClaudeAge
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
-  readonly options: ForkSessionOptions;
+  /** `readHead: false` skips reading the whole copy back for its `headMessageId`. */
+  readonly options: ForkSessionOptions & { readonly readHead?: boolean };
   readonly environment: NodeJS.ProcessEnv;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];

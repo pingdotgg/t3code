@@ -10,7 +10,10 @@ import {
 import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
@@ -22,6 +25,7 @@ import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -199,6 +203,98 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   ]);
 });
 
+it("keeps a pasted picture ahead of a text pasted while the picture was copied", async () => {
+  const { environmentId } = environment("added-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "added-order-draft";
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key,
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual([
+    "picture.png",
+    "pasted-text.txt",
+  ]);
+});
+
+it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {
+  const { environmentId } = environment("moved-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  await addPastedTextAttachment({ key: "moved-order-edit", environmentId, text: "a long paste" });
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key: "moved-order-edit",
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  moveDraftAttachments("moved-order-edit", "moved-order-thread", environmentId);
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments("moved-order-thread").map(({ name }) => name)).toEqual([
+    "pasted-text.txt",
+    "picture.png",
+  ]);
+});
+
+it("lands a paste still being written in the draft its queued edit moved to", async () => {
+  const { environmentId } = environment("paste-moved", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const paste = addPastedTextAttachment({ key: "moved-edit", environmentId, text: "a long paste" });
+
+  moveDraftAttachments("moved-edit", "moved-thread", environmentId);
+  expect(draftImportsPending("moved-edit")).toBe(false);
+  expect(draftImportsPending("moved-thread")).toBe(true);
+  await paste;
+
+  expect(readDraftAttachments("moved-edit")).toEqual([]);
+  expect(readDraftAttachments("moved-thread")).toHaveLength(1);
+  expect(draftImportsPending("moved-thread")).toBe(false);
+});
+
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {
   const { environmentId } = environment("temporary-error", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
@@ -357,7 +453,7 @@ vi.mock("./threads.ts", () => ({
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
-it("saves without the queued file after deleting its last inline chip", async () => {
+it("saves without the queued file and mention whose chips were deleted", async () => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
   const { environmentId } = environment("backspace", "connected", {
@@ -381,13 +477,14 @@ it("saves without the queued file after deleting its last inline chip", async ()
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
   } as const;
-  const originalText = "Summarize " + formatComposerContextReference(record);
+  const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
+  const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
   beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,
     existingAttachments: [file],
-    context: { version: 1, records: [record] },
+    context: { version: 1, records: [record, mention] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
