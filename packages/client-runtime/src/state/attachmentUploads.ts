@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
+import { setBackgroundUse } from "../connection/backgroundUse.ts";
 import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 
 export class AttachmentUploadError extends Schema.TaggedError<AttachmentUploadError>()(
@@ -94,6 +95,15 @@ export function createAttachmentUploadRegistry<Request>(options: {
   readonly onChange?: (statuses: Readonly<Record<string, AttachmentUploadStatus>>) => void;
 }) {
   let statuses: Readonly<Record<string, AttachmentUploadStatus>> = {};
+  function publish(next: Readonly<Record<string, AttachmentUploadStatus>>) {
+    statuses = next;
+    // The message that carries a finished upload still needs the connection.
+    setBackgroundUse(
+      "uploads",
+      Object.values(next).some(({ status }) => status === "uploading"),
+    );
+    options.onChange?.(next);
+  }
   function setStatus(key: string, status: AttachmentUploadStatus | undefined) {
     const previous = statuses[key];
     if (
@@ -107,8 +117,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
     const next = { ...statuses };
     if (status) next[key] = status;
     else delete next[key];
-    statuses = next;
-    options.onChange?.(statuses);
+    publish(next);
   }
 
   const permits = new Map<EnvironmentId, Semaphore.Semaphore>();
@@ -308,8 +317,7 @@ export function createAttachmentUploadRegistry<Request>(options: {
       disposed = true;
       synced.clear();
       Effect.runFork(Scope.close(scope, Exit.void));
-      statuses = {};
-      options.onChange?.(statuses);
+      publish({});
     },
   };
 }

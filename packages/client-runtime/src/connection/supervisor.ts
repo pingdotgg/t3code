@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -21,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 
+import { backgroundUse } from "./backgroundUse.ts";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -1861,13 +1863,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         !retryRequested &&
         replacement === undefined &&
         leftAtMs !== null &&
+        !Latch.isOpen(backgroundUse) &&
         (yield* Clock.currentTimeMillis) - leftAtMs >= CONNECTS_AFTER_LEAVING_MS
       ) {
         yield* clearLease;
         yield* setState(
           connectingState(currentIntent, generation, failureCount + 1, latestFailure),
         );
-        if (yield* waitForSignal) resetRetryLadder();
+        const applicationActivated = yield* Effect.raceFirst(
+          waitForSignal,
+          backgroundUse.await.pipe(Effect.as(false)),
+        );
+        if (applicationActivated) resetRetryLadder();
         continue;
       }
 

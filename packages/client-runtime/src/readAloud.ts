@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/readAloud";
 import type * as Effect from "effect/Effect";
 import type * as HttpClient from "effect/http/HttpClient";
+import { setBackgroundUse } from "./connection/backgroundUse.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   getSpeechSynthesisModels,
@@ -535,6 +536,12 @@ export function createReadAloudController(
   const listeners = new Set<() => void>();
   const publish = (next: ReadAloudState) => {
     state = next;
+    // Only an environment's speech needs a connection for the next part of a long reply.
+    setBackgroundUse(
+      "read-aloud",
+      (next.status === "loading" || next.status === "playing") &&
+        reading?.settings.provider !== "system",
+    );
     for (const listener of listeners) listener();
   };
   // Separate from `state` so a new word re-renders only the message being read.

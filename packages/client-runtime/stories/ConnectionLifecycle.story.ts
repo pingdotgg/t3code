@@ -1,6 +1,7 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
+import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -1082,10 +1083,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("5 minutes"),
       Connection.expectTransport(box, { socketCountUnchanged: true }),
 
+      // Reading aloud goes on behind the lock screen and asks its environment for each part.
+      Story.do("reading aloud resumes", () => setBackgroundUse("read-aloud", true)),
+      Story.advance("100 millis"),
+      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+      Story.advance("1 minute"),
+      Story.Host.dropSockets(box),
+      Story.advance("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 5 }),
+      Story.do("reading aloud ends", () => setBackgroundUse("read-aloud", false)),
+      Connection.remember(box),
+      Story.Host.dropSockets(box),
+      Story.advance("5 minutes"),
+      Connection.expectTransport(box, { socketCountUnchanged: true }),
+
       setAppState("active"),
       Story.Network.wakeup("application-active-long"),
       Story.advance("100 millis"),
-      Story.Client.awaitConnected(box, { minGeneration: 4 }),
+      Story.Client.awaitConnected(box, { minGeneration: 6 }),
     );
   });
 });

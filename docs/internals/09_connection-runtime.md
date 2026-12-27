@@ -22,9 +22,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
 - On phones, automatic reconnects stop soon after the app goes to the background and resume when it
-  is opened, so a background feature cannot count on a host being connected. The system can cut a
-  closed app's sockets whenever it suspends it, and reconnecting then only costs battery and data.
-  Explicit retries and a move to a better route still go through.
+  is opened. The system can cut a closed app's sockets whenever it suspends it, and reconnecting
+  then only costs battery and data. Explicit retries and a move to a better route still go through.
+  A feature that keeps running in the background and needs its host, such as reading aloud, marks
+  that with [`setBackgroundUse`](../../packages/client-runtime/src/connection/backgroundUse.ts).
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
