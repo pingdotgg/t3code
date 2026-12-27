@@ -9,7 +9,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
-import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
+import { quietThreadSyncAtom, syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
 import {
   workspaceConnectionStatusPresentation,
@@ -37,7 +37,8 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
   const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
-  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
+  const quietSync = useAtomValue(quietThreadSyncAtom);
+  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows, quietSync);
   const hasStatus = presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));

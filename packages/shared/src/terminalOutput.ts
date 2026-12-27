@@ -42,11 +42,9 @@ const CONTROLS = new RegExp(
   "gu",
 );
 const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
-const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "gu");
+const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
 const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
-const CHUNK_BOUNDARY = new RegExp(`\\r(?!\\n)|\\x08|${ESC}(?!\\[[\\d;:]*m)`, "u");
-const CONTROL_CHARACTER = /[\0-\u0008\u000b-\u001f\u007f]/u;
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
 
@@ -56,39 +54,17 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
-function penAfter(text: string, pen: Pen): Pen {
-  const reset = text.lastIndexOf(PLAIN_SGR);
-  if (reset !== -1) {
-    pen = {};
-    text = text.slice(reset + PLAIN_SGR.length);
-  }
-  for (const [sequence] of text.matchAll(SGR)) pen = applySgr(pen, sequence);
-  return pen;
-}
-
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
-  const reset = line.lastIndexOf("\r");
-  // A CRLF split across chunks leaves a pending return on an otherwise unchanged line.
-  if (reset > 0 && reset === line.length - 1 && !CONTROL_CHARACTER.test(line.slice(0, reset))) {
-    return { text: line.slice(0, reset), cursor: "\r", pen };
-  }
-  // A full redraw discards the old cells and keeps their last style.
-  if (
-    reset > 0 &&
-    (line.startsWith(`${ESC}[2K`, reset + 1) ||
-      line.startsWith(`${ESC}[K`, reset + 1) ||
-      line.startsWith(`${ESC}[0K`, reset + 1) ||
-      line.endsWith(`${ESC}[2K`, reset))
-  ) {
-    pen = penAfter(line.slice(0, reset), pen);
-    line = line.slice(reset + 1);
+  if (!CURSOR_MOVE.test(line)) {
+    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
+    return { text: line, cursor: "", pen };
   }
   const characters: Array<string> = [];
   const styles: Array<string> = [];
   let style = penSgr(pen);
-  let written = pen === linePen ? style : penSgr(linePen);
+  let written = style;
   let column = 0;
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
     const count = Math.max(1, Number(param));
@@ -120,61 +96,47 @@ function foldLine(line: string, linePen: Pen) {
       }
     }
   }
-  for (let index = 0; index < characters.length; index++) {
-    if (styles[index] === written) continue;
-    written = styles[index]!;
-    characters[index] = written + characters[index]!;
+  let text = "";
+  for (const [index, character] of characters.entries()) {
+    if (styles[index] !== written) text += written = styles[index]!;
+    text += character;
   }
+  if (style !== written) text += style;
   const offset = column - characters.length;
   const cursor =
     offset === 0 ? "" : column === 0 ? "\r" : `${ESC}[${Math.abs(offset)}${offset < 0 ? "D" : "C"}`;
-  if (style !== written) characters.push(style);
-  return { text: characters.join(""), cursor, pen };
+  return { text, cursor, pen };
 }
 
 function foldTerminalOutput(
   raw: string,
   linePen: Pen,
 ): Pick<TerminalOutputState, "text" | "pending" | "linePen"> {
-  if (!CONTROL_CHARACTER.test(raw)) return { text: raw, pending: "", linePen };
   const controlled = raw.replace(CONTROLS, simplifyControl);
   const end = controlled.includes(ESC) ? controlled.search(UNFINISHED_ESCAPE) : controlled.length;
   const complete = controlled.slice(0, end);
   const pending = controlled.slice(end);
   let pen = linePen;
-  // A single progress bar in a large log should only allocate cells for its own line.
-  let text = "";
-  let start = 0;
-  for (;;) {
-    CURSOR_MOVE.lastIndex = start;
-    const move = CURSOR_MOVE.exec(complete);
-    const lineStart = complete.lastIndexOf("\n", move?.index ?? complete.length) + 1;
-    if (lineStart > start) {
-      const settled = complete.slice(start, lineStart);
-      pen = penAfter(settled, pen);
-      text += settled.replaceAll("\r\n", "\n");
-    }
-    if (move === null) {
-      return { text: text + complete.slice(lineStart), pending, linePen: pen };
-    }
-    const newline = complete.indexOf("\n", move.index);
-    if (newline === -1) {
-      const last = foldLine(complete.slice(lineStart), pen);
-      return { text: text + last.text, pending: last.cursor + pending, linePen: pen };
-    }
-    let end = newline;
-    while (complete.charCodeAt(end - 1) === 13) end--;
-    const line = complete.slice(lineStart, end);
-    if (move.index >= end) {
-      pen = penAfter(line, pen);
-      text += line + "\n";
-    } else {
-      const folded = foldLine(line, pen);
-      text += folded.text + "\n";
-      pen = folded.pen;
-    }
-    start = newline + 1;
+  // Ordinary logs need no per-line buffers. Only styles before the last line carry into it.
+  if (!CURSOR_MOVE.test(complete)) {
+    const settled = complete.slice(0, complete.lastIndexOf("\n") + 1);
+    for (const [sequence] of settled.matchAll(SGR)) pen = applySgr(pen, sequence);
+    return { text: complete.replaceAll("\r\n", "\n"), pending, linePen: pen };
   }
+  const lines = complete.split("\n");
+  const last = lines.pop() ?? "";
+  let text = "";
+  for (const line of lines) {
+    const folded = foldLine(line.replace(/\r+$/u, ""), pen);
+    text += `${folded.text}\n`;
+    pen = folded.pen;
+  }
+  const folded = foldLine(last, pen);
+  return {
+    text: text + folded.text,
+    pending: folded.cursor + pending,
+    linePen: pen,
+  };
 }
 
 // V8 slices can pin a multi-megabyte input in the command history. Joining two nonempty
@@ -195,17 +157,23 @@ function keepTail(text: string, maxChars: number) {
     if (escape !== -1) start = Math.max(start, text.indexOf("m", escape) + 1);
     if (/[\udc00-\udfff]/u.test(text[start] ?? "")) start += 1;
   }
-  const dropped = text.slice(0, start);
+  const cut = restoreStyle(text.slice(0, start));
+  return { text: cut.style + text.slice(start), truncated: cut.truncated };
+}
+
+/** The style in effect after text cut from the front, and whether the cut lost more than styles. */
+function restoreStyle(dropped: string) {
+  let pen: Pen = {};
   // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
   let styleChars = 0;
-  for (const match of dropped.matchAll(SGR)) {
-    if (match.index !== styleChars) break;
-    styleChars += match[0].length;
+  for (const [sequence] of dropped.matchAll(SGR)) {
+    pen = applySgr(pen, sequence);
+    styleChars += sequence.length;
   }
-  const style = penSgr(penAfter(dropped, {}));
+  const style = penSgr(pen);
   return {
-    text: (style === PLAIN_SGR ? "" : style) + text.slice(start),
-    truncated: start > styleChars,
+    style: style === PLAIN_SGR ? "" : style,
+    truncated: dropped.length > styleChars,
   };
 }
 
@@ -231,62 +199,90 @@ export function appendTerminalOutput(
   };
 }
 
-const MAX_BATCH_CHARS = TERMINAL_OUTPUT_TAIL_CHARS / 4;
-const MAX_BATCH_CHUNKS = 256;
+/** `appendTerminalOutput` for many small writes: each costs its own length and the open line's,
+ * not a copy of the whole tail. `read` returns what appending every chunk in turn would. */
+export class TerminalOutputBuffer {
+  /** The kept text is `style + settled.slice(start) + recent + line`; only `line` can still change. */
+  private style = "";
+  private settled = "";
+  private start = 0;
+  private recent = "";
+  private line = "";
+  private pending = "";
+  private linePen: Pen = {};
+  private hasDropped = false;
+  private readonly maxChars: number;
 
-function batchRoom({ text, pending }: TerminalOutputState): number {
-  if (pending !== "") return 0;
-  const room = TERMINAL_OUTPUT_TAIL_CHARS - text.length;
-  if (room >= MAX_BATCH_CHARS || !text.includes(ESC)) return MAX_BATCH_CHARS;
-  // A restored colour can move the next cut. Batch only over lines that keepTail
-  // can drop whole without having to restore a style at their end.
-  let droppable = 0;
-  while (room + droppable < MAX_BATCH_CHARS) {
-    const newline = text.indexOf("\n", droppable);
-    if (newline === -1 || newline - droppable >= MAX_BATCH_CHARS) break;
-    const line = text.slice(droppable, newline);
-    const escape = line.lastIndexOf(ESC);
-    if (escape !== -1 && !line.startsWith(PLAIN_SGR, escape)) break;
-    droppable = newline + 1;
-  }
-  return Math.min(MAX_BATCH_CHARS, room + droppable);
-}
-
-/** Fold a busy command's output at read time, without copying its whole tail for each line. */
-export class BufferedTerminalOutput {
-  #state = EMPTY_TERMINAL_OUTPUT;
-  #buffered = "";
-  #chunks = 0;
-  #room: number | undefined;
-
-  #fold(chunk: string) {
-    this.#state = appendTerminalOutput(this.#state, chunk);
-    this.#room = undefined;
+  constructor(maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS) {
+    this.maxChars = maxChars;
   }
 
-  append(chunk: string) {
-    if (chunk.length === 0) return;
-    const room =
-      chunk.length > MAX_BATCH_CHARS || CHUNK_BOUNDARY.test(chunk)
-        ? 0
-        : (this.#room ??= batchRoom(this.#state));
-    if (this.#buffered.length + chunk.length > room) {
-      this.read();
-      this.#fold(chunk);
-      return;
+  get truncated(): boolean {
+    return this.hasDropped;
+  }
+
+  append(chunk: string): void {
+    const folded = foldTerminalOutput(this.line + this.pending + chunk, this.linePen);
+    const lineStart = folded.text.lastIndexOf("\n") + 1;
+    this.recent += folded.text.slice(0, lineStart);
+    this.line = folded.text.slice(lineStart);
+    this.linePen = folded.linePen;
+    const oversized = chunk.length > 2 * this.maxChars;
+    this.pending = oversized ? copyTail(folded.pending) : folded.pending;
+    if (oversized || !this.dropSettledLines()) {
+      const { text, truncated } = keepTail(this.text(), this.maxChars);
+      this.hasDropped ||= truncated;
+      this.replaceText(oversized ? copyTail(text) : text);
+    } else if (this.recent.length > this.maxChars / 4) {
+      this.settle();
     }
-    this.#buffered += chunk;
-    // A stream of single-character writes must not keep thousands of strings alive.
-    if (++this.#chunks >= MAX_BATCH_CHUNKS) this.read();
   }
 
   read(): TerminalOutputState {
-    if (this.#buffered !== "") {
-      this.#fold(this.#buffered);
-      this.#buffered = "";
-      this.#chunks = 0;
+    this.settle();
+    return {
+      text: this.settled + this.line,
+      pending: this.pending,
+      truncated: this.hasDropped,
+      linePen: this.linePen,
+    };
+  }
+
+  /** Makes keepTail's cut by moving `start`. False when the cut is not at a line within `settled`. */
+  private dropSettledLines(): boolean {
+    const { style, settled, start, maxChars } = this;
+    const kept = style.length + settled.length - start + this.recent.length + this.line.length;
+    if (kept <= maxChars) return true;
+    const cut = start + kept - maxChars - style.length;
+    const newline = settled.indexOf("\n", Math.max(start, cut - 1));
+    if (newline === -1 || newline === settled.length - 1 || newline - cut >= maxChars / 4) {
+      return false;
     }
-    return this.#state;
+    const dropped = restoreStyle(style + settled.slice(start, newline + 1));
+    this.style = dropped.style;
+    this.start = newline + 1;
+    this.hasDropped ||= dropped.truncated;
+    return true;
+  }
+
+  private text(): string {
+    return this.style + this.settled.slice(this.start) + this.recent + this.line;
+  }
+
+  private settle(): void {
+    if (this.style === "" && this.start === 0 && this.recent === "") return;
+    // Joining copies, so the chunks and the dropped lines can be collected.
+    this.settled = [this.style, this.settled.slice(this.start), this.recent].join("");
+    this.style = this.recent = "";
+    this.start = 0;
+  }
+
+  private replaceText(text: string): void {
+    const lineStart = text.lastIndexOf("\n") + 1;
+    this.settled = text.slice(0, lineStart);
+    this.line = text.slice(lineStart);
+    this.style = this.recent = "";
+    this.start = 0;
   }
 }
 
@@ -411,7 +407,6 @@ interface Pen {
 
 /** One code per entry; the colon form of a colour also carries a colour space, which is dropped. */
 function sgrCodes(sequence: string): Array<number> {
-  if (!sequence.includes(":")) return sequence.slice(2, -1).split(";").map(Number);
   return sequence
     .slice(2, -1)
     .split(";")
@@ -424,7 +419,6 @@ function sgrCodes(sequence: string): Array<number> {
 }
 
 function applySgr(pen: Pen, sequence: string): Pen {
-  if (sequence === PLAIN_SGR) return {};
   const codes = sgrCodes(sequence);
   let next = { ...pen };
   for (let index = 0; index < codes.length; index += 1) {
@@ -526,40 +520,18 @@ export function terminalOutputSpans(
   palette: ReadonlyArray<string>,
   maxSpans = 2_000,
 ): ReadonlyArray<TerminalSpan> {
-  if (!text.includes(ESC)) return text === "" ? [] : [{ text, style: null }];
   const spans: Array<TerminalSpan> = [];
-  const plain: Pen = {};
-  let pen = plain;
-  let style: TerminalSpanStyle | null | undefined = null;
-  // Build logs repeat the same badges after resets. Cache just those independent
-  // formats, with a limit for logs using many different RGB colours.
-  const formats = new Map<string, { pen: Pen; style: TerminalSpanStyle | null }>();
+  let pen: Pen = {};
   let cursor = 0;
   for (const match of text.matchAll(SGR)) {
     if (match.index > cursor) {
-      spans.push({
-        text: text.slice(cursor, match.index),
-        style: style === undefined ? spanStyle(pen, palette) : style,
-      });
+      spans.push({ text: text.slice(cursor, match.index), style: spanStyle(pen, palette) });
     }
-    const sequence = match[0];
-    cursor = match.index + sequence.length;
+    cursor = match.index + match[0].length;
+    pen = applySgr(pen, match[0]);
     if (spans.length >= maxSpans) {
-      pen = plain;
+      pen = {};
       break;
-    }
-    if (sequence === PLAIN_SGR || sequence === `${ESC}[m`) {
-      pen = plain;
-      style = null;
-      continue;
-    }
-    const standalone = pen === plain || sequence.startsWith(`${ESC}[0;`);
-    const cached = standalone ? formats.get(sequence) : undefined;
-    pen = cached?.pen ?? applySgr(pen, sequence);
-    style = cached?.style;
-    if (standalone && !cached && formats.size < 32 && text[cursor] !== ESC) {
-      style = spanStyle(pen, palette);
-      formats.set(sequence, { pen, style });
     }
   }
   const rest = text.slice(cursor).replace(SGR, "");

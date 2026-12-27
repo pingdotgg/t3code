@@ -2,11 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   appendTerminalOutput,
-  BufferedTerminalOutput,
   EMPTY_TERMINAL_OUTPUT,
   normalizeTerminalOutput,
-  TERMINAL_OUTPUT_TAIL_CHARS,
   TERMINAL_PALETTES,
+  TerminalOutputBuffer,
   terminalOutputPlainText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -49,12 +48,7 @@ describe("appendTerminalOutput", () => {
     ["cursor movement between rows", "a: 10%\n\u001b[1A\u001b[2Ka: 90%\n", "a: 10%\na: 90%\n"],
   ])("shows a %s the same however it is split into chunks", (_name, input, expected) => {
     expect(feed([input]).text).toBe(expected);
-    const characters = [...input];
-    const buffered = new BufferedTerminalOutput();
-    for (const character of characters) buffered.append(character);
-    const streamed = feed(characters);
-    expect(streamed.text).toBe(expected);
-    expect(buffered.read()).toEqual(streamed);
+    expect(feed([...input]).text).toBe(expected);
     for (let cut = 1; cut < input.length; cut += 1) {
       expect(feed([input.slice(0, cut), input.slice(cut)]).text).toBe(expected);
     }
@@ -94,10 +88,6 @@ describe("appendTerminalOutput", () => {
     const cropped = feed(["\u001b[31m!xxxxxxxx"], 8);
     expect(cropped).toMatchObject({ text: "\u001b[0;31mxxxxxxxx", truncated: true });
     expect(appendTerminalOutput(cropped, "\r\u001b[Kok", 8).truncated).toBe(true);
-    const chunks = ["\u001b[31m!\n\n".padEnd(TERMINAL_OUTPUT_TAIL_CHARS, "x"), "a", "b"];
-    const buffered = new BufferedTerminalOutput();
-    for (const chunk of chunks) buffered.append(chunk);
-    expect(buffered.read()).toEqual(feed(chunks));
     expect(feed(["\u001b[31mxxxxxxxx"], 8).truncated).toBe(false);
     for (let max = 1; max < 20; max += 1) {
       expect(
@@ -106,6 +96,27 @@ describe("appendTerminalOutput", () => {
           .join(""),
       ).toMatch(/^a*b*c+$/u);
     }
+  });
+});
+
+describe("TerminalOutputBuffer", () => {
+  it.each([
+    ["short lines", (i: number) => `line ${i}\n`],
+    ["a colour left open across lines", (i: number) => `\u001b[3${i % 8}mline ${i}\n`],
+    ["redraws and split escapes", (i: number) => ["10%", "\r\u001b[3", "1m20%", "\r\n"][i % 4]!],
+    ["lines longer than the tail", (i: number) => (i % 40 === 0 ? "z".repeat(300) : `${i}\n`)],
+    ["one oversized write", (i: number) => (i === 100 ? "big\n".repeat(500) : `${i}\n`)],
+  ])("keeps what appending each chunk would: %s", (_name, chunk) => {
+    const buffer = new TerminalOutputBuffer(200);
+    let state = EMPTY_TERMINAL_OUTPUT;
+    for (let index = 0; index < 400; index += 1) {
+      buffer.append(chunk(index));
+      state = appendTerminalOutput(state, chunk(index), 200);
+      expect(buffer.truncated).toBe(state.truncated);
+      // Reading compacts the buffer, so most writes go unread.
+      if (index % 37 === 0) expect(buffer.read()).toEqual(state);
+    }
+    expect(buffer.read()).toEqual(state);
   });
 });
 
