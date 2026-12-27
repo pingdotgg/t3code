@@ -1017,6 +1017,15 @@ describe("releaseManagedTunnelOnShutdown", () => {
       sent: [true, false],
     },
     {
+      name: "loses the relay's answer",
+      missing: false,
+      connects: true,
+      answerLost: true,
+      mode: "managed",
+      sent: [true, false],
+      error: "RelayRequestError",
+    },
+    {
       name: "never connects and the relay fails too",
       missing: false,
       connects: false,
@@ -1024,7 +1033,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
       mode: "managed",
       sent: [true, false],
     },
-  ])("changes nothing when a swap $name", ({ missing, connects, relayFails, mode, sent }) => {
+  ])("changes nothing when a swap $name", (test) => {
+    const { missing, connects, relayFails, answerLost, mode, sent } = test;
     const { values, requests, run } = makeReleaseHarness(
       [...linkSecrets, [CLOUD_DIRECT_ACCESS, "true"], [CLOUD_CLI_DESIRED_LINK_SECRET, mode]],
       {
@@ -1039,12 +1049,12 @@ describe("releaseManagedTunnelOnShutdown", () => {
               }
             : null,
         respond: () =>
-          requests.length === 1
+          requests.length === 1 && !answerLost
             ? Response.json({
                 endpoint: { ...manualEndpoint, providerKind: "cloudflare_tunnel" },
                 endpointRuntime: tunnelConfig,
               })
-            : relayFails
+            : relayFails || requests.length === 1
               ? new Response("Bad gateway", { status: 502 })
               : Response.json({ endpoint: manualEndpoint, endpointRuntime: null }),
       },
@@ -1052,7 +1062,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       const error = yield* Effect.flip(link.setTunnel({ enabled: true, handover: "handover" }));
-      expect(error._tag).toBe("CloudLinkEndpointUnavailableError");
+      expect(error._tag).toBe(test.error ?? "CloudLinkEndpointUnavailableError");
       expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual(sent);
       expect(yield* link.linkState()).toMatchObject({
         directAccess: true,
@@ -1129,6 +1139,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "not_linked",
     },
     {
+      name: "is linked by a new link command after a crash",
+      mode: "managed",
+      requested: true,
+      crashed: true,
+      answer: null,
+      status: "not_linked",
+    },
+    {
       name: "comes back after a mistaken mark",
       mode: "direct",
       marked: true,
@@ -1168,6 +1186,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         ...linkSecrets,
         ...(access === null ? [] : [[CLOUD_DIRECT_ACCESS, access] as const]),
         [CLOUD_CLI_DESIRED_LINK_SECRET, test.mode],
+        ...(test.crashed ? [tunnelSecret] : []),
         ...(test.marked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         ...(test.requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
       ],
@@ -1191,8 +1210,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(yield* link.resumeDirectAccess()).toBe(test.marked !== true && access !== null);
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
       expect(registration.status).toBe(test.status);
-      expect(requests).toHaveLength(test.requested ? 0 : 1);
-      expect(yield* link.resumeDirectAccess()).toBe(test.status !== "revoked");
+      expect(requests).toHaveLength(test.answer === undefined ? 0 : 1);
+      expect(yield* link.resumeDirectAccess()).toBe(test.answer !== null);
     }).pipe(run);
   });
 

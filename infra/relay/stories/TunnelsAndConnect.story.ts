@@ -378,6 +378,21 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
           );
         });
 
+      const turnOffThirdAt = (
+        op: string,
+        outcome: Effect.Effect<void, ManagedEndpointProvider.ManagedEndpointTunnelClientError>,
+      ) =>
+        Story.do(`turn the tunnel of ${third.id} off during ${op}`, ({ ctx }) => {
+          ctx.cloudflare.onTunnelOp = (called) =>
+            called === op
+              ? Effect.promise(() =>
+                  ctx.db
+                    .update(RelaySchema.relayEnvironmentLinks)
+                    .set({ endpointProviderKind: "manual", managedTunnelsEnabled: false })
+                    .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, third.id)),
+                ).pipe(Effect.andThen(outcome))
+              : undefined;
+        });
       const dnsRecords = (count: number) =>
         Story.expect(`${count} DNS records`, ({ ctx }) => {
           expect(ctx.cloudflare.dnsRecords.size).toBe(count);
@@ -471,25 +486,23 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.connectDirectly(alice, first),
         Story.ok({ ok: true }),
 
-        // Turned off while its DNS record is being restored, and the restore fails halfway.
-        Story.do("turn the tunnel off once Cloudflare has it again", ({ ctx }) => {
-          ctx.cloudflare.onTunnelOp = (op) =>
-            op === "tunnel.getToken"
-              ? Effect.promise(() =>
-                  ctx.db
-                    .update(RelaySchema.relayEnvironmentLinks)
-                    .set({ endpointProviderKind: "manual", managedTunnelsEnabled: false })
-                    .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, third.id)),
-                ).pipe(
-                  Effect.andThen(
-                    new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
-                      operation: "get-token",
-                      cause: new Error("injected getToken failure"),
-                    }),
-                  ),
-                )
-              : undefined;
-        }),
+        // Turned off while its DNS record is being restored: the record must not come back, whether
+        // the restore then works or fails halfway, and the machine must not think it was removed.
+        Story.Cloudflare.setConnections(third, 2),
+        turnOffThirdAt("tunnel.getToken", Effect.void),
+        Story.Host.recoverTunnel(third, { dnsMissing: true }),
+        Story.ok({ endpointRuntime: null }),
+        dnsRecords(2),
+        Story.Cloudflare.clearFailures(),
+        Story.Host.setTunnel(third, true),
+        dnsRecords(3),
+        turnOffThirdAt(
+          "tunnel.getToken",
+          new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+            operation: "get-token",
+            cause: new Error("injected getToken failure"),
+          }),
+        ),
         Story.Host.recoverTunnel(third, { dnsMissing: true }),
         Story.status(500),
         dnsRecords(2),

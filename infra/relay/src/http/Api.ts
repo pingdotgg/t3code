@@ -642,6 +642,15 @@ export const verifyEnvironmentTunnelRecoveryProof = Effect.fn(
   return { dnsMissing: verified.dnsMissing === true };
 });
 
+/** Whether the machine's link stands with its tunnel turned off, which must not read as removed. */
+const isTunnelOff = (
+  link: EnvironmentLinks.RelayLinkedEnvironmentRecord | null,
+  environmentPublicKey: string,
+) =>
+  link?.environmentPublicKey === environmentPublicKey &&
+  link.directAccess &&
+  link.endpoint.providerKind !== "cloudflare_tunnel";
+
 export const registerEnvironmentTunnelRecovery = Effect.fn(
   "relay.api.server.registerEnvironmentTunnelRecovery",
 )(function* (input: {
@@ -658,11 +667,12 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     userId: input.userId,
     environmentId: input.environmentId,
   });
-  if (link === null || link.environmentPublicKey !== input.environmentPublicKey) {
-    return yield* new HttpApiError.Unauthorized({});
-  }
-  if (link.endpoint.providerKind !== "cloudflare_tunnel") {
-    if (link.directAccess) return { status: "tunnel_off" as const };
+  if (isTunnelOff(link, input.environmentPublicKey)) return { status: "tunnel_off" as const };
+  if (
+    link === null ||
+    link.environmentPublicKey !== input.environmentPublicKey ||
+    link.endpoint.providerKind !== "cloudflare_tunnel"
+  ) {
     return yield* new HttpApiError.Unauthorized({});
   }
   const status = yield* managedEndpointProvider.reconcileOrigin({
@@ -676,6 +686,9 @@ export const registerEnvironmentTunnelRecovery = Effect.fn(
     return { status };
   }
   if (!(yield* allocations.enableRecovery(input))) {
+    if (isTunnelOff(yield* links.getForUser(input), input.environmentPublicKey)) {
+      return { status: "tunnel_off" as const };
+    }
     return yield* new HttpApiError.Unauthorized({});
   }
   return { status };
@@ -698,11 +711,14 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     userId: input.userId,
     environmentId: input.environmentId,
   });
-  if (link === null || link.environmentPublicKey !== input.environmentPublicKey) {
-    return yield* new HttpApiError.Unauthorized({});
+  if (link !== null && isTunnelOff(link, input.environmentPublicKey)) {
+    return { endpoint: link.endpoint, endpointRuntime: null };
   }
-  if (link.endpoint.providerKind !== "cloudflare_tunnel") {
-    if (link.directAccess) return { endpoint: link.endpoint, endpointRuntime: null };
+  if (
+    link === null ||
+    link.environmentPublicKey !== input.environmentPublicKey ||
+    link.endpoint.providerKind !== "cloudflare_tunnel"
+  ) {
     return yield* new HttpApiError.Unauthorized({});
   }
 
@@ -713,7 +729,8 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
     if (target === null) return;
     const current = yield* links.getForUser(owner);
     if (current?.endpoint.providerKind === "cloudflare_tunnel") return;
-    yield* managedEndpointProvider.deprovision({ ...owner, target });
+    // Forced, because its host may still be connected to it, and nothing else uses it.
+    yield* managedEndpointProvider.deprovision({ ...owner, target, forceDisconnect: true });
   }).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("Failed to clean up a tunnel after its managed link was removed", {
@@ -766,6 +783,10 @@ export const recoverEnvironmentTunnelRecord = Effect.fn(
   });
   if (!enabled) {
     yield* discardIfOff;
+    const current = yield* links.getForUser(owner);
+    if (current !== null && isTunnelOff(current, input.environmentPublicKey)) {
+      return { endpoint: current.endpoint, endpointRuntime: null };
+    }
     return yield* new HttpApiError.Unauthorized({});
   }
   return {
