@@ -1919,6 +1919,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <li
         data-thread-item={threadKey}
         data-sidebar-section={props.section}
+        data-skips-offscreen={outline ? undefined : ""}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
@@ -1965,6 +1966,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
+              data-skips-offscreen={outline ? "" : undefined}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
               data-testid={
@@ -2185,6 +2187,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <li
       data-thread-item={threadKey}
       data-sidebar-section={props.section}
+      data-skips-offscreen=""
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows

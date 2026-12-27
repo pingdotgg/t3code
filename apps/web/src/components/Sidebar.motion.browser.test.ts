@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import { createSidebarListMotion } from "./Sidebar.motion";
 
@@ -32,5 +32,43 @@ describe("sidebar list motion", () => {
     expect(list.style.paddingBottom).toBe("");
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
+  });
+
+  // regression: #66758 a change at the top animated every row below it, hundreds of them unseen,
+  // and a jump painted a frame of empty rows
+  it("animates only rows near the viewport and renders the rows a jump lands on", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; overflow: auto";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0";
+    const rows = Array.from({ length: 100 }, () => {
+      const row = document.createElement("li");
+      row.dataset.skipsOffscreen = "";
+      row.style.cssText = "height: 40px; list-style: none";
+      list.append(row);
+      return row;
+    });
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+
+    const added = document.createElement("li");
+    added.style.height = "40px";
+    list.prepend(added);
+    motion.update(true);
+    expect(rows[0]!.getAnimations()).toHaveLength(1);
+    expect(rows[50]!.getAnimations()).toHaveLength(0);
+
+    viewport.scrollTop = 2000;
+    await vi.waitFor(() => expect(rows[50]!.style.contentVisibility).toBe("visible"));
+    expect(rows[40]!.style.contentVisibility).toBe("");
+    viewport.scrollTop = 0;
+    await vi.waitFor(() => expect(rows[0]!.style.contentVisibility).toBe("visible"));
+    expect(rows[50]!.style.contentVisibility).toBe("");
+    motion.dispose();
+    expect(rows[0]!.style.contentVisibility).toBe("");
   });
 });

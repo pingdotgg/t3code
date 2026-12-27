@@ -1,7 +1,8 @@
 const motionTiming = { duration: 150, easing: "ease-out" };
+const SKIPS_OFFSCREEN = "[data-skips-offscreen]";
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
-const MAX_FADED_ROWS_PER_UPDATE = 40;
+export const MAX_FADED_ROWS_PER_UPDATE = 40;
 
 type RowPosition = {
   top: number;
@@ -53,9 +54,44 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       scroller.scrollTop = top;
     }
   };
+  // The browser decides a content-visibility:auto row's visibility one frame after a scroll, so
+  // a jump past the rows it keeps rendered around the viewport first paints them empty. Rows the
+  // jump lands on are rendered in the frame of the scroll, until the next jump moves on.
+  const shown = new Set<HTMLElement>();
+  const hideShownRows = () => {
+    for (const element of shown) {
+      element.style.contentVisibility = "";
+      element.style.contain = "";
+    }
+    shown.clear();
+  };
+  const showRowsInView = (view: DOMRect) => {
+    hideShownRows();
+    const rows = parent.children;
+    let low = 0;
+    let high = rows.length - exiting.size;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (rows[middle]!.getBoundingClientRect().bottom <= view.top) low = middle + 1;
+      else high = middle;
+    }
+    for (let index = low; index < rows.length; index++) {
+      const row = rows[index]!;
+      if (row.getBoundingClientRect().top >= view.bottom) break;
+      const skipped = row.matches(SKIPS_OFFSCREEN) ? row : row.querySelector(SKIPS_OFFSCREEN);
+      if (!(skipped instanceof HTMLElement)) continue;
+      skipped.style.contentVisibility = "visible";
+      // What content-visibility:auto applies to a row it renders, so the row clips the same.
+      skipped.style.contain = "layout style paint";
+      shown.add(skipped);
+    }
+  };
   const trackScroll = () => {
     const nextTop = scroller?.scrollTop ?? 0;
     if (nextTop < scrollTop) trimReleasePadding();
+    if (scroller !== null && Math.abs(nextTop - scrollTop) > scroller.clientHeight) {
+      showRowsInView(scroller.getBoundingClientRect());
+    }
     scrollTop = nextTop;
   };
   scroller?.addEventListener("scroll", trackScroll, { passive: true });
@@ -128,6 +164,12 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const cancel = (node: HTMLElement) => {
     running.get(node)?.animation.cancel();
     running.delete(node);
+  };
+  /** Leaves a row at its new place with no animation. */
+  const settle = (node: HTMLElement) => {
+    cancel(node);
+    entering.get(node)?.animation.cancel();
+    entering.delete(node);
   };
   const suspend = () => {
     for (const node of running.keys()) cancel(node);
@@ -214,6 +256,19 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
       }
+      // A row is animated only where its travel can be seen: a change near the top shifts every
+      // row below it, and starting an animation per row far outside the viewport stalls the list.
+      let seenFrom = Number.NEGATIVE_INFINITY;
+      let seenTo = Number.POSITIVE_INFINITY;
+      if (scroller !== null) {
+        const view = scroller.getBoundingClientRect();
+        const listTop = parent.getBoundingClientRect().top;
+        // Half a viewport of margin covers a scroll during the animation.
+        seenFrom = view.top - listTop - view.height / 2;
+        seenTo = view.bottom - listTop + view.height / 2;
+      }
+      const seen = (top: number, height: number, travel: number) =>
+        Math.max(top, top + travel) + height > seenFrom && Math.min(top, top + travel) < seenTo;
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
@@ -240,7 +295,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         for (const [node, position] of positions!) {
           if (kept(node)) continue;
           const delta = ridingDelta(oldOrder, oldOrder.indexOf(node), kept);
-          fadeOut(node, position, delta === undefined ? rowTravel(position.height) : -delta, shift);
+          const travel = delta === undefined ? rowTravel(position.height) : -delta;
+          if (seen(position.top + remainingOffset(node) + shift, position.height, travel)) {
+            fadeOut(node, position, travel, shift);
+          }
         }
         // The clones above read these animations, so they stop only now.
         for (const node of crossed) {
@@ -270,6 +328,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 (n) => positions!.has(n) && !crossed.has(n),
               );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              if (!seen(position.top, position.height, travel)) {
+                settle(node);
+                continue;
+              }
               const animation = node.animate(
                 [
                   { opacity: 0, transform: `translateY(${travel}px)` },
@@ -291,7 +353,9 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           const delta = movedDelta.get(node);
           // Computed progress includes easing; carry forward only our translation, never dnd-kit's
           // transforms.
-          if (delta !== undefined) move(node, delta);
+          if (delta === undefined) continue;
+          if (seen(position.top, position.height, delta)) move(node, delta);
+          else settle(node);
         }
       }
       if (released !== null) {
@@ -325,6 +389,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     dispose() {
       suspend();
       scroller?.removeEventListener("scroll", trackScroll);
+      hideShownRows();
       parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;
     },

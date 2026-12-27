@@ -84,6 +84,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
 import {
   memo,
+  startTransition,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -242,7 +243,7 @@ import {
   restrictCarriedRowsToScrollContent,
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
-import { createSidebarListMotion } from "./Sidebar.motion";
+import { createSidebarListMotion, MAX_FADED_ROWS_PER_UPDATE } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
@@ -999,6 +1000,8 @@ const SIDEBAR_DRAG_DISTANCE = 6;
 const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
 
 const SIDEBAR_DRAG_LABEL_HEIGHT = 24;
+// A group's row with its second line folded: the shortest one.
+const GROUP_ROW_MIN_HEIGHT_REM = 2.25;
 
 // Continuations that outlive a render read the open thread from the router.
 function readRouteThreadKey(router: AnyRouter): string | null {
@@ -1547,6 +1550,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
+  // Mounting every row of a large group in the commit that expands it blocks the page. The
+  // rows that fill the viewport mount with the heading; the rest follow in a transition.
+  const [expandingGroup, setExpandingGroup] = useState<{
+    readonly id: string;
+    readonly rows: number;
+  } | null>(null);
+  const toggleGroupRows = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) => {
+    toggleGroup(outline.section, outline.group.id);
+    if (!outline.collapsed) {
+      setExpandingGroup(null);
+      return;
+    }
+    const viewport = threadListRef.current?.closest('[data-slot="scroll-area-viewport"]');
+    const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    setExpandingGroup({
+      id: outline.id,
+      // Enough rows to cover the viewport wherever the heading sits. Never fewer than the list
+      // animates at once, so a group that expanded without animation still does.
+      rows: Math.max(
+        MAX_FADED_ROWS_PER_UPDATE,
+        Math.ceil((viewport?.clientHeight ?? 0) / (GROUP_ROW_MIN_HEIGHT_REM * rootFontSize)),
+      ),
+    });
+    startTransition(() => setExpandingGroup(null));
+  };
   const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
     threadGroupPinTargets(
@@ -2627,6 +2655,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
       .join("\n") ?? "",
     draftIds.join("\n"),
+    expandingGroup?.id ?? "",
   ].join("\0");
   const listMotionAnimate = dragState === null && sidebarListItems.length + draftIds.length > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
@@ -2638,14 +2667,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showEmptyState,
   ].join(":");
   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
+  const previousExpandingGroupRef = useRef(expandingGroup);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
     shiftGuardRef.current?.update();
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-  }, [listMotionPass, shelfLayoutKey]);
+    // A large group expands in two commits, and neither is a change to animate.
+    const expandingUnchanged = previousExpandingGroupRef.current === expandingGroup;
+    previousExpandingGroupRef.current = expandingGroup;
+    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged && expandingUnchanged);
+  }, [listMotionPass, shelfLayoutKey, expandingGroup]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
@@ -4208,10 +4241,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         onFileDropDraft={handleFileDrop}
                       />,
                     ];
+                    // Rows of the expanding group still to mount, as a spacer for each run of them.
+                    let expandingRows: { group: string; left: number } | null = null;
+                    let waitingRows = 0;
+                    const flushWaitingRows = () => {
+                      if (waitingRows === 0) return;
+                      items.push(
+                        <li
+                          key={`group-rows-waiting:${items.length}`}
+                          aria-hidden
+                          className="list-none"
+                          style={{ height: `${waitingRows * GROUP_ROW_MIN_HEIGHT_REM}rem` }}
+                        />,
+                      );
+                      waitingRows = 0;
+                    };
                     for (const item of sidebarListItems) {
+                      if (
+                        expandingRows === null ||
+                        item.kind !== "thread" ||
+                        item.group !== expandingRows.group
+                      ) {
+                        expandingRows = null;
+                      } else if (item.key !== routeRowThreadKey) {
+                        // The open thread's row was mounted while collapsed and stays in place.
+                        if (expandingRows.left === 0) {
+                          waitingRows++;
+                          continue;
+                        }
+                        expandingRows.left--;
+                      }
+                      flushWaitingRows();
                       if (item.kind === "group") {
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
+                        if (item.key === expandingGroup?.id) {
+                          expandingRows = { group: item.group, left: expandingGroup.rows };
+                        }
                         const pinTargets = groupPinTargets(outline);
                         items.push(
                           <SidebarThreadGroup
@@ -4240,7 +4306,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               for (const member of outline.members)
                                 attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                             }}
-                            onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                            onToggle={() => toggleGroupRows(outline)}
                             onSettle={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               if (outline.section === "settled") {
@@ -4466,6 +4532,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           break;
                       }
                     }
+                    flushWaitingRows();
                     return items;
                   })()}
                   {settledShelfExpanded && hiddenSettledCount > 0 ? (

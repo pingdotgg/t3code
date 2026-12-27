@@ -1693,6 +1693,81 @@ describe("sidebar thread group collapse", () => {
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
   });
+
+  // regression: #66758 expanding a large group mounted every row in the commit of the click
+  it("expands a large group in two commits around the open thread's row", async () => {
+    using stack = new DisposableStack();
+    const previous = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
+    stack.defer(() =>
+      previous === null
+        ? window.localStorage.removeItem("t3code:sidebar:collapsed-groups")
+        : window.localStorage.setItem("t3code:sidebar:collapsed-groups", previous),
+    );
+    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
+
+    const proj = project("t3code");
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      makeThreadFixture({
+        environmentId: proj.environmentId,
+        id: ThreadId.make(`member-${index}`),
+        projectId: proj.id,
+        title: `Member ${index}`,
+        group: { id: "large-group", name: "Large Group" },
+      }),
+    );
+    const open = threads[60]!;
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(open.environmentId, open.id),
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: scopeThreadRef(open.environmentId, open.id),
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-96 w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const heading = () =>
+      screen.container.querySelector<HTMLButtonElement>(
+        'button[data-sidebar-row="group:active:large-group"]',
+      )!;
+    const rows = () =>
+      Array.from(screen.container.querySelectorAll("li[data-thread-item]"), (row) =>
+        row.getAttribute("data-thread-item"),
+      );
+    await vi.waitFor(() => expect(rows()).toHaveLength(100));
+    const order = rows();
+    const openKey = order.find((key) => key?.endsWith(open.id))!;
+    const openRow = () => screen.container.querySelector(`li[data-thread-item="${openKey}"]`);
+    const mounted = openRow();
+
+    await userEvent.click(heading());
+    await vi.waitFor(() => expect(rows()).toEqual([openKey]));
+
+    // A click commits before it returns, so this is the first commit of the expansion.
+    heading().click();
+    const first = rows();
+    // The open row sits past the rows this commit mounts, with members waiting on both sides.
+    expect(first.length).toBeLessThan(order.indexOf(openKey));
+    expect(order.indexOf(openKey)).toBeLessThan(order.length - 1);
+    expect(first).toEqual([...order.slice(0, first.length - 1), openKey]);
+    await vi.waitFor(() => expect(rows()).toEqual(order));
+    expect(openRow()).toBe(mounted);
+  });
 });
 
 describe("sidebar thread group rows", () => {
