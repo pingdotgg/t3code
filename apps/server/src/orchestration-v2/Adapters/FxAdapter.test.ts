@@ -1,8 +1,14 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import { AcpScript, makeAcpContractDriver } from "@t3tools/provider-acp/testing";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  AcpScript,
+  makeAcpContractDriver,
+  makeFakeAcpRuntime,
+  type FakeAcpRuntimeController,
+} from "@t3tools/provider-acp/testing";
 import { FxSettings } from "@t3tools/provider-fx/settings";
 import {
   FX_ACP_CANCEL_BEHAVIOR,
@@ -478,5 +484,97 @@ describe("FxAdapter", () => {
         AcpScript.answer("session/prompt", { stopReason: "end_turn" }),
       ],
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect.each([
+    { label: "advertises compact", commands: ["compact"] as const, compact: true },
+    { label: "omits compact", commands: ["rename"] as const, compact: false },
+  ])("wires compactThread and $label ($compact)", ({ commands, compact }) =>
+    Effect.gen(function* () {
+      const fxInit = {
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: true,
+          promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          _meta: { fx: { steering: true } },
+        },
+        agentInfo: { name: "fx", title: "fx", version: "0.0.21" },
+        authMethods: [],
+      };
+      const configOptions = fxConfig({ model: FX_DEFAULT_MODEL, modes: FX_MAIN_MODES });
+      let captured: FakeAcpRuntimeController | undefined;
+      const instanceId = ProviderInstanceId.make(`fx-compact-${commands.join("-")}`);
+      const adapter = yield* makeFxAdapter({
+        instanceId,
+        settings: ENABLED_FX_SETTINGS,
+        environment: {},
+        selfInvocation: yield* resolveSelfInvocation(),
+        defaultChoice: () => Effect.succeed({ backend: "gateway", model: FX_DEFAULT_MODEL }),
+        makeRuntime: (input) =>
+          Effect.gen(function* () {
+            const fake = yield* makeFakeAcpRuntime({
+              sessionId: SESSION_ID,
+              initializeResult: fxInit,
+              configOptions,
+              onStart: Effect.fn("fxCompact.onStart")(function* (ctrl) {
+                yield* ctrl.emitAvailableCommands(
+                  commands.map((name) => ({ name, description: `${name} command` })),
+                );
+                return {
+                  sessionId: SESSION_ID,
+                  initializeResult: fxInit,
+                  sessionSetupResult: {
+                    sessionId: SESSION_ID,
+                    configOptions,
+                    modes: {
+                      currentModeId: "ask",
+                      availableModes: FX_MAIN_MODES.map((id) => ({ id, name: id })),
+                    },
+                  },
+                  modelConfigId: "model",
+                };
+              }),
+              onPrompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+            });
+            captured = fake.controller;
+            return fake.attach(input);
+          }),
+      });
+      const harness = yield* AdapterHarness.open(adapter, {
+        threadId: ThreadId.make(`thread-fx-compact-${commands.join("-")}`),
+        cwd: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "t3-fx-compact-",
+        }),
+        runtimeMode: "full-access",
+        modelSelection: {
+          instanceId,
+          model: "default",
+          options: [{ id: "effort", value: "xhigh" }],
+        },
+      });
+      assert.isDefined(harness.session.compactThread);
+      const thread = yield* harness.ensureThread();
+      if (compact) {
+        const turn = yield* thread.compact("Compact the conversation.");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.isTrue(
+          harness
+            .turnItems(turn)
+            .some((item) => item.type === "compaction" && item.status === "completed"),
+        );
+        assert.deepEqual(
+          captured!.prompts().map((prompt) => prompt.prompt),
+          [[{ type: "text", text: "/compact" }]],
+        );
+      } else {
+        const error = yield* thread.compact("Compact the conversation.").pipe(Effect.flip);
+        assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+        assert.instanceOf(error.cause, ProviderAdapter.ProviderCompactionUnsupportedError);
+        assert.deepEqual(
+          captured!.prompts().map((prompt) => prompt.prompt),
+          [],
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
