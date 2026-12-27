@@ -1,4 +1,4 @@
-import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadGuestMessage, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -8,7 +8,10 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { threadHasCaughtUpTo } from "@t3tools/client-runtime/state/threads";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  resolveCompactionCommand,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -32,6 +35,7 @@ export interface GuestPendingFeedEntry {
 export type PendingThreadFeedEntry = ThreadFeedEntry & {
   readonly pendingMessage?: QueuedThreadMessage;
   readonly acknowledged?: boolean;
+  readonly dispatching?: boolean;
 };
 
 // An acknowledged row stops being pending once the thread catches up to it,
@@ -96,7 +100,7 @@ export function createThreadFeedGrouping() {
       const entry = feed[index];
       return entry?.type === "message" &&
         entry.message.role === "user" &&
-        !isCompactionCommandFeedEntry(entry) &&
+        resolveFeedCompaction(entry) === null &&
         entry.message.id !== options.workflowOpeningMessageId
         ? entry.message
         : undefined;
@@ -159,6 +163,7 @@ export function appendPendingThreadMessages(
   presentedFeed: ReadonlyArray<ThreadFeedEntry>,
   feed: ReadonlyArray<ThreadFeedEntry>,
   queuedMessages: ReadonlyArray<QueuedThreadMessage>,
+  dispatchingMessageId: MessageId | null = null,
 ): ReadonlyArray<PendingThreadFeedEntry> {
   if (queuedMessages.length === 0) return presentedFeed;
   const deliveredIds = new Set(
@@ -178,6 +183,7 @@ export function appendPendingThreadMessages(
         id: pendingMessage.messageId,
         createdAt: pendingMessage.createdAt,
         pendingMessage,
+        dispatching: pendingMessage.messageId === dispatchingMessageId,
         message: {
           id: pendingMessage.messageId,
           role: "user",
@@ -266,10 +272,18 @@ export function createPendingTurnAppender() {
   };
 }
 
-export function isCompactionCommandFeedEntry(entry: PendingThreadFeedEntry): boolean {
-  return (
-    entry.type === "message" &&
-    entry.pendingMessage === undefined &&
-    isCompactionCommandMessage(entry.message)
-  );
+export function resolveFeedCompaction(
+  entry: PendingThreadFeedEntry,
+  activeRunId: RunId | null = null,
+) {
+  if (entry.type !== "message") return null;
+  const pending = entry.pendingMessage;
+  // Unsent outbox entries keep their edit button. Their attachments live outside the message.
+  const sending =
+    pending !== undefined &&
+    (entry.dispatching || entry.acknowledged) &&
+    !pending.creation &&
+    (pending.dispatchMode === undefined || pending.dispatchMode === "auto") &&
+    pending.attachments.length === 0;
+  return resolveCompactionCommand(entry.message, activeRunId, sending);
 }

@@ -24,6 +24,7 @@ import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
+  resolveCompactionCommand,
 } from "@t3tools/client-runtime/user-message";
 import type { CutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
@@ -2337,7 +2338,7 @@ export function deriveMessagesTimelineRows(
   // continuing?" question folds into the compaction it asked for.
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
-  let optimisticCompaction: TimelineEntry | undefined;
+  let hasOptimisticCompaction = false;
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
@@ -2346,7 +2347,7 @@ export function deriveMessagesTimelineRows(
       if (entry.message.runId !== null) {
         compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
       } else if (entry.optimistic) {
-        optimisticCompaction = entry;
+        hasOptimisticCompaction = true;
       }
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
@@ -2418,7 +2419,7 @@ export function deriveMessagesTimelineRows(
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
   const workingRowSuppressed =
-    optimisticCompaction !== undefined ||
+    hasOptimisticCompaction ||
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
@@ -2438,7 +2439,7 @@ export function deriveMessagesTimelineRows(
   let hasActivityRow = false;
   let lastCompactionRunId: RunId | null = null;
   const hasActiveCompaction =
-    optimisticCompaction !== undefined ||
+    hasOptimisticCompaction ||
     activeCompactionEntry !== undefined ||
     (activeRunIsCompaction && !compactionRunFinished);
   const appendActiveWorkRows = () => {
@@ -2883,27 +2884,24 @@ export function deriveMessagesTimelineRows(
     }
 
     const compactionRunId = timelineEntry.message.runId;
-    const compactionRun =
-      compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
-    if (compactionRun || timelineEntry === optimisticCompaction) {
+    const command = resolveCompactionCommand(
+      timelineEntry.message,
+      runningCompactionRunId,
+      timelineEntry.optimistic,
+    );
+    if (command) {
       if (
         compactionRunId === null ||
         (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId)
       ) {
-        const pending = compactionRunId === null || compactionRunId === runningCompactionRunId;
-        const reason = compactionRunId === null ? undefined : compactionRuns.get(compactionRunId);
         nextRows.push({
           kind: "context-compaction",
           id: `compaction:${compactionRunId ?? timelineEntry.id}`,
           historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
-          label: pending
-            ? reason
-              ? resolve(IDLE_COMPACTING_LABELS[reason])
-              : resolve(msg("Compacting context"))
-            : resolve(msg("Context compaction")),
+          label: resolve(command.label),
           tokenCounts: null,
-          active: pending,
+          active: command.active,
         });
         lastCompactionRunId = compactionRunId;
       }
