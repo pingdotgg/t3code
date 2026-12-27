@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { isTerminalPhase } from "./agentActivityPayloads.ts";
 
 export { isExpiredAgentActivityState } from "./agentActivityPayloads.ts";
+import * as ActivityShadow from "../activity/ActivityShadow.ts";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as LiveActivities from "./LiveActivities.ts";
@@ -86,6 +87,7 @@ const make = Effect.gen(function* () {
   const liveActivities = yield* LiveActivities.LiveActivities;
   const apnsDeliveries = yield* ApnsDeliveries.ApnsDeliveries;
   const fcmDeliveries = yield* FcmDeliveries.FcmDeliveries;
+  const shadow = yield* ActivityShadow.ActivityShadow;
 
   const publishForDeliveryUser = Effect.fnUntraced(function* (input: {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
@@ -105,7 +107,7 @@ const make = Effect.gen(function* () {
             nowMs: input.nowMs,
           })
         : null;
-    return yield* Effect.forEach(
+    const deliveries = yield* Effect.forEach(
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
@@ -120,6 +122,12 @@ const make = Effect.gen(function* () {
       }),
       { concurrency: 4 },
     );
+    return {
+      deliveryUser: input.deliveryUser,
+      targets,
+      aggregate: liveActivityAggregate,
+      deliveries,
+    };
   });
 
   return AgentActivityPublisher.of({
@@ -230,7 +238,7 @@ const make = Effect.gen(function* () {
         environmentPublicKey: input.environmentPublicKey,
       });
       const now = yield* DateTime.now;
-      const deliveriesByUser = yield* Effect.forEach(
+      const users = yield* Effect.forEach(
         deliveryTargets,
         ({ deliveryUser, targets }) =>
           publishForDeliveryUser({
@@ -241,7 +249,8 @@ const make = Effect.gen(function* () {
           }),
         { concurrency: 4 },
       );
-      const deliveries = deliveriesByUser.flat();
+      yield* shadow.observePublish({ ...input, nowMs: now.epochMilliseconds, users });
+      const deliveries = users.flatMap((user) => user.deliveries);
       return {
         ok: true,
         deliveries: deliveries.filter(

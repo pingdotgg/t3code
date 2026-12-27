@@ -19,6 +19,14 @@ Threshold monitors in [`infra/relay/src/monitoring.ts`](../../infra/relay/src/mo
 - **Database metrics missing:** The PlanetScale service token in `PLANETSCALE_METRICS_TOKEN_ID` / `PLANETSCALE_METRICS_TOKEN` (org permission `read_metrics_endpoints`) expires after 90 days. Create a new one, update both GitHub secrets, and redeploy. `relay.database_health.planetscale_failed` and `hyperdrive_failed` on the sample span, with a matching warning log, show which source broke.
 - **Account deletions failing:** A Clerk account deletion keeps failing. `select * from relay_account_deletions where completed_at is null order by attempts desc` shows which, and the failed `relay.account_deletion.delete_account` span under each `relay.account_deletion.process_pending` sweep names the stage (usually Cloudflare tunnel teardown). The row stays and retries every 5 minutes until it succeeds.
 
+## Activity objects in shadow
+
+`RELAY_ACTIVITY_SHADOW_PERCENT` copies that share of accounts to [activity objects](../internals/19_connect-activity.md), which repeat each publish and compare it with what Postgres decided. They never send anything. Set the `production` variable and run `Deploy T3 Connect relay` on `main`; the same accounts stay in when you raise it. Set it to `0` and deploy to stop.
+
+- **Do they agree?** `relay.activity_shadow.observe_publish` spans record `relay.activity_shadow.matches`, and `relay.activity_shadow.differences` names what differed. `not_copied` is normal for an account's first publishes. A `link` or `link switches` difference that lasts longer than a minute means a write to links or credentials skipped the outbox; fix that before any account moves.
+- **Is the permission proof steady?** `relay.permission_feed.round` spans record `relay.permission_feed.gap_ms`, the time since the previous proof. Once objects send, a gap over 25 s pauses them, so it should stay near 10 s. `relay.permission_feed.waiting` counts accounts whose object is behind.
+- **What does it cost?** Each publish of a copied account is one Durable Object request and one row written, about $1.15 per million publishes. Each change to its links or phones rewrites a few rows.
+
 ## Mobile crashes and errors
 
 The mobile app sends `expo-observe` telemetry to the relay (`/v1/mobile/observe`), which forwards logs, metrics, and spans to Axiom and symbolicates release Hermes JS stacks using source maps from R2 (`relay.symbolication.status` records the outcome).

@@ -1,0 +1,264 @@
+import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  MAX_AGENT_ACTIVITY_ROW_TTL_MS,
+  PROOF_WINDOW_SECONDS,
+  TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES,
+} from "../agentActivity/agentActivityPayloads.ts";
+import type { AccountCopy, DeviceCopy, LinkCopy } from "./accountCopy.ts";
+
+const decodeState = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.NullOr(RelayAgentActivityState)),
+);
+const encodeState = Schema.encodeSync(
+  Schema.fromJsonString(Schema.NullOr(RelayAgentActivityState)),
+);
+const StringArrayJson = Schema.fromJsonString(Schema.Array(Schema.String));
+const decodeStrings = Schema.decodeUnknownSync(StringArrayJson);
+const encodeStrings = Schema.encodeSync(StringArrayJson);
+const CredentialsJson = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ id: Schema.String, hash: Schema.String })),
+);
+const decodeCredentials = Schema.decodeUnknownSync(CredentialsJson);
+const encodeCredentials = Schema.encodeSync(CredentialsJson);
+
+// Written and read only by this object, in one shape.
+const encodeDevice = (device: DeviceCopy) => JSON.stringify(device);
+const decodeDevice = (json: string) => JSON.parse(json) as DeviceCopy;
+
+export const migrate = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS account (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      generation INTEGER NOT NULL
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS links (
+      environment_id TEXT PRIMARY KEY,
+      environment_public_key TEXT NOT NULL,
+      notifications_enabled INTEGER NOT NULL,
+      live_activities_enabled INTEGER NOT NULL,
+      credentials TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS devices (
+      device_id TEXT PRIMARY KEY,
+      device TEXT NOT NULL
+    ) WITHOUT ROWID
+  `;
+  // No secondary indexes: each one is billed as another row on every publish.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS threads (
+      environment_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      environment_public_key TEXT NOT NULL,
+      state TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      proof_window_start INTEGER NOT NULL,
+      proof_jtis TEXT NOT NULL,
+      previous_proof_jtis TEXT NOT NULL,
+      PRIMARY KEY (environment_id, environment_public_key, thread_id)
+    ) WITHOUT ROWID
+  `;
+});
+
+/** 0 until the first copy arrives. */
+export const generation = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly generation: number }>`SELECT generation FROM account`;
+  return rows[0]?.generation ?? 0;
+});
+
+/** Returns the generation held afterwards. A copy that is not newer changes nothing. */
+export const applyCopy = Effect.fn("ActivityAccountStore.applyCopy")(function* (copy: AccountCopy) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const newer = yield* sql<{ readonly generation: number }>`
+        INSERT INTO account (id, generation) VALUES (1, ${copy.generation})
+        ON CONFLICT (id) DO UPDATE SET generation = excluded.generation
+          WHERE excluded.generation > account.generation
+        RETURNING generation
+      `;
+      if (newer.length === 0) return yield* generation;
+      yield* sql`DELETE FROM links`;
+      for (const link of copy.links) {
+        yield* sql`
+          INSERT INTO links ${sql.insert({
+            environment_id: link.environmentId,
+            environment_public_key: link.environmentPublicKey,
+            notifications_enabled: link.notificationsEnabled ? 1 : 0,
+            live_activities_enabled: link.liveActivitiesEnabled ? 1 : 0,
+            credentials: encodeCredentials(link.credentials),
+          })}
+        `;
+      }
+      if (copy.deleted) {
+        yield* sql`DELETE FROM threads`;
+      } else {
+        // A machine that left the account takes its content along. The proof ids stay until they
+        // expire, so relinking the machine can't replay an old state.
+        yield* sql`
+          UPDATE threads SET state = 'null'
+          WHERE state <> 'null' AND NOT EXISTS (
+            SELECT 1 FROM links
+            WHERE links.environment_id = threads.environment_id
+              AND links.environment_public_key = threads.environment_public_key
+          )
+        `;
+      }
+      for (const thread of copy.threads) {
+        // Only fills gaps: a thread this object already has is at least as new.
+        yield* sql`
+          INSERT OR IGNORE INTO threads ${sql.insert({
+            environment_id: thread.environmentId,
+            environment_public_key: thread.environmentPublicKey,
+            thread_id: thread.threadId,
+            state: thread.state,
+            updated_at: thread.updatedAt,
+            proof_window_start: thread.proofWindowStart,
+            proof_jtis: encodeStrings(thread.proofJtis),
+            previous_proof_jtis: encodeStrings(thread.previousProofJtis),
+          })}
+        `;
+      }
+      yield* sql`DELETE FROM devices`;
+      for (const device of copy.devices) {
+        yield* sql`
+          INSERT INTO devices ${sql.insert({
+            device_id: device.device_id,
+            device: encodeDevice(device),
+          })}
+        `;
+      }
+      return copy.generation;
+    }),
+  );
+});
+
+export const links = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    readonly environment_id: string;
+    readonly environment_public_key: string;
+    readonly notifications_enabled: number;
+    readonly live_activities_enabled: number;
+    readonly credentials: string;
+  }>`SELECT * FROM links`;
+  return rows.map((row): LinkCopy => ({
+    environmentId: row.environment_id,
+    environmentPublicKey: row.environment_public_key,
+    notificationsEnabled: row.notifications_enabled === 1,
+    liveActivitiesEnabled: row.live_activities_enabled === 1,
+    credentials: decodeCredentials(row.credentials),
+  }));
+});
+
+/**
+ * Stores a published state, or a tombstone for `null`. False when the proof was already applied to
+ * the thread, in which case nothing is written. Even a state that changes nothing records its
+ * proof, or that proof could bring the state back after the thread has moved on.
+ */
+export const writeThread = Effect.fn("ActivityAccountStore.writeThread")(function* (input: {
+  readonly environmentId: string;
+  readonly environmentPublicKey: string;
+  readonly threadId: string;
+  readonly state: RelayAgentActivityState | null;
+  readonly proofJti: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* Clock.currentTimeMillis;
+  const nowSeconds = Math.floor(now / 1_000);
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const [row] = yield* sql<{
+        readonly proof_window_start: number;
+        readonly proof_jtis: string;
+        readonly previous_proof_jtis: string;
+      }>`
+        SELECT proof_window_start, proof_jtis, previous_proof_jtis FROM threads
+        WHERE environment_id = ${input.environmentId}
+          AND environment_public_key = ${input.environmentPublicKey}
+          AND thread_id = ${input.threadId}
+      `;
+      const jtis = row ? decodeStrings(row.proof_jtis) : [];
+      const previousJtis = row ? decodeStrings(row.previous_proof_jtis) : [];
+      if (jtis.includes(input.proofJti) || previousJtis.includes(input.proofJti)) return false;
+      const inWindow =
+        row !== undefined && row.proof_window_start > nowSeconds - PROOF_WINDOW_SECONDS;
+      yield* sql`
+        INSERT OR REPLACE INTO threads ${sql.insert({
+          environment_id: input.environmentId,
+          thread_id: input.threadId,
+          environment_public_key: input.environmentPublicKey,
+          state: encodeState(input.state),
+          updated_at: input.state?.updatedAt ?? DateTime.formatIso(DateTime.makeUnsafe(now)),
+          proof_window_start: inWindow ? row.proof_window_start : nowSeconds,
+          proof_jtis: encodeStrings(inWindow ? [...jtis, input.proofJti] : [input.proofJti]),
+          previous_proof_jtis: encodeStrings(inWindow ? previousJtis : jtis),
+        })}
+      `;
+      return true;
+    }),
+  );
+});
+
+/** The states a Live Activity card may show, newest first. */
+export const cardStates = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly state: string }>`
+    SELECT threads.state FROM threads
+    JOIN links ON links.environment_id = threads.environment_id
+      AND links.environment_public_key = threads.environment_public_key
+    WHERE links.live_activities_enabled = 1
+    ORDER BY threads.updated_at DESC
+  `;
+  return rows.flatMap((row) =>
+    Option.match(decodeState(row.state), {
+      onNone: () => [],
+      onSome: (state) => (state === null ? [] : [state]),
+    }),
+  );
+});
+
+export const devices = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly device: string }>`SELECT device FROM devices`;
+  return rows.map((row) => decodeDevice(row.device));
+});
+
+/**
+ * Deletes finished threads after a short grace, and threads old enough that no card shows them.
+ * Returns whether any are left. `updated_at` is the state's own time, so a thread published just
+ * now can already look old. It stays until every proof it remembers has expired.
+ */
+export const pruneThreads = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const terminalCutoff = DateTime.subtract(now, {
+    minutes: TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES,
+  });
+  const expiredBefore = DateTime.subtract(now, { milliseconds: MAX_AGENT_ACTIVITY_ROW_TTL_MS });
+  yield* sql`
+    DELETE FROM threads
+    WHERE proof_window_start < ${Math.floor(terminalCutoff.epochMilliseconds / 1_000)}
+      AND (
+        updated_at < ${DateTime.formatIso(expiredBefore)}
+        OR (
+          updated_at < ${DateTime.formatIso(terminalCutoff)}
+          AND (state = 'null' OR json_extract(state, '$.phase') IN ('completed', 'failed'))
+        )
+      )
+  `;
+  const left = yield* sql`SELECT 1 FROM threads LIMIT 1`;
+  return left.length > 0;
+});

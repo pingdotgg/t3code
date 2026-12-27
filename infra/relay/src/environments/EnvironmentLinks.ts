@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
+import * as PermissionOutbox from "../activity/PermissionOutbox.ts";
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
 import {
@@ -241,6 +242,7 @@ function toLinkedEnvironment(
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
+  const outbox = yield* PermissionOutbox.PermissionOutbox;
 
   return EnvironmentLinks.of({
     upsert: Effect.fn("relay.environment_links.upsert")(function* (input) {
@@ -302,7 +304,7 @@ const make = Effect.gen(function* () {
                   holdWebhooksWhileOffline: inheritedHoldWebhooks,
                 },
               });
-            yield* db
+            const previousOwners = yield* db
               .update(relayEnvironmentLinks)
               .set({ revokedAt: now, updatedAt: now })
               .where(
@@ -312,7 +314,12 @@ const make = Effect.gen(function* () {
                   ne(relayEnvironmentLinks.userId, input.userId),
                   isNull(relayEnvironmentLinks.revokedAt),
                 ),
-              );
+              )
+              .returning({ userId: relayEnvironmentLinks.userId });
+            yield* outbox.recordChange([
+              { userId: input.userId, revoked: false },
+              ...previousOwners.map(({ userId }) => ({ userId, revoked: true })),
+            ]);
           }),
         )
         .pipe(
@@ -545,21 +552,29 @@ const make = Effect.gen(function* () {
     updateLiveActivityPreference: Effect.fn(
       "relay.environment_links.update_live_activity_preference",
     )(function* (input) {
-      const rows = yield* db
-        .update(relayEnvironmentLinks)
-        .set({
-          liveActivitiesEnabled: input.liveActivitiesEnabled,
-          updatedAt: DateTime.formatIso(yield* DateTime.now),
-        })
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
+      const updatedAt = DateTime.formatIso(yield* DateTime.now);
+      return yield* db.$client
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* db
+              .update(relayEnvironmentLinks)
+              .set({ liveActivitiesEnabled: input.liveActivitiesEnabled, updatedAt })
+              .where(
+                and(
+                  eq(relayEnvironmentLinks.userId, input.userId),
+                  eq(relayEnvironmentLinks.environmentId, input.environmentId),
+                  eq(relayEnvironmentLinks.environmentPublicKey, input.environmentPublicKey),
+                  isNull(relayEnvironmentLinks.revokedAt),
+                ),
+              )
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            if (rows.length === 0) return false;
+            yield* outbox.recordChange([
+              { userId: input.userId, revoked: !input.liveActivitiesEnabled },
+            ]);
+            return true;
+          }),
         )
-        .returning({ environmentId: relayEnvironmentLinks.environmentId })
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -569,7 +584,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      return rows.length > 0;
     }),
 
     revokeForUser: Effect.fn("relay.environment_links.revoke_for_user")(function* (input) {
@@ -577,20 +591,25 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* db
-        .update(relayEnvironmentLinks)
-        .set({
-          revokedAt,
-          updatedAt: revokedAt,
-        })
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
+      return yield* db.$client
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* db
+              .update(relayEnvironmentLinks)
+              .set({ revokedAt, updatedAt: revokedAt })
+              .where(
+                and(
+                  eq(relayEnvironmentLinks.userId, input.userId),
+                  eq(relayEnvironmentLinks.environmentId, input.environmentId),
+                  isNull(relayEnvironmentLinks.revokedAt),
+                ),
+              )
+              .returning({ environmentId: relayEnvironmentLinks.environmentId });
+            if (rows.length === 0) return false;
+            yield* outbox.recordChange([{ userId: input.userId, revoked: true }]);
+            return true;
+          }),
         )
-        .returning({ environmentId: relayEnvironmentLinks.environmentId })
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -601,7 +620,6 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-      return rows.length > 0;
     }),
 
     pruneRevoked: Effect.gen(function* () {

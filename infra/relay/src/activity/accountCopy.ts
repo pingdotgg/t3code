@@ -1,0 +1,56 @@
+import type { TargetRow } from "../agentActivity/deliveryDecisions.ts";
+
+export interface LinkCopy {
+  readonly environmentId: string;
+  readonly environmentPublicKey: string;
+  readonly notificationsEnabled: boolean;
+  readonly liveActivitiesEnabled: boolean;
+  /** The credentials that may publish for this link. */
+  readonly credentials: ReadonlyArray<{ readonly id: string; readonly hash: string }>;
+}
+
+export interface DeviceCopy extends TargetRow {
+  readonly device_id: string;
+  readonly platform: "ios" | "android";
+  readonly app_version: string | null;
+  readonly bundle_id: string | null;
+  readonly aps_environment: "sandbox" | "production" | null;
+  readonly registered_at: string;
+}
+
+export interface ThreadCopy {
+  readonly environmentId: string;
+  readonly environmentPublicKey: string;
+  readonly threadId: string;
+  /** The published state as JSON; `null` for a removed thread, which is kept for its proofs. */
+  readonly state: string;
+  readonly updatedAt: string;
+  readonly proofWindowStart: number;
+  readonly proofJtis: ReadonlyArray<string>;
+  readonly previousProofJtis: ReadonlyArray<string>;
+}
+
+/** Everything Postgres knows about an account's activity, as of one generation. */
+export interface AccountCopy {
+  readonly generation: number;
+  /** The account is gone: keep nothing but the generation. */
+  readonly deleted: boolean;
+  readonly links: ReadonlyArray<LinkCopy>;
+  readonly devices: ReadonlyArray<DeviceCopy>;
+  readonly threads: ReadonlyArray<ThreadCopy>;
+}
+
+/** At `provenAt`, every account outside `waiting` had all of its permission changes applied. */
+export interface Watermark {
+  readonly provenAt: number;
+  readonly waiting: ReadonlyArray<string>;
+}
+
+/** Whether an account is in the first `percent` of all accounts. Raising it only adds accounts. */
+export function isInShadow(userId: string, percent: number): boolean {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < userId.length; index += 1) {
+    hash = Math.imul(hash ^ userId.charCodeAt(index), 0x01000193);
+  }
+  return (hash >>> 0) % 100 < percent;
+}

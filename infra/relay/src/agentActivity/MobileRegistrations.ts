@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as AgentActivityRows from "./AgentActivityRows.ts";
 import * as Devices from "./Devices.ts";
 import * as LiveActivities from "./LiveActivities.ts";
+import * as ActivityShadow from "../activity/ActivityShadow.ts";
 import * as AgentActivityPublisher from "./AgentActivityPublisher.ts";
 
 export type MobileRegistrationError =
@@ -49,6 +50,7 @@ const make = Effect.gen(function* () {
   const devices = yield* Devices.Devices;
   const liveActivities = yield* LiveActivities.LiveActivities;
   const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+  const shadow = yield* ActivityShadow.ActivityShadow;
 
   return MobileRegistrations.of({
     registerDevice: Effect.fn("relay.mobile_registrations.register_device")(function* (input) {
@@ -56,7 +58,11 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.payload.deviceId,
         "relay.mobile.platform": input.payload.platform,
       });
-      yield* devices.register({ userId: input.userId, registration: input.payload });
+      const displaced = yield* devices.register({
+        userId: input.userId,
+        registration: input.payload,
+      });
+      yield* shadow.devicesChanged([input.userId, ...displaced]);
       yield* publisher
         .replayForLiveActivityRegistration({
           userId: input.userId,
@@ -78,6 +84,7 @@ const make = Effect.gen(function* () {
           "relay.mobile.device_id": input.payload.deviceId,
         });
         yield* liveActivities.register({ userId: input.userId, registration: input.payload });
+        yield* shadow.devicesChanged([input.userId]);
         yield* publisher
           .replayForLiveActivityRegistration({
             userId: input.userId,
@@ -112,6 +119,7 @@ const make = Effect.gen(function* () {
         "relay.mobile.device_id": input.deviceId,
       });
       yield* devices.unregister(input);
+      yield* shadow.devicesChanged([input.userId]);
       return { ok: true as const };
     }),
   });

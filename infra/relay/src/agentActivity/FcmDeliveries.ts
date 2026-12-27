@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import * as ActivityShadow from "../activity/ActivityShadow.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import { relayMobileDevices } from "../persistence/schema.ts";
@@ -163,6 +164,7 @@ const make = Effect.gen(function* () {
   const rows = yield* AgentActivityRows.AgentActivityRows;
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const db = yield* RelayDb.RelayDb;
+  const shadow = yield* ActivityShadow.ActivityShadow;
 
   return FcmDeliveries.of({
     enqueue: Effect.fn("relay.fcm.enqueue")(function* (input) {
@@ -340,6 +342,7 @@ const make = Effect.gen(function* () {
               (cause) => new FcmDeliveryError({ operation: "invalidate-token", cause }),
             ),
           );
+        yield* shadow.devicesChanged([job.userId]);
       } else if (acknowledgeAggregate) {
         yield* devices.markDelivery({
           userId: job.userId,

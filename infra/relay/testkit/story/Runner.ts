@@ -467,6 +467,17 @@ const runStory = Effect.fn("RelayStory.run")(function* (
       steps: reports,
     });
   }
+
+  const problems = yield* ctx.verifyActivityCopies();
+  if (problems.length > 0) {
+    const reason = `Activity objects disagree with Postgres:\n${problems.join("\n")}`;
+    return yield* new Report.StoryFailure({
+      step: steps.length,
+      message: reason,
+      reason,
+      steps: reports,
+    });
+  }
 });
 
 export const make =

@@ -40,6 +40,20 @@ export const legacyTunnelGraceMinutesConfig = Config.option(
   ),
 );
 
+const decodePercent = Schema.decodeUnknownEffect(
+  Schema.NumberFromString.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+);
+
+/** The share of accounts whose activity is also copied to activity objects. 0 turns that off. */
+export const activityShadowPercentConfig = Config.String("RELAY_ACTIVITY_SHADOW_PERCENT").pipe(
+  Config.withDefault("0"),
+  // GitHub passes an unset variable as an empty string.
+  Config.map((value) => value.trim() || "0"),
+  Config.mapEffect((value) =>
+    decodePercent(value).pipe(Effect.mapError((error) => new Config.ConfigError(error))),
+  ),
+);
+
 export interface ApnsCredentials {
   readonly teamId: string;
   readonly keyId: string;
@@ -76,6 +90,7 @@ export class RelayConfiguration extends Context.Service<
     /** Seals cached connector tokens. */
     readonly managedEndpointConnectorTokenKey: Redacted.Redacted<string>;
     readonly t3Chat?: T3ChatSettings;
+    readonly activityShadowPercent?: number;
   }
 >()("t3code-relay/Config/RelayConfiguration") {}
 

@@ -17,6 +17,7 @@ import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/obs
 import { isPreviewStage } from "./src/previewStages.ts";
 import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./src/zone.ts";
+import * as ActivityWorker from "./src/activityWorker.ts";
 import * as RelayWorker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -86,5 +87,5 @@ export default Alchemy.Stack(
       // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
       mobileSourceMapsUploadCredentials,
     };
-  }).pipe(Effect.provide(RelayWorker.layer)),
+  }).pipe(Effect.provide(RelayWorker.layer.pipe(Layer.provideMerge(ActivityWorker.layer)))),
 );

@@ -11,7 +11,11 @@ import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
-import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
+import {
+  MAX_AGENT_ACTIVITY_ROW_TTL_MS,
+  PROOF_WINDOW_SECONDS,
+  TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES,
+} from "./agentActivityPayloads.ts";
 
 export class AgentActivityRowUpsertPersistenceError extends Schema.TaggedError<AgentActivityRowUpsertPersistenceError>()(
   "AgentActivityRowUpsertPersistenceError",
@@ -36,12 +40,6 @@ export class AgentActivityRowPrunePersistenceError extends Schema.TaggedError<Ag
     return "Failed to prune finished and expired agent activity rows.";
   }
 }
-
-const TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES = 30;
-
-// A row remembers a proof for one to two windows. A window must outlast a proof, which the relay
-// accepts for up to seven minutes: five plus a minute of clock tolerance each way.
-const PROOF_WINDOW_SECONDS = 10 * 60;
 
 export class AgentActivityRowListPersistenceError extends Schema.TaggedError<AgentActivityRowListPersistenceError>()(
   "AgentActivityRowListPersistenceError",

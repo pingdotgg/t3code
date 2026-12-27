@@ -15,6 +15,9 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { RelayApi } from "@t3tools/contracts/relay";
 
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
+import * as ActivityShadow from "./activity/ActivityShadow.ts";
+import * as PermissionFeed from "./activity/PermissionFeed.ts";
+import * as PermissionOutbox from "./activity/PermissionOutbox.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as AgentActivityRows from "./agentActivity/AgentActivityRows.ts";
 import * as ApnsClient from "./agentActivity/ApnsClient.ts";
@@ -31,6 +34,7 @@ import * as MobileRegistrations from "./agentActivity/MobileRegistrations.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
 import * as DpopProofs from "./auth/DpopProofs.ts";
 import * as RelayTokens from "./auth/RelayTokens.ts";
+import * as RelayConfiguration from "./Config.ts";
 import * as RelayDb from "./db.ts";
 import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
@@ -86,10 +90,8 @@ const layerRelayApi = Layer.mergeAll(
 );
 
 /**
- * Full relay domain runtime composed from only its external boundaries
- * (`RelayDb`, `RelayConfiguration`, `IdentityProvider`, `HttpClient`,
- * `ManagedEndpointTunnelClient`, `ManagedEndpointDnsClient`, `HookInbox`,
- * `AccountEmails`, `ApnsDeliveryQueueSender`, `FcmDeliveryQueueSender`).
+ * Full relay domain runtime. What it still needs are its external boundaries: the database, identity
+ * provider, HTTP, Cloudflare tunnels and DNS, email, queues, and the Durable Objects.
  */
 export const layerRelayRuntime = Layer.empty.pipe(
   Layer.provideMerge(MobileRegistrations.layer),
@@ -139,6 +141,7 @@ export const layerRelayRuntime = Layer.empty.pipe(
   ),
   Layer.provideMerge(Layer.mergeAll(LiveActivities.layer, T3ChatAccounts.layer)),
   Layer.provideMerge(DeliveryAttempts.layer),
+  Layer.provideMerge(ActivityShadow.layer.pipe(Layer.provideMerge(PermissionOutbox.layer))),
   Layer.provideMerge(RelayTokens.layer.pipe(Layer.provideMerge(CloudMintSigner.layer))),
   Layer.provideMerge(RelayDb.RelayTransactions.layer),
   Layer.provideMerge(layerWebcrypto),
@@ -233,6 +236,15 @@ export const runRelayCronTunnelReaper = ManagedEndpointReaper.ManagedEndpointRea
     Cause.hasInterrupts(cause)
       ? Effect.interrupt
       : Effect.logWarning("Failed to clean up inactive managed tunnels", { cause }),
+  ),
+);
+
+export const runRelayCronPermissionFeed = RelayConfiguration.RelayConfiguration.pipe(
+  Effect.flatMap(({ activityShadowPercent = 0 }) =>
+    // Accounts copied before the shadow was turned off still have to hear that they were deleted.
+    activityShadowPercent > 0
+      ? PermissionFeed.deliverForOneMinute
+      : PermissionFeed.deliverLeftovers,
   ),
 );
 

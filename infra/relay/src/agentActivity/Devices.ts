@@ -70,10 +70,11 @@ const DEVICE_PRUNE_BATCH_SIZE = 500;
 export class Devices extends Context.Service<
   Devices,
   {
+    /** Returns the accounts whose devices lost this push token to the registration. */
     readonly register: (input: {
       readonly userId: string;
       readonly registration: RelayDeviceRegistrationRequest;
-    }) => Effect.Effect<void, DeviceRegistrationPersistenceError>;
+    }) => Effect.Effect<ReadonlyArray<string>, DeviceRegistrationPersistenceError>;
     readonly unregister: (input: {
       readonly userId: string;
       readonly deviceId: string;
@@ -98,11 +99,13 @@ const make = Effect.gen(function* () {
       const registration = input.registration;
 
       // Alchemy's lazy drizzle proxies become Effects only at yield*; Effect.all sends raw proxies into a spinning fiber.
+      const displaced: Array<{ readonly userId: string }> = [];
       if (registration.pushToken) {
-        yield* db
+        const rows = yield* db
           .update(relayMobileDevices)
           .set({ pushToken: null, updatedAt })
           .where(eq(relayMobileDevices.pushToken, registration.pushToken))
+          .returning({ userId: relayMobileDevices.userId })
           .pipe(
             Effect.mapError(
               (cause) =>
@@ -114,6 +117,7 @@ const make = Effect.gen(function* () {
                 }),
             ),
           );
+        displaced.push(...rows);
       }
       if (registration.pushToStartToken) {
         yield* db
@@ -185,6 +189,7 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      return displaced.map((row) => row.userId);
     }),
     unregister: Effect.fn("relay.devices.unregister")(function* (input) {
       yield* Effect.annotateCurrentSpan({

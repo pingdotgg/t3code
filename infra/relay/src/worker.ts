@@ -12,6 +12,11 @@ import * as Redacted from "effect/Redacted";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 
 import * as AccountEmails from "./accounts/AccountEmails.ts";
+import * as ActivityAccountObject from "./activity/ActivityAccountObject.ts";
+import * as ActivityObjects from "./activity/ActivityObjects.ts";
+import * as ActivityShadow from "./activity/ActivityShadow.ts";
+import * as PermissionWatermarkObject from "./activity/PermissionWatermarkObject.ts";
+import { Activity } from "./activityWorker.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
@@ -186,6 +191,11 @@ export const layer = Api.make(
       },
     });
     const hookInboxes = yield* HookInboxObject.HookInboxObject;
+    const activityAccounts = yield* ActivityAccountObject.ActivityAccountObject.from(Activity);
+    const permissionWatermarks =
+      yield* PermissionWatermarkObject.PermissionWatermarkObject.from(Activity);
+    const executionContext = yield* Cloudflare.Workers.WorkerExecutionContext;
+    const activityShadowPercent = yield* RelayConfiguration.activityShadowPercentConfig;
     const mobileTelemetryRateLimit = yield* Cloudflare.RateLimit("MOBILE_TELEMETRY_RATE_LIMIT", {
       namespaceId: 1003,
       simple: {
@@ -257,6 +267,7 @@ export const layer = Api.make(
         legacyManagedEndpointCleanupMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
+        activityShadowPercent,
         ...(t3ChatLinkSecret
           ? { t3Chat: { baseUrl: t3ChatBaseUrl, linkSecret: t3ChatLinkSecret } }
           : {}),
@@ -293,6 +304,50 @@ export const layer = Api.make(
       }),
       clear: Effect.fn("HookInbox.clear")(function ({ endpointKey }) {
         return hookInboxes.getByName(endpointKey).clear().pipe(inboxCall("clear", endpointKey));
+      }),
+    });
+
+    const activityCall =
+      (operation: ActivityObjects.ActivityObjectError["operation"]) =>
+      <A>(effect: Effect.Effect<A, never, Alchemy.RuntimeContext>) =>
+        effect.pipe(
+          Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+          Effect.catchCause((cause) =>
+            Effect.fail(
+              new ActivityObjects.ActivityObjectError({ operation, cause: Cause.squash(cause) }),
+            ),
+          ),
+        );
+    // Objects stay where they are first called from. Keep them next to the relay.
+    const nearRelay = { locationHint: "wnam" } as const;
+    const layerActivityObjects = Layer.succeed(ActivityObjects.ActivityObjects, {
+      applyCopy: Effect.fn("ActivityObjects.applyCopy")(function ({ userId, copy }) {
+        return activityAccounts
+          .getByName(userId, nearRelay)
+          .applyCopy(userId, copy)
+          .pipe(activityCall("apply-copy"));
+      }),
+      observePublish: Effect.fn("ActivityObjects.observePublish")(function ({
+        userId,
+        observation,
+      }) {
+        return activityAccounts
+          .getByName(userId, nearRelay)
+          .observePublish(observation)
+          .pipe(activityCall("observe-publish"));
+      }),
+      advanceWatermark: Effect.fn("ActivityObjects.advanceWatermark")(function (watermark) {
+        return permissionWatermarks
+          .getByName(PermissionWatermarkObject.WATERMARK_OBJECT_NAME, nearRelay)
+          .advance(watermark)
+          .pipe(activityCall("advance-watermark"));
+      }),
+    });
+    const layerActivityBackground = Layer.succeed(ActivityShadow.ActivityBackground, {
+      run: Effect.fnUntraced(function* (work: Effect.Effect<void>) {
+        yield* executionContext
+          .waitUntil(work)
+          .pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext));
       }),
     });
 
@@ -359,6 +414,8 @@ export const layer = Api.make(
       Layer.provideMerge(
         Layer.mergeAll(
           layerHookInbox,
+          layerActivityObjects,
+          layerActivityBackground,
           layerAccountEmails,
           layerApnsQueueSender,
           layerFcmQueueSender,
@@ -524,6 +581,14 @@ export const layer = Api.make(
     yield* Cloudflare.Workers.cron("* * * * *", () =>
       RelayRuntime.runRelayCronTunnelReaper.pipe(
         Effect.withSpan("relay.cron.tunnel_reaper"),
+        Observability.withSchemaErrorSpanAttributes,
+        Effect.provide(layerRuntime),
+      ),
+    );
+
+    yield* Cloudflare.Workers.cron("* * * * *", () =>
+      RelayRuntime.runRelayCronPermissionFeed.pipe(
+        Effect.withSpan("relay.cron.permission_feed"),
         Observability.withSchemaErrorSpanAttributes,
         Effect.provide(layerRuntime),
       ),

@@ -11,6 +11,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -37,6 +38,8 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 
 import * as AccountEmails from "../../src/accounts/AccountEmails.ts";
+import * as ActivityAccountStore from "../../src/activity/ActivityAccountStore.ts";
+import * as PermissionFeed from "../../src/activity/PermissionFeed.ts";
 import * as AgentActivityPublisher from "../../src/agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "../../src/agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "../../src/agentActivity/ApnsDeliveryQueue.ts";
@@ -57,8 +60,10 @@ import * as Upstream from "../../src/hooks/upstream.ts";
 import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
 import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
+import { relayActivityAccounts, relayEnvironmentLinks } from "../../src/persistence/schema.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
+import { makeFakeActivityWorker } from "./ActivityWorker.ts";
 import * as Crypto from "./Crypto.ts";
 
 const UNREACHABLE_HOOK_STATUSES = new Set([502, 503, 504, Upstream.TUNNEL_OFFLINE_STATUS]);
@@ -913,6 +918,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       baseUrl: Crypto.TEST_T3CHAT_BASE_URL,
       linkSecret: Redacted.make(Crypto.TEST_T3CHAT_SECRET),
     },
+    activityShadowPercent: 100,
     ...options.config,
   };
 
@@ -928,6 +934,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     ),
   );
   const hookInbox = makeRealSqliteHookInbox(http.client, inboxMint);
+  const activity = yield* makeFakeActivityWorker;
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
@@ -990,7 +997,9 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
 
   const layerRuntime = RelayRuntime.layerRelayRuntime.pipe(
     Layer.provideMerge(cloudflare.layer.pipe(Layer.provide(CloudflareApiPause.layer))),
-    Layer.provideMerge(Layer.mergeAll(hookInbox.layer, layerAccountEmails, layerQueues)),
+    Layer.provideMerge(
+      Layer.mergeAll(hookInbox.layer, activity.layer, layerAccountEmails, layerQueues),
+    ),
     Layer.provideMerge(identity.layer),
     Layer.provideMerge(http.layer),
     Layer.provideMerge(pglite.layer),
@@ -1073,6 +1082,57 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     HttpServerRequest.HttpServerRequest | Scope.Scope
   >(outerContext)(Effect.provide(httpEffect, runtimeContext));
 
+  const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provide(effect, runtimeContext);
+
+  /** Copies every account that ever had a link to its activity object, as the feed would. */
+  const copyAccounts = Effect.fn("RelayStory.copyAccounts")(function* () {
+    yield* Effect.promise(() =>
+      pglite.db
+        .update(relayActivityAccounts)
+        .set({ mode: "shadow", generation: sql`${relayActivityAccounts.generation} + 1` })
+        .where(eq(relayActivityAccounts.mode, "off")),
+    );
+    yield* run(PermissionFeed.deliverRound);
+  }, Effect.orDie);
+
+  /**
+   * Activity objects must agree with Postgres after any story. A write to links or credentials that
+   * forgets the outbox leaves an object with a permission that was taken away.
+   */
+  const verifyActivityCopies = Effect.fn("RelayStory.verifyActivityCopies")(function* () {
+    yield* copyAccounts();
+    const problems = activity.comparisons.flatMap(({ userId, comparison }) =>
+      comparison.status === "compared" && comparison.differences.length > 0
+        ? [`${userId} decided differently: ${comparison.differences.join(", ")}`]
+        : [],
+    );
+    for (const userId of activity.accounts.names.keys()) {
+      if (activity.unreachable.has(userId)) continue;
+      const copied = yield* activity.accounts.run(userId, ActivityAccountStore.links);
+      const active = yield* Effect.promise(() =>
+        pglite.db
+          .select()
+          .from(relayEnvironmentLinks)
+          .where(
+            and(eq(relayEnvironmentLinks.userId, userId), isNull(relayEnvironmentLinks.revokedAt)),
+          ),
+      );
+      const describeLink = (link: (typeof copied)[number] | (typeof active)[number]) =>
+        [
+          link.environmentId,
+          link.environmentPublicKey,
+          link.notificationsEnabled,
+          link.liveActivitiesEnabled,
+        ].join(" ");
+      const copiedLinks = copied.map(describeLink).toSorted().join("; ");
+      const activeLinks = active.map(describeLink).toSorted().join("; ");
+      if (copiedLinks !== activeLinks) {
+        problems.push(`${userId} links are [${activeLinks}], its object has [${copiedLinks}]`);
+      }
+    }
+    return problems;
+  });
+
   const fetch = Effect.fn("RelayStory.fetch")(function* (pathOrUrl: string, init?: RequestInit) {
     const url = pathOrUrl.startsWith("http")
       ? pathOrUrl
@@ -1085,6 +1145,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       webHandler(new Request(url, { ...init, headers })),
     );
     const text = yield* Effect.promise(() => response.text());
+    yield* copyAccounts();
     return {
       status: response.status,
       headers: response.headers,
@@ -1092,8 +1153,6 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       text,
     };
   });
-
-  const run = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provide(effect, runtimeContext);
 
   const drainApnsQueue = Effect.fn("RelayStory.drainApnsQueue")(function* () {
     const batch = apnsJobs.splice(0, apnsJobs.length);
@@ -1163,6 +1222,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     cloudflare: cloudflare.state,
     http,
     hookInbox,
+    activity,
     queues: { apnsJobs, fcmJobs, tunnelReleaseJobs },
     emails: {
       sent: sentEmails,
@@ -1178,6 +1238,8 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     fetch,
     run,
     runCron,
+    copyAccounts,
+    verifyActivityCopies,
     drainApnsQueue,
     drainFcmQueue,
     drainTunnelReleaseQueue,

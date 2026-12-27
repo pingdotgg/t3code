@@ -153,6 +153,26 @@ export const relayEnvironmentCredentials = pgTable(
   ],
 );
 
+// The outbox that keeps account activity objects up to date: which version of its permissions each
+// account is at, and which version its object has. See docs/internals/19_connect-activity.md.
+export const relayActivityAccounts = pgTable(
+  "relay_activity_accounts",
+  {
+    userId: varchar("user_id", { length: 255 }).primaryKey(),
+    mode: varchar("mode", { length: 16 }).notNull().$type<"off" | "shadow" | "deleted">(),
+    generation: integer("generation").notNull(),
+    deliveredGeneration: integer("delivered_generation").notNull().default(0),
+    // The last generation that took a permission away; the feed sends those accounts first.
+    revokedGeneration: integer("revoked_generation").notNull().default(0),
+    changedAt: varchar("changed_at", { length: 64 }).notNull(),
+  },
+  (table) => [
+    index("idx_relay_activity_accounts_pending")
+      .on(table.changedAt)
+      .where(sql`${table.mode} <> 'off' and ${table.deliveredGeneration} < ${table.generation}`),
+  ],
+);
+
 export const relayAgentActivityRows = pgTable(
   "relay_agent_activity_rows",
   {

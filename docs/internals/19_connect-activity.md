@@ -1,0 +1,109 @@
+# T3 Connect activity storage
+
+Agent activity (phone alerts and Live Activity cards) shares one Postgres with sign-in, so a stall
+caused by activity can lock people out of their machines. This page is the design for moving
+activity to its own Worker with one SQLite-backed Durable Object per account.
+
+Status: account objects can run in shadow. They copy state and compare decisions, and Postgres still
+sends everything. The sections on moving accounts and on delivery describe what comes next.
+
+## Two Workers
+
+The **relay** Worker owns accounts, links, credentials, tunnels and sign-in. The **activity** Worker
+hosts the account objects (`ActivityAccount`), one object per push token (`PushTokenOwner`) and the
+`PermissionWatermark`. It has no Hyperdrive binding, so nothing in it can wait on the Connect
+database. The relay calls it, never the reverse, and a failed or slow activity call never fails a
+sign-in, a connect, a link or an unlink.
+
+## The permission copy
+
+Postgres stays authoritative for who may publish and who receives. An account object holds a copy.
+
+- **The outbox holds the latest version, not a list of changes.** `relay_activity_accounts` has one
+  row per account. Every transaction that changes a link or credential also raises the `generation`
+  of each account it affects, in sorted order so two transfers cannot deadlock. The row stays locked
+  until commit, so one account's generations follow its commits. This happens for every account,
+  even those not copied yet. Otherwise a change made while an account is being added could be missed.
+- **The feed sends the whole copy each time.** One statement reads an account's generation and
+  permissions, so they match. An object replaces its copy only with a higher generation, which makes
+  late, repeated and reordered deliveries harmless. Filling a new account is the same operation.
+- **Accounts that lost a permission go first** in each round. Accounts that gained one don't wait for
+  them. When a machine moves between accounts, the old account may keep showing what it already had
+  for up to the freshness limit, but it can't receive anything new: the machine's old credential no
+  longer works.
+
+## Proving the copy is fresh
+
+An object must not act on a copy more than 30 seconds old. A heartbeat would only prove that the feed
+is running. The watermark proves more: it is the answer to one query, made at time `T`, for every
+account that still has an undelivered change. So at `T`, every other account was up to date. A change
+still inside an open transaction isn't in the answer, but it also commits after `T`.
+
+The query must read the primary without a cache. It asks for one more account than the watermark can
+list, and publishes nothing when there are too many. An account may accept publishes and send only
+while the watermark is recent and does not list it, so one broken object blocks only itself. The limit
+in code is 25 seconds. The other 5 allow for clock differences between Cloudflare machines.
+
+When Postgres stalls, the watermark ages out and phone updates stop. That is intended: without proof,
+the object cannot know that a machine was unlinked. Hosts get the rate-limit answer they already
+understand, and send each thread's latest state once it ends.
+
+## Push token ownership
+
+A push token must reach only the account signed in on that phone. Postgres enforces this with unique
+indexes, which separate objects cannot do, so each token has a `PushTokenOwner`, named by a digest of
+its provider, type and value.
+
+- **Claim.** Claims are ordered by when the device registered the token, not by when the claim
+  arrives. A copied account claims its tokens with their original registration times, so an old copy
+  never beats a later registration. The same rule fills in tokens from before claims existed.
+- **Release.** A sign-out leaves an empty record with its time, so an old copy can't revive the token.
+- **Check.** Right before calling APNs or FCM, the sender checks that its claim is still current. A
+  push already on its way to Apple or Google can't be recalled.
+
+Before the first account moves, every registration must claim its token directly, whichever store
+holds the account. Otherwise a phone that signs in to an account still on Postgres would leave its old
+account's object believing it owns the token.
+
+## Replay protection
+
+A host's publish proof is valid for minutes, and applying one twice would bring back an old state. As
+in Postgres, the proof ids are stored with the thread, keyed by environment, key and thread. A publish
+that changes nothing still records its proof id. A machine that leaves the account takes its content
+along, but its proof ids stay until they expire.
+
+## One sender per account
+
+`relay_activity_accounts.mode` names the sender and travels with the copy, under the same generation.
+The rule for every move is that **whoever decides on a publish also delivers it**. Neither store takes
+over the other's unsent work, so nothing has to work out whether that work was already sent.
+
+- **To the object.** Postgres stops deciding at the commit. The feed then sends a copy that also holds
+  devices, threads and their proof ids. The object treats every alert for those states as decided, and
+  only its own publishes can alert. A card Postgres still had queued can arrive after a newer one, so
+  the object sends the current card again once the queue's retries are over.
+- **Back to Postgres.** The object stops deciding when it receives the change, and answers with its
+  devices, threads and proof ids. The feed writes them to Postgres and sets the mode in the same
+  transaction. The object still delivers the alerts it owes.
+- **There is no way back without the object's answer.** The Postgres state from before the move no
+  longer knows which alerts were sent, which proofs were used or which phone has which token. If an
+  object can't answer, its account stays paused until it can.
+- **A machine that moves to another account** brings no proof ids. Its new account refuses proofs that
+  may have been signed before the move.
+
+Publishes that arrive during a move are told to retry within seconds.
+
+## Delivery from an object
+
+- **Commit, then acknowledge.** A publish writes the thread, its proof id and any owed alert in one
+  transaction before the host gets its answer.
+- **The newest card only.** A device is marked as due, and the card is built from the current threads
+  when the alarm runs. Five publishes before the alarm send one card.
+- **Alarms, never timers.** An object can hibernate before an in-memory timer fires, and preventing
+  that is billed for the whole wait.
+- **An alert is claimed before it is sent.** Its identity is device, thread, phase and time. A clear
+  refusal releases the claim, and the alert is retried while it is fresh.
+- **An unknown outcome never rings again.** If a crash or timeout hides the answer, the alert may or
+  may not have arrived. A card is sent again without sound. A device with only push notifications
+  can miss that alert, because repeating it could ring twice.
+- **Everything is checked again at send time:** the watermark, the link, the preferences and the token.

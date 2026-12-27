@@ -20,6 +20,12 @@ export const MAX_AGENT_ACTIVITY_ROW_TTL_MS = Math.max(
   WAITING_AGENT_ACTIVITY_ROW_TTL_MS,
 );
 
+export const TERMINAL_AGENT_ACTIVITY_ROW_RETENTION_MINUTES = 30;
+
+// A row remembers a proof for one to two windows. A window must outlast a proof, which the relay
+// accepts for up to seven minutes: five plus a minute of clock tolerance each way.
+export const PROOF_WINDOW_SECONDS = 10 * 60;
+
 export function agentActivityExpiresAt(
   state: Pick<RelayAgentActivityState, "phase" | "updatedAt">,
 ): number {
