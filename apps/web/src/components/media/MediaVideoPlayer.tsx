@@ -7,6 +7,7 @@ import { useState, type CSSProperties } from "react";
 import { observeIntersection } from "../../lib/observeIntersection";
 import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
+import { focusVideoInFullscreen } from "../../lib/videoFullscreenFocus";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
@@ -101,7 +102,9 @@ export function MediaVideoPlayer({
     document.addEventListener("fullscreenchange", pauseWhenHidden);
     video.addEventListener("webkitendfullscreen", pauseWhenHidden);
     video.addEventListener("leavepictureinpicture", pauseIfStillHidden);
+    const stopFocusing = focusVideoInFullscreen(video);
     return () => {
+      stopFocusing();
       document.removeEventListener("visibilitychange", pauseWhenHidden);
       document.removeEventListener("fullscreenchange", pauseWhenHidden);
       video.removeEventListener("webkitendfullscreen", pauseWhenHidden);

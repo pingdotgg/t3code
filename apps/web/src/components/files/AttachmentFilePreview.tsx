@@ -50,6 +50,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { cn } from "~/lib/utils";
+import { focusVideoInFullscreen } from "~/lib/videoFullscreenFocus";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -104,15 +105,17 @@ function renderedToggleLabel(
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
-// Removing a video leaves its download open. React can reattach the ref in the same commit.
-function cancelDetachedVideo(video: HTMLVideoElement | null) {
-  if (!video) return;
-  return () =>
+function attachVideo(video: HTMLVideoElement) {
+  const stopFocusing = focusVideoInFullscreen(video);
+  return () => {
+    stopFocusing();
+    // Removing a video leaves its download open. React can reattach the ref in the same commit.
     queueMicrotask(() => {
       if (video.isConnected) return;
       video.removeAttribute("src");
       video.load();
     });
+  };
 }
 
 export function AttachmentFilePreview(props: {
@@ -528,7 +531,7 @@ export function AttachmentFilePreview(props: {
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
-        ref={cancelDetachedVideo}
+        ref={attachVideo}
         controls
         playsInline
         src={url}
