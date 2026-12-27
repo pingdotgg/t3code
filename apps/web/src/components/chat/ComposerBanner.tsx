@@ -73,7 +73,7 @@ function Surface({
   );
 }
 
-function Attachment({ className, ...props }: ComponentProps<"div">) {
+function BannerAttachment({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="composer-banner-attachment"
@@ -91,7 +91,7 @@ function Attachment({ className, ...props }: ComponentProps<"div">) {
 
 function Dock({ className, ...props }: ComponentProps<"div">) {
   return (
-    <Attachment
+    <BannerAttachment
       className={cn(
         "flex items-end gap-1 not-has-data-[composer-banner-surface=attached]:hidden",
         className,
@@ -310,7 +310,7 @@ function Dismiss({ className, children, ...props }: ComponentProps<typeof Button
 
 export const ComposerBanner = {
   Surface,
-  Attachment,
+  Attachment: BannerAttachment,
   Dock,
   Column,
   Root,
