@@ -9,11 +9,14 @@ import * as Component from "effect/ui/Component";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlScene from "effect/ui/html/testing/HtmlScene";
 import * as Locator from "effect/ui/testing/Locator";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the editor menu's kit child
+import { Menu, MenuEvents } from "effect/ui/kit";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { Tooltip } from "../../ui/index.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
@@ -488,4 +491,40 @@ it.effect(
         .expect(Locator.text("+5", { exact: false }))
         .toBeAbsent();
     }),
+);
+
+it.effect("names Cursor as Grok Build until Shift is held over the open editor picker", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+    const item = (name: string) => HtmlLocator.role("menuitem", { name });
+    s.shared(I18n, { locale: "en" })
+      .shared(StoredLastInvokedScripts, {})
+      .shared(ThreadDetailsPullRequestsExpanded, false)
+      .shared(ThreadDetailsIssuesExpanded, false)
+      .shared(FailedCommits, null)
+      .keepPending("vcs")
+      .keepPending("access")
+      .keepPending("relations")
+      .keepPending("facts")
+      .loaded("config", serverConfig({ availableEditors: ["cursor", "vscode"] }))
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+      .expectMount(FitDetailsDensity({ density: "full" }))
+      .childEmit(
+        Menu,
+        "editor",
+        MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }),
+      )
+      .expect(item("Grok Build"))
+      .toExist()
+      .fireDocument("keydown", { key: "Shift", shift: true })
+      .expect(item("Cursor"))
+      .toExist()
+      .expect(item("Grok Build"))
+      .toBeAbsent()
+      .fireDocument("keyup", { key: "Shift", shift: false })
+      .expect(item("Grok Build"))
+      .toExist();
+  }),
 );
