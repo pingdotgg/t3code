@@ -44,3 +44,28 @@ export function claudeResumeCompactionAge(questionAnswer: {
  * idleCompaction default of 200K.
  */
 export const COMPACTION_SUGGESTION_MIN_TOKENS = 200_000;
+
+// Fallback TTL: Claude's 1h cache plus slack.
+const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
+
+/**
+ * When a Claude conversation of this size has sat past its prompt cache, so that compacting it
+ * before the next message is worth offering. Null when it never is.
+ */
+export function resumeCompactionAvailableAtMs(input: {
+  readonly provider: string | null | undefined;
+  readonly usedTokens: number | null | undefined;
+  readonly updatedAt: string | null | undefined;
+  readonly promptCacheTtlMs?: number | undefined;
+}): number | null {
+  if (
+    input.provider !== "claudeAgent" ||
+    (input.usedTokens ?? 0) < COMPACTION_SUGGESTION_MIN_TOKENS
+  ) {
+    return null;
+  }
+
+  const updatedAt = Date.parse(input.updatedAt ?? "");
+  if (!Number.isFinite(updatedAt)) return null;
+  return updatedAt + (input.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS);
+}
