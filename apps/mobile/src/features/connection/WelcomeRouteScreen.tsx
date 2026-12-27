@@ -1,4 +1,3 @@
-import { useAuth } from "@clerk/expo";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -18,6 +17,7 @@ import { releaseLaunchSplashForWelcome } from "../../lib/launch-splash";
 import { resetRootStack } from "../../lib/root-stack-reset";
 import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { environmentCatalog } from "../../connection/catalog";
+import { useAuth } from "../cloud/cabricodeAuth";
 import { accountSheetPresentedAtom, openAccount } from "../layout/account-presentation";
 
 // Backgrounds match the native splash and the edges of the welcome artwork.
@@ -47,7 +47,7 @@ export function WelcomeRouteScreen() {
   const focused = useIsFocused();
   const accountPresented = useAtomValue(accountSheetPresentedAtom);
   const colors = palettes[useControlTheme().colorScheme];
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn } = useAuth();
   const paired = useAtomValue(
     environmentCatalog.catalogValueAtom,
     (catalog) => catalog.entries.size > 0,
@@ -64,7 +64,7 @@ export function WelcomeRouteScreen() {
     [navigation],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The account and pairing finish outside this screen. Leave any link or subsequent setup sheet in control.
   useEffect(() => {
     if (accountPresented) return;
     if (focused) {
@@ -179,7 +179,7 @@ let uncoverSignOut: (() => void) | null = null;
  * route cannot fade itself: a modal cross-dissolve dims both screens over the black window.
  */
 export function WelcomeAfterSignOut() {
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn } = useAuth();
   const empty = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
     catalog.isReady ? catalog.entries.size === 0 : undefined,
   );
@@ -190,7 +190,7 @@ export function WelcomeAfterSignOut() {
   const [cover, setCover] = useState<"hidden" | "fading" | "ready">("hidden");
   const covering = cover !== "hidden";
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clerk and the catalog change outside React; a sign-out that empties the catalog starts the cover.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The account and the catalog change outside React; a sign-out that empties the catalog starts the cover.
   useEffect(() => {
     if (isSignedIn) wasSignedIn.current = true;
     if (isSignedIn !== false || !empty || !wasSignedIn.current) return;

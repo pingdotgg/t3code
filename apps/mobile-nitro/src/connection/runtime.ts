@@ -30,7 +30,7 @@ const tracedConnectionRequests = new Map([
   ["/api/orchestration/shell", "HTTP shell snapshot"],
 ]);
 
-const relayOrigin = new URL(RELAY_URL).origin;
+const relayOrigin = URL.parse(RELAY_URL)?.origin;
 const relayConnectPath = /^\/v1\/environments\/[^/]+\/connect$/;
 let tracedRequestCount = 0;
 

@@ -16,7 +16,6 @@ import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
 import {
   createCloudLinkCommands,
   createCloudLinkStateAtom,
-  requireRelayClient,
 } from "@t3tools/client-runtime/cloud-link";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -70,7 +69,8 @@ const {
       (m) => ({
         relayUrl: resolveCloudPublicConfig().relay.url,
         m,
-        prepareTunnel: requireRelayClient(m),
+        // The environment runs its own tunnel client, so there is no cloudflared to install first.
+        prepareTunnel: () => Effect.void,
       }),
     ),
   ),

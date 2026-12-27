@@ -97,11 +97,11 @@ previous directory.
 
 If your Xcode account only has a Personal Team, use a bundle identifier you control and opt into the
 reduced-capability local build. Personal Team builds omit the widget and share extensions, push
-entitlement, and native Sign in with Apple entitlement; builds without this opt-in are unchanged.
+entitlement; builds without this opt-in are unchanged.
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
-T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code.dev \
+T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.cabricode.dev \
 vp run ios:dev
 ```
 
@@ -115,7 +115,7 @@ The Personal Team equivalent also needs a unique bundle identifier:
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
-T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
+T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.cabricode \
 vp run ios:release
 ```
 
@@ -146,9 +146,13 @@ Preview and production variants use Expo fingerprinting so OTA updates only reac
 
 The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
 
-For preview or production EAS environments, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
-`T3CODE_CLERK_JWT_TEMPLATE`, and `T3CODE_RELAY_URL`
-as EAS environment variables. Expo config maps the canonical values into the mobile build.
+For preview or production EAS environments, set these as EAS environment variables. None has a
+default, and a build without them leaves the feature off:
+
+- `T3CODE_RELAY_URL`: the CabriCode cloud origin; accounts and remote connections need it.
+- `T3CODE_EAS_PROJECT_ID` and `T3CODE_EAS_OWNER`: your EAS project, also used for over-the-air updates.
+- `T3CODE_APPLE_TEAM_ID`: the Apple team that signs the iOS app.
+- `T3CODE_HOSTED_APP_URL`: the hosted web app whose thread links open the app.
 
 Create a PR preview dev-client build manually:
 

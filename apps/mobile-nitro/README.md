@@ -29,8 +29,6 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
-  `AuthView`.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
@@ -105,7 +103,7 @@ Release builds compile part of the JavaScript into the binary, so they are not s
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
+- The app targets iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
   CLI writes into its generated app package.
 - `patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
@@ -126,7 +124,11 @@ Release builds compile part of the JavaScript into the binary, so they are not s
     CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
   ```
 
-- Android: the modules have Kotlin implementations, but secure storage and Clerk are stubs.
+- Android: the modules have Kotlin implementations.
+
+- Accounts need a CabriCode cloud: `T3CODE_RELAY_URL`, from the environment or the repo's `.env`, is
+  built into the bundle. Without it the app has no sign-in. Better Auth's `bearer` plugin is
+  spoken over plain fetch (`src/cloud/cabricodeAuth.ts`), so there is no native auth module.
 
 ## Running against a dev server on another machine
 

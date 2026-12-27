@@ -102,7 +102,7 @@ export function AgentActivityWidget(
   // scheme as a link prefix, so dev and preview builds route this too.
   const rowDeepLink = (row: AgentActivityRowProps | undefined): string | null =>
     row && row.deepLink.startsWith("/") && !row.deepLink.startsWith("//")
-      ? `t3code://${row.deepLink.slice(1)}`
+      ? `cabricode://${row.deepLink.slice(1)}`
       : null;
   const deepLink = rowDeepLink(rows[0]);
 
