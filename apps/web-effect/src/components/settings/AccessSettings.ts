@@ -108,6 +108,7 @@ import {
 } from "@t3tools/client-runtime/access-matrix";
 import { SharedThreadsSettings } from "./SharedThreadsSettings.ts";
 import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
+import { CREATE_LINK_TARGET } from "./AccessClientsSettings.ts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
@@ -1697,7 +1698,7 @@ const revokeStepsFor = (
         confirm: m(msg("Sign out all other clients")),
         failed: false,
         requireApproval: offer(revokesConnectDevices(lists)),
-        run: { _tag: "Others", environmentId, label },
+        run: { _tag: "Others", targets: [{ environmentId, label }] },
       }),
     device: (proofKey: string) => {
       const device = lists?.connectDevices?.find((each) => each.proofKeyThumbprint === proofKey);
@@ -1850,7 +1851,13 @@ export const AccessSettings = Html.component({
       revokeStep: null,
       error: null,
     }),
-    subscriptions: ({ model }) => [
+    subscriptions: ({ model, props }) => [
+      // The clients view's "Create link" menu opens this page with the dialog for a new link.
+      props.searchTarget === CREATE_LINK_TARGET &&
+        Subscription.make(
+          "create-link-jump",
+          Stream.succeed(AccessSettingsMessage.PressedCreateLink()),
+        ),
       model.clientsOpen || model.created !== null
         ? Subscription.make(
             "access-clock",

@@ -107,7 +107,11 @@ import {
   type ScopeNoticeTarget,
 } from "./settings/CoreScopeNotice.ts";
 import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
-import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./settings/AccessClientsSettings.ts";
+import {
+  AccessClientsSettings,
+  ALL_CLIENTS_SECTION_ID,
+  CREATE_LINK_TARGET,
+} from "./settings/AccessClientsSettings.ts";
 import {
   ACCESS_SETTINGS_SECTION_ID,
   AccessSettingsSection,
@@ -208,6 +212,7 @@ const followAccessTarget = <S extends { emit: (event: SettingsEvents) => S }>(
 /** Where an all-environments target is when Sharing & access shows one environment. */
 const ONE_ENVIRONMENT_TARGETS: Readonly<Record<string, string>> = {
   [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
+  [CREATE_LINK_TARGET]: "authorized-clients",
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
 };
 
@@ -414,6 +419,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   ClosedAccessPicker: {},
   /** A device waiting in the clients view: its environment, where it can be approved. */
   OpenedAccessRequest: { environmentId: EnvironmentId },
+  /** The clients view's "Create link" menu: that environment's page, with the dialog open. */
+  OpenedAccessCreateLink: { environmentId: EnvironmentId },
   ClosedScopeMenu: {},
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -1365,6 +1372,14 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({ scrollTarget: "connect-devices" }).emit(
         SettingsEvents.SelectedEnvironment({ environmentId }),
       ),
+    OpenedAccessCreateLink: ($, { environmentId }) =>
+      $.emit(
+        SettingsContentEvents.RequestedScopedJump({
+          environmentId,
+          targetId: CREATE_LINK_TARGET,
+          checkout: null,
+        }),
+      ),
     OpenedAccessPicker: ($) => $.evolve({ accessPickerOpen: true }),
     ClosedAccessPicker: ($) => $.evolve({ accessPickerOpen: false }),
     SelectedEnvironment: ($, { environmentId }) =>
@@ -1908,8 +1923,14 @@ const SettingsViewBase = SettingsDef.make({
                   ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
                       AccessClientsSettings(h, {
                         props: {},
-                        onEmit: ({ environmentId }) =>
-                          SettingsMessage.OpenedAccessRequest({ environmentId }),
+                        onEmit: (event) =>
+                          event._tag === "OpenedRequest"
+                            ? SettingsMessage.OpenedAccessRequest({
+                                environmentId: event.environmentId,
+                              })
+                            : SettingsMessage.OpenedAccessCreateLink({
+                                environmentId: event.environmentId,
+                              }),
                       }),
                       AccessSettingsSection(h, { props: {} }),
                     )

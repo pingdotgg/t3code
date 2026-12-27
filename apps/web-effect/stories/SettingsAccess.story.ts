@@ -247,6 +247,38 @@ it.effect(
 );
 
 it.effect(
+  "all environments sign out other clients on each, and Create link opens the picked environment's dialog, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      const confirm = HtmlLocator.role("alertdialog");
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("Sign out all other clients on 2 environments?", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play.click(
+        Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out all other clients" })),
+      );
+      yield* play.expect(confirm).toHaveCount(0);
+      assert.lengthOf(servers.primary.access.othersRevokes, 1);
+      assert.lengthOf(servers.get(BUILD_BOX).access.othersRevokes, 1);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: /Build box/ }));
+      yield* play
+        .expect(HtmlLocator.role("combobox", { name: "Environment" }))
+        .toHaveText(/Build box/);
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Create pairing link" })).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
   "a client's details say what each environment knows, and revoking it there writes to each",
   () =>
     Effect.gen(function* () {
