@@ -3200,11 +3200,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // OpenCode waits forever on unanswered requests; stop that run and keep its end from settling the next.
-    const abandonRequest = Effect.fnUntraced(function* (state: ThreadState, reason: string) {
-      yield* Effect.logWarning("Could not answer an OpenCode request; ending its turn.", {
-        reason,
-      });
-      if (state.active === undefined) return;
+    const abandonRequest = Effect.fnUntraced(function* (
+      state: ThreadState,
+      askingTurn: ActiveTurn | undefined,
+      reason: string,
+    ) {
+      // Stop and a new prompt can replace the asking turn while a reply is in flight.
+      if (askingTurn === undefined || state.active !== askingTurn) return;
       markUnsettled(state);
       yield* finishTurn(state, {
         status: "failed",
@@ -3213,6 +3215,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: "provider_error",
         }),
       });
+      yield* Effect.logWarning("Could not answer an OpenCode request; ended its turn.", { reason });
+      if (state.active !== undefined) return;
       yield* client.session
         .interrupt({ sessionID: Session.ID.make(state.sessionId) })
         .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
@@ -3592,12 +3596,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
         reason: mapped.unsupported,
       });
+      // Cancel stops the asking child's session, not its parent; child sessions have no Stop end to skip.
+      const asker = threads.get(form.sessionID) ?? state;
+      const askingTurn = asker.active;
       const cancelled = yield* deliver(
         client.session.form.cancel({ sessionID: form.sessionID, formID: form.id }),
       );
-      // Cancel stops the asking child's session, not its parent; child sessions have no Stop end to skip.
-      const asker = threads.get(form.sessionID) ?? state;
-      if (!cancelled) return yield* abandonRequest(asker, "form cancel failed");
+      if (asker.active !== askingTurn) return;
+      if (!cancelled) return yield* abandonRequest(asker, askingTurn, "form cancel failed");
       if (asker.subagent === undefined) markUnsettled(asker);
       yield* finishTurn(asker, {
         status: "failed",
@@ -7385,6 +7391,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           entry.answering = true;
           // Native always grants persist in the asking subagent's project, not its parent's.
           const asker = threads.get(entry.sessionId) ?? entry.state;
+          const askingTurn = asker.active;
           if (
             native.type === "permission" &&
             (decision === "acceptForSession" || decision === "acceptAlways")
@@ -7440,7 +7447,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               if (state?.status === "answered" && Equal.equals(state.answer, answer)) return;
               // A settled or missing question cannot block the run. Don't interrupt its next step.
               if (outcome === "failed" && (state === undefined || state.status === "pending")) {
-                yield* abandonRequest(asker, "answer not delivered");
+                yield* abandonRequest(asker, askingTurn, "answer not delivered");
               }
             }
             return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
@@ -7470,7 +7477,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   .pipe(Effect.catchTags(formGone)),
               );
           yield* forgetRequest(entry);
-          if (!delivered) yield* abandonRequest(asker, "answer not delivered");
+          if (!delivered) yield* abandonRequest(asker, askingTurn, "answer not delivered");
         },
         (effect, requestInput) =>
           effect.pipe(
