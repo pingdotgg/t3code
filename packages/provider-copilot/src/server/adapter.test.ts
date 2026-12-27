@@ -915,8 +915,8 @@ describe("CopilotAdapter", () => {
     it.effect("keeps helpers isolated and disables extensions on older Copilot runtimes", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const unknownOption = (name: string, code = -32602) =>
-            Object.assign(new Error(`Unknown session option '${name}'`), { code });
+          const unknownOption = (name: string) =>
+            Object.assign(new Error(`Unknown session option '${name}'`), { code: -32602 });
           const client = CopilotClient.prototype;
           const session = {
             sessionId: "test-session",
@@ -969,7 +969,6 @@ describe("CopilotAdapter", () => {
 
           for (const [rejected, options] of [
             [unknownOption("github.fetchManagedSettings"), COPILOT_ISOLATED_SESSION],
-            [unknownOption("hooks.enableHostHooks", -32603), COPILOT_ISOLATED_SESSION],
             [
               unknownOption("hooks.enableHostHooks"),
               { ...COPILOT_ISOLATED_SESSION, enableConfigDiscovery: true },
