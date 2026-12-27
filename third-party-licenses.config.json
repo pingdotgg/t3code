@@ -8,6 +8,18 @@
       "noticeFile": "native/notch-island/LICENSE"
     },
     {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "Better T3 (Paolo Auletta, MIT License)",
+      "sourceUrl": "https://github.com/paolo-auletta/better-t3",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 T3 Tools Inc.", "Copyright (c) 2026 Paolo Auletta"]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

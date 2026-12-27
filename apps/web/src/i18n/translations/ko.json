@@ -5635,6 +5635,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -8874,6 +8904,26 @@
     ],
     " 실행함"
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "50MB 미만 파일만 미리 볼 수 있습니다.",
   "ad271893f311ae30": "이 압축 파일에는 항목이 2,048개를 넘게 들어 있습니다.",
   "81cddad25a0e45f4": "압축 파일 경로가 너무 길어 미리 볼 수 없습니다.",
@@ -10215,6 +10265,12 @@
   "30276660969a337e": "계속 편집",
   "68c3fc91482c027e": "닫기(Esc)",
   "2630be3d4b0d2b37": "System performance",
+  "649294603dddda69": [
+    "Toggle main sidebar. ",
+    [
+      "summary"
+    ]
+  ],
   "cfbdf75fdb0c8102": "사용자 지정 프런트엔드",
   "3fe91fa543770231": "구성…",
   "a348c948219c6dbf": "기본 제공 프런트엔드로 복원",
@@ -10623,6 +10679,7 @@
   "9a9813c9ac981d18": "이슈 분류",
   "e11e974339bb75ad": "에이전트가 T3 Code 문제를 조사하고 이슈 작성을 돕습니다",
   "f6386ab1adfc0f0a": "현재 스레드에서 찾기",
+  "4c6d5b2058f59f36": "Point & comment",
   "0a11016604287688": "브라우저 페이지에서 찾기",
   "1e4799a24780496c": "프롬프트 링크 복사",
   "e7c030ee935e6eff": "저장소 및 모델 포함 프롬프트 링크 복사",
@@ -15040,7 +15097,9 @@
   ],
   "df82478034ae69c6": "인용 댓글 편집",
   "5eeb203080dd342c": "인용에 댓글 추가",
+  "cb0d24691356e9db": "Region comment",
   "8203f2f0724e25c3": "선택한 텍스트에 댓글 달기",
+  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
   "392f151cfaf9c7cc": "Enter로 인용 댓글 저장, Command/Ctrl+Enter로 저장 후 보내기, Shift+Enter로 줄 바꿈.",
   "719979312f837062": "선택 사항으로 댓글 추가...",
   "5faaba2f94d48413": "댓글 줄이기",
@@ -15151,6 +15210,7 @@
   "7caa0727e1cf8198": "이 스레드는 첨부 파일 크기 한도를 초과합니다. 더 짧은 스레드를 사용해 보세요.",
   "c19f375703739cc3": "해당 환경이 연결되어 있고 최신 상태인지 확인한 후 다시 시도하세요.",
   "880f88aeff828c3d": "스레드를 추가할 수 없습니다",
+  "d51ee2a5798c836c": "That file is on another machine.",
   "e2255e49d1938b75": "이 서버는 파일 첨부를 지원하지 않습니다.",
   "986d460ef539bde2": "입력창 펼치기",
   "8c0b1d41a7ce30df": "설정에서 제공자를 사용하도록 설정하세요",
@@ -16386,6 +16446,12 @@
   "08a0961d90770ea1": "편집기 선택",
   "a034c6eed75c3256": "설치된 편집기를 찾을 수 없음",
   "88c91fd12cf0f7d7": "편집기 선택",
+  "73194b698d566136": [
+    "Toggle thread details panel. Side chats: ",
+    [
+      "summary"
+    ]
+  ],
   "cdda050d769e26c1": "스레드 세부 정보 패널 전환",
   "635f510f4af6bde9": [
     "스레드 세부 정보 전환(",
@@ -16395,6 +16461,12 @@
     ")"
   ],
   "5dbd0ec36daececc": "스레드 세부 정보 전환",
+  "8dfdf66ae756aae9": [
+    "Side chats: ",
+    [
+      "summary"
+    ]
+  ],
   "767a05d136c8f38e": [
     "터미널 서랍 전환(",
     [
@@ -17819,6 +17891,23 @@
   "2e428efbedf8ca48": "이전 턴",
   "97997b64983b4f64": "다음 턴",
   "570979af44ad1b2d": "사용자 메시지",
+  "a3994e1bb17c9224": "Drop to add to your message",
+  "d9569327842235c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Drop chat to attach",
+        "other": [
+          "Drop ",
+          [
+            "count"
+          ],
+          " chats to attach"
+        ]
+      }
+    ]
+  ],
   "f7e17fa98210e03d": "첨부하려면 파일을 놓으세요",
   "05d9e1b5134052c8": "끝으로 스크롤",
   "c9abb1f1d73b02f5": "명령 승인",
@@ -18256,6 +18345,15 @@
     }
   ],
   "0832a03c4dc5eac4": "스레드 만듦",
+  "0fe941491a870029": [
+    "You've been recording for ",
+    [
+      "elapsed"
+    ],
+    ". What you've said so far won't be transcribed."
+  ],
+  "a3e158d4612946a5": "Discard this recording?",
+  "74e72049aee02e87": "Keep recording",
   "34a2e814d1437969": "마이크 차단됨",
   "e7f7a1847aaf1a15": "마이크를 찾을 수 없음",
   "fd863349018b1913": "초안을 사용할 수 없음",
@@ -20111,6 +20209,13 @@
     ]
   ],
   "d78cfeb7477ba03b": "이 연결로는 호스트 파일을 읽을 수 없습니다.",
+  "900b31bfef2be835": [
+    "Point & comment (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
   "9fff0b93f46f5dc7": "미리 보기 브라우저에서 파일 열기",
   "66d2a0e6e11d4d16": "파일 탐색기 숨기기",
   "7d27e8133c7cd702": "파일 탐색기 표시",
@@ -20394,6 +20499,8 @@
   "21737fd15a710fa9": "파일 열기",
   "25a3381da355603a": "파일 검색…",
   "12e0b17270235916": "파일을 검색하려면 프로젝트를 여세요.",
+  "d6b21ff7a59e35da": "Could not attach crop",
+  "ab87ea152d3c6e62": "Drag to select",
   "6717e2e8af697d48": "이미지 디코딩이 취소되었습니다.",
   "3923e90b159dc12f": "이 이미지를 디코딩하는 데 너무 오래 걸렸습니다.",
   "2f6d3ddf55da6c24": "이미지 디코더를 불러올 수 없습니다.",
@@ -27478,6 +27585,7 @@
   "b9dfc7a0e0eda610": "닫은 탭 다시 열기",
   "e18fd44f484b3828": "미리 보기: URL에 포커스",
   "12d674360d35e41c": "미리 보기: 페이지에서 찾기",
+  "1e8244f24fc2d973": "Preview: Point & comment",
   "1ff0e38c0910f5b9": [
     "스레드: 이동: ",
     [
@@ -34265,6 +34373,44 @@
   "025d8b3ca0e28e0b": "Keep awake on AC power",
   "9648647691fbd9e4": "단축키 변경",
   "5d79960ab601b701": "단축키 선택",
+  "9569633d7b60853f": [
+    [
+      "count"
+    ],
+    " awaiting approval"
+  ],
+  "9c10be58825b841c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " needs your input"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " need your input"
+        ]
+      }
+    ]
+  ],
+  "d950438abd441d19": [
+    [
+      "count"
+    ],
+    " with a guest request"
+  ],
+  "82c284fcc8b3ffcb": [
+    [
+      "count"
+    ],
+    " finished"
+  ],
   "2fbd421139ce3c29": "뒤로",
   "c4828c33d09ed09c": "앞으로",
   "18600b36873c0a35": "T3 Code 홈",
@@ -35484,31 +35630,71 @@
     ],
     "% 남음"
   ],
-  "a8a79aa2f38c0d46": "구간",
-  "6bbf019322d4310a": "$0 한도",
-  "809a44f7d19a7a67": "사용량 관리",
-  "a00e74aaa421c524": "남음",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " 후"
+  "685b6ca770e3ef11": [
+    [
+      "rate"
+    ],
+    "%/h"
   ],
+  "abd1ccd970056f68": [
+    "Empty ",
+    [
+      "moment"
+    ]
+  ],
+  "22f257d19888e1d5": "Now",
+  "b817a53ef335d9b6": "Forecast",
+  "623090ac3362ffcf": "Estimate",
+  "3f1cc16d7765c4e2": "Drain rate",
+  "2f05db04cf099059": "Used",
+  "0d1fba492e883c0d": "Left",
+  "56930171441ef1e4": "Same as now",
+  "a3b399a89cc43526": "Twice as much",
+  "cf3f74945fb07574": "Half as much",
+  "f6988bb67c617c04": "No usage",
+  "4832b10bebaccd0c": "Simple",
+  "f8e5dd56dc46313a": "Detailed",
+  "b3f11f03195b5d6b": "Weekly",
+  "8566079a9b29c819": "Remaining",
+  "9b201817fb186545": [
+    "Limits view: ",
+    [
+      "label"
+    ]
+  ],
+  "3db924ad1f25318b": "Limit",
+  "fd851429f0a18537": "Chart",
+  "3337bc791d7336ed": "Burn rate",
+  "4ee38da78bb8eaef": [
+    "Last ",
+    [
+      "hours"
+    ],
+    "h"
+  ],
+  "9cfa95880730fec8": "Future usage",
+  "73e6aa94bb1ca60b": "Runs out",
+  "5a74920799d97544": "Not at this rate",
+  "9bf7ff8c8773b221": [
+    "Not by ",
+    [
+      "moment"
+    ]
+  ],
+  "07ec97fc0be859ab": "Next reset",
+  "26d43d93d33cb42c": [
+    "Burn rate, last ",
+    [
+      "hours"
+    ],
+    "h"
+  ],
+  "6bbf019322d4310a": "$0 한도",
+  "ae9d00a284469a85": "used",
+  "2a8a3f04d471d165": "left",
+  "809a44f7d19a7a67": "사용량 관리",
   "8bd6f07136317c8f": "선택한 환경에 구독 한도를 보고하는 제공자가 없습니다.",
+  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
   "2bebb2c9c65ced7b": "T3 Code에서는 ChatGPT 연결의 한도를 표시할 수 없습니다. ChatGPT에서 사용량을 확인하거나, Codex CLI 구독 로그인을 사용하면 여기에서 한도를 볼 수 있습니다.",
   "d57eef71f53204b9": "비용",
   "794c799ae95f95cd": "가격 없음",
@@ -35554,17 +35740,6 @@
     ],
     ")"
   ],
-  "8b0f4fd2fc72dc41": [
-    [
-      "start"
-    ],
-    "~",
-    [
-      "end"
-    ]
-  ],
-  "40093c0b46900f0d": "사용량 이동 경로",
-  "5adbe01453656c71": "사용량 기간",
   "8751a5e7387b6e20": "사용량 지표",
   "5261e23d30fab800": "한도 새로 고침",
   "956bbf714c7aa12a": "사용량 새로 고침",
@@ -35598,36 +35773,8 @@
   ],
   "d818fe0e2e529c56": "API 추정치",
   "5966626a3cd05f14": "가격 없는 사용량 세부 정보",
-  "a9f93d88f46da966": [
-    "비용의 ",
-    [
-      "share"
-    ],
-    " · 토큰 ",
-    [
-      "tokens"
-    ],
-    "개"
-  ],
-  "537e46319d96bb6d": [
-    "토큰의 ",
-    [
-      "share"
-    ],
-    " · ",
-    [
-      "cost"
-    ]
-  ],
-  "68fe54fc4a6d82fb": "시간별 처리 토큰",
-  "f1c45cccbcfd7a51": "시간별 비용",
-  "0c581a229e4b9f18": "일별 처리 토큰",
-  "49d64133cd934a93": "일별 비용",
-  "1970dd579f8318a4": "처리된 토큰",
-  "30337227be32fc13": "캐시된 입력",
-  "75c9bfc379dc7215": "캐시되지 않은 입력",
-  "4d2f2a8680252882": "출력",
   "3871b65032981a52": "캐시 절감액",
+  "27312e23f26b66c7": "Saved by cached input, at API prices",
   "d31a081b889a9bd7": "사용량 분석",
   "867635f7b1a0258b": "시간",
   "1a0bf0162853daed": "일",
@@ -35636,6 +35783,12 @@
     "같은 대화 기록 디렉터리를 공유하는 환경 간에는 한 번만 집계됨: ",
     [
       "sources"
+    ]
+  ],
+  "d78c305363efb01d": [
+    "Environments: ",
+    [
+      "label"
     ]
   ],
   "5758f87ffa26c1a3": [
@@ -35674,6 +35827,12 @@
       }
     ]
   ],
+  "f978f81aa0fb1474": [
+    "Providers: ",
+    [
+      "label"
+    ]
+  ],
   "19ace67a44293eba": "사용량",
   "735721dc1728e03f": [
     "API 추정치에는 가격 없는 기록 ",
@@ -35684,7 +35843,12 @@
     "개가 제외되어 있습니다."
   ],
   "6753deea17e91bf5": "ChatGPT 공유 사용량",
-  "b3481abb98960bd9": "합계",
+  "de4474c15ad281c8": [
+    [
+      "cached"
+    ],
+    " read from cache"
+  ],
   "8a86175b5560c0b4": "분석",
   "f144193ca84271f5": "비용",
   "fc41173bcd7495a4": "비율",
@@ -35692,6 +35856,38 @@
   "49c4cd88ca4d260a": "이 기간에 활동이 없습니다.",
   "0a492183a4c7bb3d": "가격 없음",
   "7853bd9e23f25bb6": "합계",
+  "6e8e8a35842ad242": [
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "ffd6b67106e01e8f": [
+    "Pick at most ",
+    [
+      "days"
+    ],
+    " days"
+  ],
+  "2f6979b115976c25": "Pick an end day",
+  "e2eda3619661f16f": "1 day",
+  "c7e43bbfea0fd611": [
+    [
+      "days"
+    ],
+    " days"
+  ],
+  "7b0199d3ec4e6846": [
+    "Usage period: ",
+    [
+      "period"
+    ]
+  ],
+  "d4450156e7f1c23a": "Choose usage period",
+  "0d1872759e70aa98": "Presets",
   "873ae13250e5bc5c": "모든 환경",
   "e051bdc6c63a0b4b": "연결된 환경이 없습니다.",
   "b11af3f3da3d494e": "선택한 환경을 스캔하는 동안에는 합계가 일부만 표시됩니다.",
@@ -35787,6 +35983,9 @@
     },
     "(으)로 집계됨"
   ],
+  "c51246a4cd137354": "How each period splits between providers",
+  "7e8109c0773af4f6": "What each period adds up to",
+  "1e99b34d77b7dc68": "Chart view",
   "5ea59c69eab27009": "제공자별 시간당 처리 토큰",
   "c11edf3b18611877": "제공자별 시간당 비용",
   "b29c533ced7a7884": "제공자별 일일 처리 토큰",
@@ -35847,6 +36046,63 @@
   "bb73dd0d9c91a45a": "모델을 매핑하려면 서버를 업데이트하세요",
   "00933e00ea3ba26b": "저장할 수 없습니다. 다시 시도하세요.",
   "99a4c3e88fad5453": "한도",
+  "58fe0e0fec62cfdc": [
+    "Used up, back ",
+    [
+      "moment"
+    ]
+  ],
+  "ea54380a121fd48a": "Used up",
+  "f8af1683ada4bdd2": [
+    "At this pace, runs out ",
+    [
+      "moment"
+    ]
+  ],
+  "4b997bb57696eb88": "Enough at this pace",
+  "af0058aa40e2c9d9": "left this session",
+  "442f1e084403c93f": "left this week",
+  "61da1a6d5ba6e7eb": "left this month",
+  "01864634c6b4f17e": "used this session",
+  "1f594a84ac352ba1": "used this week",
+  "e169e1fdd728c64c": "used this month",
+  "7fdea13c787cc4a3": [
+    "of ",
+    [
+      "capacity"
+    ],
+    "%"
+  ],
+  "96769ef0a89d424a": [
+    [
+      "percent"
+    ],
+    "% of pooled quota used"
+  ],
+  "39ab58d7bad56cf3": [
+    [
+      "percent"
+    ],
+    "% of pooled quota left"
+  ],
+  "a208cf348d54270e": [
+    [
+      "limit"
+    ],
+    " limit, how fast it drains"
+  ],
+  "fb02d3f89ba4d330": [
+    [
+      "limit"
+    ],
+    " limit, used over time"
+  ],
+  "d2b988143a7ae6b3": [
+    [
+      "limit"
+    ],
+    " limit, left over time"
+  ],
   "d62deebbf56a21aa": "지난 24시간",
   "31d67745f32ff01e": "7일",
   "034099202926ab1d": "30일",
@@ -38336,7 +38592,6 @@
   "c3a48b9bbe9004ae": "사용한 비율 표시",
   "3c6389b97a0c96f7": "남은 할당량을 줄이는 대신 사용량에 따라 제한 막대를 0%에서 100%까지 채웁니다.",
   "c63e9a5eafa16acb": "사용량 한도 막대 방향 사용 남음 할당량 백분율",
-  "8df7cab528d61531": "사용",
   "e0baa87d79ec7ed5": [
     [
       "label"

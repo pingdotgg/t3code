@@ -7244,6 +7244,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -10658,6 +10688,26 @@
     ],
     " ausgeführt"
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "Vorschau nur für Dateien unter 50 MB.",
   "ad271893f311ae30": "Dieses Archiv enthält mehr als 2.048 Einträge.",
   "81cddad25a0e45f4": "Ein Pfad im Archiv ist zu lang für die Vorschau.",
@@ -12053,6 +12103,12 @@
   "30276660969a337e": "Weiter bearbeiten",
   "68c3fc91482c027e": "Schließen (Esc)",
   "2630be3d4b0d2b37": "System performance",
+  "649294603dddda69": [
+    "Toggle main sidebar. ",
+    [
+      "summary"
+    ]
+  ],
   "cfbdf75fdb0c8102": "Eigenes Frontend",
   "3fe91fa543770231": "Konfigurieren…",
   "a348c948219c6dbf": "Mitgeliefertes Frontend wiederherstellen",
@@ -12481,6 +12537,7 @@
   "9a9813c9ac981d18": "Ein Issue einordnen",
   "e11e974339bb75ad": "Ein Agent untersucht ein Problem mit T3 Code und hilft beim Erstellen eines Issues",
   "f6386ab1adfc0f0a": "Im aktuellen Thread suchen",
+  "4c6d5b2058f59f36": "Point & comment",
   "0a11016604287688": "Auf der Seite im Browser suchen",
   "1e4799a24780496c": "Prompt-Link kopieren",
   "e7c030ee935e6eff": "Prompt-Link mit Repo und Modell kopieren",
@@ -17364,7 +17421,9 @@
   ],
   "df82478034ae69c6": "Zitatkommentar bearbeiten",
   "5eeb203080dd342c": "Kommentar zum Zitat hinzufügen",
+  "cb0d24691356e9db": "Region comment",
   "8203f2f0724e25c3": "Ausgewählten Text kommentieren",
+  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
   "392f151cfaf9c7cc": "Enter speichert den Zitatkommentar; Command/Ctrl+Enter speichert und sendet; Shift+Enter für eine neue Zeile.",
   "719979312f837062": "Optionalen Kommentar hinzufügen...",
   "5faaba2f94d48413": "Kommentar kürzen",
@@ -17482,6 +17541,7 @@
   "7caa0727e1cf8198": "Dieser Thread überschreitet das Größenlimit für Anhänge. Versuche einen kürzeren Thread.",
   "c19f375703739cc3": "Prüfe, ob seine Umgebung verbunden und aktuell ist, und versuche es dann erneut.",
   "880f88aeff828c3d": "Thread kann nicht hinzugefügt werden",
+  "d51ee2a5798c836c": "That file is on another machine.",
   "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
   "986d460ef539bde2": "Eingabefeld vergrößern",
   "8c0b1d41a7ce30df": "Aktiviere einen Anbieter in den Einstellungen",
@@ -18796,6 +18856,12 @@
   "08a0961d90770ea1": "Editor wählen",
   "a034c6eed75c3256": "Keine installierten Editoren gefunden",
   "88c91fd12cf0f7d7": "Editor wählen",
+  "73194b698d566136": [
+    "Toggle thread details panel. Side chats: ",
+    [
+      "summary"
+    ]
+  ],
   "cdda050d769e26c1": "Thread-Detailpanel umschalten",
   "635f510f4af6bde9": [
     "Thread-Details umschalten (",
@@ -18805,6 +18871,12 @@
     ")"
   ],
   "5dbd0ec36daececc": "Thread-Details umschalten",
+  "8dfdf66ae756aae9": [
+    "Side chats: ",
+    [
+      "summary"
+    ]
+  ],
   "767a05d136c8f38e": [
     "Terminalbereich umschalten (",
     [
@@ -20334,6 +20406,23 @@
   "2e428efbedf8ca48": "Vorherige Runde",
   "97997b64983b4f64": "Nächste Runde",
   "570979af44ad1b2d": "Benutzernachricht",
+  "a3994e1bb17c9224": "Drop to add to your message",
+  "d9569327842235c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Drop chat to attach",
+        "other": [
+          "Drop ",
+          [
+            "count"
+          ],
+          " chats to attach"
+        ]
+      }
+    ]
+  ],
   "f7e17fa98210e03d": "Dateien zum Anhängen ablegen",
   "05d9e1b5134052c8": "Zum Ende scrollen",
   "c9abb1f1d73b02f5": "Befehlsgenehmigung",
@@ -20779,6 +20868,15 @@
     }
   ],
   "0832a03c4dc5eac4": "Thread erstellt",
+  "0fe941491a870029": [
+    "You've been recording for ",
+    [
+      "elapsed"
+    ],
+    ". What you've said so far won't be transcribed."
+  ],
+  "a3e158d4612946a5": "Discard this recording?",
+  "74e72049aee02e87": "Keep recording",
   "34a2e814d1437969": "Mikrofon blockiert",
   "e7f7a1847aaf1a15": "Kein Mikrofon gefunden",
   "fd863349018b1913": "Entwurf nicht verfügbar",
@@ -22748,6 +22846,13 @@
     ]
   ],
   "d78cfeb7477ba03b": "Diese Verbindung kann keine Host-Dateien lesen.",
+  "900b31bfef2be835": [
+    "Point & comment (",
+    [
+      "shortcut"
+    ],
+    ")"
+  ],
   "9fff0b93f46f5dc7": "Datei im Vorschaubrowser öffnen",
   "66d2a0e6e11d4d16": "Datei-Explorer ausblenden",
   "7d27e8133c7cd702": "Datei-Explorer anzeigen",
@@ -23075,6 +23180,8 @@
   "21737fd15a710fa9": "Datei öffnen",
   "25a3381da355603a": "Dateien durchsuchen…",
   "12e0b17270235916": "Öffne ein Projekt, um seine Dateien zu durchsuchen.",
+  "d6b21ff7a59e35da": "Could not attach crop",
+  "ab87ea152d3c6e62": "Drag to select",
   "6717e2e8af697d48": "Bilddecodierung abgebrochen.",
   "3923e90b159dc12f": "Das Decodieren dieses Bildes hat zu lange gedauert.",
   "2f6d3ddf55da6c24": "Der Bilddecoder konnte nicht geladen werden.",
@@ -30749,6 +30856,7 @@
   "b9dfc7a0e0eda610": "Geschlossenen Tab wieder öffnen",
   "e18fd44f484b3828": "Vorschau: URL fokussieren",
   "12d674360d35e41c": "Vorschau: Auf Seite suchen",
+  "1e8244f24fc2d973": "Preview: Point & comment",
   "1ff0e38c0910f5b9": [
     "Thread: Springen: ",
     [
@@ -37809,6 +37917,44 @@
   "025d8b3ca0e28e0b": "Keep awake on AC power",
   "9648647691fbd9e4": "Tastenkürzel ändern",
   "5d79960ab601b701": "Tastenkürzel wählen",
+  "9569633d7b60853f": [
+    [
+      "count"
+    ],
+    " awaiting approval"
+  ],
+  "9c10be58825b841c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " needs your input"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " need your input"
+        ]
+      }
+    ]
+  ],
+  "d950438abd441d19": [
+    [
+      "count"
+    ],
+    " with a guest request"
+  ],
+  "82c284fcc8b3ffcb": [
+    [
+      "count"
+    ],
+    " finished"
+  ],
   "2fbd421139ce3c29": "Zurück",
   "c4828c33d09ed09c": "Vorwärts",
   "18600b36873c0a35": "T3-Code-Startseite",
@@ -39199,31 +39345,71 @@
     ],
     " % übrig"
   ],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "0-$-Limit",
-  "809a44f7d19a7a67": "Nutzung verwalten",
-  "a00e74aaa421c524": "übrig",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
+  "685b6ca770e3ef11": [
+    [
+      "rate"
+    ],
+    "%/h"
   ],
+  "abd1ccd970056f68": [
+    "Empty ",
+    [
+      "moment"
+    ]
+  ],
+  "22f257d19888e1d5": "Now",
+  "b817a53ef335d9b6": "Forecast",
+  "623090ac3362ffcf": "Estimate",
+  "3f1cc16d7765c4e2": "Drain rate",
+  "2f05db04cf099059": "Used",
+  "0d1fba492e883c0d": "Left",
+  "56930171441ef1e4": "Same as now",
+  "a3b399a89cc43526": "Twice as much",
+  "cf3f74945fb07574": "Half as much",
+  "f6988bb67c617c04": "No usage",
+  "4832b10bebaccd0c": "Simple",
+  "f8e5dd56dc46313a": "Detailed",
+  "b3f11f03195b5d6b": "Weekly",
+  "8566079a9b29c819": "Remaining",
+  "9b201817fb186545": [
+    "Limits view: ",
+    [
+      "label"
+    ]
+  ],
+  "3db924ad1f25318b": "Limit",
+  "fd851429f0a18537": "Chart",
+  "3337bc791d7336ed": "Burn rate",
+  "4ee38da78bb8eaef": [
+    "Last ",
+    [
+      "hours"
+    ],
+    "h"
+  ],
+  "9cfa95880730fec8": "Future usage",
+  "73e6aa94bb1ca60b": "Runs out",
+  "5a74920799d97544": "Not at this rate",
+  "9bf7ff8c8773b221": [
+    "Not by ",
+    [
+      "moment"
+    ]
+  ],
+  "07ec97fc0be859ab": "Next reset",
+  "26d43d93d33cb42c": [
+    "Burn rate, last ",
+    [
+      "hours"
+    ],
+    "h"
+  ],
+  "6bbf019322d4310a": "0-$-Limit",
+  "ae9d00a284469a85": "used",
+  "2a8a3f04d471d165": "left",
+  "809a44f7d19a7a67": "Nutzung verwalten",
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
+  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
   "2bebb2c9c65ced7b": "T3 Code kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "d57eef71f53204b9": "Kosten",
   "794c799ae95f95cd": "Ohne Preis",
@@ -39282,17 +39468,6 @@
     ],
     ")"
   ],
-  "8b0f4fd2fc72dc41": [
-    [
-      "start"
-    ],
-    " bis ",
-    [
-      "end"
-    ]
-  ],
-  "40093c0b46900f0d": "Navigationspfad der Nutzung",
-  "5adbe01453656c71": "Nutzungszeitraum",
   "8751a5e7387b6e20": "Nutzungsmetrik",
   "5261e23d30fab800": "Limits aktualisieren",
   "956bbf714c7aa12a": "Nutzung aktualisieren",
@@ -39331,42 +39506,8 @@
   ],
   "d818fe0e2e529c56": "API-Schätzung",
   "5966626a3cd05f14": "Details zur Nutzung ohne Preis",
-  "a9f93d88f46da966": [
-    [
-      "share"
-    ],
-    " der Kosten · ",
-    [
-      "tokens"
-    ],
-    " ",
-    [
-      "n",
-      "plural",
-      {
-        "one": "Token",
-        "other": "Tokens"
-      }
-    ]
-  ],
-  "537e46319d96bb6d": [
-    [
-      "share"
-    ],
-    " der Tokens · ",
-    [
-      "cost"
-    ]
-  ],
-  "68fe54fc4a6d82fb": "Verarbeitete Tokens pro Stunde",
-  "f1c45cccbcfd7a51": "Kosten pro Stunde",
-  "0c581a229e4b9f18": "Verarbeitete Tokens pro Tag",
-  "49d64133cd934a93": "Kosten pro Tag",
-  "1970dd579f8318a4": "Verarbeitete Tokens",
-  "30337227be32fc13": "Gecachte Eingabe",
-  "75c9bfc379dc7215": "Nicht gecachte Eingabe",
-  "4d2f2a8680252882": "Ausgabe",
   "3871b65032981a52": "Cache-Ersparnis",
+  "27312e23f26b66c7": "Saved by cached input, at API prices",
   "d31a081b889a9bd7": "Nutzungsaufschlüsselung",
   "867635f7b1a0258b": "Stunde",
   "1a0bf0162853daed": "Tag",
@@ -39375,6 +39516,12 @@
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis: ",
     [
       "sources"
+    ]
+  ],
+  "d78c305363efb01d": [
+    "Environments: ",
+    [
+      "label"
     ]
   ],
   "5758f87ffa26c1a3": [
@@ -39423,6 +39570,12 @@
       }
     ]
   ],
+  "f978f81aa0fb1474": [
+    "Providers: ",
+    [
+      "label"
+    ]
+  ],
   "19ace67a44293eba": "Nutzung",
   "735721dc1728e03f": [
     "Die API-Schätzung schließt ",
@@ -39433,7 +39586,12 @@
     " Einträge ohne Preis aus."
   ],
   "6753deea17e91bf5": "Geteilte ChatGPT-Nutzung",
-  "b3481abb98960bd9": "Summen",
+  "de4474c15ad281c8": [
+    [
+      "cached"
+    ],
+    " read from cache"
+  ],
   "8a86175b5560c0b4": "Aufschlüsselung",
   "f144193ca84271f5": "Kosten",
   "fc41173bcd7495a4": "Anteil",
@@ -39441,6 +39599,38 @@
   "49c4cd88ca4d260a": "Keine Aktivität in diesem Zeitraum.",
   "0a492183a4c7bb3d": "Ohne Preis",
   "7853bd9e23f25bb6": "Gesamt",
+  "6e8e8a35842ad242": [
+    [
+      "start"
+    ],
+    " – ",
+    [
+      "end"
+    ]
+  ],
+  "ffd6b67106e01e8f": [
+    "Pick at most ",
+    [
+      "days"
+    ],
+    " days"
+  ],
+  "2f6979b115976c25": "Pick an end day",
+  "e2eda3619661f16f": "1 day",
+  "c7e43bbfea0fd611": [
+    [
+      "days"
+    ],
+    " days"
+  ],
+  "7b0199d3ec4e6846": [
+    "Usage period: ",
+    [
+      "period"
+    ]
+  ],
+  "d4450156e7f1c23a": "Choose usage period",
+  "0d1872759e70aa98": "Presets",
   "873ae13250e5bc5c": "Alle Umgebungen",
   "e051bdc6c63a0b4b": "Keine Umgebungen verbunden.",
   "b11af3f3da3d494e": "Die Summen sind unvollständig, während ausgewählte Umgebungen scannen.",
@@ -39537,6 +39727,9 @@
       "v": "v"
     }
   ],
+  "c51246a4cd137354": "How each period splits between providers",
+  "7e8109c0773af4f6": "What each period adds up to",
+  "1e99b34d77b7dc68": "Chart view",
   "5ea59c69eab27009": "Verarbeitete Tokens pro Stunde nach Anbieter",
   "c11edf3b18611877": "Kosten pro Stunde nach Anbieter",
   "b29c533ced7a7884": "Verarbeitete Tokens pro Tag nach Anbieter",
@@ -39598,6 +39791,63 @@
   "bb73dd0d9c91a45a": "Server aktualisieren, um Modelle zuzuordnen",
   "00933e00ea3ba26b": "Speichern fehlgeschlagen. Versuch es erneut.",
   "99a4c3e88fad5453": "Limits",
+  "58fe0e0fec62cfdc": [
+    "Used up, back ",
+    [
+      "moment"
+    ]
+  ],
+  "ea54380a121fd48a": "Used up",
+  "f8af1683ada4bdd2": [
+    "At this pace, runs out ",
+    [
+      "moment"
+    ]
+  ],
+  "4b997bb57696eb88": "Enough at this pace",
+  "af0058aa40e2c9d9": "left this session",
+  "442f1e084403c93f": "left this week",
+  "61da1a6d5ba6e7eb": "left this month",
+  "01864634c6b4f17e": "used this session",
+  "1f594a84ac352ba1": "used this week",
+  "e169e1fdd728c64c": "used this month",
+  "7fdea13c787cc4a3": [
+    "of ",
+    [
+      "capacity"
+    ],
+    "%"
+  ],
+  "96769ef0a89d424a": [
+    [
+      "percent"
+    ],
+    "% of pooled quota used"
+  ],
+  "39ab58d7bad56cf3": [
+    [
+      "percent"
+    ],
+    "% of pooled quota left"
+  ],
+  "a208cf348d54270e": [
+    [
+      "limit"
+    ],
+    " limit, how fast it drains"
+  ],
+  "fb02d3f89ba4d330": [
+    [
+      "limit"
+    ],
+    " limit, used over time"
+  ],
+  "d2b988143a7ae6b3": [
+    [
+      "limit"
+    ],
+    " limit, left over time"
+  ],
   "d62deebbf56a21aa": "Letzte 24 Std.",
   "31d67745f32ff01e": "7 Tage",
   "034099202926ab1d": "30 Tage",
@@ -42248,7 +42498,6 @@
   "c3a48b9bbe9004ae": "Verbrauchte Nutzung anzeigen",
   "3c6389b97a0c96f7": "Nutzungsbalken von 0 % bis 100 % Verbrauch füllen, statt die verbleibende Menge zu leeren.",
   "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
-  "8df7cab528d61531": "verbraucht",
   "e0baa87d79ec7ed5": [
     [
       "label"

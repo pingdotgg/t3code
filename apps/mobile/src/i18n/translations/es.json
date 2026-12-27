@@ -800,6 +800,7 @@
   "d78cfeb7477ba03b": "Esta conexión no puede leer archivos del host.",
   "774325636ca6ed11": "Este hilo no tiene una ruta de espacio de trabajo activa.",
   "2bf8727fc8b84460": "Abriendo archivo...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "Copiar ruta",
   "d3fb0919525e849b": "Este archivo contiene datos binarios y no se puede mostrar como texto.",
   "aba618e6a2fb5f83": "La vista previa se limita al primer MB de un archivo truncado.",
@@ -839,6 +840,11 @@
   "54b1dcb4f1e09e57": "Cargando PDF...",
   "78f92f77b25e0470": "No se pudo cargar el PDF",
   "64419c6b039ed4f0": "No se pudo cargar el PDF.",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "No se pudo explorar este ZIP",
   "af8f2a96e9672196": [
     [
@@ -5484,6 +5490,7 @@
     ],
     "."
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "fijado por el fork de Markdown",
   "5da8957fc626070a": [
     "incluido en ",
@@ -6985,6 +6992,17 @@
   "fb2fe827fc0ce688": "Sesión iniciada",
   "689e6589f69aad05": "Origen",
   "70fa821e7d835c51": "Créditos de restablecimiento",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "Por encima del ritmo",
   "552e139c0166cffe": "Al ritmo",
   "e9a32d3bc6c4b17d": "Por debajo del ritmo",
@@ -7140,6 +7158,9 @@
     " o posterior."
   ],
   "71c5c59d780cc21a": "Falló la transcripción de voz.",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "No se pudo enviar la respuesta",
   "a39bd5adbd093b60": "Te necesitan",
   "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
@@ -15440,6 +15461,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -18955,6 +19006,26 @@
       "program"
     ]
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "Vista previa limitada a archivos de menos de 50 MB.",
   "ad271893f311ae30": "Este archivo comprimido contiene más de 2048 entradas.",
   "81cddad25a0e45f4": "Una ruta del archivo comprimido es demasiado larga para previsualizarla.",
@@ -20705,6 +20776,8 @@
   "53207498f814efe0": "Mixto · Desactivar",
   "fd569def3acc6750": "Mixto · Activar",
   "8068c7a69e78a089": "Descartar mensaje",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     "Reducir ",
     [
@@ -23642,6 +23715,10 @@
       "label"
     ]
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "Agente gestionado por el proveedor. Su trabajo aparece en la transcripción.",
   "80c7d5ba3fa1bc47": "Abre el hilo de este agente",
   "1d6d80b2f96bbc4e": [
@@ -24745,6 +24822,7 @@
   "90a904efa41ed1d8": "Abrir ajustes del micrófono",
   "7b24d6356be51736": "Iniciar dictado",
   "6cd19936ba9f9f89": "Reintentar dictado",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "La grabadora de voz no está lista. Inténtalo de nuevo.",
   "8aa3e3ac3bbc5255": "Actualiza T3 Code para transcribir en un entorno.",
   "60fbd9ca94b40a70": [

@@ -758,6 +758,7 @@
   "d78cfeb7477ba03b": "此连接无法读取主机文件。",
   "774325636ca6ed11": "此会话没有活跃的工作区路径。",
   "2bf8727fc8b84460": "正在打开文件...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "复制路径",
   "d3fb0919525e849b": "此文件包含二进制数据，无法以文本显示。",
   "aba618e6a2fb5f83": "仅预览被截断文件的前 1 MB。",
@@ -791,6 +792,11 @@
   "54b1dcb4f1e09e57": "正在加载 PDF...",
   "78f92f77b25e0470": "无法加载 PDF",
   "64419c6b039ed4f0": "无法加载 PDF。",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "无法浏览此 ZIP",
   "af8f2a96e9672196": [
     [
@@ -5238,6 +5244,7 @@
     ],
     " 版本。"
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "由 markdown 分支固定",
   "5da8957fc626070a": [
     "内置于 ",
@@ -6637,6 +6644,17 @@
   "fb2fe827fc0ce688": "已登录",
   "689e6589f69aad05": "来源",
   "70fa821e7d835c51": "重置额度",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "用量消耗偏快",
   "552e139c0166cffe": "用量消耗适中",
   "e9a32d3bc6c4b17d": "用量消耗偏慢",
@@ -6795,6 +6813,9 @@
     " 或更高版本的受支持设备。"
   ],
   "71c5c59d780cc21a": "语音转写失败。",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "无法发送回答",
   "a39bd5adbd093b60": "等你处理",
   "b309ef79a47395cb": "用一句话说明理由。无论你选哪个回答，它都会一并附上。",
@@ -13392,6 +13413,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -16716,6 +16767,26 @@
       "program"
     ]
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "预览仅支持小于 50 MB 的文件。",
   "ad271893f311ae30": "此压缩包包含超过 2,048 个条目。",
   "81cddad25a0e45f4": "压缩包中的某个路径过长，无法预览。",
@@ -18330,6 +18401,8 @@
   "53207498f814efe0": "不一致 · 设为关闭",
   "fd569def3acc6750": "不一致 · 设为开启",
   "8068c7a69e78a089": "关闭消息",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     "减少 ",
     [
@@ -21111,6 +21184,10 @@
       "label"
     ]
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "由提供方管理的智能体。其工作会显示在对话记录中。",
   "80c7d5ba3fa1bc47": "打开此智能体的会话",
   "1d6d80b2f96bbc4e": [
@@ -22123,6 +22200,7 @@
   "90a904efa41ed1d8": "打开麦克风设置",
   "7b24d6356be51736": "开始听写",
   "6cd19936ba9f9f89": "重试听写",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "录音器尚未就绪。请重试。",
   "8aa3e3ac3bbc5255": "更新 T3 Code 以在环境上转写。",
   "60fbd9ca94b40a70": [

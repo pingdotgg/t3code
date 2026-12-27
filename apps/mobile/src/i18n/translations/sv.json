@@ -798,6 +798,7 @@
   "d78cfeb7477ba03b": "Den här anslutningen kan inte läsa värdens filer.",
   "774325636ca6ed11": "Tråden har ingen aktiv arbetsytesökväg.",
   "2bf8727fc8b84460": "Öppnar filen...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "Kopiera sökväg",
   "d3fb0919525e849b": "Filen innehåller binärdata och kan inte visas som text.",
   "aba618e6a2fb5f83": "Förhandsvisningen är begränsad till den första 1 MB av en avkortad fil.",
@@ -837,6 +838,11 @@
   "54b1dcb4f1e09e57": "Läser in PDF...",
   "78f92f77b25e0470": "Kunde inte läsa in PDF-filen",
   "64419c6b039ed4f0": "PDF-filen kunde inte läsas in.",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "Kunde inte bläddra i ZIP-filen",
   "af8f2a96e9672196": [
     [
@@ -5484,6 +5490,7 @@
     ],
     "-version hittades."
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "fäst av markdown-forken",
   "5da8957fc626070a": [
     "inkluderad i ",
@@ -6972,6 +6979,17 @@
   "fb2fe827fc0ce688": "Inloggad",
   "689e6589f69aad05": "Källa",
   "70fa821e7d835c51": "Återställningskrediter",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "Före takten",
   "552e139c0166cffe": "I takt",
   "e9a32d3bc6c4b17d": "Under takten",
@@ -7127,6 +7145,9 @@
     " eller senare."
   ],
   "71c5c59d780cc21a": "Rösttranskriberingen misslyckades.",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "Kunde inte skicka svaret",
   "a39bd5adbd093b60": "Behöver dig",
   "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
@@ -15413,6 +15434,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -18928,6 +18979,26 @@
       "program"
     ]
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "Förhandsvisning är begränsad till filer under 50 MB.",
   "ad271893f311ae30": "Det här arkivet innehåller fler än 2 048 poster.",
   "81cddad25a0e45f4": "En sökväg i arkivet är för lång för att förhandsvisas.",
@@ -20675,6 +20746,8 @@
   "53207498f814efe0": "Blandat · Slå av",
   "fd569def3acc6750": "Blandat · Slå på",
   "8068c7a69e78a089": "Stäng meddelandet",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     "Minska ",
     [
@@ -23574,6 +23647,10 @@
       "label"
     ]
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "Leverantörshanterad agent. Dess arbete visas i transkriptet.",
   "80c7d5ba3fa1bc47": "Öppnar agentens tråd",
   "1d6d80b2f96bbc4e": [
@@ -24675,6 +24752,7 @@
   "90a904efa41ed1d8": "Öppna mikrofoninställningar",
   "7b24d6356be51736": "Starta diktering",
   "6cd19936ba9f9f89": "Försök diktera igen",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "Röstinspelaren är inte redo. Försök igen.",
   "8aa3e3ac3bbc5255": "Uppdatera T3 Code för att transkribera i en miljö.",
   "60fbd9ca94b40a70": [

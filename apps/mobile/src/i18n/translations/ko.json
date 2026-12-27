@@ -752,6 +752,7 @@
   "d78cfeb7477ba03b": "이 연결로는 호스트 파일을 읽을 수 없습니다.",
   "774325636ca6ed11": "이 스레드에는 활성 작업 영역 경로가 없습니다.",
   "2bf8727fc8b84460": "파일 여는 중...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "경로 복사",
   "d3fb0919525e849b": "이 파일에는 바이너리 데이터가 들어 있어 텍스트로 표시할 수 없습니다.",
   "aba618e6a2fb5f83": "잘린 파일의 미리 보기는 처음 1MB로 제한됩니다.",
@@ -785,6 +786,11 @@
   "54b1dcb4f1e09e57": "PDF 불러오는 중...",
   "78f92f77b25e0470": "PDF를 불러올 수 없습니다",
   "64419c6b039ed4f0": "PDF를 불러올 수 없습니다.",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "이 ZIP을 탐색할 수 없습니다",
   "af8f2a96e9672196": [
     [
@@ -5202,6 +5208,7 @@
     ],
     " 릴리스가 없습니다."
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "markdown 포크에서 고정",
   "5da8957fc626070a": [
     [
@@ -6588,6 +6595,17 @@
   "fb2fe827fc0ce688": "로그인됨",
   "689e6589f69aad05": "소스",
   "70fa821e7d835c51": "초기화 크레딧",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "예상보다 빠름",
   "552e139c0166cffe": "예상대로",
   "e9a32d3bc6c4b17d": "예상보다 느림",
@@ -6745,6 +6763,9 @@
     " 이상을 실행하는 지원 기기가 필요합니다."
   ],
   "71c5c59d780cc21a": "음성 받아쓰기에 실패했습니다.",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "답변을 보낼 수 없습니다",
   "a39bd5adbd093b60": "확인 필요",
   "b309ef79a47395cb": "이유를 한 문장으로 적어 주세요. 어떤 답변을 고르든 함께 전달됩니다.",
@@ -13289,6 +13310,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -16615,6 +16666,26 @@
     ],
     " 실행함"
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "50MB 미만 파일만 미리 볼 수 있습니다.",
   "ad271893f311ae30": "이 압축 파일에는 항목이 2,048개를 넘게 들어 있습니다.",
   "81cddad25a0e45f4": "압축 파일 경로가 너무 길어 미리 볼 수 없습니다.",
@@ -18224,6 +18295,8 @@
   "53207498f814efe0": "혼합 · 끄기",
   "fd569def3acc6750": "혼합 · 켜기",
   "8068c7a69e78a089": "메시지 닫기",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     [
       "label"
@@ -20983,6 +21056,10 @@
     ],
     " 중지"
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "제공자가 관리하는 에이전트입니다. 작업 내용은 대화 기록에 표시됩니다.",
   "80c7d5ba3fa1bc47": "이 에이전트의 스레드를 엽니다",
   "1d6d80b2f96bbc4e": [
@@ -21994,6 +22071,7 @@
   "90a904efa41ed1d8": "마이크 설정 열기",
   "7b24d6356be51736": "받아쓰기 시작",
   "6cd19936ba9f9f89": "받아쓰기 다시 시도",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "음성 녹음기가 준비되지 않았습니다. 다시 시도하세요.",
   "8aa3e3ac3bbc5255": "환경에서 받아쓰려면 T3 Code를 업데이트하세요.",
   "60fbd9ca94b40a70": [

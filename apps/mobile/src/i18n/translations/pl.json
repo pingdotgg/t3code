@@ -894,6 +894,7 @@
   "d78cfeb7477ba03b": "To połączenie nie może odczytać plików hosta.",
   "774325636ca6ed11": "Ten wątek nie ma aktywnej ścieżki obszaru roboczego.",
   "2bf8727fc8b84460": "Otwieranie pliku...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "Skopiuj ścieżkę",
   "d3fb0919525e849b": "Ten plik zawiera dane binarne i nie można go wyświetlić jako tekstu.",
   "aba618e6a2fb5f83": "Podgląd ograniczony do pierwszego 1 MB obciętego pliku.",
@@ -945,6 +946,11 @@
   "54b1dcb4f1e09e57": "Ładowanie PDF...",
   "78f92f77b25e0470": "Nie udało się wczytać PDF",
   "64419c6b039ed4f0": "Nie udało się wczytać pliku PDF.",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "Nie udało się przeglądać tego ZIP-a",
   "af8f2a96e9672196": [
     [
@@ -6052,6 +6058,7 @@
     ],
     "."
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "wersja przypięta przez fork Markdowna",
   "5da8957fc626070a": [
     "dołączone w ",
@@ -7702,6 +7709,17 @@
   "fb2fe827fc0ce688": "Zalogowano",
   "689e6589f69aad05": "Źródło",
   "70fa821e7d835c51": "Kredyty resetu",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "Powyżej tempa",
   "552e139c0166cffe": "W tempie",
   "e9a32d3bc6c4b17d": "Poniżej tempa",
@@ -7857,6 +7875,9 @@
     " lub nowszym."
   ],
   "71c5c59d780cc21a": "Transkrypcja głosowa nie powiodła się.",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "a39bd5adbd093b60": "Potrzebuje Ciebie",
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Towarzyszy dowolnej odpowiedzi, którą wybierzesz.",
@@ -19647,6 +19668,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -23548,6 +23599,26 @@
       "program"
     ]
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "Podgląd ograniczony do plików poniżej 50 MB.",
   "ad271893f311ae30": "To archiwum zawiera więcej niż 2048 wpisów.",
   "81cddad25a0e45f4": "Ścieżka w archiwum jest za długa do podglądu.",
@@ -25598,6 +25669,8 @@
   "53207498f814efe0": "Mieszane · Wyłączone",
   "fd569def3acc6750": "Mieszane · Włączone",
   "8068c7a69e78a089": "Zamknij wiadomość",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     "Zmniejsz ",
     [
@@ -28774,6 +28847,10 @@
       "label"
     ]
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "Agent zarządzany przez dostawcę. Jego praca pojawia się w transkrypcji.",
   "80c7d5ba3fa1bc47": "Otwiera wątek tego agenta",
   "1d6d80b2f96bbc4e": [
@@ -30013,6 +30090,7 @@
   "90a904efa41ed1d8": "Otwórz ustawienia mikrofonu",
   "7b24d6356be51736": "Rozpocznij dyktowanie",
   "6cd19936ba9f9f89": "Ponów dyktowanie",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
   "60fbd9ca94b40a70": [

@@ -116,6 +116,14 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     ),
   },
   {
+    key: "better-t3",
+    name: "Better T3",
+    version: msg("adapted features"),
+    license: "MIT",
+    source: "https://github.com/paolo-auletta/better-t3",
+    noticeText: mitNotice("Copyright (c) 2026 T3 Tools Inc.\nCopyright (c) 2026 Paolo Auletta"),
+  },
+  {
     key: "pele@1.8.0",
     name: "Pele (Mermaid SVG renderer)",
     version: "1.8.0",

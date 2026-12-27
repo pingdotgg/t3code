@@ -753,6 +753,7 @@
   "d78cfeb7477ba03b": "この接続ではホストのファイルを読み取れません。",
   "774325636ca6ed11": "このスレッドにはアクティブなワークスペースのパスがありません。",
   "2bf8727fc8b84460": "ファイルを開いています...",
+  "6eaa126ecd83239d": "Reference in message",
   "3ca50086601d8df1": "パスをコピー",
   "d3fb0919525e849b": "このファイルにはバイナリデータが含まれているため、テキストとして表示できません。",
   "aba618e6a2fb5f83": "プレビューは、切り詰められたファイルの最初の 1 MB に限られます。",
@@ -786,6 +787,11 @@
   "54b1dcb4f1e09e57": "PDF を読み込んでいます...",
   "78f92f77b25e0470": "PDF を読み込めませんでした",
   "64419c6b039ed4f0": "PDF を読み込めませんでした。",
+  "4c6d5b2058f59f36": "Point & comment",
+  "cb0d24691356e9db": "Region comment",
+  "719979312f837062": "Add an optional comment...",
+  "63d910456a3170e5": "Add to composer",
+  "ab87ea152d3c6e62": "Drag to select",
   "0510d67033913b3f": "この ZIP を閲覧できませんでした",
   "af8f2a96e9672196": [
     [
@@ -5151,6 +5157,7 @@
     ],
     " のリリースが見つかりませんでした。"
   ],
+  "4af602f201c5d500": "adapted features",
   "eef2e73fa6620cea": "markdown フォークで固定",
   "5da8957fc626070a": [
     [
@@ -6533,6 +6540,17 @@
   "fb2fe827fc0ce688": "サインイン済み",
   "689e6589f69aad05": "取得元",
   "70fa821e7d835c51": "リセットクレジット",
+  "a6fd0595bcaef333": "Custom range",
+  "d628242b03e805c5": [
+    "Pick an end day (up to ",
+    [
+      "days"
+    ],
+    " days)"
+  ],
+  "890dd0126f0ada02": "Pick a start day",
+  "72d1c7bd9f9a10ec": "Previous month",
+  "8b20245acb50edfd": "Next month",
   "b00acc791a8e0a29": "ペースより速い",
   "552e139c0166cffe": "ペースどおり",
   "e9a32d3bc6c4b17d": "ペースより遅い",
@@ -6690,6 +6708,9 @@
     " 以降を搭載した対応デバイスが必要です。"
   ],
   "71c5c59d780cc21a": "音声文字起こしに失敗しました。",
+  "4a1480de6c02a0ee": "Discard this recording?",
+  "f001884d79287515": "Your recording will continue until you discard it.",
+  "8da2cb2319c96a81": "Discard",
   "d5c3087874b4aaba": "回答を送信できませんでした",
   "a39bd5adbd093b60": "要対応",
   "b309ef79a47395cb": "理由を一文で。どの回答を選んでも一緒に送信されます。",
@@ -13140,6 +13161,36 @@
       }
     ]
   ],
+  "877de42e0fd6a655": [
+    "Burn rate: ",
+    [
+      "rate"
+    ],
+    "%/h"
+  ],
+  "09e75d10d8df6a08": [
+    "Lasts at least ",
+    [
+      "time"
+    ]
+  ],
+  "4357eaf8649ce216": "Empty now",
+  "dadd3b992139110f": [
+    "Runs out in ",
+    [
+      "time"
+    ]
+  ],
+  "c1463dda29d488d3": [
+    "Next reset: +",
+    [
+      "percent"
+    ],
+    "% in ",
+    [
+      "time"
+    ]
+  ],
   "a338ec1b5745c745": [
     [
       "count"
@@ -16436,6 +16487,26 @@
     ],
     " を実行しました"
   ],
+  "025b6c29fa4cb716": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " earlier update"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " earlier updates"
+        ]
+      }
+    ]
+  ],
   "49b406b255637447": "プレビューは 50 MB 未満のファイルに限定されています。",
   "ad271893f311ae30": "このアーカイブには 2,048 個を超えるエントリが含まれています。",
   "81cddad25a0e45f4": "アーカイブ内のパスが長すぎるため、プレビューできません。",
@@ -18040,6 +18111,8 @@
   "53207498f814efe0": "混在 · オフにする",
   "fd569def3acc6750": "混在 · オンにする",
   "8068c7a69e78a089": "メッセージを閉じる",
+  "5a396eeba2174be7": "Unable to add to chat",
+  "3470df0583347f94": "Check your draft and try again.",
   "95e2dbc011342486": [
     [
       "label"
@@ -20784,6 +20857,10 @@
     ],
     " を停止"
   ],
+  "ebc1e68255805ed3": "Add link…",
+  "4dd7ea102dc352fd": "Add link",
+  "e1bd9d2433f2f79e": "Paste a URL",
+  "e2168177e6f5ebe2": "Enter a valid web address.",
   "721cb639ea5ceb9c": "プロバイダーが管理するエージェントです。作業内容はトランスクリプトに表示されます。",
   "80c7d5ba3fa1bc47": "このエージェントのスレッドを開きます",
   "1d6d80b2f96bbc4e": [
@@ -21793,6 +21870,7 @@
   "90a904efa41ed1d8": "マイクの設定を開く",
   "7b24d6356be51736": "音声入力を開始",
   "6cd19936ba9f9f89": "音声入力を再試行",
+  "67772791fc3d198d": "Keep recording",
   "136e886dfbe5951a": "ボイスレコーダーの準備ができていません。もう一度お試しください。",
   "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
   "60fbd9ca94b40a70": [
