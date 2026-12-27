@@ -109,6 +109,19 @@ describe("editing a pasted diff", () => {
 describe("Enter in a list item", () => {
   it.each([
     [
+      "- first\n- [x] middle\n  - child\n- last",
+      "- first\n- [ ] \n- [x] middle\n  - child\n- last",
+    ],
+    ["+ [X]\tab", "+ [ ]\t\n+ [X]\tab"],
+  ])("keeps the checked item on the original line for %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, value.includes("middle") ? "middle" : "ab", 0);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
+  it.each([
+    [
       "8. Plan\n9. Build\n   - Test\n     - Deep",
       "8. Plan\n9. \n10. Build\n    - Test\n      - Deep",
     ],
@@ -137,6 +150,7 @@ describe("Enter in a list item", () => {
 
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
+    ["* [x] parent\n  * [x] ", "* [x] parent\n* "],
     ["* [ ] ", ""],
   ])("continues or leaves the task list from %j", (value, expected) => {
     using editor = makeEditor(value);
