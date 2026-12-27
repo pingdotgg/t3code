@@ -1163,9 +1163,18 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
+        // A report can arrive after T3 Connect was dropped, and nothing learned over it may return.
+        const { activeRoute } = input;
+        if (
+          (activeRoute.target._tag === "RelayConnectionTarget" ||
+            isRelayLearnedRoute(activeRoute)) &&
+          !hasRelayRoute(entry)
+        ) {
+          return Option.none<ConnectionCatalogEntry>();
+        }
         const routes = mergeLearnedRoutes({
           entry,
-          activeRoute: input.activeRoute,
+          activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
         });

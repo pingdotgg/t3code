@@ -691,6 +691,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         [RELAY_URL_SECRET, "https://relay.example.test"],
         [CLOUD_LINKED_USER_ID, "user-123"],
         [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+        [CLOUD_CLI_LINK_REQUESTED_SECRET, "true"],
       ],
       {
         wrapStore: (store) => ({
@@ -721,6 +722,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(yield* link.linkState()).toMatchObject({ linked: false });
       // The old credential must not outlive the URL it belonged to.
       expect(values.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe(false);
+      // Nor the link command outlive the install, or a restart could undo a later removal.
+      expect(values.has(CLOUD_CLI_LINK_REQUESTED_SECRET)).toBe(false);
 
       storageFails = false;
       yield* link.applyRelayConfig(config);

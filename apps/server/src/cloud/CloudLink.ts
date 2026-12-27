@@ -871,6 +871,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             RELAY_ISSUER_SECRET,
             stringToBytes(payload.relayIssuer ?? payload.relayUrl),
           );
+          // Before the credential, so an interrupted install can be renewed but not linked anew.
+          yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
           yield* secrets.set(
             RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
             stringToBytes(payload.environmentCredential),
@@ -887,7 +889,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
-      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       yield* requestAwarenessCatchUp();
       if (payload.endpointRuntime === null || options?.confirmedOrigin === undefined) {
         return {
