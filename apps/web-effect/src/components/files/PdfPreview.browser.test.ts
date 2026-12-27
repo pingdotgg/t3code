@@ -82,7 +82,12 @@ const mountPdf = (pdf: Blob) =>
       (url) => Effect.sync(() => URL.revokeObjectURL(url)),
     );
     const container = yield* Effect.acquireRelease(
-      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      Effect.sync(() => {
+        const container = document.createElement("div");
+        container.role = "dialog";
+        container.tabIndex = -1;
+        return document.body.appendChild(container);
+      }),
       (container) => Effect.sync(() => container.remove()),
     );
     yield* Layer.build(BrowserHost.mount(Host, { url }, container));
@@ -112,7 +117,8 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
         .toBe(true),
     );
 
-    region?.focus();
+    // A file dialog opens with focus outside the viewer.
+    container.focus();
     yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
     const find = yield* Effect.promise(() =>
       expectElement

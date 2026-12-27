@@ -259,7 +259,12 @@ const Control = Schema.Struct({
   canOperate: Schema.Boolean,
   controller: Schema.Literals(["agent", "you", "another-viewer", "unclaimed"]),
   dialog: Schema.NullOr(
-    Schema.Struct({ type: Schema.String, message: Schema.String, defaultValue: Schema.String }),
+    Schema.Struct({
+      dialogId: Schema.optionalKey(Schema.String),
+      type: Schema.String,
+      message: Schema.String,
+      defaultValue: Schema.String,
+    }),
   ),
 });
 
@@ -985,7 +990,15 @@ export const PreviewSurfaceNoDeps = Html.component({
     UpdatedPrompt: ($, { value }) => $.evolve({ promptText: value }),
     PressedAnswerDialog: ($, { accept }) =>
       $.evolve({
-        ...command($.model, BrowserAction.AnswerDialog({ accept, promptText: $.model.promptText })),
+        ...command(
+          $.model,
+          BrowserAction.AnswerDialog({
+            // The dialog the person saw: the server drops an answer once another has opened.
+            dialogId: $.model.control?.dialog?.dialogId,
+            accept,
+            promptText: $.model.promptText,
+          }),
+        ),
       }),
     PressedChooseFiles: ($) => {
       const chooser = $.model.fileChooser;

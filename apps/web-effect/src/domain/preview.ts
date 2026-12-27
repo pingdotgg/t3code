@@ -11,6 +11,10 @@ export const BrowserAction = UiSchema.TaggedEnum({
   SetViewport: { setting: PreviewViewportSetting },
   TakeControl: {},
   ReleaseControl: {},
-  AnswerDialog: { accept: Schema.Boolean, promptText: Schema.String },
+  AnswerDialog: {
+    dialogId: Schema.optional(Schema.String),
+    accept: Schema.Boolean,
+    promptText: Schema.String,
+  },
 });
 export type BrowserAction = typeof BrowserAction.Type;

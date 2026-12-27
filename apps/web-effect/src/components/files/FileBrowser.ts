@@ -1246,6 +1246,7 @@ export const FileBrowserNoDeps = Html.component({
 
     return h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col bg-background")
+      .attr("data-file-browser-panel", "")
       .on(
         "keydown",
         ({ key, code, meta, ctrl, alt, shift }) =>

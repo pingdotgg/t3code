@@ -275,3 +275,22 @@ it("the capture notice says Copied! only once the path is copied, as apps/web (#
   s.resolve(WaitPathCopied, PreviewSurfaceMessage.ElapsedPathCopied());
   assert.isFalse(s.current.model.capture?.pathCopied);
 });
+
+it("an answer to a browser dialog names the dialog it answers, as apps/web (#66484)", () => {
+  const s = Story.start(PreviewSurfaceNoDeps, props)
+    .keepPending("settings")
+    .send(
+      PreviewSurfaceMessage.ReportedBrowser({
+        event: ServerBrowserEvent.ChangedControl({
+          canOperate: true,
+          controller: "you",
+          dialog: { dialogId: "dialog-2", type: "confirm", message: "Leave?", defaultValue: "" },
+        }),
+      }),
+    )
+    .send(PreviewSurfaceMessage.PressedAnswerDialog({ accept: true }));
+  assert.deepStrictEqual(
+    s.current.model.command?.action,
+    BrowserAction.AnswerDialog({ dialogId: "dialog-2", accept: true, promptText: "" }),
+  );
+});
