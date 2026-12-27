@@ -55,17 +55,16 @@ export function planClaudeSkillDispatch(
   /** Mentions from this offset on, such as appended attachment details, stay plain text. */
   mentionsUntil = prompt.length,
 ): ClaudeSkillDispatch | undefined {
-  // Attached terminal lines, file names and chip labels are data the user asked about.
+  // Attached terminal lines, diffs, file names and chip labels are data the user asked about.
   const isAttachedData = projectedComposerContextDataFinder(prompt);
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    const end = (match.index ?? 0) + match[0].length;
-    if (!skill || start < mentionsFrom || start >= mentionsUntil || isAttachedData(start, end)) {
+    if (!skill || start < mentionsFrom || start >= mentionsUntil || isAttachedData(start)) {
       return [];
     }
-    return [{ name, skill, start, end }];
+    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
   });
   const last = mentions.at(-1);
   if (!last) {

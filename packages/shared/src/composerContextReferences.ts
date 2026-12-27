@@ -16,6 +16,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
+import { isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -483,7 +484,14 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
         `range: ${record.rangeLabel} (${record.startIndex}-${record.endIndex})`,
         `section: ${record.sectionTitle}`,
       ];
-      if (record.text.trim()) lines.push("comment:", indent(record.text.trim()));
+      if (record.text.trim()) {
+        const text = record.text.trim();
+        // Someone else's words, imported from a pull request, name no skill for this user.
+        lines.push(
+          "comment:",
+          indent(isUserAuthoredReviewComment(record) ? text : separateSkillSigils(text)),
+        );
+      }
       if (record.diff.trim()) {
         lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.replace(/\n+$/, "")));
       }
@@ -594,31 +602,77 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
-const MARKER_LABEL_HEAD = /\[[A-Z][^[\]:;\n]*: [^;\]\n]*$/;
-const MARKER_LABEL_TAIL = /[^;\]\n]*; ref=[^[\]\s]+\]/y;
+const UNINDENTED_LINE = /\n(?! {2})/g;
+const ENTRY_OPEN = `<${CONTEXT_ENTRY_TAG} kind="`;
+const PREVIEW_FIELD_AFTER_COMMENT =
+  /targets: |requested visual changes:\n|screenshot: ref=|element \d+:\n/y;
+const MARKER_LABEL_END = /[;\]\n]/g;
+const MARKER_REF = /; ref=[^[\]\s]+\]/y;
+const MARKER_HEAD = /\[[A-Z][^[:]*: /;
 
 /**
- * Tells attached data (a marker's label, an envelope) from typed text in projected prompts.
- * Ask in ascending order: it reads forward once, and no further than the envelope after `start`.
+ * Tells attached data from the user's words in a projected prompt, for a `$name` at `start`.
+ * A marker's label and an envelope are data, except the comment the user wrote on a diff or a
+ * preview annotation. Ask in ascending order: each character is read at most once, and none
+ * past the line or label the last `start` is in.
  */
-export function projectedComposerContextDataFinder(
-  text: string,
-): (start: number, end: number) => boolean {
-  let envelopeStart = -1;
-  let envelopeEnd = 0;
-  return (start, end) => {
-    while (envelopeEnd <= start) {
-      envelopeStart = text.indexOf(MARKER_ENVELOPE_PREFIX, envelopeEnd);
-      const close = envelopeStart === -1 ? -1 : text.indexOf(ENVELOPE_CLOSE, envelopeStart);
-      if (envelopeStart === -1) envelopeStart = Infinity;
-      envelopeEnd = close === -1 ? Infinity : close + ENVELOPE_CLOSE.length;
+export function projectedComposerContextDataFinder(text: string): (start: number) => boolean {
+  let scanned = 0;
+  // The next unindented envelope line, at its newline; -1 outside an envelope.
+  let line = -1;
+  let kind: "review" | "preview" | "other" = "other";
+  let authored = false;
+  let labelEnd = 0;
+  let labelFrom = Infinity;
+  return (start) => {
+    while (line === -1 || line < start) {
+      if (line === -1) {
+        const open = text.slice(scanned, start).indexOf(MARKER_ENVELOPE_PREFIX);
+        if (open === -1) break;
+        line = scanned + open + 1;
+      }
+      const at = line + 1;
+      if (text.startsWith(ENVELOPE_CLOSE, at)) {
+        scanned = at;
+        line = -1;
+        continue;
+      }
+      if (text.startsWith(ENTRY_OPEN, at)) {
+        const entry = at + ENTRY_OPEN.length;
+        kind = text.startsWith('review-comment"', entry)
+          ? "review"
+          : text.startsWith('preview-annotation"', entry)
+            ? "preview"
+            : "other";
+        authored = false;
+      } else if (kind === "review") {
+        authored = text.startsWith("comment:\n", at);
+      } else if (kind === "preview") {
+        PREVIEW_FIELD_AFTER_COMMENT.lastIndex = at;
+        // A preview comment is not indented, so it runs until the next field.
+        authored = authored
+          ? !PREVIEW_FIELD_AFTER_COMMENT.test(text)
+          : text.startsWith("comment: ", at);
+      }
+      UNINDENTED_LINE.lastIndex = at;
+      line = UNINDENTED_LINE.exec(text)?.index ?? Infinity;
     }
-    if (envelopeStart < start) return true;
-    MARKER_LABEL_TAIL.lastIndex = end;
-    return (
-      MARKER_LABEL_TAIL.test(text) &&
-      MARKER_LABEL_HEAD.test(text.slice(text.lastIndexOf("\n", start) + 1, start))
-    );
+    if (line !== -1) return !authored;
+    scanned = start;
+    if (start >= labelEnd) {
+      const floor = labelEnd;
+      MARKER_LABEL_END.lastIndex = start;
+      labelEnd = MARKER_LABEL_END.exec(text)?.index ?? text.length;
+      labelFrom = Infinity;
+      MARKER_REF.lastIndex = labelEnd;
+      if (MARKER_REF.test(text)) {
+        let from = start;
+        while (from > floor && !";]\n".includes(text.charAt(from - 1))) from--;
+        const head = MARKER_HEAD.exec(text.slice(from, labelEnd));
+        if (head) labelFrom = from + head.index + head[0].length;
+      }
+    }
+    return start >= labelFrom;
   };
 }
 

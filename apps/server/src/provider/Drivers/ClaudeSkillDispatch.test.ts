@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   planClaudeSkillDispatch,
+  steerInvokesClaudeSkill,
   waitingSteerNamesClaudeSkill,
   type ClaudeSkillTarget,
 } from "./ClaudeSkillDispatch.ts";
@@ -104,6 +105,67 @@ describe("planClaudeSkillDispatch", () => {
         leadingText: `${first}\n\n/review it`,
         commandText: "/review it",
       });
+    });
+
+    const reviewComment = (
+      extra: { sectionId?: string; diff?: string } = {},
+    ): ComposerContextRecord => ({
+      version: 1,
+      contextId: "ctx_r" as ComposerContextId,
+      kind: "review-comment",
+      label: "a.ts L1",
+      sectionId: "working-tree",
+      sectionTitle: "Working tree",
+      filePath: "a.ts",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "L1",
+      text: "Please run $review on this change\nand nothing else",
+      diff: "+run $implement here",
+      ...extra,
+    });
+    const reviewChip = "[a.ts L1](t3-context://v1/review-comment/ctx_r)";
+
+    it("runs a skill the user asked for in a diff comment, not one named in the diff", () => {
+      const prompt = projectComposerContextForProvider({
+        text: reviewChip,
+        records: [reviewComment()],
+      });
+      const dispatch = planClaudeSkillDispatch(prompt, SKILLS);
+      expect(dispatch?.commandText.startsWith("/review on this change\n")).toBe(true);
+      expect(dispatch?.leadingText).toContain("+run $implement here");
+      expect(steerInvokesClaudeSkill(prompt, SKILLS)).toBe(true);
+    });
+
+    it("sends no command for a comment imported from a pull request", () => {
+      const prompt = projectComposerContextForProvider({
+        text: reviewChip,
+        records: [reviewComment({ sectionId: "pull-request:1", diff: "" })],
+      });
+      expect(planClaudeSkillDispatch(prompt, SKILLS)).toBeUndefined();
+    });
+
+    it("runs a skill the user asked for in a preview annotation comment", () => {
+      const prompt = projectComposerContextForProvider({
+        text: "[Note](t3-context://v1/preview-annotation/ctx_p)",
+        records: [
+          {
+            version: 1,
+            contextId: "ctx_p" as ComposerContextId,
+            kind: "preview-annotation",
+            label: "Note",
+            annotationId: "a1",
+            pageUrl: "http://localhost:3000/",
+            pageTitle: "use $review",
+            comment: "tidy this\n$implement this layout",
+            targetSummary: "button $review",
+            styleChanges: [],
+          },
+        ],
+      });
+      expect(planClaudeSkillDispatch(prompt, SKILLS)?.commandText).toMatch(
+        /^\/implement this layout\ntargets: button \$review\n/,
+      );
     });
 
     it("ignores a skill named in appended attachment details", () => {
