@@ -20,6 +20,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
@@ -100,7 +101,7 @@ function mergePendingComments(
 
 function load(): Promise<void> {
   loading ??= Promise.resolve()
-    .then(() => t3Platform().readCacheFile(COMMENTS_FILE))
+    .then(() => readDocumentFileMovedFromCache(t3Platform(), COMMENTS_FILE))
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -138,7 +139,10 @@ function save(): Promise<void> {
           items.length === 0 ? [] : [[key, items.map((item) => item.record)] as const],
         ),
       );
-      return t3Platform().writeCacheFile(COMMENTS_FILE, encodeDocument({ version: 1, comments }));
+      return t3Platform().writeDocumentFile(
+        COMMENTS_FILE,
+        encodeDocument({ version: 1, comments }),
+      );
     })
     // A failed write leaves the comments in memory; the next edit writes again.
     .catch(() => undefined);

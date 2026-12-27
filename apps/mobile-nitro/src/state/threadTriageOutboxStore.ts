@@ -5,6 +5,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { whenLaunchSettled } from "../platform/startupTrace.ts";
 
@@ -15,18 +16,6 @@ const OUTBOX_FILE = "thread-triage-outbox.json";
 let stored: string | null | undefined;
 // An interrupted update's promise keeps running, so updates queue here rather than on the fiber.
 let settled: Promise<void> = Promise.resolve();
-
-async function readOutbox(): Promise<string | null> {
-  const platform = t3Platform();
-  const text = await platform.readDocumentFile(OUTBOX_FILE);
-  if (text !== undefined) return text;
-  // Earlier builds kept the outbox in the cache directory, which the OS can purge. Move it once.
-  const cached = await platform.readCacheFile(OUTBOX_FILE);
-  if (cached === undefined) return null;
-  await platform.writeDocumentFile(OUTBOX_FILE, cached);
-  await platform.removeCacheFiles(OUTBOX_FILE);
-  return cached;
-}
 
 /**
  * apps/mobile's mobileThreadTriageOutboxStore: a documents file, so neither the OS purging the
@@ -40,7 +29,7 @@ export const nitroThreadTriageOutboxStore = makeThreadTriageOutboxStore((next) =
           // The outbox reads on every shell status, the first ones during cold launch. The file
           // waits for the first Chats rows; the replay of what it holds waits on this read.
           await whenLaunchSettled();
-          stored = await readOutbox();
+          stored = (await readDocumentFileMovedFromCache(t3Platform(), OUTBOX_FILE)) ?? null;
         }
         const value = next(stored);
         if (value === null) return;

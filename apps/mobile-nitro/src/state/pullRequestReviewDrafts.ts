@@ -12,10 +12,11 @@ import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
+import { readDocumentFileMovedFromCache } from "../platform/documentFile.ts";
 import { t3Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 
-/** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
+/** apps/mobile's usePullRequestReviewDraft store, kept as a documents file. */
 const DRAFTS_FILE = "pull-request-drafts.json";
 const SAVE_DELAY_MS = 200;
 
@@ -34,8 +35,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 
 function load() {
-  loading ??= t3Platform()
-    .readCacheFile(DRAFTS_FILE)
+  loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
     .then((raw) => {
       saved = decodeReviewDrafts(raw);
       const typed = appAtomRegistry.get(state).drafts;
@@ -68,7 +68,7 @@ function flush(): Promise<boolean> {
       ),
     );
     try {
-      await t3Platform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
+      await t3Platform().writeDocumentFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
       saved = current.drafts;
       if (appAtomRegistry.get(state).error !== null)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
