@@ -83,6 +83,11 @@ describe("appendTerminalOutput", () => {
     expect(feed(["\u001b[31mred\n", "still red\n", "and here"], 10).text).toBe(
       "\u001b[0;31mand here",
     );
+    // Restoring the colour can add more characters than the cut removed.
+    const cropped = feed(["\u001b[31m!xxxxxxxx"], 8);
+    expect(cropped).toMatchObject({ text: "\u001b[0;31mxxxxxxxx", truncated: true });
+    expect(appendTerminalOutput(cropped, "\r\u001b[Kok", 8).truncated).toBe(true);
+    expect(feed(["\u001b[31mxxxxxxxx"], 8).truncated).toBe(false);
     for (let max = 1; max < 20; max += 1) {
       expect(
         spans(feed(["aaaa\u001b[31mbbbb\u001b[0mcccc"], max).text)
