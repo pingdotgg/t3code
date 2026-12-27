@@ -26,7 +26,6 @@ import {
   type RelayHostRequest,
   type RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { deadlineAfter, secondTick } from "@t3tools/client-runtime/clock";
 import * as Schema from "effect/Schema";
 import * as Context from "effect/Context";
@@ -67,8 +66,7 @@ export const deregisterManagedRelayEnvironmentCommand = createRuntimeCommand(
     scheduler: managedRelayMutationScheduler,
     concurrency: {
       mode: "serial",
-      key: (input: { readonly accountId: string; readonly environmentId: EnvironmentId }) =>
-        input.accountId,
+      key: (input: Parameters<typeof deregisterManagedRelayEnvironment>[1]) => input.accountId,
     },
     execute: (input, registry) => deregisterManagedRelayEnvironment(registry, input),
   },

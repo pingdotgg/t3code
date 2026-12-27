@@ -159,21 +159,31 @@ describe("hostRequestNotice", () => {
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
 
-  it.effect("rejects deregistration after the account changes", () =>
+  it.effect("deregisters only the link the user saw, on the account they saw it on", () =>
     Effect.gen(function* () {
-      const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: true }));
+      const unlinkEnvironment = vi.fn(() => Effect.succeed({ ok: false }));
       setSession();
+      const deregister = (accountId: string) =>
+        deregisterManagedRelayEnvironment(registry, {
+          accountId,
+          environmentId: environment.environmentId,
+          linkedAt: environment.linkedAt,
+        }).pipe(
+          Effect.provideService(
+            ManagedRelay.ManagedRelayClient,
+            createClient({ unlinkEnvironment }),
+          ),
+          Effect.flip,
+        );
 
-      const error = yield* deregisterManagedRelayEnvironment(registry, {
-        accountId: "previous-account",
-        environmentId: environment.environmentId,
-      }).pipe(
-        Effect.provideService(ManagedRelay.ManagedRelayClient, createClient({ unlinkEnvironment })),
-        Effect.flip,
-      );
-
-      expect(error).toBeInstanceOf(ManagedRelaySessionError);
+      expect(yield* deregister("previous-account")).toBeInstanceOf(ManagedRelaySessionError);
       expect(unlinkEnvironment).not.toHaveBeenCalled();
+
+      // Linked again while the confirmation was open: the relay keeps the new link.
+      expect(yield* deregister("account-1")).toBeInstanceOf(ManagedRelaySessionError);
+      expect(unlinkEnvironment).toHaveBeenCalledWith(
+        expect.objectContaining({ linkedAt: environment.linkedAt }),
+      );
     }),
   );
 

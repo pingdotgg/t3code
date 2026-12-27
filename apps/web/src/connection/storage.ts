@@ -844,7 +844,7 @@ export const layer = Layer.effectContext(
     const threadWriteOrder = makeThreadCacheWriteOrder();
 
     const targetStore = Persistence.ConnectionTargetStore.of({
-      list: catalog.read.pipe(
+      list: catalog.readStored.pipe(
         Effect.map((document) => document.targets),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
@@ -854,6 +854,10 @@ export const layer = Layer.effectContext(
       ),
       listRemoved: catalog.readStored.pipe(
         Effect.map((document) => document.removedEnvironmentIds ?? []),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
+      listUnlisted: catalog.readStored.pipe(
+        Effect.map((document) => document.unlistedEnvironmentIds ?? []),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
       listPinned: catalog.read.pipe(

@@ -418,9 +418,11 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly payload: RelayEnvironmentLinkRequest;
     }) => Effect.Effect<RelayEnvironmentLinkResponse, ManagedRelayClientError>;
+    /** With `linkedAt`, `ok` is false when that link is gone. One made since then stays. */
     readonly unlinkEnvironment: (input: {
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
+      readonly linkedAt?: string;
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
@@ -1004,6 +1006,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
           .unlinkEnvironment({
             headers: bearerHeaders(input.clerkToken),
             params: { environmentId: input.environmentId },
+            query: input.linkedAt === undefined ? {} : { linkedAt: input.linkedAt },
           })
           .pipe(
             Effect.mapError(relayRequestError("unlink relay environment")),
