@@ -1897,9 +1897,7 @@ export function createServerEnvironmentAtoms<R, E>(
           old !== null &&
           (old.namesRetired !== 1 ||
             ((old.modelNamesVersion ?? 0) < WRAPPED_MODEL_NAMES_VERSION &&
-              old.prompts.some(
-                ({ m, f }) => m === undefined && (f === "opencode" || f === "other"),
-              )));
+              old.prompts.some(({ m }) => m === undefined)));
         if (old !== null && !refreshNames && old.fromThreads !== 1 && hasCompleteWrappedSpend(old))
           return Effect.succeed(old);
         const read = request(WS_METHODS.serverGetWrappedHistory, input).pipe(
