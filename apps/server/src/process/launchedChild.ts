@@ -28,7 +28,14 @@ export type Spawn = (
   options: LaunchOptions,
 ) => NodeChildProcess.ChildProcess | LaunchedChild;
 
-export const spawnNative: Spawn = (command, args, options) =>
+/** Unlike the launcher, it can also pass one of this process's own fds on. */
+export const spawnNative = (
+  command: string,
+  args: ReadonlyArray<string>,
+  options: Omit<LaunchOptions, "stdio"> & {
+    readonly stdio: ReadonlyArray<"pipe" | "ignore" | number>;
+  },
+): NodeChildProcess.ChildProcess =>
   NodeChildProcess.spawn(command, args, { ...options, stdio: [...options.stdio] });
 
 /** A ChildProcess whose streams exist at once and connect when the command starts. */

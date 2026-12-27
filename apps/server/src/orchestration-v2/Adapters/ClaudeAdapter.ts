@@ -695,13 +695,13 @@ function findProcessRootInTable(
 /**
  * What Claude Code runs before each Bash command when `CLAUDE_ENV_FILE` names it: the shell holds
  * this file open, and so do the jobs it starts, also once it has exited. `inherited` is the file
- * the variable named before.
+ * the variable named before; an fd 9 it opened stays as it is.
  */
 function claudeHeldFileScript(file: string, inherited: string | undefined) {
   const quote = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
   return [
     ...(inherited ? [`[ -r ${quote(inherited)} ] && . ${quote(inherited)}`] : []),
-    `[ -r ${quote(file)} ] && exec 9<${quote(file)}`,
+    `{ true >&9; } 2>/dev/null || { [ -r ${quote(file)} ] && exec 9<${quote(file)}; }`,
     ":\n",
   ].join("\n");
 }
@@ -2136,6 +2136,7 @@ export const makeClaudeQueryRunner = (
       };
       let descendants: ReturnType<typeof trackDescendants> | undefined;
       const cliId = NodeCrypto.randomUUID();
+      let heldFile: string | undefined;
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
         ((spawnOptions: ClaudeSpawnOptions) => {
@@ -2143,13 +2144,6 @@ export const makeClaudeQueryRunner = (
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
             stderrClosed = new Promise((resolve) => (stderrDone = resolve));
-            // The PowerShell tool drops the variables hooks set unless the file has only assignments.
-            const heldFile =
-              platform === "darwin" &&
-              unit === undefined &&
-              !spawnOptions.env.CLAUDE_CODE_USE_POWERSHELL_TOOL
-                ? path.join(spawnOptions.env.TMPDIR || "/tmp", `t3-claude-${cliId}.sh`)
-                : undefined;
             const child = spawnClaudeProcessGroup(
               unit === undefined
                 ? {
@@ -2179,13 +2173,6 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                if (heldFile !== undefined) {
-                  // Claude Code reads it at its first Bash command, long after this.
-                  const script = claudeHeldFileScript(heldFile, spawnOptions.env.CLAUDE_ENV_FILE);
-                  runFork(
-                    Effect.ignore(fileSystem.writeFileString(heldFile, script, { mode: 0o600 })),
-                  );
-                }
                 descendants = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`, heldFile);
               };
               if (child.pid !== undefined) track(child.pid);
@@ -2231,6 +2218,7 @@ export const makeClaudeQueryRunner = (
               session,
               options: { ...queryOptions, mcpServers: originalServers },
               cliMarker: platform !== "win32" ? cliId : undefined,
+              heldFile: () => heldFile,
               routes,
               directory: catalogDirectory,
               unit,
@@ -2272,6 +2260,25 @@ export const makeClaudeQueryRunner = (
             )
           : [];
       const closeStdio = Effect.sync(() => stdio?.close());
+      // The PowerShell tool drops the variables hooks set unless the file has only assignments.
+      const environment: NodeJS.ProcessEnv = options.env;
+      if (
+        platform === "darwin" &&
+        unit === undefined &&
+        options.spawnClaudeCodeProcess === undefined &&
+        !environment.CLAUDE_CODE_USE_POWERSHELL_TOOL
+      ) {
+        const file = path.join(environment.TMPDIR || "/tmp", `t3-claude-${cliId}.sh`);
+        // Written before the CLI starts, so a Bash shell never finds it missing or empty.
+        heldFile = yield* fileSystem
+          .writeFileString(file, claudeHeldFileScript(file, environment.CLAUDE_ENV_FILE), {
+            mode: 0o600,
+          })
+          .pipe(
+            Effect.as(file),
+            Effect.orElseSucceed(() => undefined),
+          );
+      }
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
@@ -2430,6 +2437,12 @@ export const makeClaudeQueryRunner = (
             ),
           ),
           Effect.onError(() => closeStdio),
+          // A tracked CLI's cleanup still needs the file, and removes it.
+          Effect.onError(() =>
+            heldFile === undefined || descendants !== undefined
+              ? Effect.void
+              : Effect.ignore(fileSystem.remove(heldFile)),
+          ),
         ),
       );
 

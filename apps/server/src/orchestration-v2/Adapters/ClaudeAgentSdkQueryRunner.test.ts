@@ -816,8 +816,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          // As Claude Code does, once the server has written the file.
-          'while [ -n "$CLAUDE_ENV_FILE" ] && [ ! -s "$CLAUDE_ENV_FILE" ]; do sleep 0.01; done',
           `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' sh -c '[ -z "$CLAUDE_ENV_FILE" ] || . "$CLAUDE_ENV_FILE"; sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
