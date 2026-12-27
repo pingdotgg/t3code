@@ -18,6 +18,7 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { isPromptCacheWarm } from "./IdleCompaction.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -202,6 +203,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     readonly threadId: ThreadId;
     readonly sourceRunId: RunId;
     readonly processLossCount?: number;
+    readonly unheldQueuedRunIds?: ReadonlyArray<RunId>;
     readonly cause?: BackgroundWorkLossCause;
   }) {
     const ids = { threadId: input.threadId, sourceRunId: input.sourceRunId };
@@ -278,6 +280,20 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       sourceMessage && isCompactionCommandMessage(sourceMessage) ? sourceMessage : undefined;
     if (sourceMessage && isNativeMaintenanceCommand(sourceMessage) && (!compact || settled))
       return yield* skip("maintenance-command");
+    // With nothing waiting, this /compact only pays off while the cache it was sent to beat is warm.
+    if (
+      compact &&
+      idleCompactionOf(compact) === "beforeCacheExpires" &&
+      !projection.runs.some(
+        (run) => run.status === "queued" && input.unheldQueuedRunIds?.includes(run.id),
+      ) &&
+      !isPromptCacheWarm(
+        projection.providerTurns,
+        source.providerThreadId,
+        DateTime.toEpochMillis(yield* DateTime.now),
+      )
+    )
+      return yield* skip("prompt-cache-expired");
     const note = restartContinuationNote(
       source,
       projection.runs,

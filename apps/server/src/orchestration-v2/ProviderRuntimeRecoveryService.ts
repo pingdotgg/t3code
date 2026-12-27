@@ -117,6 +117,11 @@ type ContinueRequest = Extract<
   { readonly type: "provider-runtime.continue" }
 >;
 
+/** Its continuation only reports lost background work, so it never retries a compaction. */
+function isSettledRun(run: OrchestrationV2Run): boolean {
+  return run.status === "completed" || run.status === "waiting";
+}
+
 /** An earlier restart already paused its runs, so its record is the only trace that they waited. */
 function restartQueue(
   runs: OrchestrationV2ThreadProjection["runs"],
@@ -1225,14 +1230,14 @@ export const make = Effect.gen(function* () {
               now,
             )
           : undefined;
-      const previous =
-        continuationRun && (yield* previousContinuation(projection.thread.id, continuationRun));
-      // Normal upgrades must not exhaust an unfinished turn's crash allowance.
-      const processLossCount =
-        1 +
-        (continuationRun?.status === "completed" || continuationRun?.status === "waiting"
-          ? 0
-          : (previous?.processLossCount ?? 0));
+      let processLossCount = 1;
+      let waitingRuns: ReturnType<typeof restartQueue> = {};
+      if (continuationRun && !isSettledRun(continuationRun)) {
+        const previous = yield* previousContinuation(projection.thread.id, continuationRun);
+        // Normal upgrades must not exhaust an unfinished turn's crash allowance.
+        processLossCount += previous?.processLossCount ?? 0;
+        waitingRuns = restartQueue(queuedRuns, previous);
+      }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
             {
@@ -1243,7 +1248,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
-                ...restartQueue(queuedRuns, previous),
+                ...waitingRuns,
               },
             },
           ]
@@ -1478,6 +1483,15 @@ export const make = Effect.gen(function* () {
             yield* DateTime.now,
           );
           if (!run) return;
+          const waitingRuns = isSettledRun(run)
+            ? {}
+            : restartQueue(
+                projection.runs,
+                // Without a paused run there is nothing for an earlier record to explain.
+                projection.runs.some((queued) => queued.status === "queued" && queued.queueHeld)
+                  ? yield* previousContinuation(threadId, run)
+                  : undefined,
+              );
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,
@@ -1491,7 +1505,7 @@ export const make = Effect.gen(function* () {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
                   processLossCount: 0,
-                  ...restartQueue(projection.runs, yield* previousContinuation(threadId, run)),
+                  ...waitingRuns,
                 },
               },
             ],
