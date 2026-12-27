@@ -1996,7 +1996,9 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
 );
 
 /**
- * A queued or dequeued wake, or a tool result followed by automatic compaction.
+ * True when `agy` still owes a reply: to a queued or dequeued high-priority wake, or to a tool
+ * result that compaction followed. A bare tool result does not count, because a released command
+ * or a worker continuation can end the turn on one.
  * Fails closed when records are missing, linked, or unreadable.
  */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
