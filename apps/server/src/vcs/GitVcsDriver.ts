@@ -3634,8 +3634,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
       // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
-      // go, or clean would apply its rules. A failed listing stops the restore before it changes
-      // anything; a targeted restore that got this far had no ignored file to delete.
+      // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
       const stagedIgnored: string[] = [];
       const addedArgs = [
         "-c",
@@ -3650,17 +3649,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "--",
         ...scope,
       ];
-      const added = mutationStarted
-        ? undefined
-        : yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: addedArgs,
-            maxOutputBytes: 1,
-            outputMode: "truncate",
-          });
+      const added = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: addedArgs,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+      });
       // Listing ignored paths costs ten times as much, and usually nothing is added.
-      if (added !== undefined && added.stdout.length > 0) {
+      if (added.stdout.length > 0) {
         const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
         yield* streamLines(operation, input.cwd, addedArgs, (line) => {
           if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.push(line);
