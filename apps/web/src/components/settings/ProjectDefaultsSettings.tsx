@@ -160,8 +160,8 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       description={
         isProjectScope
           ? undefined
-          : !unavailable && modelSource !== "project" && automaticModel
-            ? gt`Selected automatically.`
+          : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
+            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
             : undefined
       }
       status={

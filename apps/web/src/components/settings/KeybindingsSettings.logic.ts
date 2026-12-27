@@ -590,7 +590,9 @@ export function filterKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const textQuery = foldSearchText(query.trim());
   if (textQuery.length === 0) return rows;
-  if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
+  if (textQuery === "+") {
+    return rows.filter((row) => !row.isUnassigned && row.binding?.shortcut.key === "+");
+  }
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
   const matchesUnassigned = matches(
     resolve(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
@@ -606,14 +608,16 @@ export function filterKeybindingRows(
   return rows.filter((row) => {
     return (
       matches(commandSearchText(row.command, resolve)) ||
-      matches(row.key) ||
-      ((row.isUnassigned || row.binding === null) && matchesUnassigned) ||
-      (row.binding !== null &&
-        (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
-          shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
-      matches(row.when) ||
-      (row.binding !== null && matches(whenInWords(row.binding.whenAst, resolve, platform))) ||
-      (!row.isUnassigned && !row.when && matchesAlways) ||
+      // An unassigned row hides its old shortcut and condition, so neither may match.
+      (row.isUnassigned
+        ? matchesUnassigned
+        : matches(row.key) ||
+          matches(row.when) ||
+          (!row.when && matchesAlways) ||
+          (row.binding !== null &&
+            (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+              shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform) ||
+              matches(whenInWords(row.binding.whenAst, resolve, platform))))) ||
       matches(row.source) ||
       (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source])))
     );

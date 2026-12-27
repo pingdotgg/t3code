@@ -272,6 +272,26 @@ describe("composerDraftStore addImages", () => {
     ]);
   });
 
+  it("saves images in draft order when an earlier one is saved last", async () => {
+    const store = useComposerDraftStore.getState();
+    const first = makeImage({ id: "first", previewUrl: "blob:first" });
+    const second = makeImage({ id: "second", previewUrl: "blob:second", sizeBytes: 6 });
+    store.addImages(threadRef, [first, second]);
+    for (const image of [second, first]) {
+      const { id, name, mimeType, sizeBytes } = image;
+      const dataUrl = `data:${mimeType};base64,AA==`;
+      await store.appendPersistedAttachments(
+        threadRef,
+        [image],
+        [{ id, name, mimeType, sizeBytes, dataUrl }],
+      );
+    }
+
+    expect(
+      draftFor(threadId, TEST_ENVIRONMENT_ID)?.persistedAttachments.map(({ id }) => id),
+    ).toEqual(["first", "second"]);
+  });
+
   it("replaces an edited image in place and keeps its last save on disk when moved", () => {
     const store = useComposerDraftStore.getState();
     const first = makeImage({ id: "first", previewUrl: "blob:first" });
