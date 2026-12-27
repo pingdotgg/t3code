@@ -1076,6 +1076,10 @@ const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
     /^fatal: Not possible to fast-forward/m,
     "Both this branch and its upstream have new commits. Merge or rebase the upstream branch, then pull again.",
   ],
+  [
+    /^Your configuration specifies to merge with the ref /m,
+    "The upstream branch was not found on the remote. It may have been deleted or renamed. Switch branches, or set another upstream from a terminal, then pull again.",
+  ],
   // The same prefix also reports permission errors, which waiting cannot fix.
   [
     /^(?:error|fatal): (?:.+: )?Unable to create '.+\.lock': File exists/m,
