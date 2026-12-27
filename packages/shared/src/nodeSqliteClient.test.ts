@@ -605,6 +605,23 @@ it.effect("keeps read-only work inside a write transaction on the writer", () =>
   ),
 );
 
+it.effect("writes again after the writer stops, with the caller's pragmas intact", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
+      yield* sql`PRAGMA foreign_keys = ON`;
+      yield* sql`CREATE TABLE after_stop(name TEXT NOT NULL)`;
+      yield* Effect.promise(() => worker.terminate());
+
+      yield* sql`INSERT INTO after_stop VALUES ('saved')`;
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [{ name: "saved" }]);
+      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 1 }]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("fails a read-only transaction whose reader stops, then starts a new reader", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
