@@ -117,6 +117,8 @@ it.live("only cleans direct out folders of Android ROM and kernel source trees",
       "rom/build/envsetup.sh",
       "soong/build/soong/soong_ui.bash",
       "manifest/.repo/manifest.xml",
+      "manifest/out/soong/build.ninja",
+      "docs/.repo/manifest.xml",
       "kernel/Makefile",
       "kernel/Kconfig",
       "kernel/arch/arm64/Kconfig",
@@ -125,7 +127,7 @@ it.live("only cleans direct out folders of Android ROM and kernel source trees",
     ])
       yield* write(marker);
     const valid = ["rom", "soong", "manifest", "kernel"];
-    const protectedProjects = ["plain", "rom/tool", "partial"];
+    const protectedProjects = ["plain", "rom/tool", "partial", "docs"];
     for (const root of [...valid, ...protectedProjects]) yield* write(root + "/out/data");
     const paths = valid.map((root) => at(root + "/out"));
     const rejected = protectedProjects.map((root) => at(root + "/out"));

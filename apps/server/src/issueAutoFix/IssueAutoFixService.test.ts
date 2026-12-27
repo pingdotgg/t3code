@@ -577,3 +577,28 @@ it.effect("rejects an issue that became read-only during debounce", () => {
     expect(f.launches).toEqual([]);
   }).pipe(Effect.provide(f.layer));
 });
+
+it.effect("refuses auto-merge across subsequent sweeps when previously seen checks vanish", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    const { id: ruleId } = yield* service.upsertRule({
+      ...rule,
+      workflow: { autoMergeOnCiPass: true },
+    });
+    yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+    Object.assign(f.pr, {
+      checks: [{ status: "success" }],
+      viewerPermissions: { actions: ["merge", "delete-branch"], cleanMergeState: true },
+    });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    // Simulate CI checks disappearing across subsequent sweeps for the exact same headSha.
+    Object.assign(f.pr, { checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.actions).toEqual([]);
+  }).pipe(Effect.provide(f.layer));
+});

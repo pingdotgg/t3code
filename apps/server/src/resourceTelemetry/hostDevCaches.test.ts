@@ -211,7 +211,8 @@ it.live("scans distinct ccache locations and only cleans the chosen compiler cac
   Effect.gen(function* () {
     const { fs, host, at, write } = yield* fixture;
     const roots = [".cache/ccache", ".ccache", "custom/ccache"];
-    for (const root of [...roots, ".t3/private/ccache"]) yield* write(root + "/object");
+    for (const root of [...roots, ".t3/private/ccache"]) yield* write(root + "/ccache.conf");
+    yield* write("my-ccache-notes/journal.md");
     yield* write(".ssh/config");
     yield* write("objects/0/CACHEDIR.TAG");
     if (symlinksSupported) yield* fs.symlink(at(".ccache"), at("alias-ccache"));
@@ -224,6 +225,7 @@ it.live("scans distinct ccache locations and only cleans the chosen compiler cac
     expect(entries.every((e) => e.safety === "regenerable" && e.label === "ccache")).toBe(true);
     expect((yield* scan(at("objects"))).entries.map((e) => e.path)).toContain(at("objects"));
     for (const duplicateOrUnsafe of [
+      at("my-ccache-notes"),
       at("alias-ccache"),
       at(".ssh"),
       at(".ccache"),
@@ -243,8 +245,8 @@ it.live("scans distinct ccache locations and only cleans the chosen compiler cac
     );
     expect(result.deletedIds).toEqual([id]);
     expect(yield* fs.exists(at("custom/ccache"))).toBe(false);
-    expect(yield* fs.exists(at(".cache/ccache/object"))).toBe(true);
-    expect(yield* fs.exists(at(".ccache/object"))).toBe(true);
+    expect(yield* fs.exists(at(".cache/ccache/ccache.conf"))).toBe(true);
+    expect(yield* fs.exists(at(".ccache/ccache.conf"))).toBe(true);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

@@ -415,10 +415,15 @@ export const makeWorkflow = Effect.gen(function* () {
         status: "failed" as const,
         error: "Pull request does not match the automation branch.",
       };
+    const observedChecksHeadSha =
+      pr.headSha && (pr.checks.length > 0 || run.observedChecksHeadSha === pr.headSha)
+        ? pr.headSha
+        : null;
     const next: IssueAutoFixRun = {
       ...run,
       pullRequest: ref,
       checksState: checksState(pr),
+      observedChecksHeadSha,
       error: null,
       status: run.status === "ci_watching" ? "ci_watching" : "pr_open",
     };
@@ -482,9 +487,14 @@ export const makeWorkflow = Effect.gen(function* () {
       )
         return { ...next, error: "Could not verify the pull request source before merging." };
       if (fresh.state === "merged") return yield* finishMerge(fresh);
+      const hadChecksForHead = pr.checks.length > 0 || run.observedChecksHeadSha === pr.headSha;
+      const verifiedNext: IssueAutoFixRun =
+        fresh.headSha && fresh.checks.length > 0
+          ? { ...next, observedChecksHeadSha: fresh.headSha }
+          : next;
       if (
         fresh.headSha === pr.headSha &&
-        (pr.checks.length === 0 || fresh.checks.length > 0) &&
+        (!hadChecksForHead || fresh.checks.length > 0) &&
         mergeReady(fresh, method)
       )
         yield* prs.runAction({
@@ -493,6 +503,7 @@ export const makeWorkflow = Effect.gen(function* () {
           mergeMethod: method,
           expectedHeadSha: pr.headSha,
         });
+      return verifiedNext;
     }
     return next;
   });

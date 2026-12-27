@@ -100,14 +100,21 @@ function allowed(file: string) {
   );
 }
 
-async function isAndroidSourceTree(root: string) {
+async function isAndroidSourceTree(root: string, outDir: string) {
   const file = async (path: string) => (await metadata(NodePath.join(root, path)))?.isFile();
   const dir = async (path: string) => (await metadata(NodePath.join(root, path)))?.isDirectory();
+  const outFile = async (path: string) => (await metadata(NodePath.join(outDir, path)))?.isFile();
+  const outSubdir = async (path: string) =>
+    (await metadata(NodePath.join(outDir, path)))?.isDirectory();
   return (
     ((await dir("build")) &&
       ((await file("build/envsetup.sh")) ||
         ((await dir("build/soong")) && (await file("build/soong/soong_ui.bash"))))) ||
-    ((await dir(".repo")) && (await file(".repo/manifest.xml"))) ||
+    ((await dir(".repo")) &&
+      (await file(".repo/manifest.xml")) &&
+      ((await outSubdir("soong")) ||
+        (await outSubdir("target/product")) ||
+        (await outFile("build_date.txt")))) ||
     ((await file("Makefile")) && (await file("Kconfig")) && (await dir("arch")))
   );
 }
@@ -118,7 +125,7 @@ async function match(file: string, root: string, enabled = profiles) {
     if (!targets[profile].includes(name)) continue;
     let projectPath = NodePath.dirname(file);
     if (profile === "aosp") {
-      if (within(root, projectPath) && (await isAndroidSourceTree(projectPath)))
+      if (within(root, projectPath) && (await isAndroidSourceTree(projectPath, file)))
         return { profile, projectPath };
       continue;
     }

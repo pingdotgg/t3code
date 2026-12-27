@@ -353,14 +353,19 @@ async function inspect(volume: Volume, file: string, binary: boolean) {
 }
 
 async function isCompilerCache(root: string) {
-  // A misconfigured CCACHE_DIR must never mark an arbitrary directory as regenerable.
-  if (/(?:^|[._-])ccache(?:$|[._-])/i.test(NodePath.basename(root))) return true;
-  if ((await metadata(NodePath.join(root, "ccache.conf")))?.isFile()) return true;
+  // Require concrete ccache artifacts inside the directory; a matching folder name alone is never enough.
+  if (
+    (await metadata(NodePath.join(root, "ccache.conf")))?.isFile() ||
+    (await metadata(NodePath.join(root, "CACHEDIR.TAG")))?.isFile() ||
+    (await metadata(NodePath.join(root, "ccache.db")))?.isFile()
+  )
+    return true;
   for (const shard of "0123456789abcdef") {
     const dir = NodePath.join(root, shard);
     if (
       (await metadata(dir))?.isDirectory() &&
-      (await metadata(NodePath.join(dir, "CACHEDIR.TAG")))?.isFile()
+      ((await metadata(NodePath.join(dir, "CACHEDIR.TAG")))?.isFile() ||
+        (await metadata(NodePath.join(dir, "stats")))?.isFile())
     )
       return true;
   }
