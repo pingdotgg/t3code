@@ -7,6 +7,7 @@ import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  md4cFileLinkLabel,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import {
@@ -548,14 +549,6 @@ export function markdownWithInlineFileLinks(
   return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
 }
 
-// The native parser restores Markdown escapes within Windows drive paths. Character references
-// keep the generated label literal without changing the escaped link destination.
-function nativeFileLinkLabel(path: string, escaped: string): string {
-  return isWindowsDrivePath(path)
-    ? path.replace(/[\\[\]&|]/g, (char) => `&#${char.charCodeAt(0)};`)
-    : escaped;
-}
-
 function transformNativeMarkdown(
   input: string,
   fileLink: RegExp | undefined,
@@ -599,7 +592,7 @@ function transformNativeMarkdown(
         const edit = {
           start,
           end,
-          content: `[${nativeFileLinkLabel(code, escaped)}](<${escaped}>)`,
+          content: `[${md4cFileLinkLabel(code, escaped)}](<${escaped}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);
@@ -620,7 +613,7 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${nativeFileLinkLabel(path, escape(path))}](<${escape(href)}>)`,
+          content: `[${md4cFileLinkLabel(path, escape(path))}](<${escape(href)}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

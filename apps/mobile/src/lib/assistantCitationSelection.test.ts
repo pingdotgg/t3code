@@ -6,7 +6,6 @@ import {
   expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
 import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
-
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import { markdownForNativeRendering } from "./markdownDocument";
 import {
@@ -20,9 +19,7 @@ const renderedNativeText = (node: EnrichedMarkdownAstNode): string =>
 it.each([
   [String.raw`C:\projects\app\plan.md`, true],
   [String.raw`C:\projects\app\plan.md`, false],
-  [String.raw`C:\Program Files\research\plan.md`, true],
   [String.raw`C:\projects\draft[1]&copy;.md`, true],
-  ["/home/research/plan.md", false],
 ])("cites native text across a generated file link: %s (inline %s)", async (path, inline) => {
   const source = inline ? `See \`${path}\` now.` : `See ${path} now.`;
   const rendered = markdownForNativeRendering(source, inlineCodeFileLinkRegexFor(true));

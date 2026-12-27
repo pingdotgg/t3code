@@ -386,6 +386,12 @@ describe("markdownLinksJson", () => {
     expect(preparedMarkdown(markdown, false)).toContain(
       "[C:\\\\src\\\\app.ts](<C:\\\\src\\\\app.ts>)",
     );
+    // iOS's md4c would show, and cite, an escaped drive path with doubled backslashes.
+    const drivePaths = "Saved C:\\src\\app.ts and `C:\\my\nfiles\\b.ts`";
+    expect(preparedMarkdown(drivePaths, true)).toBe(
+      "Saved [C:&#92;src&#92;app.ts](<C:\\\\src\\\\app.ts>) and " +
+        "[C:&#92;my files&#92;b.ts](<C:\\\\my files\\\\b.ts>)",
+    );
     const emphasized = "Saved **/home/user/report.md**.";
     expect(preparedMarkdown(emphasized, false, false)).toBe(
       "Saved **[/home/user/report.md](</home/user/report.md>)**.",
