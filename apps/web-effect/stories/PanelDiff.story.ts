@@ -414,6 +414,51 @@ it.effect("a file unfolded by hand stays so when its Diff tab closes and opens a
   }).pipe(Effect.provide(foldedApp())),
 );
 
+const folder = (path: string) =>
+  Locator.and(HtmlLocator.role("treeitem"), Locator.attr("title", path));
+
+it.effect(
+  "the Diff file tree keeps folders collapsed when the panel opens again and the scope changes, as apps/web (#65938)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.click(HtmlLocator.role("button", { name: "Show file tree" }));
+      yield* play.click(folder("src"));
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+      yield* play.expect(folder("lib")).toHaveAttribute("aria-expanded", "true");
+      yield* play.click(HtmlLocator.role("button", { name: "Close Diff" }));
+      yield* play.expect(folder("src")).toBeAbsent();
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+      yield* play.expect(folder("lib")).toHaveAttribute("aria-expanded", "true");
+
+      yield* play.click(scope("Changes"));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Uncommitted" }));
+      yield* play.expect(region("lib/four.ts")).toExist();
+      yield* play.expect(folder("src")).toHaveAttribute("aria-expanded", "false");
+    }).pipe(
+      Effect.provide(
+        diffApp({
+          branch: {
+            files: [
+              { path: "src/a/one.ts", hunks: hunk("one") },
+              { path: "src/b/two.ts", hunks: hunk("two") },
+              { path: "lib/three.ts", hunks: hunk("three") },
+            ],
+          },
+          workingTree: {
+            files: [
+              { path: "src/a/one.ts", hunks: hunk("one") },
+              { path: "src/b/two.ts", hunks: hunk("two") },
+              { path: "lib/four.ts", hunks: hunk("four") },
+            ],
+          },
+        }),
+      ),
+    ),
+);
+
 // Runs after the story above, which unfolded the same thread's file in an app of its own.
 it.effect("a fresh app starts with none of an earlier app's folds", () =>
   Effect.gen(function* () {

@@ -253,7 +253,6 @@ export const DiffPanelModel = Schema.Struct({
   /** The client's default file state; a file the user toggled keeps its own. */
   filesCollapsed: Schema.Boolean,
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
-  collapsedFolders: Schema.Record(Schema.String, Schema.Boolean),
   copiedPath: Schema.NullOr(Schema.String),
   /** An action's failure, such as opening a file; shown above the diff until a refresh. */
   error: Schema.NullOr(Schema.String),
@@ -985,7 +984,7 @@ const middleTruncatedName = <M>(h: Html.H<M>, name: string, color: string) => {
 /** Builds folder/file rows, compressing single-child folders like the React tree. */
 function buildTreeRows(
   files: ReadonlyArray<{ readonly id: string; readonly patch: PatchFile }>,
-  collapsedFolders: Readonly<Record<string, boolean>>,
+  collapsedFolders: ReadonlySet<string>,
 ): ReadonlyArray<TreeRow> {
   interface Node {
     readonly folders: Map<string, Node>;
@@ -1018,7 +1017,7 @@ function buildTreeRows(
         current = nextNode;
       }
       rows.push({ kind: "folder", path, label, depth });
-      if (collapsedFolders[path] !== true) walk(current, path, depth + 1);
+      if (!collapsedFolders.has(path)) walk(current, path, depth + 1);
     }
     for (const file of node.files) {
       rows.push({
@@ -1559,7 +1558,6 @@ export const DiffPanelNoDeps = Html.component({
       diffLayout: DEFAULT_CLIENT_SETTINGS.diffLayout,
       filesCollapsed: DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed,
       collapsed: {},
-      collapsedFolders: {},
       copiedPath: null,
       error: null,
       commentDraft: null,
@@ -1883,17 +1881,27 @@ export const DiffPanelNoDeps = Html.component({
       );
     },
     ToggledAllFolders: ($, { folded }) =>
-      $.evolve({
-        collapsedFolders: folded
-          ? Object.fromEntries(
-              buildTreeRows(shownFiles($.model, diffOf($)).visible, {}).flatMap((row) =>
-                row.kind === "folder" ? [[row.path, true] as const] : [],
-              ),
-            )
-          : {},
-      }),
-    ToggledFolder: ($, { path }) =>
-      $.evolve({ collapsedFolders: (prev) => ({ ...prev, [path]: !prev[path] }) }),
+      $.run(
+        DiffViewSession.set({
+          panelKey: panelViewKey($.props),
+          collapsedFolders: folded
+            ? buildTreeRows(shownFiles($.model, diffOf($)).visible, new Set()).flatMap((row) =>
+                row.kind === "folder" ? [row.path] : [],
+              )
+            : [],
+        }),
+      ),
+    ToggledFolder: ($, { path }) => {
+      const folded = panelViewOf($.reads.diffView, panelViewKey($.props)).collapsedFolders;
+      return $.run(
+        DiffViewSession.set({
+          panelKey: panelViewKey($.props),
+          collapsedFolders: folded.has(path)
+            ? [...folded].filter((folder) => folder !== path)
+            : [...folded, path],
+        }),
+      );
+    },
     PressedTreeFile: ($, { id, path }) => {
       const view = withView($.model, $.reads, $.props);
       const collapsed = { ...view.collapsed, [id]: false };
@@ -3171,14 +3179,15 @@ export const DiffPanelNoDeps = Html.component({
             )
         : null;
 
-    const tree = buildTreeRows(visible, model.collapsedFolders);
+    const collapsedFolders = panelViewOf(h.reads.diffView, panelViewKey(props)).collapsedFolders;
+    const tree = buildTreeRows(visible, collapsedFolders);
     // apps/web's Pierre file tree: 24px rows, 18px a level, the file icon in the chevron's slot.
     const treeRow = (row: TreeRow) => {
       const indent = { paddingLeft: `${8 + row.depth * 18}px` };
       const rowClass =
         "flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
       if (row.kind === "folder") {
-        const folded = model.collapsedFolders[row.path] === true;
+        const folded = collapsedFolders.has(row.path);
         return PlainButton(h, { onPress: DiffPanelMessage.ToggledFolder({ path: row.path }) })
           .attr("role", "treeitem")
           .attr("aria-expanded", folded ? "false" : "true")
@@ -3221,10 +3230,10 @@ export const DiffPanelNoDeps = Html.component({
           h.span.class("shrink-0 text-xs font-medium", badgeColor).children(badge),
         );
     };
-    const folderPaths = buildTreeRows(visible, {}).flatMap((row) =>
+    const folderPaths = buildTreeRows(visible, new Set()).flatMap((row) =>
       row.kind === "folder" ? [row.path] : [],
     );
-    const anyFolded = folderPaths.some((path) => model.collapsedFolders[path] === true);
+    const anyFolded = folderPaths.some((path) => collapsedFolders.has(path));
     const treeHeader = h.div
       .class(
         "mb-3 flex h-7 min-h-7 shrink-0 items-center gap-1 border-b border-b-transparent bg-background px-2 text-xs text-muted-foreground",
