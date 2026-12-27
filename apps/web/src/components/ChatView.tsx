@@ -4329,6 +4329,9 @@ export default function ChatView(props: ChatViewProps) {
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
                   syncing={threadSyncPhase !== null}
+                  detailLoaded={serverProjection !== null}
+                  threadStatus={threadStatus}
+                  syncFailed={threadSyncPhase === "failed"}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
