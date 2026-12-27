@@ -576,6 +576,57 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect(
+    "[#66954] the answer to a question a restart cut off still owes the turn's result",
+    () => {
+      const parent = Thread.ref("cut-question-parent");
+      const child = Thread.ref("cut-question-child");
+      const outputSchema = {
+        type: "object",
+        properties: { color: { type: "string" } },
+        required: ["color"],
+      };
+      const request = Provider.userInputRequest(child, {
+        id: "ask-color",
+        responseMode: "message",
+      });
+      const questions = [{ id: "color", header: "Color", question: "Which color?", options: [] }];
+      return noContinueStory(
+        Story.runningTurn(parent, "delegate the choice"),
+        Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /get ready/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "READY")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /READY/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.send(child, "ask for a color", { outputSchema })),
+        Story.turnStarts(child, /ask for a color/),
+        Story.emit({
+          ...request,
+          build: (turn, ctx) =>
+            Effect.map(request.build(turn, ctx), (built) => ({
+              ...built,
+              events: built.events.map((event) =>
+                event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+                  ? { ...event, turnItem: { ...event.turnItem, questions } }
+                  : event,
+              ),
+            })),
+        }),
+
+        Story.reconcile("startup"),
+        Story.runs(child, ["completed", "cancelled"]),
+        Story.when(Thread.respond(child, "ask-color", { answers: { color: "Teal" } })),
+        Story.turnStarts(child, /Which color\?\nTeal$/),
+        Story.projection(child, (p) => {
+          assert.deepEqual(p.runs[2]?.outputSchema, outputSchema);
+        }),
+      );
+    },
+  );
+
   it.effect("[PR #15323] settles a restart-cancelled child when continuation is disabled", () => {
     const parent = Thread.ref("no-cont-child-parent");
     const child = Thread.ref("no-cont-child-worker");
