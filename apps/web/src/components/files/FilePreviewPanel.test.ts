@@ -523,6 +523,18 @@ describe("document preview contents", () => {
                     "text/plain": "cut-off SVG label",
                   },
                 },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "cut-off PNG label",
+                  },
+                },
+                {
+                  data: {
+                    "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+                    "text/plain": "a".repeat(256_001),
+                  },
+                },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
                 {
@@ -589,6 +601,16 @@ describe("document preview contents", () => {
               fallback: "<graphviz.graphs.Digraph>",
             },
             { kind: "text", text: "cut-off SVG label" },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "cut-off PNG label",
+            },
+            {
+              kind: "image",
+              text: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
+              fallback: "",
+            },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
@@ -1529,14 +1551,14 @@ describe("document preview contents", () => {
           '<mn>1</mn><mspace width="1em"/><mn>2</mn><mspace width="thinmathspace"/><mn>3</mn>' +
             '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>' +
             '<mspace width="5e-1em"/><mn>7</mn>',
-        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')}</h1></body></html>`,
+        )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')} ${math('<mi>𝑥</mi><mspace width="1em"/><mi>𝑦</mi>')}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
       { index: 0, title: "Lifting 5 kg and 10 000 stars" },
       { index: 1, title: "Case x=1 y=2" },
     ]);
-    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
+    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b 𝑥 𝑦");
   });
 
   it("keeps both MathML scripts of a number raised and lowered in EPUB chapter titles", async () => {
