@@ -58,11 +58,11 @@ export class DesktopLocalEnvironmentAuthSessionBootstrapError extends Schema.Tag
     if (this.unansweredOn === "wildcard") {
       return m(
         msg(
-          "The local T3 Code server didn't respond. Check whether a VPN or firewall is blocking local connections.",
+          "The local server didn't respond. Check whether a VPN or firewall is blocking local connections.",
         ),
       );
     }
-    if (this.unansweredOn === "specific") return m(msg("The local T3 Code server didn't respond."));
+    if (this.unansweredOn === "specific") return m(msg("The local server didn't respond."));
     return "Failed to create the local desktop bearer session.";
   }
 }
