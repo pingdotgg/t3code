@@ -700,6 +700,12 @@ export const gitVersionAtLeast = (versionOutput: string, minor: number): boolean
   return major > 2 || (major === 2 && Number(match[2]) >= minor);
 };
 
+// Git fetches from the first configured URL. Since Git 2.46 an empty value clears earlier URLs.
+export function configuredFetchUrl(urls: readonly string[], emptyResets: boolean): string | null {
+  const start = emptyResets ? urls.lastIndexOf("") + 1 : 0;
+  return urls[start]?.split("\n", 1)[0]?.trim() || null;
+}
+
 function commitPathspecs(filePaths: readonly string[], fromStdin: boolean) {
   // Status paths are repository-relative, while cwd can be a subdirectory.
   const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
@@ -6885,9 +6891,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Host CLIs check out a fork's head as `pr-<number>/<head>` or `<owner>/<head>`.
     if (branch.endsWith(`/${branchName}`)) {
       const prefix = branch.slice(0, -branchName.length - 1);
-      const url = yield* readConfigValue(cwd, `remote.${remoteName}.url`);
+      if (/^pr-\d+$/u.test(prefix)) return false;
+      const result = yield* executeGit(
+        "GitVcsDriver.tracksBase.fetchUrl",
+        cwd,
+        ["config", "-z", "--get-all", `remote.${remoteName}.url`],
+        { allowNonZeroExit: true },
+      );
+      if (result.stdoutTruncated) return null;
+      const urls = result.stdout.split("\0").slice(0, -1);
+      const url = configuredFetchUrl(urls, urls.includes("") && (yield* gitAtLeast(cwd, 46)));
       const owner = url && parseGitRemoteRepository(url)?.path.split("/")[0];
-      if (/^pr-\d+$/u.test(prefix) || prefix.toLowerCase() === owner?.toLowerCase()) return false;
+      if (prefix.toLowerCase() === owner?.toLowerCase()) return false;
     }
     const created = yield* executeGit(
       "GitVcsDriver.tracksBase.createdFrom",

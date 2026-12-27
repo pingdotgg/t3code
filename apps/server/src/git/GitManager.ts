@@ -105,6 +105,8 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import {
   checkedOutPullRequestKey,
+  configuredFetchUrl,
+  gitVersionAtLeast,
   isAliasOfUpstreamHead,
   isNonRepositoryGitStderr,
   isPullRequestWorktreeLocalBranchName,
@@ -400,19 +402,6 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .map(trimAsciiWhitespace)
     .filter((name) => name.length > 0);
 }
-
-// Git fetches from the first configured URL; from Git 2.46 an empty value clears the ones before it.
-function configuredFetchUrl(urls: readonly string[], emptyResets: boolean): string | null {
-  const start = emptyResets ? urls.lastIndexOf("") + 1 : 0;
-  return urls[start]?.split("\n", 1)[0]?.trim() || null;
-}
-
-const gitResetsRemoteUrls = (versionOutput: string): boolean => {
-  const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
-  if (match === null) return false;
-  const major = Number(match[1]);
-  return major > 2 || (major === 2 && Number(match[2]) >= 46);
-};
 
 interface OpenPrInfo {
   number: number;
@@ -950,7 +939,7 @@ export const make = Effect.gen(function* () {
         .execute({ operation: "GitManager.gitVersion", cwd, args: ["version"] })
         .pipe(Effect.option);
       if (Option.isNone(version)) return configuredFetchUrl(urls, false);
-      emptyRemoteUrlResets = gitResetsRemoteUrls(version.value.stdout);
+      emptyRemoteUrlResets = gitVersionAtLeast(version.value.stdout, 46);
     }
     return configuredFetchUrl(urls, emptyRemoteUrlResets);
   });
