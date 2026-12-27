@@ -386,6 +386,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     for (const { question, message, answer } of [
       { question: { id: "color", options: [] }, message: " blue ", answer: " blue " },
       { question: fixed, message: "Blue", answer: "blue" },
+      { question: { ...fixed, allowCustomAnswer: true }, message: "Blue", answer: "blue" },
       // Provider values that differ only in whitespace stay distinct.
       { question: fixed, message: " blue ", answer: " blue " },
       { question: { ...fixed, multiSelect: true }, message: "blue", answer: ["blue"] },
