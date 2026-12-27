@@ -2,13 +2,14 @@ import { lazy, Suspense, type ComponentType } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 
-let loadedConnectOnboardingDialog: ComponentType | null = null;
+// Capitalized: React Compiler inlines aliases, and JSX reads a lowercase name as an HTML tag.
+let LoadedConnectOnboardingDialog: ComponentType | null = null;
 let loadPromise: Promise<{ default: ComponentType }> | null = null;
 
 function loadConnectOnboardingDialog(): Promise<{ default: ComponentType }> {
   loadPromise ??= import("./ConnectOnboardingDialog").then(
     (module) => {
-      loadedConnectOnboardingDialog = module.ConnectOnboardingDialog;
+      LoadedConnectOnboardingDialog = module.ConnectOnboardingDialog;
       return { default: module.ConnectOnboardingDialog };
     },
     (error) => {
@@ -29,9 +30,8 @@ const LazyConnectOnboardingDialog = lazy(loadConnectOnboardingDialog);
 export function ConnectOnboardingDialogHost() {
   if (!hasCloudPublicConfig()) return null;
 
-  if (loadedConnectOnboardingDialog !== null) {
-    const Loaded = loadedConnectOnboardingDialog;
-    return <Loaded />;
+  if (LoadedConnectOnboardingDialog !== null) {
+    return <LoadedConnectOnboardingDialog />;
   }
 
   return (

@@ -84,6 +84,7 @@ import {
   ServerUpdateProgress,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+import { useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 
 type SavedBackendListRowProps = {
@@ -701,6 +702,9 @@ function ConfiguredCloudLinkRow({
     reconcileCloudState,
   } = useCloudLinkController(environmentId);
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
+  const signInLoadFailure = useClerkLoadFailed()
+    ? gt`T3 Connect sign-in did not load. Check your connection, then try again.`
+    : null;
   // The server unlinks and refuses relay changes under such a policy; unlinking stays possible.
   const messages = useMessages();
   const connectDenial = managedCapabilityDenial(
@@ -720,7 +724,7 @@ function ConfiguredCloudLinkRow({
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
   const disabledReason = canManageRelay
-    ? null
+    ? signInLoadFailure
     : gt`Your session does not have permission to manage T3 Connect access.`;
   const isBusy = isUpdating || isUpdatingPreference;
   const switchDisabled =
@@ -744,7 +748,7 @@ function ConfiguredCloudLinkRow({
   const signedOut = isSignedIn === false;
   const signInButton = (
     <Button size="sm" variant="outline" onClick={openAuthPrompt}>
-      <T>Sign in</T>
+      {signInLoadFailure === null ? <T>Sign in</T> : <T>Retry sign-in</T>}
     </Button>
   );
   const refreshLinkState = useEffectEvent(cloudLinkState.refresh);
@@ -873,10 +877,10 @@ function ConfiguredCloudLinkRow({
                       ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
                       : gt`Make this environment available to your other devices through T3 Connect.`
           }
-          status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
+          status={operationError ?? cloudLinkState.error ?? signInLoadFailure ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}
           control={
-            signedOut ? (
+            signedOut || signInLoadFailure !== null ? (
               signInButton
             ) : (
               <CloudLinkSwitch
