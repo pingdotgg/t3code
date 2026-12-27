@@ -4208,8 +4208,12 @@ describe("worktrees kept for local changes", () => {
     ["a terminal opens during the walk", "has uncommitted changes", ["node_modules", "target"]],
     ["every ignored file counts as local", "has uncommitted changes", ["target"]],
     ["the user locks it during the walk", "has uncommitted changes", ["node_modules", "target"]],
-    ["a merge starts during the walk", "change", ["node_modules", "target"]],
-    ["another branch is checked out during the walk", "change", ["node_modules", "target"]],
+    ["a merge starts during the walk", "repository or branch changed", ["node_modules", "target"]],
+    [
+      "another branch is checked out during the walk",
+      "repository or branch changed",
+      ["node_modules", "target"],
+    ],
     ["a repository appears in it during the walk", "could not delete", ["node_modules", "target"]],
     ["one install folder cannot be emptied", "could not delete", ["node_modules", "target"]],
   ] as const)("when %s, keeps what that protects", ([protection, reason, protectedFolders]) =>
