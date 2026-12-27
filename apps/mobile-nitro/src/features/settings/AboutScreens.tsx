@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
@@ -29,7 +28,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, hitchRecorder, shareFile } from "../../ui/uikit.ts";
 import { WebView } from "../../ui/WebView.tsx";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../appStore/storeUpdate.ts";
+import { openStorePage, storeUpdateAtom } from "../appStore/storeUpdate.ts";
 import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
@@ -48,10 +47,10 @@ export function AboutScreen() {
         footer={
           isAndroid
             ? m(
-                msg`${{ product: "T3 Code" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "CabriCode" }} for Android, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
               )
             : m(
-                msg`${{ product: "T3 Code" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
+                msg`${{ product: "CabriCode" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
               )
         }
       >
@@ -68,12 +67,6 @@ export function AboutScreen() {
             onPress={openStorePage}
           />
         )}
-        <GroupedRow
-          icon="star.fill"
-          title={m(msg("Rate T3 Code"))}
-          chevron
-          onPress={() => openUrl(storeReviewUrl(storePlatform))}
-        />
         <GroupedRow
           icon="atom"
           title={m(msg("Renderer"))}
@@ -121,12 +114,19 @@ export function AboutScreen() {
               detail={
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
-                  : `T3 Code ${presentation.serverConfig.environment.serverVersion}`
+                  : `CabriCode ${presentation.serverConfig.environment.serverVersion}`
               }
             />
           ))}
         </GroupedSection>
       )}
+      <Note>
+        {m(
+          msg(
+            "CabriCode is an unofficial fork based on the MIT-licensed T3 Code source code, not affiliated with or endorsed by T3 Tools, Inc.",
+          ),
+        )}
+      </Note>
     </SettingsPage>
   );
 }
@@ -369,14 +369,14 @@ export function LicenseDetailScreen() {
   );
 }
 
-const LEGAL_URL = "https://t3.codes/legal";
+const LEGAL_URL = "https://github.com/ElCabrii/CabriCode/blob/main/LICENSE";
 
-// apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
+// apps/mobile's legal-document-url allow list: the license, privacy, trademark and security documents.
 const LEGAL_DOCUMENT_URLS = [
   LEGAL_URL,
-  "https://t3.codes/privacy-policy",
-  "https://t3.codes/terms-of-service",
-  "https://t3.codes/security-policy",
+  "https://github.com/ElCabrii/CabriCode/blob/main/docs/user/telemetry.md",
+  "https://github.com/ElCabrii/CabriCode/blob/main/TRADEMARK.md",
+  "https://github.com/ElCabrii/CabriCode/blob/main/SECURITY.md",
 ];
 
 function isLegalDocumentUrl(value: string): boolean {
@@ -560,7 +560,7 @@ export function DiagnosticsScreen() {
         key="connection-traces"
         title={m(msg("Connection diagnostics"))}
         footer={m(
-          msg`When the app connects to a computer through ${{ product: "T3 Connect" }}, it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`,
+          msg`When the app connects to a computer through ${{ product: "CabriCode Cloud" }}, it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code.`,
         )}
       >
         <ToggleRow

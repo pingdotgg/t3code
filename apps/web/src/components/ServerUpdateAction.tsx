@@ -207,7 +207,7 @@ export function useServerUpdate() {
         description:
           selfUpdate === "desktop-managed"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+            : m(msg`Reconnected on CabriCode ${{ version: result.value.targetVersion }}.`),
       });
     }
     return { status: "updated" };
@@ -250,7 +250,7 @@ export function ServerUpdatesAction({
       if (desktopTargets.length > 0) {
         const confirmed =
           (await requestConfirmDialog(
-            gt`Update the T3 Code desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
+            gt`Update the CabriCode desktop apps on ${{ servers: desktopTargets.map((target) => target.serverLabel).join(", ") }}? They will close and relaunch on those machines.`,
             { initialFocus: "confirm" },
           )) ?? true;
         if (!confirmed) return;
@@ -341,27 +341,17 @@ export function ServerUpdateAction({
   const canUpdate = useAtomValue(sessionStateAtom, canUpdateServer);
   const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);
   const update = useServerUpdate();
-  const updatesInstall =
-    installation?.kind === "npm-global" || installation?.kind === "t3-launcher";
   const { copyToClipboard } = useCopyToClipboard<{ command: string }>({
-    target: updatesInstall
-      ? {
-          target: "update command",
-          unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
-          failureMessage: msg("Failed to copy update command to the clipboard."),
-        }
-      : {
-          target: "relaunch command",
-          unavailableMessage: msg("Clipboard API is unavailable while copying relaunch command."),
-          failureMessage: msg("Failed to copy relaunch command to the clipboard."),
-        },
+    target: {
+      target: "update command",
+      unavailableMessage: msg("Clipboard API is unavailable while copying update command."),
+      failureMessage: msg("Failed to copy update command to the clipboard."),
+    },
     onCopy: ({ command }) => {
       toastManager.add({
         type: "success",
-        title: updatesInstall ? gt`Update command copied` : gt`Relaunch command copied`,
-        description: updatesInstall
-          ? gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart t3 with your usual options.`
-          : gt`Stop t3 on ${{ serverLabel }}, then relaunch with \`${{ command }}\` using the same subcommand and options. This does not update an installed t3 command.`,
+        title: gt`Update command copied`,
+        description: gt`Run \`${{ command }}\` on ${{ serverLabel }}, then restart cabricode with your usual options.`,
       });
     },
     onError: (error) => {
@@ -383,7 +373,7 @@ export function ServerUpdateAction({
     if (isDesktopAppUpdate) {
       const confirmed =
         (await requestConfirmDialog(
-          gt`Update the T3 Code desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
+          gt`Update the CabriCode desktop app that runs the ${{ serverLabel }}? It will close and relaunch on that machine.`,
           { initialFocus: "confirm" },
         )) ?? true;
       if (!confirmed) {
@@ -443,9 +433,7 @@ export function ServerUpdateAction({
     selfUpdate === null ? manualServerUpdateCommand(targetVersion, installation) : null;
   const actionLabel =
     manualCommand !== null
-      ? updatesInstall
-        ? gt`Copy update command`
-        : gt`Copy relaunch command`
+      ? gt`Copy update command`
       : (label ?? gt({ context: "verb, updates the server" })`Update`);
   const onClick =
     manualCommand !== null
@@ -527,7 +515,11 @@ export function OutdatedServerUpdateAction({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
       ...(switchedOn
-        ? { description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`) }
+        ? {
+            description: m(
+              msg`Reconnected on CabriCode ${{ version: result.value.targetVersion }}.`,
+            ),
+          }
         : {}),
     });
   };

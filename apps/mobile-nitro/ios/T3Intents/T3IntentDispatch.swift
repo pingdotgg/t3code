@@ -2,7 +2,7 @@ import Foundation
 
 /// Hands an intent to the app's JS runtime and waits for its answer.
 ///
-/// Intents never go through the public URL scheme: any web page can open `t3nitro://`, and these
+/// Intents never go through the public URL scheme: any web page can open `cabricode://`, and these
 /// send prompts and run tasks. The app installs `handler` at launch; extensions leave it nil.
 nonisolated enum T3IntentDispatch {
   nonisolated(unsafe) static var handler: (@Sendable (String) async throws -> String)?
@@ -31,10 +31,10 @@ nonisolated enum T3IntentError: Error, CustomLocalizedStringResourceConvertible 
 
   var localizedStringResource: LocalizedStringResource {
     switch self {
-    case .appUnavailable: "Open T3 Code and try again."
-    case .timedOut: "T3 Code didn't answer in time. Check that your environment is connected."
+    case .appUnavailable: "Open CabriCode and try again."
+    case .timedOut: "CabriCode didn't answer in time. Check that your environment is connected."
     case .failed(let message?): "\(message)"
-    case .failed(nil): "T3 Code couldn't do that."
+    case .failed(nil): "CabriCode couldn't do that."
     }
   }
 }

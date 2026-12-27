@@ -23,11 +23,6 @@ export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 }
 
-/** The app's own link as the shared link parsers read it: they only know the upstream scheme. */
-export function toUpstreamAppLink(value: string): string {
-  return value.replace(/^cabricode(-dev)?:/i, "t3code$1:");
-}
-
 export function getDesktopOrigin(isDevelopment: boolean): string {
   return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
 }

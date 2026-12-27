@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package com.cabricode.mobile
 
 import android.app.Activity
 import android.app.PendingIntent
@@ -24,7 +24,7 @@ class HomeWidgetActionActivity : Activity() {
   }
 
   companion object {
-    private const val EXTRA_REQUEST = "com.t3tools.nitrotrial.WIDGET_ACTION_REQUEST"
+    private const val EXTRA_REQUEST = "com.cabricode.mobile.WIDGET_ACTION_REQUEST"
 
     fun pendingIntent(context: Context, requestCode: Int, request: JSONObject): PendingIntent =
       PendingIntent.getActivity(

@@ -52,6 +52,13 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
   } satisfies CloudPublicConfig;
 }
 
+/** Where the web app runs. Without its own setting it shares the cloud's origin. */
+export function configuredHostedAppUrl(): string | null {
+  return (
+    trimNonEmpty(Constants.expoConfig?.extra?.hostedAppUrl) ?? resolveCloudPublicConfig().relay.url
+  );
+}
+
 export function hasCloudPublicConfig(): boolean {
   return resolveCloudPublicConfig().relay.url !== null;
 }

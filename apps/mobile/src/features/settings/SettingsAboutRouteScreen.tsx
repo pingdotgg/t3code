@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -12,9 +11,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
+import { openStorePage, storeUpdateAtom } from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -39,6 +37,12 @@ export function SettingsAboutRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <AppSettingsSection />
+        <Text className="px-4 text-sm text-foreground-muted">
+          <T>
+            CabriCode is an unofficial fork based on the MIT-licensed T3 Code source code, not
+            affiliated with or endorsed by T3 Tools, Inc.
+          </T>
+        </Text>
       </ScrollView>
     </SettingsScreen>
   );
@@ -141,11 +145,6 @@ function AppSettingsSection() {
           onPress={openStorePage}
         />
       )}
-      <SettingsRow
-        icon="star"
-        label={gt`Rate T3 Code`}
-        onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
-      />
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
       <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow

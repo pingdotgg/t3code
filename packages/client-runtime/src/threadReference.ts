@@ -28,7 +28,7 @@ export interface ThreadReferenceCopyTarget {
 export function threadChipCopyTarget(
   threadRef: ScopedThreadRef,
   title: string,
-  hostedAppUrl?: string,
+  hostedAppUrl?: string | undefined,
   resolve: M = mSource,
 ): ThreadReferenceCopyTarget {
   const record = threadContextRecord(threadRef, title);
@@ -51,7 +51,7 @@ export function resolveThreadReferenceCopyTarget(
     readonly openPanelPullRequestUrl?: string | null | undefined;
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequestUrl?: string | null;
-    readonly hostedAppUrl?: string;
+    readonly hostedAppUrl?: string | undefined;
   },
   resolve: M = mSource,
 ): ThreadReferenceCopyTarget | null {

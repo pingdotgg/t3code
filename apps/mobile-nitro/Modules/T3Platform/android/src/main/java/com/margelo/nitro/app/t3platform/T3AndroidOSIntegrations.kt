@@ -25,9 +25,9 @@ import java.util.concurrent.Executors
 internal object T3AndroidWidgetStore {
   const val PREFS_NAME = "t3-widgets"
   const val EXPIRY_PREFS_NAME = "t3-widget-expiry"
-  const val ACTION_EXPIRE_PREFIX = "com.t3tools.nitrotrial.WIDGET_EXPIRE."
-  const val EXTRA_KIND = "com.t3tools.nitrotrial.WIDGET_KIND"
-  const val EXTRA_DEADLINES = "com.t3tools.nitrotrial.WIDGET_DEADLINES"
+  const val ACTION_EXPIRE_PREFIX = "com.cabricode.mobile.WIDGET_EXPIRE."
+  const val EXTRA_KIND = "com.cabricode.mobile.WIDGET_KIND"
+  const val EXTRA_DEADLINES = "com.cabricode.mobile.WIDGET_DEADLINES"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t3-widget-sync").apply { isDaemon = true }
@@ -327,7 +327,7 @@ internal object T3AndroidIncomingShareStore {
 }
 
 internal object T3AndroidAppShortcutsStore {
-  const val EXTRA_SHORTCUT_HREF = "com.t3tools.nitrotrial.SHORTCUT_HREF"
+  const val EXTRA_SHORTCUT_HREF = "com.cabricode.mobile.SHORTCUT_HREF"
 
   private val ioExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "t3-shortcuts").apply { isDaemon = true }
@@ -373,7 +373,7 @@ internal object T3AndroidAppShortcutsStore {
           ?: return@mapNotNull null
         launchIntent.action = Intent.ACTION_VIEW
         val cleanHref = if (item.href.startsWith("/")) item.href else "/${item.href}"
-        launchIntent.data = Uri.parse("t3nitro:/$cleanHref")
+        launchIntent.data = Uri.parse("cabricode:/$cleanHref")
         launchIntent.putExtra(EXTRA_SHORTCUT_HREF, cleanHref)
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
@@ -383,8 +383,8 @@ internal object T3AndroidAppShortcutsStore {
         }
         val iconResId = appContext.resources.getIdentifier(iconResName, "drawable", appContext.packageName)
         val builder = ShortcutInfoCompat.Builder(appContext, item.id)
-          .setShortLabel(item.title.take(25).ifBlank { "T3 Code" })
-          .setLongLabel(item.title.take(60).ifBlank { "T3 Code" })
+          .setShortLabel(item.title.take(25).ifBlank { "CabriCode" })
+          .setLongLabel(item.title.take(60).ifBlank { "CabriCode" })
           .setIntent(launchIntent)
         if (iconResId != 0) {
           builder.setIcon(IconCompat.createWithResource(appContext, iconResId))

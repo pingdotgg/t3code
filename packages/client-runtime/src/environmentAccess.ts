@@ -462,13 +462,13 @@ export function resolveDirectPairingUrl(endpointUrl: string, credential: string)
   return setPairingTokenOnUrl(url, credential).toString();
 }
 
-/** The hosted app's pairing URL, or null for an address it cannot reach: it is served over HTTPS. */
+/** The hosted app's pairing URL, or null without one or for an address it cannot reach over HTTPS. */
 export function resolveHostedPairingUrl(
   endpointUrl: string,
   credential: string,
-  hostedAppUrl: string,
+  hostedAppUrl: string | undefined,
 ): string | null {
-  if (new URL(endpointUrl).protocol !== "https:") {
+  if (hostedAppUrl === undefined || new URL(endpointUrl).protocol !== "https:") {
     return null;
   }
   const url = new URL("/pair", hostedAppUrl);
@@ -479,7 +479,7 @@ export function resolveHostedPairingUrl(
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
-  hostedAppUrl: string,
+  hostedAppUrl: string | undefined,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
@@ -555,7 +555,7 @@ export function pairingShareOptions(
   input: {
     readonly endpoints: ReadonlyArray<AdvertisedEndpoint>;
     readonly credential: string;
-    readonly hostedAppUrl: string;
+    readonly hostedAppUrl: string | undefined;
   },
   resolve: M = mSource,
 ): ReadonlyArray<PairingShareOption> {

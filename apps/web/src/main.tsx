@@ -6,14 +6,18 @@ import ReactDOM from "react-dom/client";
 import "@fontsource-variable/inter";
 import "./index.css";
 
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { trackKeyboardLayout } from "@t3tools/shared/keyboardLayout";
 import { hasCloudPublicConfig } from "./cloud/publicConfig";
 import { isElectron } from "./env";
+import { configuredHostedAppUrl } from "./hostedPairing";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { preloadConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialogHost";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+
+configureHostedAppUrl(configuredHostedAppUrl());
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);

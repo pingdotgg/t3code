@@ -15,6 +15,7 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as GuestRouteImport } from './routes/guest'
+import { Route as DeviceRouteImport } from './routes/device'
 import { Route as ConnectAgentRouteImport } from './routes/connect-agent'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
@@ -90,6 +91,11 @@ const PairRoute = PairRouteImport.update({
 const GuestRoute = GuestRouteImport.update({
   id: '/guest',
   path: '/guest',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DeviceRoute = DeviceRouteImport.update({
+  id: '/device',
+  path: '/device',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectAgentRoute = ConnectAgentRouteImport.update({
@@ -337,6 +343,7 @@ export interface FileRoutesByFullPath {
   '/approve-agent': typeof ApproveAgentRoute
   '/connect': typeof ConnectRoute
   '/connect-agent': typeof ConnectAgentRoute
+  '/device': typeof DeviceRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/setup': typeof SetupRoute
@@ -389,6 +396,7 @@ export interface FileRoutesByTo {
   '/approve-agent': typeof ApproveAgentRoute
   '/connect': typeof ConnectRoute
   '/connect-agent': typeof ConnectAgentRoute
+  '/device': typeof DeviceRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/setup': typeof SetupRoute
@@ -444,6 +452,7 @@ export interface FileRoutesById {
   '/approve-agent': typeof ApproveAgentRoute
   '/connect': typeof ConnectRoute
   '/connect-agent': typeof ConnectAgentRoute
+  '/device': typeof DeviceRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/setup': typeof SetupRoute
@@ -500,6 +509,7 @@ export interface FileRouteTypes {
     | '/approve-agent'
     | '/connect'
     | '/connect-agent'
+    | '/device'
     | '/guest'
     | '/pair'
     | '/setup'
@@ -552,6 +562,7 @@ export interface FileRouteTypes {
     | '/approve-agent'
     | '/connect'
     | '/connect-agent'
+    | '/device'
     | '/guest'
     | '/pair'
     | '/setup'
@@ -606,6 +617,7 @@ export interface FileRouteTypes {
     | '/approve-agent'
     | '/connect'
     | '/connect-agent'
+    | '/device'
     | '/guest'
     | '/pair'
     | '/setup'
@@ -661,6 +673,7 @@ export interface RootRouteChildren {
   ApproveAgentRoute: typeof ApproveAgentRoute
   ConnectRoute: typeof ConnectRoute
   ConnectAgentRoute: typeof ConnectAgentRoute
+  DeviceRoute: typeof DeviceRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
   SetupRoute: typeof SetupRoute
@@ -714,6 +727,13 @@ declare module '@tanstack/react-router' {
       path: '/guest'
       fullPath: '/guest'
       preLoaderRoute: typeof GuestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/device': {
+      id: '/device'
+      path: '/device'
+      fullPath: '/device'
+      preLoaderRoute: typeof DeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connect-agent': {
@@ -1142,6 +1162,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApproveAgentRoute: ApproveAgentRoute,
   ConnectRoute: ConnectRoute,
   ConnectAgentRoute: ConnectAgentRoute,
+  DeviceRoute: DeviceRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
   SetupRoute: SetupRoute,

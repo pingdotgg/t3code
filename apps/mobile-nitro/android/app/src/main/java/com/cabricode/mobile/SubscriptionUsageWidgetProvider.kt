@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package com.cabricode.mobile
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -62,9 +62,9 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
     }
 
     val textObj = snapshot?.optJSONObject("text")
-    val refreshLabel = textObj?.optString("refresh")?.takeIf { it.isNotBlank() } ?: "Open T3 to refresh"
+    val refreshLabel = textObj?.optString("refresh")?.takeIf { it.isNotBlank() } ?: "Open CabriCode to refresh"
     val asOfTemplate = textObj?.optString("asOf")?.takeIf { it.isNotBlank() } ?: "As of {time}"
-    val tapToConnect = textObj?.optString("tapToConnect")?.takeIf { it.isNotBlank() } ?: "Tap to connect in T3"
+    val tapToConnect = textObj?.optString("tapToConnect")?.takeIf { it.isNotBlank() } ?: "Tap to connect in CabriCode"
     val moreInApp = textObj?.optJSONObject("moreInApp")
 
     val providers = snapshot?.optJSONArray("providers") ?: defaultProviders()
@@ -146,7 +146,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
 
     if (hidden > 0) {
       val overflowText = moreInApp?.optString(hidden.toString())?.takeIf { it.isNotBlank() }
-        ?: "$hidden more in T3"
+        ?: "$hidden more in CabriCode"
       views.setTextViewText(R.id.widget_overflow, overflowText)
       views.setTextColor(R.id.widget_overflow, secondaryColor)
       views.setViewVisibility(R.id.widget_overflow, View.VISIBLE)
@@ -166,7 +166,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
     views.setTextColor(R.id.widget_footer, secondaryColor)
 
     val url = snapshot?.optString("url")?.takeIf { it.isNotBlank() }
-      ?: "t3nitro://settings/usage?tab=limits"
+      ?: "cabricode://settings/usage?tab=limits"
     val openIntent = Intent(context, MainActivity::class.java).apply {
       action = Intent.ACTION_VIEW
       data = Uri.parse(url)
@@ -189,8 +189,8 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
   }
 
   private fun defaultProviders(): JSONArray = JSONArray().apply {
-    put(JSONObject().put("name", "Codex").put("detail", "Open T3 to connect"))
-    put(JSONObject().put("name", "Claude").put("detail", "Open T3 to connect"))
+    put(JSONObject().put("name", "Codex").put("detail", "Open CabriCode to connect"))
+    put(JSONObject().put("name", "Claude").put("detail", "Open CabriCode to connect"))
   }
 
   private fun parseColorOr(hex: String?, fallback: String): Int {

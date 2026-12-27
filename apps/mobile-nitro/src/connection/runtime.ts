@@ -86,9 +86,9 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   const request =
     endpoint.origin === relayOrigin
       ? path === "/v1/client/dpop-token"
-        ? "T3 Connect DPoP token"
+        ? "CabriCode Cloud DPoP token"
         : relayConnectPath.test(path)
-          ? "T3 Connect environment route"
+          ? "CabriCode Cloud environment route"
           : undefined
       : tracedConnectionRequests.get(path);
   if (request === undefined) return platformFetch(input, init);

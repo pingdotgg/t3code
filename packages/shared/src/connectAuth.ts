@@ -1,4 +1,5 @@
 import { readHashParams } from "./remote.ts";
+import { parseUrl } from "./url.ts";
 
 const CONNECT_AUTH_STATE_PARAM = "state";
 const CONNECT_AUTH_CHALLENGE_PARAM = "challenge";
@@ -7,7 +8,19 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+let configuredHostedAppUrl: string | undefined;
+
+/** Called once by each app's entry point; the web app is self-hosted, so there is no default. */
+export function configureHostedAppUrl(value: string | null | undefined): void {
+  const url = parseUrl(value ?? "");
+  configuredHostedAppUrl =
+    url?.protocol === "https:" || url?.protocol === "http:" ? url.origin : undefined;
+}
+
+/** The origin of this install's web app, or undefined without one: links then stay in the app. */
+export function hostedAppUrl(): string | undefined {
+  return configuredHostedAppUrl;
+}
 
 /** The public OAuth client the cloud registers for the CLI's loopback sign-in. */
 export const CONNECT_CLI_OAUTH_CLIENT_ID = "cabricode-cli";

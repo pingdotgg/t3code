@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import { hostedAppUrl } from "@t3tools/shared/connectAuth";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMemo } from "react";
@@ -90,7 +90,7 @@ export function usePairingShareOptions(
         m,
       ),
       credential,
-      hostedAppUrl: DEFAULT_HOSTED_APP_URL,
+      hostedAppUrl: hostedAppUrl(),
     },
     m,
   );

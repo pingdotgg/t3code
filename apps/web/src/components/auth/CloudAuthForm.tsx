@@ -27,6 +27,10 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   INVALID_EMAIL_OR_PASSWORD: msg("That email and password don't match."),
   USER_ALREADY_EXISTS: msg("This email already has an account. Sign in instead."),
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: msg("This email already has an account. Sign in instead."),
+  DEVICE_invalid_request: msg(
+    "That code is wrong or was already used. Check the code in your terminal.",
+  ),
+  DEVICE_expired_token: msg("This code has expired. Run the command again to get a new one."),
   INVITATION_REQUIRED: msg("Creating an account needs an invitation for this email address."),
 };
 

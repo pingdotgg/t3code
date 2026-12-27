@@ -20,7 +20,8 @@ import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
 
 const T3_CONNECT_ACCOUNT_PAGES = [
   {
-    label: "T3 Connect",
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+    label: "CabriCode Cloud",
     url: "t3-connect",
     icon: <ServerIcon className="size-4" />,
     content: <T3ConnectUserProfilePage />,

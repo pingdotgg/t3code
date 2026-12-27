@@ -12,11 +12,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import type { CabriCodeAuthClient } from "./cabricodeAuthClient";
 import {
   CabriCodeAuthRequestError,
   cabricodeAuthStore,
@@ -67,6 +68,24 @@ const managedRelayAccountService = createCloudAccountService<CloudAccountSource>
   activate: ({ accountId }) =>
     activateManagedRelayAuthentication(accountId, cabricodeAuthStore.getJwt),
 });
+
+function useClientAtom<State>(atom: {
+  readonly listen: (onChange: () => void) => () => void;
+  readonly get: () => State;
+}) {
+  return useSyncExternalStore(atom.listen, atom.get);
+}
+
+// The client's own hooks are not statically known to React, so these read the atoms behind them.
+export function useOrganizations(client: CabriCodeAuthClient) {
+  type State = ReturnType<typeof client.useListOrganizations>;
+  return useClientAtom<State>(client.$store.atoms.listOrganizations!).data;
+}
+
+export function useActiveOrganization(client: CabriCodeAuthClient) {
+  type State = ReturnType<typeof client.useActiveOrganization>;
+  return useClientAtom<State>(client.$store.atoms.activeOrganization!).data;
+}
 
 async function setActiveOrganization(organizationId: string): Promise<void> {
   const client = await loadCabriCodeAuthClient();

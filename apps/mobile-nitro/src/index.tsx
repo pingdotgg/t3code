@@ -8,14 +8,18 @@ import {
   useLayoutEffect,
   useSyncExternalStore,
 } from "react";
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { registerApp, ScrollView, ScrollViewContent, Text } from "nitro-ui-renderer";
 
+import { HOSTED_APP_URL } from "./cloud/config.ts";
 import {
   markPerf,
   markStartupPhase,
   onFirstThreadRowsLoaded,
   onLiveThreadShellDrawn,
 } from "./platform/startupTrace.ts";
+
+configureHostedAppUrl(HOSTED_APP_URL);
 
 // Pool simulators do not stream app logs back, so startup failures render on screen.
 function FailureScreen(props: { readonly error: unknown }) {
@@ -29,7 +33,7 @@ function FailureScreen(props: { readonly error: unknown }) {
       <ScrollViewContent layout={{ padding: 20, paddingTop: 80, gap: 12 }}>
         <Text fontWeight="bold" color={0xd70015ff}>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- renders before the app and its catalogs load */}
-          T3 Nitro failed to start
+          CabriCode Nitro failed to start
         </Text>
         <Text fontSize={12} color={0x1c1c1eff}>
           {text}

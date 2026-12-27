@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -342,8 +343,10 @@ export const layer = Layer.effect(
       typeof __T3CODE_BUILD_CONNECT_CONFIG__ === "undefined"
         ? undefined
         : __T3CODE_BUILD_CONNECT_CONFIG__?.relayUrl;
-    return make(
-      relayUrl ? { relayUrl, appUrl: __T3CODE_BUILD_HOSTED_APP_URL__ || relayUrl } : null,
-    );
+    if (!relayUrl) return make(null);
+    const appUrl = __T3CODE_BUILD_HOSTED_APP_URL__ || relayUrl;
+    // DesktopClerk reads incoming prompt and thread links against it.
+    configureHostedAppUrl(appUrl);
+    return make({ relayUrl, appUrl });
   }),
 );

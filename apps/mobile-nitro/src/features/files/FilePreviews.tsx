@@ -274,7 +274,7 @@ export async function saveMediaUrlToLibrary(
   const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
   if (libraryKind === null || mimeType === null) return false;
-  const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+  const folder = libraryKind === "video" ? "Movies/CabriCode" : "Pictures/CabriCode";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
     await saveToMediaLibrary(

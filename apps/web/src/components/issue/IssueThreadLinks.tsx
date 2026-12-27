@@ -5,13 +5,15 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadIssueKeysEqual, type IssueDetail, type IssueRef } from "@t3tools/contracts/issue";
-import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { Link2Icon, Link2OffIcon, MessageSquareIcon, MonitorIcon } from "lucide-react";
 import { useMessages, msg, T, useGT, plural, part } from "gt-react";
 import { useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useEnvironmentSaved } from "~/state/environments";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
@@ -23,13 +25,36 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
 
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
 import { ThreadLinkPicker } from "../ThreadLinkPicker";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+/** A linked thread on another machine; it opens only when this client has that machine saved. */
+function RemoteThreadItem({ threadRef, label }: { threadRef: ScopedThreadRef; label: string }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const saved = useEnvironmentSaved(threadRef.environmentId);
+  return (
+    <MenuItem
+      disabled={!saved}
+      onClick={() =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(threadRef),
+        })
+      }
+    >
+      <MonitorIcon aria-hidden />
+      <MenuItemLabel>{gt`Thread on ${{ label }}`}</MenuItemLabel>
+    </MenuItem>
+  );
+}
 
 /**
  * The threads an issue is linked to, and the control that links it to one more: the thread it is
@@ -134,6 +159,8 @@ export function IssueThreadLinks({
           },
         )}`
       : gt`Linked threads`;
+  const remoteThreads = (relations.data ?? lastRelations)?.remote ?? [];
+  const remoteThreadsLabel = gt`Linked threads on other machines`;
   // A failed read shows "?" and falls back to searching threads for the issue's link.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
   return (
@@ -160,6 +187,30 @@ export function IssueThreadLinks({
           }
           label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
         />
+      ) : null}
+      {remoteThreads.length > 0 ? (
+        <Menu>
+          <SharedTooltipTrigger
+            render={
+              <MenuTrigger
+                render={<Button size="xs" variant="ghost" aria-label={remoteThreadsLabel} />}
+              />
+            }
+            label={remoteThreadsLabel}
+          >
+            <MonitorIcon aria-hidden className="size-3.5" />
+            <span aria-hidden>{remoteThreads.length}</span>
+          </SharedTooltipTrigger>
+          <MenuPopup align="end">
+            {remoteThreads.map((thread) => (
+              <RemoteThreadItem
+                key={`${thread.environmentId}:${thread.threadId}`}
+                threadRef={thread}
+                label={thread.environmentLabel}
+              />
+            ))}
+          </MenuPopup>
+        </Menu>
       ) : null}
       {canOperate ? (
         <SharedTooltipTrigger

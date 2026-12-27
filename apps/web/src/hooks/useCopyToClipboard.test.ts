@@ -1,3 +1,4 @@
+import { configureHostedAppUrl } from "@t3tools/shared/connectAuth";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -7,6 +8,8 @@ import { COMPOSER_CONTEXT_CLIPBOARD_MIME } from "@t3tools/shared/composerContext
 import { toastManager } from "../components/ui/toast";
 import { copyActiveReference, resolveActiveReferenceCopyTarget } from "../lib/copyThreadReference";
 import { writePngToClipboard, writeTextToClipboard } from "./useCopyToClipboard";
+
+configureHostedAppUrl("https://app.example.test");
 
 describe("writeTextToClipboard", () => {
   afterEach(() => {
@@ -111,7 +114,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/thread-1",
+      value: "https://app.example.test/threads/env-1/thread-1",
       paletteTitle: "Copy thread",
       successTitle: "Thread copied",
     });
@@ -282,7 +285,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/side-1",
+      value: "https://app.example.test/threads/env-1/side-1",
       description: "Side investigation",
       successTitle: "Thread copied",
     });
@@ -302,7 +305,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-2/remote-1",
+      value: "https://app.example.test/threads/env-2/remote-1",
       description: "Remote thread",
       successTitle: "Thread copied",
     });
@@ -316,7 +319,7 @@ describe("resolveActiveReferenceCopyTarget", () => {
       }),
     ).toMatchObject({
       kind: "thread",
-      value: "https://app.t3.codes/threads/env-1/thread-1",
+      value: "https://app.example.test/threads/env-1/thread-1",
     });
 
     expect(

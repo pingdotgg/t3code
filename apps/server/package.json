@@ -4,10 +4,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/pingdotgg/t3code",
+    "url": "https://github.com/ElCabrii/CabriCode",
     "directory": "apps/server"
   },
   "bin": {
+    "cabricode": "./dist/bin.mjs",
     "t3": "./dist/bin.mjs"
   },
   "files": [

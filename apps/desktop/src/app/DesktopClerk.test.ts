@@ -26,7 +26,6 @@ const { requestSingleInstanceLockMock } = vi.hoisted(() => ({
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
-import { toUpstreamAppLink } from "../electron/ElectronProtocol.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -137,19 +136,19 @@ describe("DesktopClerk", () => {
       name: "packaged macOS",
       isDevelopment: false,
       platform: "darwin" as const,
-      userData: "/tmp/app-data/t3code-v2",
+      userData: "/tmp/app-data/cabricode",
     },
     {
       name: "packaged Windows",
       isDevelopment: false,
       platform: "win32" as const,
-      userData: "/tmp/app-data/t3code-v2",
+      userData: "/tmp/app-data/cabricode",
     },
     {
       name: "development",
       isDevelopment: true,
       platform: "win32" as const,
-      userData: "/tmp/app-data/t3code-dev",
+      userData: "/tmp/app-data/cabricode-dev",
     },
   ])(
     "finishes pre-ready setup before startup can yield to the event loop ($name)",
@@ -235,7 +234,7 @@ describe("DesktopClerk", () => {
           revealed.resolve();
         }),
     } as unknown as ElectronWindow.ElectronWindow["Service"];
-    const launcher = { stageLabel: "Dev", execPath: "/opt/T3 Code/t3code" };
+    const launcher = { stageLabel: "Dev", execPath: "/opt/CabriCode/t3code" };
 
     return Effect.gen(function* () {
       const clerk = yield* DesktopClerk.DesktopClerk;
@@ -293,10 +292,7 @@ describe("DesktopClerk", () => {
       listeners.get("second-instance")!({}, ["t3", later]);
       yield* Effect.promise(() => delivered.promise);
 
-      assert.deepEqual(
-        received,
-        [launchPair, "file:///tmp/page.html", first, second, later].map(toUpstreamAppLink),
-      );
+      assert.deepEqual(received, [launchPair, "file:///tmp/page.html", first, second, later]);
     }).pipe(
       Effect.scoped,
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),
@@ -314,7 +310,7 @@ describe("DesktopClerk", () => {
           receive: (url) =>
             Effect.sync(() => {
               received.push(url);
-              if (url === toUpstreamAppLink(later)) delivered.resolve();
+              if (url === later) delivered.resolve();
             }),
           setRendererReady: () => Effect.void,
         }),
@@ -341,7 +337,7 @@ describe("DesktopClerk", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit));
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/t3code-v2",
+          "setPath:userData:/tmp/app-data/cabricode",
           "requestSingleInstanceLock",
           "quit",
         ]);
@@ -377,7 +373,7 @@ describe("DesktopClerk", () => {
     } as unknown as ElectronWindow.ElectronWindow["Service"];
     const nightly = {
       stageLabel: "Nightly",
-      execPath: NodePath.join(clerkStateDir, "T3 Code (Nightly)"),
+      execPath: NodePath.join(clerkStateDir, "CabriCode (Nightly)"),
     };
 
     return Effect.gen(function* () {
@@ -514,12 +510,12 @@ it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
       }).toString();
       const request = {
         authorizationUrl: authorize.toString(),
-        returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
+        returnUrl: "cabricode-dev://app/welcome#agents:remote-one",
         environmentId: EnvironmentId.make("remote-one"),
         instanceId: ProviderInstanceId.make("work"),
         flowId: "flow-one",
       };
-      const link = codexAuthHandoffUrl(request, true).replace(/^t3code/, "cabricode");
+      const link = codexAuthHandoffUrl(request, true);
       const delivered = Promise.withResolvers<string>();
       const shell = ElectronShell.ElectronShell.of({
         openExternal: (value) =>
@@ -611,9 +607,9 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       assert.deepStrictEqual(received, [
         "https://example.com/page",
         "http://localhost:3000/",
-        "t3code://new?prompt=hi",
-        "t3code://threads/env-1/thread-1",
-        toUpstreamAppLink(pairLink),
+        "cabricode://new?prompt=hi",
+        "cabricode://threads/env-1/thread-1",
+        pairLink,
       ]);
     }).pipe(
       Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, undefined, listeners)),

@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package com.cabricode.mobile
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -105,7 +105,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
         textObj?.optString("failed")?.takeIf { it.isNotBlank() } ?: "Failed"
       rows.isNotEmpty() ->
         textObj?.optString("done")?.takeIf { it.isNotBlank() } ?: "Done"
-      else -> "T3 Code"
+      else -> "CabriCode"
     }
 
     val summaryColor = rows.firstOrNull()?.let { phaseColor(it.phase, isDark) } ?: primaryColor
@@ -135,14 +135,14 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
           ?: textObj?.optString("noActiveAgents")?.takeIf { it.isNotBlank() }
           ?: "No active agents"
       } else {
-        "Open T3 Code to load agent activity"
+        "Open CabriCode to load agent activity"
       }
       views.setTextViewText(R.id.activity_widget_empty, emptyMsg)
       views.setTextColor(R.id.activity_widget_empty, secondaryColor)
       views.setViewVisibility(R.id.activity_widget_empty, View.VISIBLE)
     }
 
-    val targetUrl = rows.firstOrNull()?.let { threadUrl(it.deepLink) } ?: "t3nitro://"
+    val targetUrl = rows.firstOrNull()?.let { threadUrl(it.deepLink) } ?: "cabricode://"
     views.setOnClickPendingIntent(
       R.id.activity_widget_root,
       openIntent(context, widgetId, targetUrl),
@@ -153,7 +153,7 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
 
   private fun threadUrl(deepLink: String): String? =
     if (deepLink.startsWith("/") && !deepLink.startsWith("//")) {
-      "t3nitro://${deepLink.removePrefix("/")}"
+      "cabricode://${deepLink.removePrefix("/")}"
     } else {
       null
     }

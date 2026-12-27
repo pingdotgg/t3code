@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package com.cabricode.mobile
 
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver

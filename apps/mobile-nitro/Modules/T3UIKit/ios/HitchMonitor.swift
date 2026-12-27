@@ -9,7 +9,7 @@ internal import os
 final class HitchMonitor: NSObject {
   static let shared = HitchMonitor()
   private static let enabledKey = "t3.hitchMonitor.enabled"
-  private static let traceLog = OSLog(subsystem: "com.t3tools.nitrotrial", category: .pointsOfInterest)
+  private static let traceLog = OSLog(subsystem: "com.cabricode.mobile", category: .pointsOfInterest)
 
   private struct Hitch {
     let at: CFTimeInterval
@@ -146,7 +146,7 @@ final class HitchMonitor: NSObject {
     let device = UIDevice.current
     let info = Bundle.main.infoDictionary
     var lines = [
-      "T3 Nitro frame hitches",
+      "CabriCode Nitro frame hitches",
       "App \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")), \(device.model) iOS \(device.systemVersion)",
       "Recording: \(isEnabled ? "on" : "off"), \(String(format: "%.0f", elapsed)) s, \(frames) frames, \(hitchCount) hitches",
       "Hitch time: \(String(format: "%.0f", hitchTime * 1000)) ms (\(String(format: "%.1f", hitchTime * 1000 / elapsed)) ms/s)",

@@ -6,14 +6,20 @@ interface BuildOptions {
 
 /** Builds the cloud's address into the app, as apps/mobile's Expo config does. */
 export default function defineCloudConfig() {
-  const relayUrl = JSON.stringify(loadRepoEnv().T3CODE_RELAY_URL ?? "");
+  const env = loadRepoEnv();
+  const relayUrl = JSON.stringify(env.T3CODE_RELAY_URL ?? "");
+  const hostedAppUrl = JSON.stringify(env.T3CODE_HOSTED_APP_URL ?? "");
   return {
     name: "t3-define-cloud-config",
     options: (options: BuildOptions) => ({
       ...options,
       transform: {
         ...options.transform,
-        define: { ...options.transform?.define, __T3CODE_RELAY_URL__: relayUrl },
+        define: {
+          ...options.transform?.define,
+          __T3CODE_RELAY_URL__: relayUrl,
+          __T3CODE_HOSTED_APP_URL__: hostedAppUrl,
+        },
       },
     }),
   };

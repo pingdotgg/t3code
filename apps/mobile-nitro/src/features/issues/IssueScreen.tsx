@@ -398,12 +398,14 @@ function LinkCard(props: {
   readonly iconColor: string;
   readonly title: string;
   readonly subtitle: string | null;
-  readonly onPress: () => void;
+  /** Null shows the card without opening anything. */
+  readonly onPress: (() => void) | null;
 }) {
   const theme = useTheme();
   return (
     <Pressable
-      onPress={props.onPress}
+      disabled={props.onPress === null}
+      onPress={() => props.onPress?.()}
       layout={{ flexDirection: "row", alignItems: "center", gap: 8, padding: 12 }}
       style={{ background: theme.groupedCard, cornerRadius: 16 }}
     >
@@ -418,7 +420,9 @@ function LinkCard(props: {
           </Text>
         )}
       </View>
-      <Icon name="chevron.right" size={12} color={theme.iconMuted} />
+      {props.onPress === null ? null : (
+        <Icon name="chevron.right" size={12} color={theme.iconMuted} />
+      )}
     </Pressable>
   );
 }
@@ -481,8 +485,11 @@ function LinkedThreads(props: Rows["linkedThreads"]) {
   );
   const projects = useAtomValue(environmentProjects.projectsAtom);
   // The trial hides no thread tags, so every linked thread is shown.
-  const threads = AsyncResult.getOrElse(relations, () => null)?.threads ?? [];
-  if (threads.length === 0) return null;
+  const linked = AsyncResult.getOrElse(relations, () => null);
+  const threads = linked?.threads ?? [];
+  const remoteThreads = linked?.remote ?? [];
+  const environments = useAtomValue(forgeEnvironmentsAtom);
+  if (threads.length === 0 && remoteThreads.length === 0) return null;
   return (
     <View layout={{ gap: 8, paddingBottom: 20 }}>
       <SectionHeading title={m(msg("Linked threads"))} />
@@ -506,6 +513,33 @@ function LinkedThreads(props: Rows["linkedThreads"]) {
                       project.environmentId === environmentId && project.id === thread.projectId,
                   )?.title ?? m(msg("Project")),
               })
+            }
+          />
+        );
+      })}
+      {remoteThreads.map((thread) => {
+        const title = m(msg`Thread on ${{ label: thread.environmentLabel }}`);
+        const saved = environments.some(
+          (environment) => environment.environmentId === thread.environmentId,
+        );
+        return (
+          <LinkCard
+            key={`${thread.environmentId}:${thread.threadId}`}
+            icon="desktopcomputer"
+            iconColor={theme.iconMuted}
+            title={title}
+            subtitle={null}
+            // A machine this device has not saved cannot be opened from here.
+            onPress={
+              saved
+                ? () =>
+                    navigation.push("Thread", {
+                      environmentId: thread.environmentId,
+                      threadId: thread.threadId,
+                      title,
+                      subtitle: thread.environmentLabel,
+                    })
+                : null
             }
           />
         );

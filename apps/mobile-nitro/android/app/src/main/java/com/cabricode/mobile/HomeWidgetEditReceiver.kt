@@ -1,4 +1,4 @@
-package com.t3tools.nitrotrial
+package com.cabricode.mobile
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -57,8 +57,8 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
   }
 
   companion object {
-    private const val ACTION_TOGGLE = "com.t3tools.nitrotrial.HOME_WIDGET_TOGGLE"
-    private const val ACTION_COUNTER = "com.t3tools.nitrotrial.HOME_WIDGET_COUNTER"
+    private const val ACTION_TOGGLE = "com.cabricode.mobile.HOME_WIDGET_TOGGLE"
+    private const val ACTION_COUNTER = "com.cabricode.mobile.HOME_WIDGET_COUNTER"
     private const val EXTRA_KEY = "key"
     /** The list item text or counter label tapped, so the edit applies only while it matches. */
     private const val EXTRA_NAME = "name"

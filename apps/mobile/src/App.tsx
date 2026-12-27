@@ -20,7 +20,7 @@ import {
   type NavigationState,
 } from "@react-navigation/native";
 import * as Function from "effect/Function";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import { configureHostedAppUrl, hostedAppUrl } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
@@ -79,7 +79,7 @@ import {
   takeCachedAndroidNotificationPath,
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
-import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
+import { configuredHostedAppUrl, hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -170,13 +170,16 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
   );
 }
 
+configureHostedAppUrl(configuredHostedAppUrl());
+const hostedAppOrigin = hostedAppUrl();
+
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
     "cabricode://",
     "cabricode-dev://",
     "cabricode-preview://",
-    DEFAULT_HOSTED_APP_URL,
+    ...(hostedAppOrigin === undefined ? [] : [hostedAppOrigin]),
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),

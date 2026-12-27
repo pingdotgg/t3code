@@ -73,7 +73,9 @@ export function PullRequestRoutingSettings() {
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}
+                    {connectionCatalogDisplayUrl(entry) ??
+                      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+                      "CabriCode Cloud"}
                   </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">

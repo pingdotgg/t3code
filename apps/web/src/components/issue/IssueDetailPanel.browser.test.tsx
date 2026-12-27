@@ -80,6 +80,23 @@ vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
 }));
+vi.mock(import("~/state/presentation"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await original();
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      serverConfigsAtom: Atom.make(
+        new Map([["env-linked", { environment: { capabilities: { issueLinkedThreads: true } } }]]),
+      ) as never,
+    },
+  };
+});
+vi.mock(import("~/state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironmentSaved: (environmentId) => environmentId === "env-saved",
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const Cause = await import("effect/Cause");
@@ -123,6 +140,15 @@ vi.mock(import("~/state/issues"), async (original) => {
     AsyncResult.failure(Cause.fail("This tracker has no working credentials.")),
   );
   const allowed = Atom.make(true);
+  const linkedThreadsAtom = Atom.make(
+    AsyncResult.success({
+      threads: [],
+      remote: [
+        { environmentId: "env-saved", environmentLabel: "Studio Mac", threadId: "thread-1" },
+        { environmentId: "env-other", environmentLabel: "Build box", threadId: "thread-2" },
+      ],
+    }),
+  );
   return {
     ...actual,
     issueEnvironment: {
@@ -136,6 +162,7 @@ vi.mock(import("~/state/issues"), async (original) => {
               ? failedAtom
               : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
+      linkedThreads: (() => linkedThreadsAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
   };
@@ -271,6 +298,18 @@ describe("IssueDetailPanel", () => {
     const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
     await expect.element(description).toBeVisible();
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
+  });
+
+  it("opens a linked thread on a saved machine and only names one on another", async () => {
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-linked" as never} reference={reference} />,
+    );
+    await page.getByRole("button", { name: "Linked threads on other machines" }).click();
+    await expect
+      .element(page.getByRole("menuitem", { name: "Thread on Build box" }))
+      .toHaveAttribute("aria-disabled", "true");
+    await page.getByRole("menuitem", { name: "Thread on Studio Mac" }).click();
+    await expect.poll(() => screen.router?.state.location.pathname).toBe("/env-saved/thread-1");
   });
 
   it("offers the issue on GitHub when it fails to load", async () => {

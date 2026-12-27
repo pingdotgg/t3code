@@ -20,7 +20,7 @@ test(
 
     await browser.evaluate((threadId) => {
       const environment = window.location.pathname.split("/")[1];
-      const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(threadId)}`;
+      const href = `https://app.example.test/threads/${environment}/${encodeURIComponent(threadId)}`;
       const clipboardData = new DataTransfer();
       clipboardData.setData(
         "text/plain",

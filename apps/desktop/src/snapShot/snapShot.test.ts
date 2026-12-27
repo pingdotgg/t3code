@@ -85,7 +85,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "CabriCode (Dev)",
         bounds: window,
         children: async () => [
           row("Worktrees", { x: 219, y: 699, width: 223, height: 32 }),
@@ -119,7 +119,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "CabriCode (Dev)",
         bounds: window,
         children: async () => [
           wrapped("Upload one", { x: 230, y: 300, width: 200, height: 1 }),
@@ -160,7 +160,7 @@ describe("accessibleWindowElementTree", () => {
     const tree = await accessibleWindowElementTree(
       {
         role: "window",
-        name: "T3 Code (Dev)",
+        name: "CabriCode (Dev)",
         bounds: window,
         children: async () => [row("Labs"), row("About")],
       },

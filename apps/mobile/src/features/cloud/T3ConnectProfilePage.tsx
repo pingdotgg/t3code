@@ -57,7 +57,7 @@ function confirmDeregister(
 ) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "CabriCode Cloud" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -188,7 +188,7 @@ Trace ID: ${{ traceId }}`
       {environmentsState.error ? (
         <>
           <ProfileRow
-            title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
+            title={gt`Could not load ${{ product: "CabriCode Cloud" }} environments`}
             subtitle={environmentsState.error}
           />
           {errorTraceId ? (
@@ -249,7 +249,7 @@ Trace ID: ${{ traceId }}`
       ) : (
         <ProfileRow
           title={gt`No servers registered`}
-          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
+          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "CabriCode Cloud" }}.`}
         />
       )}
 

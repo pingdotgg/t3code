@@ -211,10 +211,7 @@ export const make = Effect.gen(function* () {
       };
       const startProviderAuthHandoff = (value: string | undefined) => {
         if (!value) return false;
-        const request = readCodexAuthHandoff(
-          ElectronProtocol.toUpstreamAppLink(value),
-          environment.isDevelopment,
-        );
+        const request = readCodexAuthHandoff(value, environment.isDevelopment);
         if (!request) return false;
         void runPromise(
           Effect.gen(function* () {
@@ -242,10 +239,8 @@ export const make = Effect.gen(function* () {
       const resumeProviderAuth = (value: string | undefined) => {
         if (!value) return false;
         const desktopOrigin = ElectronProtocol.getDesktopOrigin(environment.isDevelopment);
-        const upstreamOrigin = ElectronProtocol.toUpstreamAppLink(desktopOrigin);
-        const upstream = providerAuthReturnUrl(ElectronProtocol.toUpstreamAppLink(value));
-        if (!upstream?.startsWith(`${upstreamOrigin}/`)) return false;
-        const destination = `${desktopOrigin}${upstream.slice(upstreamOrigin.length)}`;
+        const destination = providerAuthReturnUrl(value);
+        if (!destination?.startsWith(`${desktopOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
@@ -263,9 +258,8 @@ export const make = Effect.gen(function* () {
       const openAppLink = (value: string | undefined) => {
         if (!value) return false;
         // The renderer reads the same link with the same shared parsers.
-        const link = ElectronProtocol.toUpstreamAppLink(value);
-        if (promptLinkAppPath(link) === null && readPairingAppLink(link) === null) return false;
-        void runPromise(webLinks.receive(link));
+        if (promptLinkAppPath(value) === null && readPairingAppLink(value) === null) return false;
+        void runPromise(webLinks.receive(value));
         return true;
       };
       const args = yield* HostProcess.Arguments;
