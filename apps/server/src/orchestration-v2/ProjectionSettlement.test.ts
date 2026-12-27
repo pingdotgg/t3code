@@ -393,7 +393,13 @@ it.effect("sql: blocked tool calls hold settlement until the user opens the thre
     yield* createRun(answered, "completed", 1, { permissionDenied: true });
     const answer = yield* createRun(answered, "completed", 2);
 
+    const captain = yield* createThread("captain", {
+      captain: { promotedAt: DateTime.formatIso(old) },
+    });
+
     const candidates = yield* store.getSettlementCandidates();
+    // The sweep skips captains, so it has to be able to tell.
+    assert.isDefined(candidates.find((thread) => thread.id === captain)?.captain);
     const settles = (threadId: ThreadId) =>
       ThreadSettlementService.resolveAutoSettlementAt({
         thread: candidates.find((thread) => thread.id === threadId)!,

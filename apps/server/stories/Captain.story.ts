@@ -480,6 +480,22 @@ describe("Spec: Captains", () => {
       ),
     );
 
+    it.effect("a resumed captain still hears what happened to its threads", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.send(captain, "what is next?")),
+        Story.turnStarts(captain),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.continue(captain)),
+        Story.turnStarts(
+          captain,
+          /^Continue where you left off\.\n[\s\S]*moved these threads to you/,
+        ),
+      ),
+    );
+
     it.effect("a thread the captain started becomes the user's own", () => {
       const worker = Thread.ref("captain-worker");
       return story(

@@ -2137,6 +2137,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   handoff: fields.handoff,
   activeProviderThreadId: fields.activeProviderThreadId,
   delegatedFrom: fields.delegatedFrom,
+  captain: fields.captain,
   takenOver: fields.takenOver,
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
