@@ -12,6 +12,8 @@ export interface GhosttyHost {
   readonly selectionMultiClickIntervalMs: number;
   /** Whether a middle click pastes the selection (Linux primary selection); desktop can turn it off. */
   readonly primaryPasteEnabled: () => boolean;
+  /** Page zoom of the app's window, 1 when unknown; Chromium scales legacy wheel deltas by it. */
+  readonly windowZoomFactor: () => number;
   /** Whether a pointer move belongs to a press, for platforms that move with another pointer. */
   readonly isPressMove: (
     press: { readonly pointerId: number; readonly pointerType: string },
@@ -30,6 +32,7 @@ export const defaultGhosttyHost: GhosttyHost = {
   subscribeLabels: () => () => {},
   selectionMultiClickIntervalMs: 500,
   primaryPasteEnabled: () => true,
+  windowZoomFactor: () => 1,
   isPressMove: (press, move) => move.pointerId === press.pointerId,
 };
 
