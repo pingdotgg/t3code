@@ -913,6 +913,7 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
 it.effect("a launch that omits its workspace follows the new-threads-in-a-worktree default", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
+    const branch = "topic\u00a0";
     for (const source of ["setting", "t3.json"] as const) {
       const repo = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-env-mode-" });
       const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -924,7 +925,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       });
       const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provideContext(built));
       for (const args of [
-        ["init", "-b", "main"],
+        ["init", "-b", branch],
         ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "init"],
       ]) {
         yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
@@ -943,9 +944,9 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       }
 
       expect(
-        launched.map((launch) => launch.workspaceStrategy.type),
+        launched.map((launch) => launch.workspaceStrategy),
         source,
-      ).toEqual(["worktree", "root"]);
+      ).toMatchObject([{ type: "worktree", baseRef: branch }, { type: "root" }]);
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
