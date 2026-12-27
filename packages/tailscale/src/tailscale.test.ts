@@ -404,6 +404,42 @@ describe("tailscale", () => {
       }),
   );
 
+  // `tailscale serve` turns Funnel off for every path on the port it publishes to.
+  it.effect("manageTailscaleServe leaves a port alone while another app's path is on Funnel", () =>
+    Effect.gen(function* () {
+      const published: Array<ReadonlyArray<string>> = [];
+      const layer = Layer.mergeAll(
+        layerMockSpawner((_command, args) => {
+          if (args[0] === "status") return { stdout: tailscaleStatusJson };
+          if (args.includes("--bg")) published.push(args);
+          return {
+            stdout:
+              args[1] === "status"
+                ? JSON.stringify({
+                    TCP: { "8443": { HTTPS: true } },
+                    Web: {
+                      "desktop.tail.ts.net:8443": {
+                        Handlers: { "/notes": { Proxy: "http://127.0.0.1:9000" } },
+                      },
+                    },
+                    AllowFunnel: { "desktop.tail.ts.net:8443": true },
+                  })
+                : "",
+          };
+        }),
+        Layer.mock(NetService.NetService, { hasListenerOnHost: () => Effect.succeed(true) }),
+      );
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* Scope.close(scope, Exit.void);
+      assert.deepEqual(published, []);
+    }),
+  );
+
   // regression: #51110 - a clean restart leaves the Serve port empty, so a failed
   // startup read or configure must not leave it off for good.
   const layerEmptyServePort = (input: {
