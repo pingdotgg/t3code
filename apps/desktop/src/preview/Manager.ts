@@ -146,23 +146,31 @@ const PAGE_UNLOAD_TIMEOUT_MS = 5_000;
 /** The `src` of a webview that brings the tab's unloaded page back. */
 const unloadedTabSrc = (tabId: string) =>
   `about:blank#t3-unloaded-tab=${encodeURIComponent(tabId)}`;
+/** Audio can fall silent between tracks, when Chromium no longer calls the page audible. */
+const FRAME_PLAYS_MEDIA = `[...document.querySelectorAll("video, audio")].some(
+  (media) => !media.paused && !media.muted,
+)`;
 /**
  * The preload runs only in the main frame, so an embedded editor is asked directly. Chromium cannot
  * say whether its text is new, so any text in a frame a person used keeps the page.
  */
-const FRAME_KEEPS_PAGE_LOADED = `[...document.querySelectorAll("video, audio")].some(
-  (media) => !media.paused && !media.muted,
-) || (navigator.userActivation.hasBeenActive &&
-  ([...document.querySelectorAll(${JSON.stringify(TEXT_FIELD_SELECTOR)})].some((field) => field.value.trim() !== "") ||
-    [...document.querySelectorAll("[contenteditable], body")].some(
+const FRAME_KEEPS_PAGE_LOADED = `navigator.userActivation.hasBeenActive && (() => {
+  const roots = [document];
+  for (const root of roots)
+    for (const { shadowRoot } of root.querySelectorAll("*")) if (shadowRoot) roots.push(shadowRoot);
+  const find = (selector) => roots.flatMap((root) => [...root.querySelectorAll(selector)]);
+  if (
+    find(${JSON.stringify(TEXT_FIELD_SELECTOR)}).some((field) => field.value.trim() !== "") ||
+    find("[contenteditable], body").some(
       (editor) => editor.isContentEditable && editor.textContent.trim() !== "",
-    ) ||
-    (() => {
-      const event = document.createEvent("BeforeUnloadEvent");
-      event.initEvent("beforeunload", false, true);
-      window.dispatchEvent(event);
-      return event.defaultPrevented || event.returnValue !== "";
-    })()))`;
+    )
+  )
+    return true;
+  const event = document.createEvent("BeforeUnloadEvent");
+  event.initEvent("beforeunload", false, true);
+  window.dispatchEvent(event);
+  return event.defaultPrevented || event.returnValue !== "";
+})()`;
 /** The world Electron runs an isolated preload in. */
 const PRELOAD_WORLD_ID = 999;
 interface UnloadedPage {
@@ -2232,6 +2240,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           wc.isDestroyed() ||
           wc.isCurrentlyAudible() ||
           wc.isDevToolsOpened() ||
+          // Its creator may have revoked the address, and then nothing can load it again.
+          wc.getURL().startsWith("blob:") ||
           browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
           shownTabs.has(tabId) ||
@@ -2251,9 +2261,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           event.returnValue = null;
         });
         const keepsPage = yield* attemptPromise(context, async () => {
+          const frames = wc.mainFrame.framesInSubtree;
+          const playing = await Promise.all(
+            // A frame that blocks scripts is judged by its sound alone.
+            frames.map((frame) => frame.executeJavaScript(FRAME_PLAYS_MEDIA).catch(() => false)),
+          );
+          if (playing.includes(true)) return true;
           // Using an embedded frame also counts as using the page around it.
           if (await askPage("navigator.userActivation.hasBeenActive")) {
-            const embedded = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
+            const embedded = frames.filter((frame) => frame !== wc.mainFrame);
             const held = await Promise.all(
               embedded.map((frame) => frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED)),
             );
@@ -2270,9 +2286,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           Effect.orElseSucceed(() => true),
         );
         if (keepsPage || inUse()) return null;
-        const entries = yield* attempt(context, () => wc.navigationHistory.getAllEntries());
-        if (entries.length === 0) return null;
-        const index = wc.navigationHistory.getActiveIndex();
+        const history = yield* attempt(context, () => ({
+          entries: wc.navigationHistory.getAllEntries(),
+          index: wc.navigationHistory.getActiveIndex(),
+        }));
+        if (history.entries.length === 0) return null;
         // Removing the webview would skip the page's `pagehide`, where sites save drafts.
         const destroyed = yield* Effect.callback<void>((resume) => {
           const onDestroyed = () => resume(Effect.void);
@@ -2282,7 +2300,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }).pipe(Effect.timeoutOption(PAGE_UNLOAD_TIMEOUT_MS));
         if (Option.isNone(destroyed)) return null;
         const src = unloadedTabSrc(tabId);
-        unloadedPages.set(src, { history: { entries, index }, ...saved });
+        unloadedPages.set(src, { history, ...saved });
         return src;
       }),
     );

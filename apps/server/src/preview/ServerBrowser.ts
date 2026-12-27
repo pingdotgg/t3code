@@ -2126,7 +2126,8 @@ const make = Effect.gen(function* () {
       Effect.tryPromise({
         try: async () => {
           if (input.automationOwner !== undefined) {
-            const sessions = await serverSessions(ThreadId.make(input.threadId));
+            const threadId = ThreadId.make(input.threadId);
+            let sessions = await serverSessions(threadId);
             const unloadedTabs = () =>
               sessions.filter(
                 (session) =>
@@ -2141,6 +2142,7 @@ const make = Effect.gen(function* () {
               idleAgentTabs().length > 0
             ) {
               await freeIdleAgentSlot();
+              sessions = await serverSessions(threadId);
             }
             assertTabCapacity(input.automationOwner, unloadedTabs());
           }

@@ -17,12 +17,6 @@ const holdsText = (field: HTMLElement) =>
     : (field.textContent ?? "")
   ).trim() !== "";
 
-/** Audio can pause between tracks, when Chromium no longer calls the page audible. */
-const playsMedia = () =>
-  [...document.querySelectorAll<HTMLMediaElement>("video, audio")].some(
-    (media) => !media.paused && !media.muted,
-  );
-
 /** Asks the page's own unsaved-changes guard. Chromium destroys a webview's page even when it objects. */
 const guardsUnload = () => {
   const event = document.createEvent("BeforeUnloadEvent") as BeforeUnloadEvent;
@@ -51,7 +45,7 @@ export function installUnloadGuard(): void {
     true,
   );
   Object.assign(globalThis, {
-    [KEEPS_PAGE_LOADED_GLOBAL]: () => [...edited].some(holdsText) || playsMedia() || guardsUnload(),
+    [KEEPS_PAGE_LOADED_GLOBAL]: () => [...edited].some(holdsText) || guardsUnload(),
     // Added this late, even again, it runs after the page's own handlers, where sites save drafts.
     [PREPARE_UNLOAD_GLOBAL]: () => {
       window.removeEventListener("pagehide", saveSessionStorage);
