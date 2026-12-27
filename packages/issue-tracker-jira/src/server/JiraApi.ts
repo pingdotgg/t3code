@@ -445,7 +445,8 @@ export const make = Effect.gen(function* () {
 
   // The issue carries its newest changes and the changelog endpoint pages from the oldest, so
   // read forward until the two meet. Jira documents `total` as the size of the page, so a full
-  // page may have more behind it whatever `total` says.
+  // page may have more behind it whatever `total` says. A failure here must not keep the issue
+  // itself from opening.
   const getChangelog: JiraApi["Service"]["getChangelog"] = (issue) => {
     const recent = issue.changelog?.histories ?? [];
     if (recent.length < PAGE && (issue.changelog?.total ?? 0) <= recent.length) {
@@ -455,7 +456,9 @@ export const make = Effect.gen(function* () {
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.map((older) => [...recent, ...older]),
       Effect.catch((error) =>
-        Effect.logWarning("could not read older Jira changes", { error }).pipe(Effect.as(recent)),
+        Effect.logWarning("could not read older Jira changes", {
+          reason: Cause.isTimeoutError(error) ? "timeout" : error.reason,
+        }).pipe(Effect.as(recent)),
       ),
     );
   };
