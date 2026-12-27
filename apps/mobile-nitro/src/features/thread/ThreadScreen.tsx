@@ -134,8 +134,8 @@ import {
   threadEnvironment,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
-  visitThread,
 } from "../../state/threads.ts";
+import { threadVisitTracker } from "../../state/threadVisits.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
@@ -565,9 +565,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
-  useEffect(() => {
-    void visitThread(threadRef);
-  }, [threadRef]);
+  // Showing the thread counts as viewing it, before its live shell arrives too.
+  useAtomMount(threadVisitTracker(threadRef));
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
