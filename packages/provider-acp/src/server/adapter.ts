@@ -143,6 +143,7 @@ import {
   unknownRecord,
 } from "./clientPolicy.ts";
 import {
+  isFieldlessForm,
   parseElicitationForm,
   withOptionalChoices,
   type ElicitationQuestionForm,
@@ -375,14 +376,6 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
     return `The agent did not accept the model "${this.model}". Choose another model for this provider, then retry.`;
   }
 }
-
-const isFieldlessForm = Schema.is(
-  Schema.Struct({
-    type: Schema.optionalKey(Schema.Literal("object")),
-    properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
-    required: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Never))),
-  }),
-);
 
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
 const isProviderCompactionUnsupportedError = Schema.is(
