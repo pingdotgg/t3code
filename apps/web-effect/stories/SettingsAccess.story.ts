@@ -58,8 +58,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Clients", { exact: true }));
-      yield* play.expect(Locator.text("Living room iPad", { exact: false })).toExist();
+      const table = HtmlLocator.role("table", { name: "Clients" });
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Living room iPad", { exact: false })))
+        .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
       yield* play.click(
         Locator.inside(
@@ -84,7 +86,11 @@ it.effect(
         )
         .toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
-      yield* play.expect(Locator.text("Phone", { exact: false })).toExist();
+      // The new link opened on its own page; closed, it is a row of the Clients table.
+      const linkPage = HtmlLocator.role("dialog", { name: "Pairing link" });
+      yield* play.click(Locator.inside(linkPage, HtmlLocator.role("button", { name: "Close" })));
+      yield* play.expect(linkPage).toHaveCount(0);
+      yield* play.expect(Locator.inside(table, Locator.text("Phone", { exact: false }))).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       // apps/web asks first, saying what is signed out.
       const confirm = HtmlLocator.role("alertdialog");
@@ -100,7 +106,9 @@ it.effect(
       yield* play.click(
         Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out all other clients" })),
       );
-      yield* play.expect(Locator.text("Living room iPad", { exact: false })).toHaveCount(0);
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Living room iPad", { exact: false })))
+        .toHaveCount(0);
       // Only the server's answer, how many it revoked, brings the toast.
       yield* play.expect(Locator.text("Revoked 1 other client", { exact: false })).toExist();
       const access = (yield* PlayServers).primary.access;
@@ -128,10 +136,12 @@ it.effect(
 it.effect("while broadcasting, other clients' names are hidden and can't be revoked", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Clients", { exact: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
+    const page = HtmlLocator.role("dialog", { name: "Living room iPad" });
+    yield* play.expect(Locator.inside(page, Locator.text("Local", { exact: false }))).toExist();
     yield* play
-      .expect(HtmlLocator.role("button", { name: "Revoke Living room iPad" }))
-      .toBeDisabled();
+      .expect(Locator.inside(page, HtmlLocator.role("button", { name: "Revoke on Local" })))
+      .toHaveCount(0);
     yield* play
       .expect(
         Locator.inside(
@@ -179,10 +189,10 @@ const clientsApp = layerApp([
   },
 ]);
 
-function layerApp(saved: ReadonlyArray<PlayHost>) {
+function layerApp(saved: ReadonlyArray<PlayHost>, url = "/settings/access") {
   return Layer.mergeAll(
     makePlayApp({
-      url: "/settings/access",
+      url,
       primary: {
         access: {
           clients: [
@@ -236,14 +246,99 @@ it.effect(
       yield* play.expect(table).toExist();
       yield* play.click(picker);
       yield* play.click(HtmlLocator.role("option", { name: /^Build box/ }));
-      // One environment's page: its own Clients section, and not the table of every client.
+      // One environment's page: its own Clients, not every client's.
       yield* play.expect(picker).toHaveText(/Build box/);
-      yield* play.expect(table).toHaveCount(0);
-      yield* play.expect(Locator.text("Clients", { exact: true })).toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Living room iPad", { exact: false })))
+        .toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toHaveCount(0);
       yield* play.click(picker);
       yield* play.click(HtmlLocator.role("option", { name: "All environments" }));
-      yield* play.expect(table).toExist();
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toExist();
     }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
+  "all environments sign out other clients on each, and Create link opens the picked environment's dialog, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      const confirm = HtmlLocator.role("alertdialog");
+      yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
+      yield* play
+        .expect(
+          Locator.inside(
+            confirm,
+            Locator.text("Sign out all other clients on 2 environments?", { exact: false }),
+          ),
+        )
+        .toExist();
+      yield* play.click(
+        Locator.inside(confirm, HtmlLocator.role("button", { name: "Sign out all other clients" })),
+      );
+      yield* play.expect(confirm).toHaveCount(0);
+      assert.lengthOf(servers.primary.access.othersRevokes, 1);
+      assert.lengthOf(servers.get(BUILD_BOX).access.othersRevokes, 1);
+
+      yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: /Build box/ }));
+      yield* play
+        .expect(HtmlLocator.role("combobox", { name: "Environment" }))
+        .toHaveText(/Build box/);
+      yield* play.expect(HtmlLocator.role("dialog", { name: "Create pairing link" })).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
+  "Sharing & access for an environment that is gone says so, and All environments goes back, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const table = HtmlLocator.role("table", { name: "Clients" });
+      yield* play.expect(Locator.text("This environment is no longer available.")).toExist();
+      yield* play.expect(table).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "All environments" }));
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toExist();
+      yield* play.expect(Locator.text("This environment is no longer available.")).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        layerApp(
+          [{ environmentId: BUILD_BOX, label: "Build box" }],
+          "/settings/access?machine=env-gone",
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "searching for one environment's access setting from another page opens it there in one step, so Back leaves it, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* router.navigate("/settings/chat");
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(field, "Environment icon");
+      yield* play.expect(Locator.text("Environment icon", { exact: false })).toExist();
+      yield* play.keydown(field, "Enter");
+      yield* play.expect(HtmlLocator.role("combobox", { name: "Environment" })).toHaveText(/Local/);
+      assert.match(router.location().url, /^\/settings\/access\?machine=/);
+      // The search replaced the page it left, as apps/web's: Back returns to the one before.
+      yield* router.back;
+      yield* play.expect(HtmlLocator.role("combobox", { name: "Environment" })).toHaveCount(0);
+      assert.match(router.location().url, /^\/settings\/general/);
+    }).pipe(
+      Effect.provide(
+        layerApp([{ environmentId: BUILD_BOX, label: "Build box" }], "/settings/general"),
+      ),
+    ),
 );
 
 it.effect(
@@ -315,7 +410,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Clients", { exact: true }));
       yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       yield* play.click(
         Locator.inside(
@@ -347,8 +441,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const devices = Locator.attr("id", "connect-devices");
-      yield* play.click(Locator.inside(devices, HtmlLocator.role("button", { name: "Revoke" })));
+      const table = HtmlLocator.role("table", { name: "Clients" });
+      // apps/web lists an approved device in the Clients table, revoked from its page.
+      yield* play.click(HtmlLocator.role("button", { name: "Phone" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Revoke on Local" }));
       const confirm = HtmlLocator.role("alertdialog", { name: "Revoke Phone on Local?" });
       yield* play
         .expect(
@@ -368,7 +464,7 @@ it.effect(
       assert.isTrue(host.serverConfig.settings.requireConnectDeviceApproval);
       assert.lengthOf(access.deviceRevokes, 1);
       yield* play
-        .expect(Locator.inside(devices, Locator.text("Phone", { exact: false })))
+        .expect(Locator.inside(table, Locator.text("Phone", { exact: false })))
         .toHaveCount(0);
     }).pipe(
       Effect.provide(
@@ -464,10 +560,14 @@ it.effect(
 it.effect("a pairing link's expiry is read against the server's clock", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Clients", { exact: true }));
-    yield* play.expect(Locator.text("Old phone", { exact: false })).toExist();
     // The server runs ahead of this browser: by its clock two hours are left, not a year.
-    yield* play.expect(Locator.text("Expires in 2h", { exact: false })).toExist();
+    yield* play.expect(Locator.text("2h left", { exact: false })).toExist();
+    // apps/web: a pairing link is a row of the Clients table, opening its own page.
+    yield* play.click(HtmlLocator.role("button", { name: "Old phone" }));
+    const page = HtmlLocator.role("dialog", { name: "Pairing link" });
+    yield* play
+      .expect(Locator.inside(page, Locator.text("Expires in 2h", { exact: false })))
+      .toExist();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(

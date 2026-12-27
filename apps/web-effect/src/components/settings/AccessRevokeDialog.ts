@@ -7,7 +7,9 @@ import {
   accessFailureMessage,
   type DeviceRevocation,
   deviceRevocationFailure,
+  otherClientsRevocationFailure,
   revokeDevice,
+  revokeOnEnvironments,
 } from "@t3tools/client-runtime/access-matrix";
 import { revokedOtherClientsMessage } from "@t3tools/client-runtime/environment-access";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
@@ -41,7 +43,9 @@ export const RevokeRun = Schema.Union([
     label: Schema.String,
     sessionId: AuthSessionId,
   }),
-  Schema.TaggedStruct("Others", { environmentId: EnvironmentId, label: Schema.String }),
+  Schema.TaggedStruct("Others", {
+    targets: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
+  }),
 ]);
 export type RevokeRun = typeof RevokeRun.Type;
 
@@ -116,24 +120,17 @@ class RunRevoke extends Command.Service<RunRevoke>()("settings/AccessRevokeDialo
       return ({ run, locale }) =>
         Effect.gen(function* () {
           const m = messagesFor(locale);
-          if (run._tag !== "Device") {
-            const title =
-              run._tag === "Others"
-                ? m(msg("Could not revoke other clients"))
-                : m(msg("Could not revoke client access"));
+          if (run._tag === "Session") {
+            const title = m(msg("Could not revoke client access"));
             const failed = (message: string) => ({ _tag: "Failed", title, message, run }) as const;
             if (!(yield* canWrite(run.environmentId))) {
               return failed(m(msg("This connection does not have permission to manage access.")));
             }
             const result = yield* Effect.exit(
-              run._tag === "Others"
-                ? inEnvironment(run.environmentId, (api) => api.revokeOtherClientSessions)
-                : inEnvironment(run.environmentId, (api) =>
-                    api.revokeClientSession(run.sessionId).pipe(Effect.as(null)),
-                  ),
+              inEnvironment(run.environmentId, (api) => api.revokeClientSession(run.sessionId)),
             );
             return Exit.isSuccess(result)
-              ? ({ _tag: "Done", revoked: result.value } as const)
+              ? ({ _tag: "Done", revoked: null } as const)
               : failed(failedMessage(result, run.label, m));
           }
           const runPromiseExit = Effect.runPromiseExitWith(yield* Effect.context<never>());
@@ -147,6 +144,36 @@ class RunRevoke extends Command.Service<RunRevoke>()("settings/AccessRevokeDialo
               Effect.map(canWrite(environmentId), (can) => (can ? [environmentId] : [])),
             )).flat(),
           );
+          const left = (failed: ReadonlyArray<{ readonly environment: AccessEnvironment }>) => {
+            const ids = new Set(failed.map(({ environment }) => environment.environmentId));
+            return run.targets.filter(({ environmentId }) => ids.has(environmentId));
+          };
+          if (run._tag === "Others") {
+            let revoked = 0;
+            // revokeOnEnvironments reads only the id and label of each target.
+            const outcome = yield* Effect.promise(() =>
+              revokeOnEnvironments(run.targets as ReadonlyArray<AccessEnvironment>, {
+                isConnected: (environmentId) => connected.has(environmentId),
+                canWrite: (environmentId) => writable.has(environmentId),
+                revoke: (environmentId) =>
+                  runPromiseExit(
+                    inEnvironment(environmentId, (api) => api.revokeOtherClientSessions),
+                  ).then((exit) => {
+                    if (Exit.isSuccess(exit)) revoked += exit.value;
+                    return AsyncResult.fromExit(Exit.mapError(exit, errorCause));
+                  }),
+              }),
+            );
+            const failure = otherClientsRevocationFailure(outcome, m);
+            // A partial failure names what was revoked itself.
+            return failure === null
+              ? ({ _tag: "Done", revoked } as const)
+              : ({
+                  _tag: "Failed",
+                  ...failure,
+                  run: { ...run, targets: left(outcome.failed) },
+                } as const);
+          }
           // revokeDevice reads only the id and label of each target.
           const targets = run.targets as ReadonlyArray<AccessEnvironment>;
           const revocation: DeviceRevocation = {
@@ -168,14 +195,10 @@ class RunRevoke extends Command.Service<RunRevoke>()("settings/AccessRevokeDialo
           );
           const failure = deviceRevocationFailure(outcome, run.name, m);
           if (failure === null) return { _tag: "Done", revoked: null } as const;
-          const left = new Set(outcome.failed.map(({ environment }) => environment.environmentId));
           return {
             _tag: "Failed",
             ...failure,
-            run: {
-              ...run,
-              targets: run.targets.filter(({ environmentId }) => left.has(environmentId)),
-            },
+            run: { ...run, targets: left(outcome.failed) },
           } as const;
         });
     }),

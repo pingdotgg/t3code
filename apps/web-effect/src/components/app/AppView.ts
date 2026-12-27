@@ -827,6 +827,11 @@ export function AppView(
     cloudConfigured: model.cloudConfigured,
     homeId: primaryId ?? connectedEnvironments[0]?.environmentId ?? null,
     settingsEnvironmentId,
+    // Once the environments are read, a scope none of them has was removed.
+    settingsScopeGone:
+      model.settingsEnvironmentId !== null &&
+      model.environments.length > 0 &&
+      settingsEnvironmentId === null,
     connectedEnvironments,
     usageEnvironments,
     // The settings scope lists saved environments while they are offline, as apps/web's does.
@@ -1369,6 +1374,7 @@ interface PageContext {
    */
   readonly homeId: EnvironmentId | null;
   readonly settingsEnvironmentId: EnvironmentId | null;
+  readonly settingsScopeGone: boolean;
   readonly connectedEnvironments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly label: string;
@@ -1451,6 +1457,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             ? { seq: request.seq, targetId: request.ask.targetId }
             : null,
         scope: page.settingsEnvironmentId,
+        ...(page.settingsScopeGone ? { scopeGone: true } : {}),
         environments: page.settingsEnvironments.map((env) => ({
           environmentId: env.environmentId,
           label: env.label,
@@ -1467,7 +1474,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
       onEmit: (event) => {
         switch (event._tag) {
           case "SelectedSection":
-            return AppMessage.RequestedSettingsSection({ section: event.section });
+            return AppMessage.RequestedSettingsSection({
+              section: event.section,
+              ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
+              ...(event.environmentId === undefined ? {} : { environmentId: event.environmentId }),
+            });
           case "SelectedTheme":
             return AppMessage.SelectedTheme({ theme: event.theme });
           case "SelectedPalette":

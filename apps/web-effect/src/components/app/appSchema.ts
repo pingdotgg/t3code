@@ -419,7 +419,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** A `t3 <dir>` request: open the folder as a project in this computer's environment. */
   ReceivedAppActivation: { request: DesktopAppActivationRequest },
   RequestedOpenSettings: {},
-  RequestedSettingsSection: { section: Schema.String, targetId: Schema.optional(Schema.String) },
+  RequestedSettingsSection: {
+    section: Schema.String,
+    targetId: Schema.optional(Schema.String),
+    /** The scope to open it in, when it isn't the current one. */
+    environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+  },
   /** The "Linked prompt ready" toast's Replace draft, for the thread the toast names. */
   PressedReplaceLinkedDraft: { threadKey: Schema.String },
   /** apps/web's "Open link" on a commit-not-in-workspace toast. */

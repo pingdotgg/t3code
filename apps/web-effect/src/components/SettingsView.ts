@@ -107,7 +107,11 @@ import {
   type ScopeNoticeTarget,
 } from "./settings/CoreScopeNotice.ts";
 import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
-import { AccessClientsSettings, ALL_CLIENTS_SECTION_ID } from "./settings/AccessClientsSettings.ts";
+import {
+  AccessClientsSettings,
+  ALL_CLIENTS_SECTION_ID,
+  CREATE_LINK_TARGET,
+} from "./settings/AccessClientsSettings.ts";
 import {
   ACCESS_SETTINGS_SECTION_ID,
   AccessSettingsSection,
@@ -138,6 +142,8 @@ export const SettingsProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   /** The environment the server's pages read and write; null is all of them. */
   scope: Schema.optional(Schema.NullOr(EnvironmentId)),
+  /** The route names an environment that has since been removed. */
+  scopeGone: Schema.optional(Schema.Boolean),
   /** The project in scope (its grouping key, the route's `?project=`); null is all projects. */
   projectScope: Schema.optional(Schema.NullOr(Schema.String)),
   /** The provider instance the route's `?instanceId=` opens on Providers. */
@@ -207,7 +213,9 @@ const followAccessTarget = <S extends { emit: (event: SettingsEvents) => S }>(
 
 /** Where an all-environments target is when Sharing & access shows one environment. */
 const ONE_ENVIRONMENT_TARGETS: Readonly<Record<string, string>> = {
-  [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
+  // Where the clients list was before it became the Clients table.
+  "authorized-clients": ALL_CLIENTS_SECTION_ID,
+  [CREATE_LINK_TARGET]: ALL_CLIENTS_SECTION_ID,
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
 };
 
@@ -414,6 +422,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   ClosedAccessPicker: {},
   /** A device waiting in the clients view: its environment, where it can be approved. */
   OpenedAccessRequest: { environmentId: EnvironmentId },
+  /** The clients view's "Create link" menu: that environment's page, with the dialog open. */
+  OpenedAccessCreateLink: { environmentId: EnvironmentId },
   ClosedScopeMenu: {},
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
   PickedScopeCheckout: { checkout: Schema.NullOr(Schema.String) },
@@ -439,7 +449,15 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 export type SettingsMessage = typeof SettingsMessage.Type;
 
 const settingsEventFields = {
-  SelectedSection: { section: Schema.String },
+  /**
+   * A section to open; a search jump into one environment's setting names the environment and
+   * the setting too, so they land in one navigation, as apps/web's replaced hash.
+   */
+  SelectedSection: {
+    section: Schema.String,
+    environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+    targetId: Schema.optional(Schema.String),
+  },
   SelectedTheme: { theme: Schema.Literals(["dark", "light"]) },
   SelectedPalette: { palette: ThemePaletteId },
   ToggledInAppNotifications: {},
@@ -1365,6 +1383,14 @@ const SettingsViewBase = SettingsDef.make({
       $.evolve({ scrollTarget: "connect-devices" }).emit(
         SettingsEvents.SelectedEnvironment({ environmentId }),
       ),
+    OpenedAccessCreateLink: ($, { environmentId }) =>
+      $.emit(
+        SettingsContentEvents.RequestedScopedJump({
+          environmentId,
+          targetId: CREATE_LINK_TARGET,
+          checkout: null,
+        }),
+      ),
     OpenedAccessPicker: ($) => $.evolve({ accessPickerOpen: true }),
     ClosedAccessPicker: ($) => $.evolve({ accessPickerOpen: false }),
     SelectedEnvironment: ($, { environmentId }) =>
@@ -1448,13 +1474,14 @@ const SettingsViewBase = SettingsDef.make({
     IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
     JumpedToSearchResult: ($, { section, targetId }) => {
       const step = $.evolve({ scrollTarget: targetId });
-      return followAccessTarget(
-        resolveActiveSection($.props.section) === section
-          ? step
-          : step.emit(SettingsEvents.SelectedSection({ section })),
-        $.props,
-        section,
-        targetId,
+      if (resolveActiveSection($.props.section) === section) {
+        return followAccessTarget(step, $.props, section, targetId);
+      }
+      const scope = accessScopeFor($.props, section, targetId);
+      return step.emit(
+        SettingsEvents.SelectedSection(
+          scope === null ? { section } : { section, environmentId: scope.environmentId, targetId },
+        ),
       );
     },
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),
@@ -1666,6 +1693,8 @@ const SettingsViewBase = SettingsDef.make({
     const severalAccess = activeSection === "access" && accessCandidates.length > 1;
     // apps/web: Sharing & access follows the settings filter; All environments lists every client.
     const showsClients = severalAccess && (h.props.scope ?? null) === null;
+    // apps/web: a link or Back can name an environment that has since been removed.
+    const accessGone = activeSection === "access" && h.props.scopeGone === true;
     const accessBar = severalAccess
       ? h.div.class("flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 px-3 sm:px-4").children(
           AccessEnvironmentPicker(h, m, {
@@ -1904,16 +1933,39 @@ const SettingsViewBase = SettingsDef.make({
                 : null,
               targetNotice !== null || offlineNotice !== null
                 ? null
-                : showsClients
+                : accessGone
                   ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
-                      AccessClientsSettings(h, {
-                        props: {},
-                        onEmit: ({ environmentId }) =>
-                          SettingsMessage.OpenedAccessRequest({ environmentId }),
-                      }),
-                      AccessSettingsSection(h, { props: {} }),
+                      h.div
+                        .class(
+                          "flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4",
+                        )
+                        .children(
+                          h.p.children(m(msg("This environment is no longer available."))),
+                          Button(h, {
+                            size: "xs",
+                            variant: "outline",
+                            onPress: SettingsMessage.SelectedEnvironment({ environmentId: null }),
+                          }).children(m(msg("All environments"))),
+                        ),
                     )
-                  : section,
+                  : showsClients
+                    ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
+                        AccessClientsSettings(h, {
+                          props: { environmentId: null },
+                          onEmit: (event) =>
+                            event._tag === "OpenedRequest"
+                              ? SettingsMessage.OpenedAccessRequest({
+                                  environmentId: event.environmentId,
+                                })
+                              : event._tag === "PressedCreateLink"
+                                ? SettingsMessage.OpenedAccessCreateLink({
+                                    environmentId: event.environmentId,
+                                  })
+                                : undefined,
+                        }),
+                        AccessSettingsSection(h, { props: {} }),
+                      )
+                    : section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",

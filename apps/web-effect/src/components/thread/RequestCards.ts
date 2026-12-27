@@ -7,18 +7,28 @@ import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { feedbackRequestFailureMessage } from "@t3tools/client-runtime/feedback-request";
 import {
+  ANOTHER_ADDRESS,
+  type LinkableMachine,
   linkRequestAnswerInput,
+  linkRequestDefaultAccess,
   linkRequestDisplay,
   linkRequestFailureMessage,
+  linkRequestInitialMachine,
+  linkRequestTarget,
   linkRequestTargetName,
   type LinkRequestItem,
+  rankMachinesByHint,
 } from "@t3tools/client-runtime/link-request";
 import {
   configuredSecretSources,
   secretRequestFailureMessage,
   secretRequestReference,
 } from "@t3tools/client-runtime/secret-request";
-import { AuthProvidersManageScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthMcpClientAccess,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { SecretProviderId, SecretReference } from "@t3tools/contracts/secretReference";
 import { type SecretRequestAnswerInput } from "@t3tools/contracts/secretRequest";
@@ -55,23 +65,32 @@ import {
   MessageSquare,
   Minus,
   ShieldCheck,
+  X,
 } from "lucide";
 
 import {
-  Alert,
   Button,
   Card,
   Collapsible,
+  Dialog,
   Input,
   InputGroup,
   LucideIcon,
   type LucideIconNode,
   NativeSelect,
   Popover,
+  RadioGroup,
   Switch,
   Tooltip,
 } from "../../ui/index.ts";
-import { ThreadIcons } from "./threadIcons.ts";
+import { WizardSteps } from "../../ui/WizardSteps.ts";
+import { MachineIcon } from "../settings/AgentsMachineIcon.ts";
+import { AGENTS_ACCESS_LEVELS } from "../settings/AgentsScopes.ts";
+import * as T3Connect from "../../services/T3Connect.ts";
+import {
+  GetLinkRequestMachines,
+  type LinkRequestMachine,
+} from "../../queries/GetLinkRequestMachines.ts";
 import { RegisterSecretRequestFill, secretRequestScope } from "./secretRequestFill.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 
@@ -108,13 +127,21 @@ const FeedbackCardMessage = UiSchema.TaggedEnum({
   ...answerCases,
 });
 
+const LinkStep = Schema.Literals(["machine", "access"]);
+
 const LinkCardMessage = UiSchema.TaggedEnum({
+  PressedReview: {},
+  RequestedCloseDialog: {},
+  PickedMachine: { value: Schema.String },
   UpdatedAddress: { value: Schema.String },
-  UpdatedPairingCode: { value: Schema.String },
-  SelectedAccess: { value: Schema.String },
-  PressedLink: {},
+  UpdatedPairingCode: { key: Schema.String, value: Secret },
+  SelectedAccess: { value: AuthMcpClientAccess },
+  PickedStep: { step: LinkStep },
+  PressedSubmit: {},
   PressedDecline: {},
-  ...answerCases,
+  SucceededAnswer: {},
+  FailedAnswer: { message: Schema.String, mintFailed: Schema.NullOr(EnvironmentId) },
+  FailedDecline: { message: Schema.String },
 });
 
 /**
@@ -204,47 +231,88 @@ class AnswerFeedback extends Command.Service<AnswerFeedback>()("t3/thread/Answer
   );
 }
 
-class AnswerLink extends Command.Service<AnswerLink>()("t3/thread/AnswerLink", {
-  args: {
-    threadId: ThreadId,
-    itemId: TurnItemId,
-    decline: Schema.Boolean,
+/** What the dialog links: the machine picked, or the address typed in its place. */
+const LinkAnswer = Schema.Union([
+  Schema.TaggedStruct("Decline", {}),
+  Schema.TaggedStruct("UseExisting", { environmentId: EnvironmentId }),
+  Schema.TaggedStruct("Link", {
+    machine: Schema.NullOr(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        label: Schema.String,
+        urls: Schema.Array(Schema.String),
+      }),
+    ),
     url: Schema.String,
-    access: Schema.String,
-    pairingCode: Schema.String,
-  },
+    access: AuthMcpClientAccess,
+    pairingCode: Secret,
+    /** Create the code on this machine first, instead of the one pasted. */
+    mintOn: Schema.NullOr(EnvironmentId),
+  }),
+]);
+
+/**
+ * apps/web LinkRequestDialog's submit. The pairing code stays Redacted until the request is
+ * built, and a failure's cause, which holds it, never reaches the card.
+ */
+class AnswerLink extends Command.Service<AnswerLink>()("t3/thread/AnswerLink", {
+  args: { threadId: ThreadId, itemId: TurnItemId, answer: LinkAnswer, locale: Schema.String },
   success: LinkCardMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, itemId, decline, url, access, pairingCode }) => {
-        const item = { id: itemId, threadId: threadId };
-        const input = decline
-          ? linkRequestAnswerInput(item, { type: "decline" })
-          : linkRequestAnswerInput(item, {
-              type: "link",
-              target: { url },
-              access: access as AuthMcpClientAccess,
-              pairingCode,
+      const connect = yield* T3Connect.T3Connect;
+      return ({ threadId, itemId, answer, locale }) =>
+        Effect.gen(function* () {
+          const m = messagesFor(locale);
+          const item = { id: itemId, threadId };
+          const failed = (message: string, mintFailed: EnvironmentId | null = null) =>
+            answer._tag === "Decline"
+              ? LinkCardMessage.FailedDecline({ message })
+              : LinkCardMessage.FailedAnswer({ message, mintFailed });
+          let input: ReturnType<typeof linkRequestAnswerInput>;
+          if (answer._tag === "Decline") {
+            input = linkRequestAnswerInput(item, { type: "decline" });
+          } else if (answer._tag === "UseExisting") {
+            input = linkRequestAnswerInput(item, {
+              type: "use-existing",
+              environmentId: answer.environmentId,
             });
-        return input === null
-          ? Effect.succeed(
-              LinkCardMessage.FailedAnswer({ message: msg("Enter the address and pairing code.") }),
-            )
-          : api.answerLink(input).pipe(
-              Effect.match({
-                onSuccess: () => LinkCardMessage.SucceededAnswer(),
-                onFailure: (error) =>
-                  LinkCardMessage.FailedAnswer({
-                    message:
-                      error._tag === "RequestAnswerError"
-                        ? linkRequestFailureMessage(error.cause)
-                        : error.message,
-                  }),
-              }),
-            );
-      };
+          } else {
+            let code = Redacted.value(answer.pairingCode);
+            if (answer.mintOn !== null) {
+              const minted = yield* Effect.result(
+                connect.mintPeerPairingCode(answer.mintOn, answer.access),
+              );
+              if (minted._tag === "Failure") {
+                return failed(linkRequestFailureMessage(minted.failure, m), answer.mintOn);
+              }
+              code = minted.success;
+            }
+            input = linkRequestAnswerInput(item, {
+              type: "link",
+              target:
+                answer.machine !== null && answer.machine.urls.length > 0
+                  ? answer.machine
+                  : { url: answer.url },
+              access: answer.access,
+              pairingCode: code,
+            });
+          }
+          if (input === null) return failed(m(msg("Enter the address and pairing code.")));
+          return yield* api.answerLink(input).pipe(
+            Effect.match({
+              onSuccess: () => LinkCardMessage.SucceededAnswer(),
+              onFailure: (error) =>
+                failed(
+                  error._tag === "RequestAnswerError"
+                    ? linkRequestFailureMessage(error.cause, m)
+                    : error.message,
+                ),
+            }),
+          );
+        });
     }),
   );
 }
@@ -986,61 +1054,246 @@ const ACCESS_OPTIONS: ReadonlyArray<{
   { value: "full-access", label: msg("Full access") },
 ];
 
+/** Whether the agent left the machine for the user to pick. */
+const picksMachine = (row: { readonly url: string; readonly targetEnvironmentId: unknown }) =>
+  row.targetEnvironmentId === null && row.url === "";
+
+/** The request as client-runtime's link-request helpers read it. */
+const linkItem = (row: typeof ThreadRow.cases.LinkRequest.Type) => ({
+  ...(row.url === "" ? {} : { url: row.url }),
+  ...(row.targetEnvironmentId === null ? {} : { environmentId: row.targetEnvironmentId }),
+  ...(row.hint === null ? {} : { hint: row.hint }),
+});
+
+const LINK_ICONS = { linked: Check, failed: X, declined: Minus, ended: Minus };
+
+const LinkCardModel = Schema.Struct({
+  open: Schema.Boolean,
+  step: LinkStep,
+  /** Null until the user picks; until then the named machine or the hint's best match is. */
+  choice: Schema.NullOr(Schema.String),
+  /** Null until edited, so it shows the address the agent gave. */
+  address: Schema.NullOr(Schema.String),
+  access: Schema.NullOr(AuthMcpClientAccess),
+  /** Kept with the target it was pasted for, so it never goes to another machine or address. */
+  pasted: Schema.Struct({ key: Schema.String, code: Secret }),
+  /** Machines whose code could not be created, so the dialog asks for one instead. */
+  mintFailed: Schema.Array(EnvironmentId),
+  busy: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+type LinkCardModel = typeof LinkCardModel.Type;
+
+const closedLink = (model: LinkCardModel): LinkCardModel => ({
+  ...model,
+  open: false,
+  step: "machine",
+  choice: null,
+  address: null,
+  access: null,
+  pasted: { key: "", code: emptySecret },
+  mintFailed: [],
+  busy: false,
+  error: null,
+});
+
+/** What the dialog has picked, from the row, the model and the machines it can offer. */
+const linkState = (
+  row: typeof ThreadRow.cases.LinkRequest.Type,
+  model: LinkCardModel,
+  listed: ReadonlyArray<LinkRequestMachine>,
+  m: Messages,
+) => {
+  const item = linkItem(row);
+  const pickMachine = picksMachine(row);
+  const machines: ReadonlyArray<LinkRequestMachine & LinkableMachine> = rankMachinesByHint(
+    listed.map((machine) => ({ ...machine, linked: false, saved: null })),
+    item.hint,
+  );
+  const selected = model.choice ?? linkRequestInitialMachine(item, machines);
+  const target = linkRequestTarget(item, machines, selected, m);
+  const targetName = target.kind === "machine" ? target.label : linkRequestTargetName(item, m);
+  const machine =
+    target.kind === "machine"
+      ? machines.find((candidate) => candidate.environmentId === target.environmentId)
+      : undefined;
+  const unnamed = row.url === "" && machine === undefined;
+  const needsAddress =
+    target.kind === "address" || (target.kind === "machine" && target.urls.length === 0);
+  const address = model.address ?? row.url;
+  const targetKey = `${machine?.environmentId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
+  const pairingCode = model.pasted.key === targetKey ? Redacted.value(model.pasted.code) : "";
+  const useExisting = target.kind === "machine" && target.linked;
+  const canMint =
+    machine !== undefined &&
+    machine.mintable &&
+    !needsAddress &&
+    !model.mintFailed.includes(machine.environmentId) &&
+    pairingCode.trim().length === 0;
+  // An address the agent gave is already filled in; only one the user must type is asked for.
+  const asksAddress = needsAddress && row.url === "";
+  const steps: ReadonlyArray<typeof LinkStep.Type> =
+    pickMachine || asksAddress ? ["machine", "access"] : ["access"];
+  const current = steps.includes(model.step) ? model.step : "access";
+  const machineReady =
+    target.kind !== "none" && (useExisting || !needsAddress || address.trim().length > 0);
+  const ready = machineReady && (useExisting || canMint || pairingCode.trim().length > 0);
+  const finishesHere = current === "access" || useExisting;
+  return {
+    pickMachine,
+    machines,
+    selected,
+    target,
+    targetName,
+    machine,
+    unnamed,
+    needsAddress,
+    address,
+    targetKey,
+    pairingCode,
+    useExisting,
+    canMint,
+    asksAddress,
+    steps,
+    current,
+    machineReady,
+    ready,
+    finishesHere,
+    access:
+      model.access ??
+      linkRequestDefaultAccess(
+        row.requestedAccess === ""
+          ? {}
+          : { requestedAccess: row.requestedAccess as AuthMcpClientAccess },
+      ),
+  };
+};
+
 /**
- * An agent's request to link another environment. This card links by address and pairing code;
- * picking one of the user's known machines is the connection settings' job.
+ * apps/web LinkRequestCard: an agent's request to link another environment. The user picks the
+ * machine and the access in a dialog; the pairing code lives only in that dialog's state and the
+ * request, and is never logged, toasted or kept in history.
  */
 export const LinkRequestCard = Html.component({
   name: "LinkRequestCard",
-  props: ThreadRow.cases.LinkRequest,
-  model: Schema.Struct({
-    address: Schema.NullOr(Schema.String),
-    pairingCode: Schema.String,
-    access: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String),
+  props: Schema.Struct({
+    ...ThreadRow.cases.LinkRequest.fields,
+    /** The thread's environment, where the answer is written; absent, the card can't answer. */
+    environmentId: Schema.optional(EnvironmentId),
   }),
+  model: LinkCardModel,
   message: LinkCardMessage,
   reads: { i18n: I18n },
+  queries: {
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) =>
+        props.pending && props.environmentId !== undefined
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+    machines: {
+      query: GetLinkRequestMachines,
+      args: ({ props, model }) =>
+        model.open && props.environmentId !== undefined
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
+    },
+  },
+  restore: (model) => closedLink(model),
 })
   .make({
-    init: () => ({ address: null, pairingCode: "", access: null, error: null }),
+    init: () =>
+      closedLink({
+        open: false,
+        step: "machine",
+        choice: null,
+        address: null,
+        access: null,
+        pasted: { key: "", code: emptySecret },
+        mintFailed: [],
+        busy: false,
+        error: null,
+      }),
     update: {
+      PressedReview: ($) => $.evolve({ open: true, error: null }),
+      // An answer that lands after a close would still link, and would close a reopened dialog.
+      RequestedCloseDialog: ($) => ($.model.busy ? $.model : closedLink($.model)),
+      PickedMachine: ($, { value }) => $.evolve({ choice: value, error: null }),
       UpdatedAddress: ($, { value }) => $.evolve({ address: value }),
-      UpdatedPairingCode: ($, { value }) => $.evolve({ pairingCode: value }),
+      UpdatedPairingCode: ($, { key, value }) => $.evolve({ pasted: { key, code: value } }),
       SelectedAccess: ($, { value }) => $.evolve({ access: value }),
-      PressedLink: ($) =>
-        $.evolve({ error: null }).run(
+      PickedStep: ($, { step }) => $.evolve({ step, error: null }),
+      PressedSubmit: ($) => {
+        if ($.model.busy) return $.model;
+        const state = linkState(
+          $.props,
+          $.model,
+          Option.getOrElse(AsyncResult.value($.queries.machines), () => []),
+          messagesFor($.reads.i18n.locale),
+        );
+        if (!state.finishesHere) {
+          return state.machineReady ? $.evolve({ step: "access", error: null }) : $.model;
+        }
+        if (!state.ready || state.target.kind === "none") return $.model;
+        const answer: typeof LinkAnswer.Type =
+          state.target.kind === "machine" && state.target.linked
+            ? { _tag: "UseExisting", environmentId: state.target.environmentId }
+            : {
+                _tag: "Link",
+                machine:
+                  state.target.kind === "machine"
+                    ? {
+                        environmentId: state.target.environmentId,
+                        label: state.target.label,
+                        urls: [...state.target.urls],
+                      }
+                    : null,
+                url: state.address,
+                access: state.access,
+                pairingCode: Redacted.make(state.pairingCode),
+                mintOn: state.canMint ? (state.machine?.environmentId ?? null) : null,
+              };
+        return $.evolve({ busy: true, error: null }).run(
           AnswerLink.make({
             threadId: $.props.threadId,
             itemId: $.props.id,
-            decline: false,
-            url: $.model.address ?? $.props.url,
-            access: $.model.access ?? $.props.requestedAccess,
-            pairingCode: $.model.pairingCode,
+            answer,
+            locale: $.reads.i18n.locale,
           }),
-        ),
+        );
+      },
       PressedDecline: ($) =>
-        $.evolve({ error: null }).run(
-          AnswerLink.make({
-            threadId: $.props.threadId,
-            itemId: $.props.id,
-            decline: true,
-            url: "",
-            access: "",
-            pairingCode: "",
-          }),
-        ),
-      SucceededAnswer: ($) => $.evolve({ pairingCode: "" }),
-      FailedAnswer: ($, { message }) => $.evolve({ error: message }),
+        $.model.busy
+          ? $.model
+          : $.evolve({ busy: true, error: null }).run(
+              AnswerLink.make({
+                threadId: $.props.threadId,
+                itemId: $.props.id,
+                answer: { _tag: "Decline" },
+                locale: $.reads.i18n.locale,
+              }),
+            ),
+      // The card switches to its answered row once the item updates.
+      SucceededAnswer: ($) => closedLink($.model),
+      FailedAnswer: ($, { message, mintFailed }) =>
+        $.evolve({
+          busy: false,
+          error: message,
+          mintFailed: (failed) => (mintFailed === null ? failed : [...failed, mintFailed]),
+        }),
+      FailedDecline: ($, { message }) => $.evolve({ busy: false, error: message }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
-      const targetName = linkRequestTargetName(row.url === "" ? {} : { url: row.url }, m);
+      const item = linkItem(row);
       const display = linkRequestDisplay(
         {
           linkStatus: row.linkStatus as LinkRequestItem["linkStatus"],
-          ...(row.url === "" ? {} : { url: row.url }),
+          ...item,
           ...(row.linkedLabel === null ? {} : { linkedLabel: row.linkedLabel }),
           ...(row.linkedAccess === null
             ? {}
@@ -1051,73 +1304,301 @@ export const LinkRequestCard = Html.component({
         (access) => m(ACCESS_OPTIONS.find((option) => option.value === access)?.label ?? access),
         m,
       );
-      if (!row.pending || display.kind !== "pending") {
+      const targetName = linkRequestTargetName(item, m);
+      if (display.kind !== "pending") {
         return answered(
           h,
           m,
-          m(msg`Link ${{ targetName }}`),
-          row.pending ? (display.kind === "pending" ? "" : display.label) : row.statusLabel,
-          LinkIcon,
+          display.label,
+          "",
+          display.kind === "answered" ? LINK_ICONS[display.outcome] : LinkIcon,
         );
       }
-      const busy = h.isRunning(AnswerLink);
+      // A request this viewer can't answer, such as a shared thread's: who it waits for.
+      if (!row.pending) {
+        return answered(h, m, m(msg`Link ${{ targetName }}`), row.statusLabel, LinkIcon);
+      }
+      const canAnswer = grantsScope(
+        Option.getOrNull(AsyncResult.value(h.queries.grants)),
+        AuthAccessWriteScope,
+      );
+      const title =
+        row.url === ""
+          ? m(msg("Link a machine to this environment"))
+          : m(msg`Link ${{ target: targetName }} to this environment`);
       return Card.Root(h)
-        .attr("aria-label", m(msg`Link ${{ targetName }}`))
-        .class("gap-3 p-4 text-xs")
+        .attr("aria-label", title)
+        .class("gap-3 p-4")
         .children(
           h.div
-            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .class("flex min-w-0 flex-col gap-1")
             .children(
-              h.span.class("text-muted-foreground").children(ThreadIcons.externalLink(h, 13)),
-              h.span.children(m(msg`Link ${{ targetName }}`)),
+              h.p.class("text-sm font-medium text-foreground").children(title),
+              row.reason.trim().length > 0 &&
+                h.p
+                  .attr("dir", textDirection(row.reason))
+                  .class("text-sm text-muted-foreground")
+                  .children(row.reason),
             ),
-          row.reason.length > 0 &&
-            h.p
-              .attr("dir", textDirection(row.reason))
-              .class("text-muted-foreground")
-              .children(row.reason),
-          h.div.class("grid gap-2 sm:grid-cols-2").children(
-            Input(h, {
-              value: model.address ?? row.url,
-              size: "sm",
-              onUpdate: (value) => LinkCardMessage.UpdatedAddress({ value }),
-            })
-              .attr("placeholder", "https://machine.example:3773")
-              .attr("aria-label", m(msg("Address"))),
-            Input(h, {
-              value: model.pairingCode,
-              size: "sm",
-              onUpdate: (value) => LinkCardMessage.UpdatedPairingCode({ value }),
-            })
-              .attr("autocomplete", "off")
-              .attr("placeholder", m(msg("Paste the code")))
-              .attr("aria-label", m(msg("Pairing code")))
-              .attr("data-broadcast-field", ""),
-          ),
-          NativeSelect(h, {
-            label: m(msg("Access")),
-            size: "sm",
-            value: model.access ?? row.requestedAccess,
-            options: ACCESS_OPTIONS.map((option) => ({ ...option, label: m(option.label) })),
-            onChange: (value) => LinkCardMessage.SelectedAccess({ value }),
-          }),
-          model.error !== null &&
-            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
-          h.div.class("flex justify-end gap-1.5").children(
-            Button(h, {
-              variant: "ghost-muted",
-              size: "xs",
-              disabled: busy,
-              onPress: LinkCardMessage.PressedDecline(),
-            }).children(m(msg("Decline"))),
-            Button(h, {
-              variant: "default",
-              size: "xs",
-              disabled: busy || model.pairingCode.trim().length === 0,
-              onPress: LinkCardMessage.PressedLink(),
-            }).children(m(msg({ context: "verb, button that links two machines" })`Link`)),
-          ),
+          !model.open &&
+            model.error !== null &&
+            h.p.attr("role", "alert").class("text-xs text-destructive").children(model.error),
+          canAnswer
+            ? h.div.class("flex min-w-0 items-center justify-end gap-2").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "xs",
+                  disabled: model.busy,
+                  onPress: LinkCardMessage.PressedDecline(),
+                }).children(m(msg("Decline"))),
+                Button(h, {
+                  size: "xs",
+                  disabled: model.busy,
+                  onPress: LinkCardMessage.PressedReview(),
+                }).children(picksMachine(row) ? m(msg("Choose machine…")) : m(msg("Review link…"))),
+              )
+            : AsyncResult.isSuccess(h.queries.grants) || row.environmentId === undefined
+              ? h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(m(msg("Only a session that manages access here can answer this.")))
+              : null,
+          model.open &&
+            LinkRequestDialog(
+              h,
+              row,
+              model,
+              linkState(
+                row,
+                model,
+                Option.getOrElse(AsyncResult.value(h.queries.machines), () => []),
+                m,
+              ),
+              m,
+            ),
         );
     },
   })
-  .pipe(Component.provide(AnswerLink.layer));
+  .pipe(
+    Component.provide([AnswerLink.layer, GetSessionGrants.layer, GetLinkRequestMachines.layer]),
+  );
+
+/** apps/web LinkRequestDialog: where to link, then what agents may do there. */
+const LinkRequestDialog = (
+  h: Html.H<typeof LinkCardMessage.Type>,
+  row: typeof ThreadRow.cases.LinkRequest.Type,
+  model: LinkCardModel,
+  state: ReturnType<typeof linkState>,
+  m: Messages,
+) => {
+  const { target, targetName } = state;
+  const busy = model.busy;
+  const stepIndex = state.steps.indexOf(state.current);
+  return Dialog.Root(h, {
+    key: "link-request",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => LinkCardMessage.RequestedCloseDialog() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(
+              state.pickMachine || state.unnamed
+                ? m(msg("Link a machine"))
+                : m(msg`Link ${{ targetName }}`),
+            ),
+            Dialog.Description(h, dialog).children(
+              m(
+                msg(
+                  "Agents here can then launch, message and wait on threads there. Revoke it in that machine's Sharing & access.",
+                ),
+              ),
+            ),
+            state.steps.length > 1 && !state.useExisting
+              ? WizardSteps(h, {
+                  steps: [
+                    m(msg({ context: "wizard step title" })`Machine`),
+                    m(msg({ context: "wizard step title" })`Access`),
+                  ],
+                  currentStep: stepIndex,
+                  resolve: m,
+                  isStepDisabled: (index) => busy || (index === 1 && !state.machineReady),
+                  onStepChange: (index) =>
+                    LinkCardMessage.PickedStep({ step: state.steps[index] ?? state.current }),
+                })
+              : null,
+          ),
+          Dialog.Panel(h, { variant: "wizard" }).children(
+            h.form
+              .attr("autocomplete", "off")
+              .class("space-y-4")
+              .on("submit", LinkCardMessage.PressedSubmit())
+              .children(
+                state.current === "machine"
+                  ? [
+                      state.pickMachine &&
+                        RadioGroup.List(h, {
+                          key: "link-machine",
+                          label: m(
+                            msg({
+                              context: "label for a list of machines to choose from",
+                            })`Machine`,
+                          ),
+                          value: state.selected,
+                          disabled: busy,
+                          options: [
+                            ...state.machines.map((machine) => ({
+                              value: machine.environmentId as string,
+                              label: machine.label,
+                              icon: MachineIcon(h, machine.machine, 16),
+                            })),
+                            { value: ANOTHER_ADDRESS, label: m(msg("Another address…")) },
+                          ],
+                          onChange: (value) => LinkCardMessage.PickedMachine({ value }),
+                        }),
+                      state.asksAddress &&
+                        h.label.class("block space-y-1.5").children(
+                          h.span
+                            .class("block text-xs font-medium text-foreground")
+                            .children(m(msg("Address"))),
+                          Input(h, {
+                            value: state.address,
+                            disabled: busy,
+                            onUpdate: (value) => LinkCardMessage.UpdatedAddress({ value }),
+                          })
+                            .attr("placeholder", "https://machine.tailnet.ts.net")
+                            .attr("aria-label", m(msg("Address")))
+                            .attr("spellcheck", "false"),
+                          target.kind === "machine" &&
+                            h.span
+                              .class("block text-xs text-muted-foreground")
+                              .children(
+                                state.unnamed
+                                  ? m(
+                                      msg(
+                                        "This app has no address for a machine that another machine can reach. Enter its https or Tailscale address.",
+                                      ),
+                                    )
+                                  : m(
+                                      msg`This app has no address for ${{ machine: target.label }} that another machine can reach. Enter its https or Tailscale address.`,
+                                    ),
+                              ),
+                        ),
+                    ]
+                  : [
+                      row.url !== "" &&
+                        target.kind === "machine" &&
+                        h.p.class("truncate text-xs text-muted-foreground").children(row.url),
+                      ...(state.useExisting
+                        ? []
+                        : [
+                            state.canMint
+                              ? null
+                              : h.label.class("block space-y-1.5").children(
+                                  h.span
+                                    .class("block text-xs font-medium text-foreground")
+                                    .children(m(msg("Pairing code"))),
+                                  Input(h, {
+                                    value: state.pairingCode,
+                                    disabled: busy,
+                                    onUpdate: (value) =>
+                                      LinkCardMessage.UpdatedPairingCode({
+                                        key: state.targetKey,
+                                        value: Redacted.make(value),
+                                      }),
+                                  })
+                                    .attr("data-broadcast-field", "")
+                                    .attr("aria-label", m(msg("Pairing code")))
+                                    .attr("placeholder", m(msg("Paste the code")))
+                                    .attr("autocomplete", "one-time-code")
+                                    .attr("spellcheck", "false"),
+                                  h.span
+                                    .class("block text-xs text-muted-foreground")
+                                    .children(
+                                      state.unnamed
+                                        ? m(
+                                            msg(
+                                              "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
+                                            ),
+                                          )
+                                        : m(
+                                            msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
+                                          ),
+                                    ),
+                                ),
+                            linkAccessPicker(h, m, state.access, busy),
+                          ]),
+                    ],
+                state.useExisting &&
+                  h.p
+                    .class("text-xs text-muted-foreground")
+                    .children(
+                      m(
+                        msg`This environment is already linked to ${{ targetName }}. The agent can use that link as it is; change its access in Settings → Environments.`,
+                      ),
+                    ),
+                model.error !== null &&
+                  h.p.attr("role", "alert").class("text-xs text-destructive").children(model.error),
+              ),
+          ),
+          Dialog.Footer(h).children(
+            state.current === "access" && state.steps.length > 1
+              ? Button(h, {
+                  variant: "outline",
+                  disabled: busy,
+                  onPress: LinkCardMessage.PickedStep({ step: "machine" }),
+                }).children(m(msg("Back")))
+              : Button(h, {
+                  variant: "outline",
+                  disabled: busy,
+                  onPress: LinkCardMessage.RequestedCloseDialog(),
+                }).children(m(msg("Cancel"))),
+            Button(h, {
+              disabled: busy || (state.finishesHere ? !state.ready : !state.machineReady),
+              onPress: LinkCardMessage.PressedSubmit(),
+            }).children(
+              busy
+                ? m(msg("Linking…"))
+                : state.useExisting
+                  ? m(msg("Use this link"))
+                  : state.finishesHere
+                    ? m(msg({ context: "verb, button that links two machines" })`Link`)
+                    : m(msg("Continue")),
+            ),
+          ),
+        ],
+      }),
+  });
+};
+
+/** apps/web LinkAccessPicker: what agents here may do in an environment being linked. */
+const linkAccessPicker = (
+  h: Html.H<typeof LinkCardMessage.Type>,
+  m: Messages,
+  access: AuthMcpClientAccess,
+  disabled: boolean,
+) => {
+  const selected = AGENTS_ACCESS_LEVELS.find((level) => level.access === access);
+  return h.div.class("space-y-1.5").children(
+    NativeSelect(h, {
+      label: m(msg("What agents here may do there")),
+      value: access,
+      size: "sm",
+      disabled,
+      options: AGENTS_ACCESS_LEVELS.map((level) => ({
+        value: level.access,
+        label: m(level.label),
+      })),
+      onChange: (value) => LinkCardMessage.SelectedAccess({ value }),
+    }),
+    h.p
+      .class("text-xs text-muted-foreground")
+      .children(
+        `${selected === undefined ? "" : m(selected.description)} ${m(
+          msg(
+            "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.",
+          ),
+        )}`,
+      ),
+  );
+};
