@@ -4929,6 +4929,35 @@ it.effect("a fork reads older local history without indexing its parent", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("changes a tool's active status without rewriting its position indexes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:tool-status");
+    const itemId = TurnItemId.make("item:tool-status");
+    const item = makeDynamicToolItem(threadId, itemId, now, { status: "running" });
+    yield* store.apply(turnItemUpdatedEvent("event:start", item));
+    yield* sql`
+      CREATE TEMP TRIGGER reject_position_rewrite
+      BEFORE UPDATE OF thread_id, run_id, ordinal ON orchestration_v2_projection_turn_items
+      BEGIN
+        SELECT RAISE(ABORT, 'Tool status changes must reuse the existing position');
+      END
+    `;
+    const statuses = ["pending", "running", "waiting", "running"] as const;
+    for (const [index, status] of statuses.entries()) {
+      const next = { ...item, status, output: { index } };
+      yield* store.apply(turnItemUpdatedEvent(`event:update:${index}`, next));
+      assert.deepEqual(yield* store.getTurnItem({ threadId, itemId }), next);
+      assert.deepEqual(
+        yield* sql`SELECT status FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}`,
+        [{ status }],
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
   // regression: #25157 streamed payloads are not re-parsed to read their indexed timestamps
   it.effect.each([8, 128])("indexes late IDs on %i KiB streams without parsing JSON", (size) =>
