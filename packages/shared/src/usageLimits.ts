@@ -623,8 +623,9 @@ export interface LimitPoolWindow {
     readonly member: LimitPoolMember;
     readonly at: number;
     readonly restoresPercent: number;
-    readonly restoresExact: number;
+    readonly weightedRefill: number;
   }>;
+  readonly totalWeight: number;
 }
 
 export interface LimitPool {
@@ -901,10 +902,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const resets = members
       .flatMap((member) => {
         const at = resetMillis(member.window);
-        const restoresExact = (member.refillPercent * weightOf.get(member)!) / totalWeight;
-        return at === null
-          ? []
-          : [{ member, at, restoresPercent: Math.round(restoresExact), restoresExact }];
+        const weightedRefill = member.refillPercent * weightOf.get(member)!;
+        const restoresPercent = Math.round(weightedRefill / totalWeight);
+        return at === null ? [] : [{ member, at, restoresPercent, weightedRefill }];
       })
       .sort((left, right) => left.at - right.at);
     const clampedUsed = Math.max(0, Math.min(100, usedPercent));
@@ -921,6 +921,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
+      totalWeight,
     };
   });
   const driver = accounts[0]?.driver;
@@ -928,12 +929,13 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
 }
 
 export function nextPoolRefill(pool: LimitPoolWindow, now: number) {
-  for (const { at } of pool.resets) {
-    if (at <= now) continue;
-    const refills = pool.resets.filter((reset) => reset.at === at && reset.restoresExact > 0);
-    const restoresPercent = Math.round(
-      compensatedSum(refills.map((reset) => reset.restoresExact).sort((a, b) => a - b)),
+  const upcoming = pool.resets.filter((reset) => reset.at > now);
+  for (const { at } of upcoming) {
+    const refills = upcoming.filter((reset) => reset.at === at && reset.weightedRefill > 0);
+    const weightedRefill = compensatedSum(
+      refills.map((reset) => reset.weightedRefill).sort((a, b) => a - b),
     );
+    const restoresPercent = Math.round(weightedRefill / pool.totalWeight);
     if (restoresPercent > 0) {
       const { member } = refills.find((reset) => reset.restoresPercent > 0) ?? refills[0]!;
       return { member, at, restoresPercent };
