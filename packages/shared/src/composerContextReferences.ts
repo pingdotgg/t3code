@@ -594,6 +594,34 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
+const MARKER_LABEL_HEAD = /\[[A-Z][^[\]:;\n]*: [^;\]\n]*$/;
+const MARKER_LABEL_TAIL = /[^;\]\n]*; ref=[^[\]\s]+\]/y;
+
+/**
+ * Tells attached data (a marker's label, an envelope) from typed text in projected prompts.
+ * Ask in ascending order: it reads forward once, and no further than the envelope after `start`.
+ */
+export function projectedComposerContextDataFinder(
+  text: string,
+): (start: number, end: number) => boolean {
+  let envelopeStart = -1;
+  let envelopeEnd = 0;
+  return (start, end) => {
+    while (envelopeEnd <= start) {
+      envelopeStart = text.indexOf(MARKER_ENVELOPE_PREFIX, envelopeEnd);
+      const close = envelopeStart === -1 ? -1 : text.indexOf(ENVELOPE_CLOSE, envelopeStart);
+      if (envelopeStart === -1) envelopeStart = Infinity;
+      envelopeEnd = close === -1 ? Infinity : close + ENVELOPE_CLOSE.length;
+    }
+    if (envelopeStart < start) return true;
+    MARKER_LABEL_TAIL.lastIndex = end;
+    return (
+      MARKER_LABEL_TAIL.test(text) &&
+      MARKER_LABEL_HEAD.test(text.slice(text.lastIndexOf("\n", start) + 1, start))
+    );
+  };
+}
+
 /**
  * Readable form of a single-reference `projectComposerContextForProvider` output, as question
  * answers store it. Only an envelope right after its own marker is removed; typed XML stays.

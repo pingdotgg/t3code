@@ -1091,6 +1091,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly prefersMessageReferences?: boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
+  /**
+   * True when a steer waiting for a turn that has not started cannot join its first prompt.
+   * `text` is the stored message, before projection. Must not do I/O.
+   */
+  readonly waitingSteerNeedsOwnTurn?: (text: string) => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
   readonly steerTurn: (

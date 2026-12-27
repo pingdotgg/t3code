@@ -229,6 +229,7 @@ import {
   hasClaudeSkillMention,
   planClaudeSkillDispatch,
   steerInvokesClaudeSkill,
+  waitingSteerNamesClaudeSkill,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
 import {
@@ -4223,7 +4224,12 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   const dispatch =
     input.skills === undefined
       ? undefined
-      : planClaudeSkillDispatch(textWithAttachmentPaths, input.skills, input.skillMentionsFrom);
+      : planClaudeSkillDispatch(
+          textWithAttachmentPaths,
+          input.skills,
+          input.skillMentionsFrom,
+          input.text.length,
+        );
   const content: Array<ClaudeUserContentBlock> = [];
   // Base64 adds a third to the payload. Leave room below Anthropic's 32 MB
   // request limit for text, instructions, and SDK framing. The SDK does not
@@ -19437,6 +19443,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
           reportsSteerAcceptance: true,
+          // Claude expands one skill per message, so a steer naming one keeps its own turn.
+          waitingSteerNeedsOwnTurn: waitingSteerNamesClaudeSkill,
           steerTurn,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({

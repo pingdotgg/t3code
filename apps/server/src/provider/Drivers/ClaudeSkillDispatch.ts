@@ -1,5 +1,9 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
+import {
+  projectedComposerContextDataFinder,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -10,6 +14,17 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 export function hasClaudeSkillMention(text: string): boolean {
   return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
+}
+
+/**
+ * For a stored message waiting on a turn that has not started: installed skills are not known
+ * yet, so any `$name` the user typed counts. A chip's label is attached data, not a request.
+ */
+export function waitingSteerNamesClaudeSkill(text: string): boolean {
+  return (
+    hasClaudeSkillMention(text) &&
+    hasClaudeSkillMention(replaceComposerContextReferences(text, () => "[]"))
+  );
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -37,13 +52,20 @@ export function planClaudeSkillDispatch(
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
   /** Mentions before this offset, such as inline handoff history, stay plain text. */
   mentionsFrom = 0,
+  /** Mentions from this offset on, such as appended attachment details, stay plain text. */
+  mentionsUntil = prompt.length,
 ): ClaudeSkillDispatch | undefined {
+  // Attached terminal lines, file names and chip labels are data the user asked about.
+  const isAttachedData = projectedComposerContextDataFinder(prompt);
   const mentions = [...prompt.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
     const name = match[2] ?? "";
     const skill = skills.get(name);
     const start = (match.index ?? 0) + (match[1]?.length ?? 0);
-    if (!skill || start < mentionsFrom) return [];
-    return [{ name, skill, start, end: (match.index ?? 0) + match[0].length }];
+    const end = (match.index ?? 0) + match[0].length;
+    if (!skill || start < mentionsFrom || start >= mentionsUntil || isAttachedData(start, end)) {
+      return [];
+    }
+    return [{ name, skill, start, end }];
   });
   const last = mentions.at(-1);
   if (!last) {
