@@ -3,6 +3,7 @@ import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeCrypto from "node:crypto";
 
 import {
+  automaticThreadGroupId,
   isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ThreadGroup,
@@ -32,5 +33,8 @@ export const newGroupFor = (
   thread: Pick<OrchestrationV2ThreadShell, "title" | "lineage" | "delegatedFrom" | "workflowRun">,
 ): ThreadGroup | undefined =>
   canShareGroup(thread)
-    ? { id: NodeCrypto.randomUUID(), name: groupName(thread.title) }
+    ? {
+        id: automaticThreadGroupId(NodeCrypto.randomUUID()),
+        name: groupName(thread.title),
+      }
     : undefined;

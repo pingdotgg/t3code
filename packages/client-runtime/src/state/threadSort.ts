@@ -5,6 +5,7 @@ import {
   LEADING_ORDER_TIER,
   pinOrderKeyBetween,
 } from "@t3tools/shared/pinOrderKey";
+import { threadListGroupId } from "./threadGroups.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 export { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
@@ -328,18 +329,17 @@ export function sortPinnedThreadsByOrderKey<
   // Newest first, but a group's keyless members list oldest first at its oldest member's place.
   const groupTimes = new Map<string, number>();
   for (const thread of keyless) {
-    if (thread.group)
-      groupTimes.set(
-        thread.group.id,
-        Math.min(groupTimes.get(thread.group.id) ?? Infinity, timestamps.get(thread)!),
-      );
+    const id = threadListGroupId(thread);
+    if (id) groupTimes.set(id, Math.min(groupTimes.get(id) ?? Infinity, timestamps.get(thread)!));
   }
-  const placeOf = (thread: T) =>
-    thread.group ? groupTimes.get(thread.group.id)! : timestamps.get(thread)!;
+  const placeOf = (thread: T) => {
+    const id = threadListGroupId(thread);
+    return id ? groupTimes.get(id)! : timestamps.get(thread)!;
+  };
   keyless.sort(
     (left, right) =>
       placeOf(right) - placeOf(left) ||
-      (left.group?.id ?? "").localeCompare(right.group?.id ?? "") ||
+      (threadListGroupId(left) ?? "").localeCompare(threadListGroupId(right) ?? "") ||
       timestamps.get(left)! - timestamps.get(right)! ||
       identityTiebreak(left, right),
   );
@@ -368,7 +368,7 @@ function groupMemberKeys<T extends GroupedOrderRow>(
   ownKeyAt: (thread: T) => number = () => -Infinity,
 ): Map<T, string | null> {
   const keys = new Map<T, string | null>();
-  if (!threads.some((thread) => thread.group)) return keys;
+  if (!threads.some(threadListGroupId)) return keys;
   const rowKey = (thread: T) => `${thread.environmentId ?? ""}:${thread.id}`;
   // A listed copy wins over its context copy: it can carry an unsaved group change.
   const rows = new Map<string, T>();
@@ -380,10 +380,11 @@ function groupMemberKeys<T extends GroupedOrderRow>(
   for (const thread of threads) rows.set(rowKey(thread), thread);
   const groups = new Map<string, T[]>();
   for (const thread of rows.values()) {
-    if (!thread.group) continue;
-    const members = groups.get(thread.group.id);
+    const id = threadListGroupId(thread);
+    if (!id) continue;
+    const members = groups.get(id);
     if (members) members.push(thread);
-    else groups.set(thread.group.id, [thread]);
+    else groups.set(id, [thread]);
   }
   const listed = new Set(threads);
   const createdAtMs = new Map<T, number>();

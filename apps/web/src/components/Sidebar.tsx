@@ -57,6 +57,7 @@ import {
   pinnedThreadsByGroup,
   threadGroupDestinations,
   threadGroupPinTargets,
+  threadListGroupId,
 } from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
@@ -805,7 +806,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  : workingShelfEnabled && !threadListGroupId(grouped) && isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -2751,6 +2752,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const group =
       to === undefined ||
       target.group === from ||
+      // Reordering a row with no visible group to drag out of keeps its membership.
+      (target.group === null && !outlines.has(activeKey)) ||
       (listed !== "pinned" && listed !== "active") ||
       !reorderableKeys.has(activeKey) ||
       !readEnvironmentThreadGroupsEnabled(thread.environmentId)

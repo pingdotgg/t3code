@@ -1,4 +1,5 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { isAutomaticThreadGroupId } from "@t3tools/contracts/orchestrationV2";
 import {
   foldSearchQuery,
   isMessageWordMatch,
@@ -23,7 +24,12 @@ import {
   type ThreadSearchShell,
   type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
-import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
+import {
+  adjacentGroupMembers,
+  placePinnedGroups,
+  threadListGroupId,
+  withThreadListGroupHidden,
+} from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { isShownUnderParent, movedThreadCopyKeys } from "./threadShell.ts";
 import {
@@ -234,14 +240,47 @@ export interface ThreadListPartition<T> {
   readonly nextSnoozeWakeAt: string | null;
 }
 
+export function visibleThreadListRows<T extends PartitionableThread>(
+  input: Pick<
+    PartitionThreadListInput<T>,
+    "threads" | "environmentId" | "scopedProjectKeys" | "delegatedUnderParent" | "queuedThreadKeys"
+  >,
+) {
+  const visible = filterVisibleThreadListThreads(input.threads, input);
+  if (!visible.some((thread) => thread.group && isAutomaticThreadGroupId(thread.group.id)))
+    return visible;
+  // Count across scopes, excluding departed copies whose continuation is already listed.
+  const threads =
+    input.environmentId == null && input.scopedProjectKeys == null
+      ? visible
+      : filterVisibleThreadListThreads(input.threads, {
+          delegatedUnderParent: input.delegatedUnderParent,
+        });
+  const counts = new Map<string, { open: number; settled: number }>();
+  const settled = (thread: T) =>
+    thread.settledOverride === "settled" &&
+    !input.queuedThreadKeys?.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)));
+  for (const thread of threads) {
+    const id = thread.group?.id;
+    if (!id || !isAutomaticThreadGroupId(id)) continue;
+    const count = counts.get(id) ?? { open: 0, settled: 0 };
+    if (settled(thread)) count.settled++;
+    else count.open++;
+    counts.set(id, count);
+  }
+  return visible.map((thread): T => {
+    const id = thread.group?.id;
+    if (!id) return thread;
+    const count = counts.get(id);
+    if (!count || count.open > 1 || (settled(thread) && count.settled > 1)) return thread;
+    return withThreadListGroupHidden(thread, true);
+  });
+}
+
 export function partitionThreadList<T extends PartitionableThread>(
   input: PartitionThreadListInput<T>,
 ): ThreadListPartition<T> {
-  const visibleThreads = filterVisibleThreadListThreads(input.threads, {
-    environmentId: input.environmentId,
-    scopedProjectKeys: input.scopedProjectKeys,
-    delegatedUnderParent: input.delegatedUnderParent,
-  });
+  const visibleThreads = visibleThreadListRows(input);
   const workingShelfEnabled = input.workingShelfEnabled === true;
   const checkWorking = input.isWorking ?? isThreadWorking;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
@@ -279,7 +318,7 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isSettled &&
         !isPinned &&
         workingShelfEnabled &&
-        !thread.group &&
+        !threadListGroupId(thread) &&
         checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);

@@ -16,6 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  isAutomaticThreadGroupId,
   type OrchestrationV2Run,
   type ThreadGroup,
   withMessageSenderNote,
@@ -584,6 +585,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const first = yield* launch(agent(true), "First worker", retry);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
+      assert.isTrue(isAutomaticThreadGroupId(group!.id));
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);

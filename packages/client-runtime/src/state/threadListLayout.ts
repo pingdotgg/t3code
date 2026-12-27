@@ -35,7 +35,7 @@ import {
   createMemoizedSectionThreadSorters,
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
-  filterVisibleThreadListThreads,
+  visibleThreadListRows,
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
@@ -440,8 +440,10 @@ export function getThreadListOrderedSection(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const visible = filterVisibleThreadListThreads(input.threads, {
+  const visible = visibleThreadListRows({
+    threads: input.threads,
     delegatedUnderParent: input.delegatedUnderParent,
+    queuedThreadKeys,
   });
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
