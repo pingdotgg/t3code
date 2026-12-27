@@ -111,6 +111,13 @@ export class ProviderRuntimeRecoveryService extends Context.Service<
   }
 >()("t3/orchestration-v2/ProviderRuntimeRecoveryService") {}
 
+function restartQueue(runs: OrchestrationV2ThreadProjection["runs"]) {
+  const unheldQueuedRunIds = runs.flatMap((run) =>
+    run.status === "queued" && !run.queueHeld ? [run.id] : [],
+  );
+  return unheldQueuedRunIds.length > 0 ? { unheldQueuedRunIds } : {};
+}
+
 function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
   return projection.runs.filter((run) => {
     const status: string = run.status;
@@ -1223,6 +1230,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                ...restartQueue(queuedRuns),
               },
             },
           ]
@@ -1470,6 +1478,7 @@ export const make = Effect.gen(function* () {
                   type: "provider-runtime.continue",
                   sourceRunId: run.id,
                   processLossCount: 0,
+                  ...restartQueue(projection.runs),
                 },
               },
             ],

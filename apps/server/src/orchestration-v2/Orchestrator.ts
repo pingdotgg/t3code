@@ -4333,41 +4333,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.catchCause((cause) => Effect.logWarning("Failed to end a restart load", { cause })),
   );
 
-  // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
-  // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
+  const releaseCompletedRunHolds = Effect.fn("Orchestrator.releaseCompletedRunHolds")(function* (
     threadId: ThreadId,
-    completedRunId: RunId,
+    completed: OrchestrationV2Run,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
     if (held.length === 0) return;
+    const messageIds = held.map((run) => run.userMessageId);
+    let sourceId = completed.restartContinuationOfRunId;
+    if (sourceId !== undefined) messageIds.push(completed.userMessageId);
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
       {
-        messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
+        messageIds,
+        turnItemTypes:
+          sourceId === undefined
+            ? ["run_interrupt_request"]
+            : ["run_interrupt_request", "compaction"],
+        turnItemStatuses: ["completed", "failed", "cancelled", "interrupted"],
+        turnItemRunIds: [completed.id],
       },
     );
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
+      latestExecutedRun(projection.runs)?.id !== completed.id ||
+      projection.turnItems.some(
+        (item) => item.type === "run_interrupt_request" && item.status === "completed",
+      ) ||
       worktreeSetupPending(projection)
     )
       return;
-    const { messages } = projection;
-    const unattended = new Set(
-      messages
-        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
-        .map((message) => message.id),
-    );
-    const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const { messages, turnItems } = projection;
+    let released;
+    if (
+      sourceId !== undefined &&
+      messages.some(
+        (message) => message.id === completed.userMessageId && isCompactionCommandMessage(message),
+      )
+    ) {
+      // Claude can complete the turn even when the compaction failed.
+      if (turnItems.some((item) => item.type === "compaction" && item.status !== "completed"))
+        return;
+      const waitingForCompaction = new Set<RunId>();
+      // Each restart remembers only its own new holds. The first one may be several retries back.
+      for (let i = projection.runs.length - 1; i >= 0 && sourceId !== undefined; i--) {
+        const source = projection.runs[i];
+        if (source?.id !== sourceId) continue;
+        const request = Option.getOrUndefined(
+          yield* effectOutbox.get(`effect:restart-continuation:${sourceId}`),
+        )?.request;
+        if (request?.type === "provider-runtime.continue") {
+          for (const id of request.unheldQueuedRunIds ?? []) waitingForCompaction.add(id);
+        }
+        sourceId = source.restartContinuationOfRunId;
+      }
+      released = held.filter((run) => waitingForCompaction.has(run.id));
+    } else {
+      // Nobody reviews messages from agents, the server or scheduled tasks, so a later turn releases them.
+      const unattended = new Set(
+        messages
+          .filter(
+            (message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined,
+          )
+          .map((message) => message.id),
+      );
+      released = held.filter((run) => unattended.has(run.userMessageId));
+    }
     if (released.length === 0) return;
+    const now = yield* DateTime.now;
     yield* writeSystemEvents(
       released.map((run) => ({
         type: "run.updated" as const,
@@ -9247,6 +9282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // or new work since then drops the /compact. After a fresh-session schedule run it would
     // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
     if (
+      command.restartContinuationOfRunId === undefined &&
       command.idleCompaction === "beforeCacheExpires" &&
       (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
         conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
@@ -9368,6 +9404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Background wakes, delegated completions and scheduled-task runs continue work the user
     // already snoozed, so only a message someone actually sent ends the snooze.
     const automaticWake =
+      command.restartContinuationOfRunId !== undefined ||
       command.notification !== undefined ||
       command.delegatedCompletion !== undefined ||
       command.scheduledTaskId !== undefined;
@@ -21123,7 +21160,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .withLock(
             threadId,
             (run.status === "completed"
-              ? releaseUnattendedHolds(threadId, run.id)
+              ? releaseCompletedRunHolds(threadId, run)
               : Effect.void
             ).pipe(
               Effect.andThen(
