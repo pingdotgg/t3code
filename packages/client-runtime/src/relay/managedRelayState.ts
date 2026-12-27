@@ -140,14 +140,14 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
           try: () => readCachedClerkToken(nowMillis),
           catch: (cause) =>
             new ManagedRelaySessionError({
-              ...translatableMessage(msg("Could not obtain the T3 Connect session token.")),
+              ...translatableMessage(msg("Could not obtain the CabriCode Cloud session token.")),
               cause,
             }),
         }).pipe(Effect.timeoutOption(CLERK_TOKEN_READ_TIMEOUT_MS));
         if (Option.isSome(token)) return token.value;
       }
       return yield* new ManagedRelaySessionError(
-        translatableMessage(msg("Timed out obtaining the T3 Connect session token.")),
+        translatableMessage(msg("Timed out obtaining the CabriCode Cloud session token.")),
       );
     }),
   };
@@ -202,17 +202,17 @@ function readSessionClerkToken(
       (token): token is string => Boolean(token),
       () =>
         new ManagedRelaySessionError(
-          translatableMessage(msg("The T3 Connect session token is unavailable.")),
+          translatableMessage(msg("The CabriCode Cloud session token is unavailable.")),
         ),
     ),
   );
 }
 
 const SIGN_IN_BEFORE = {
-  deregister: msg("Sign in to T3 Connect before deregistering an environment."),
-  "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
-  "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
-  "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
+  deregister: msg("Sign in to CabriCode Cloud before deregistering an environment."),
+  "link-t3chat": msg("Sign in to CabriCode Cloud before linking T3 Chat."),
+  "unlink-t3chat": msg("Sign in to CabriCode Cloud before unlinking T3 Chat."),
+  "decide-host-request": msg("Sign in to CabriCode Cloud before adding or rejecting a machine."),
 };
 
 function requireSessionClerkToken(
@@ -282,7 +282,7 @@ function requireClerkToken(
   if (!session || session.accountId !== accountId) {
     return Effect.fail(
       new ManagedRelaySessionError(
-        translatableMessage(msg("Sign in to T3 Connect before loading relay data.")),
+        translatableMessage(msg("Sign in to CabriCode Cloud before loading relay data.")),
       ),
     );
   }
@@ -301,7 +301,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   }
   return error instanceof Error
     ? { ...messageFromError(error), traceId }
-    : { ...translatableMessage(msg("Could not load T3 Connect data.")), traceId };
+    : { ...translatableMessage(msg("Could not load CabriCode Cloud data.")), traceId };
 }
 
 export function readManagedRelaySnapshotState<A>(

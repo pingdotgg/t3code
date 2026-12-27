@@ -249,7 +249,7 @@ describe("collectChannelSwitchTargets", () => {
       ["behind-desktop", "update CabriCode on that machine"],
       [
         "no-nightly",
-        "Example Corp manages T3 Code updates. Only stable releases can be installed.",
+        "Example Corp manages CabriCode updates. Only stable releases can be installed.",
       ],
     ]);
   });

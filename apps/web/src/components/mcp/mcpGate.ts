@@ -95,6 +95,7 @@ export function resolveMcpGate(
   const mcpUrl = t3ConnectMcpUrl({
     thisMachine: input.thisMachine,
     tunnelHostname: linkState.tunnelHostname,
+    relayUrl: linkState.relayUrl,
     relayEndpoint: endpoint,
   });
   if (reachability?.status === "reachable" && mcpUrl !== null) return { kind: "open", mcpUrl };

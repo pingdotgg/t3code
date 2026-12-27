@@ -87,6 +87,18 @@ export function useActiveOrganization(client: CabriCodeAuthClient) {
   return useClientAtom<State>(client.$store.atoms.activeOrganization!).data;
 }
 
+/** Whether to offer inviting people to the active organization. The server decides for itself. */
+export function useCanInviteMembers(client: CabriCodeAuthClient): boolean {
+  type MemberRole = ReturnType<typeof client.useActiveMemberRole>;
+  type Session = ReturnType<typeof client.useSession>;
+  const memberRole = useClientAtom<MemberRole>(client.$store.atoms.activeMemberRole!).data?.role;
+  const session = useClientAtom<Session>(client.$store.atoms.session!).data;
+  return (
+    session?.user.role === "superadmin" ||
+    (memberRole?.split(",").some((role) => role === "owner" || role === "admin") ?? false)
+  );
+}
+
 async function setActiveOrganization(organizationId: string): Promise<void> {
   const client = await loadCabriCodeAuthClient();
   const { error } = await client.organization.setActive({ organizationId });

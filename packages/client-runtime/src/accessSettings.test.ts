@@ -100,119 +100,124 @@ describe("scopedSwitch", () => {
 class CommandError extends Schema.TaggedError<CommandError>()("CommandError", {}) {}
 
 describe("createAccessSettingWriter", () => {
-  it.effect("keeps what another switch or device changed when it saves a T3 Connect setting", () =>
-    Effect.gen(function* () {
-      const mini = environment("mini");
-      const server: EnvironmentCloudLinkStateResult = {
-        linked: true,
-        cloudUserId: "account",
-        relayUrl: null,
-        relayIssuer: null,
-        managedTunnelActive: true,
-        publishAgentActivity: false,
-        holdWebhooksWhileOffline: false,
-      };
-      let current = server;
-      let preferencesFail = false;
-      const linkState = Atom.make(Effect.promise(async () => current)).pipe(
-        Atom.swr({ staleTime: 5_000, revalidateOnMount: true }),
-        Atom.keepAlive,
-      );
-      const settingsAtom = createAccessSettingsAtom({
-        accessEnvironmentsAtom: Atom.make([mini]),
-        presentationsAtom: Atom.make(
-          new Map([[mini.environmentId, { serverConfig: null } as EnvironmentPresentation]]),
-        ),
-        preparedConnectionValueAtom: () => Atom.make(Option.none()),
-        linkStateAtom: () => linkState,
-        relayDiscoveryAtom: Atom.make({ environments: new Map() }),
-        cloudConfigured: () => true,
-      });
-      const command = <W, A>(label: string, execute: (input: W) => A) =>
-        createRuntimeCommand(Atom.runtime(Layer.empty), {
-          label,
-          execute: (input: W) =>
-            Effect.try({ try: () => execute(input), catch: () => new CommandError({}) }),
+  it.effect(
+    "keeps what another switch or device changed when it saves a CabriCode Cloud setting",
+    () =>
+      Effect.gen(function* () {
+        const mini = environment("mini");
+        const server: EnvironmentCloudLinkStateResult = {
+          linked: true,
+          cloudUserId: "account",
+          relayUrl: null,
+          relayIssuer: null,
+          managedTunnelActive: true,
+          publishAgentActivity: false,
+          holdWebhooksWhileOffline: false,
+        };
+        let current = server;
+        let preferencesFail = false;
+        const linkState = Atom.make(Effect.promise(async () => current)).pipe(
+          Atom.swr({ staleTime: 5_000, revalidateOnMount: true }),
+          Atom.keepAlive,
+        );
+        const settingsAtom = createAccessSettingsAtom({
+          accessEnvironmentsAtom: Atom.make([mini]),
+          presentationsAtom: Atom.make(
+            new Map([[mini.environmentId, { serverConfig: null } as EnvironmentPresentation]]),
+          ),
+          preparedConnectionValueAtom: () => Atom.make(Option.none()),
+          linkStateAtom: () => linkState,
+          relayDiscoveryAtom: Atom.make({ environments: new Map() }),
+          cloudConfigured: () => true,
         });
-      const registry = AtomRegistry.make();
-      let undoneElsewhere = false;
-      const readLink = Effect.suspend(() =>
-        AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true }),
-      );
-      const undoElsewhere = Effect.gen(function* () {
-        yield* readLink;
+        const command = <W, A>(label: string, execute: (input: W) => A) =>
+          createRuntimeCommand(Atom.runtime(Layer.empty), {
+            label,
+            execute: (input: W) =>
+              Effect.try({ try: () => execute(input), catch: () => new CommandError({}) }),
+          });
+        const registry = AtomRegistry.make();
+        let undoneElsewhere = false;
+        const readLink = Effect.suspend(() =>
+          AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true }),
+        );
+        const undoElsewhere = Effect.gen(function* () {
+          yield* readLink;
+          current = { ...current, holdWebhooksWhileOffline: false };
+          registry.refresh(linkState);
+          yield* readLink;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+        setManagedRelaySession(registry, {
+          accountId: "account",
+          readClerkToken: async () => "token",
+        });
+        const { save } = createAccessSettingWriter({
+          registry,
+          settingsAtom,
+          linkStateAtom: () => linkState,
+          commands: {
+            link: command("link", () => undefined),
+            unlink: command("unlink", () => current),
+            updatePreferences: command("preferences", ({ target: _, ...changed }) => {
+              if (preferencesFail) throw new Error("Refused");
+              current = { ...current, ...changed };
+              return current;
+            }),
+          },
+          updateSettings: command("settings", () => {}),
+          refreshRelayEnvironments: createRuntimeCommand(Atom.runtime(Layer.empty), {
+            label: "refresh",
+            execute: () => (undoneElsewhere ? undoElsewhere : Effect.void),
+          }),
+          onTunnelsChanged: () => {},
+        });
+        yield* AtomRegistry.getResult(registry, linkState);
+
+        // Another device turns activity on, and this one still has the old answer.
+        current = { ...current, publishAgentActivity: true };
+        expect(registry.get(settingsAtom)[0]?.link?.publishAgentActivity).toBe(false);
+        yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
+        expect(current).toMatchObject({
+          publishAgentActivity: true,
+          holdWebhooksWhileOffline: true,
+        });
+
+        yield* Effect.promise(() =>
+          Promise.all([
+            save("activity", [mini], false, mSource),
+            save("webhooks", [mini], false, mSource),
+          ]),
+        );
+        expect(current).toMatchObject({
+          publishAgentActivity: false,
+          holdWebhooksWhileOffline: false,
+        });
+
+        // The new value shows from the tap on, and nothing changes again until it is reported.
+        const seen: Array<boolean | undefined> = [];
+        const release = registry.subscribe(settingsAtom, ([entry]) =>
+          seen.push(entry && accessSettingTarget("webhooks", entry)?.on),
+        );
+        yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
+        yield* AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true });
+        expect(new Set(seen)).toEqual(new Set([true]));
+        preferencesFail = true;
+        yield* Effect.promise(() => save("webhooks", [mini], false, mSource));
+        expect(seen.at(-1)).toBe(true);
+        expect(seen).toContain(false);
+        release();
+
+        // Another device undoes a save before it has settled here: the newer value shows.
+        preferencesFail = false;
         current = { ...current, holdWebhooksWhileOffline: false };
         registry.refresh(linkState);
         yield* readLink;
-      });
-      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      setManagedRelaySession(registry, {
-        accountId: "account",
-        readClerkToken: async () => "token",
-      });
-      const { save } = createAccessSettingWriter({
-        registry,
-        settingsAtom,
-        linkStateAtom: () => linkState,
-        commands: {
-          link: command("link", () => undefined),
-          unlink: command("unlink", () => current),
-          updatePreferences: command("preferences", ({ target: _, ...changed }) => {
-            if (preferencesFail) throw new Error("Refused");
-            current = { ...current, ...changed };
-            return current;
-          }),
-        },
-        updateSettings: command("settings", () => {}),
-        refreshRelayEnvironments: createRuntimeCommand(Atom.runtime(Layer.empty), {
-          label: "refresh",
-          execute: () => (undoneElsewhere ? undoElsewhere : Effect.void),
-        }),
-        onTunnelsChanged: () => {},
-      });
-      yield* AtomRegistry.getResult(registry, linkState);
-
-      // Another device turns activity on, and this one still has the old answer.
-      current = { ...current, publishAgentActivity: true };
-      expect(registry.get(settingsAtom)[0]?.link?.publishAgentActivity).toBe(false);
-      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
-      expect(current).toMatchObject({ publishAgentActivity: true, holdWebhooksWhileOffline: true });
-
-      yield* Effect.promise(() =>
-        Promise.all([
-          save("activity", [mini], false, mSource),
-          save("webhooks", [mini], false, mSource),
-        ]),
-      );
-      expect(current).toMatchObject({
-        publishAgentActivity: false,
-        holdWebhooksWhileOffline: false,
-      });
-
-      // The new value shows from the tap on, and nothing changes again until it is reported.
-      const seen: Array<boolean | undefined> = [];
-      const release = registry.subscribe(settingsAtom, ([entry]) =>
-        seen.push(entry && accessSettingTarget("webhooks", entry)?.on),
-      );
-      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
-      yield* AtomRegistry.getResult(registry, linkState, { suspendOnWaiting: true });
-      expect(new Set(seen)).toEqual(new Set([true]));
-      preferencesFail = true;
-      yield* Effect.promise(() => save("webhooks", [mini], false, mSource));
-      expect(seen.at(-1)).toBe(true);
-      expect(seen).toContain(false);
-      release();
-
-      // Another device undoes a save before it has settled here: the newer value shows.
-      preferencesFail = false;
-      current = { ...current, holdWebhooksWhileOffline: false };
-      registry.refresh(linkState);
-      yield* readLink;
-      undoneElsewhere = true;
-      yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
-      const [entry] = registry.get(settingsAtom);
-      expect(entry && accessSettingTarget("webhooks", entry)?.on).toBe(false);
-    }),
+        undoneElsewhere = true;
+        yield* Effect.promise(() => save("webhooks", [mini], true, mSource));
+        const [entry] = registry.get(settingsAtom);
+        expect(entry && accessSettingTarget("webhooks", entry)?.on).toBe(false);
+      }),
   );
 });
 

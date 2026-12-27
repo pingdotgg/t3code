@@ -33,6 +33,7 @@ import {
   ClerkUserProfileRefreshButton,
   ClerkUserProfileRow,
 } from "./ClerkUserProfilePage";
+import { InviteMember } from "./InviteMember";
 import { OrganizationSwitcher } from "./OrganizationSwitcher";
 import { type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -263,6 +264,7 @@ export function T3ConnectUserProfilePage() {
     >
       <div>
         <OrganizationSwitcher />
+        <InviteMember />
         <T3ConnectHostRequests />
         <T3ConnectTunnelUsage />
         {environmentsState.error ? (

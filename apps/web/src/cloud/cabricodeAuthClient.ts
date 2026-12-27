@@ -1,4 +1,5 @@
 import { adminClient, jwtClient, organizationClient } from "better-auth/client/plugins";
+import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
 import { createAuthClient } from "better-auth/react";
 
 import { type CabriCodeAuthBackend, CabriCodeAuthRequestError } from "./cabricodeAuth";
@@ -6,7 +7,12 @@ import { type CabriCodeAuthBackend, CabriCodeAuthRequestError } from "./cabricod
 export function makeCabriCodeAuthClient(relayUrl: string) {
   return createAuthClient({
     baseURL: `${relayUrl}/api/auth`,
-    plugins: [organizationClient(), adminClient(), jwtClient()],
+    plugins: [
+      // The server's roles, so invitations can name each of them.
+      organizationClient({ roles: { ...defaultRoles, viewer: memberAc } }),
+      adminClient(),
+      jwtClient(),
+    ],
   });
 }
 export type CabriCodeAuthClient = ReturnType<typeof makeCabriCodeAuthClient>;

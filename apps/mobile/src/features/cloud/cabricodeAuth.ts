@@ -1,6 +1,6 @@
 import { expoClient } from "@better-auth/expo/client";
 import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
-import type { CabriCodeSessionPort } from "@t3tools/client-runtime/relay";
+import { type CabriCodeSessionPort, INVITATION_HEADER } from "@t3tools/client-runtime/relay";
 import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import { createAuthClient } from "better-auth/client";
 import { jwtClient, organizationClient } from "better-auth/client/plugins";
@@ -9,7 +9,12 @@ import * as SecureStore from "expo-secure-store";
 import { msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 
-import { type AuthFailure, isSessionData, readSession } from "./cabricodeSession";
+import {
+  type AuthFailure,
+  isSessionData,
+  readSession,
+  sessionCookiePrefixes,
+} from "./cabricodeSession";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -22,7 +27,7 @@ function makeAuthClient(relayUrl: string) {
       expoClient({
         scheme: "cabricode",
         storagePrefix: "cabricode",
-        cookiePrefix: "cabricode",
+        cookiePrefix: sessionCookiePrefixes(relayUrl),
         storage: SecureStore,
       }),
       organizationClient(),
@@ -141,7 +146,7 @@ export const signUp = {
     const { invitationId, ...account } = input;
     return answered(
       configuredClient().signUp.email(account, {
-        headers: { "x-cabricode-invitation-id": invitationId },
+        headers: { [INVITATION_HEADER]: invitationId },
       }),
     );
   },

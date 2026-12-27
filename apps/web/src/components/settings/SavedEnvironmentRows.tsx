@@ -555,6 +555,7 @@ export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: Connectio
   const tunnelMcpUrl = t3ConnectMcpUrl({
     thisMachine: true,
     tunnelHostname: cloudLink.data?.tunnelHostname,
+    relayUrl: cloudLink.data?.relayUrl,
     relayEndpoint: undefined,
   });
   const mcpUrl = tunnelMcpUrl ?? localEnvironmentMcpUrl({ entry });

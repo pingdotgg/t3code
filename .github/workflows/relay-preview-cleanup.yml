@@ -28,11 +28,13 @@ jobs:
   unblock_pr:
     name: Cancel waiting preview deploy
     if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'pull_request_target' &&
-      (
-        (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
-        (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+      github.repository == 'pingdotgg/t3code' && (
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'pull_request_target' &&
+        (
+          (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
+          (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+        )
       )
     permissions:
       actions: write
@@ -151,7 +153,7 @@ jobs:
 
   list_closed_previews:
     name: List closed relay previews
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target'
+    if: ${{ github.repository == 'pingdotgg/t3code' && (github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target') }}
     permissions:
       actions: write
       issues: read

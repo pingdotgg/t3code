@@ -58,6 +58,48 @@ it("stores nothing for a refused sign-in", async () => {
   assert.strictEqual(items.size, 0);
 });
 
+it("joins with a new account, or the invited email's own, before anyone hears of the sign-in", async () => {
+  const invitation = {
+    id: "AbC123xyz",
+    organizationName: "Analytical Engines",
+    email: user.email,
+    role: "member" as const,
+    expiresAt: "2027-01-01T00:00:00.000Z",
+  };
+  const session = () => Response.json({ token: "signed", user });
+  const taken = () =>
+    Response.json({ code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" }, { status: 422 });
+  for (const { answers, paths } of [
+    { answers: [session, () => Response.json({})], paths: ["sign-up/email"] },
+    {
+      answers: [taken, session, () => Response.json({})],
+      paths: ["sign-up/email", "sign-in/email"],
+    },
+  ]) {
+    const { auth, requests, answerWith } = makeHarness();
+    answerWith(() => Response.json(invitation));
+    assert.deepStrictEqual(await auth.previewInvitation(invitation.id), invitation);
+
+    const heardAfter: Array<number> = [];
+    auth.port.subscribe(() => void heardAfter.push(requests.length));
+    answerWith(() => answers.shift()!());
+    await auth.joinOrganization({ invitation, name: "Ada", password: "correct horse" });
+
+    const all = ["/v1/invitations/AbC123xyz/preview"].concat(
+      [...paths, "organization/accept-invitation"].map((path) => `/api/auth/${path}`),
+    );
+    assert.deepStrictEqual(
+      requests.map(({ path }) => path),
+      all,
+    );
+    const header = (index: number, name: string) =>
+      new Headers(requests.at(index)!.init.headers).get(name);
+    assert.strictEqual(header(1, "x-cabricode-invitation-id"), invitation.id);
+    assert.strictEqual(header(-1, "authorization"), "Bearer signed");
+    assert.deepStrictEqual(heardAfter, [all.length]);
+  }
+});
+
 it("keeps the account through an outage, and drops it once the server ends the session", async () => {
   const { auth, items, answerWith, signIn } = makeHarness();
   await signIn();

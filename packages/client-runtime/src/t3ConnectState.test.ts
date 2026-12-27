@@ -1,7 +1,7 @@
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
+import { cloudChangeReplacesLink, t3ConnectMcpUrl } from "./t3ConnectState.ts";
 
 function linkState(input: {
   readonly linked: boolean;
@@ -61,4 +61,18 @@ describe("cloudChangeReplacesLink", () => {
       cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
     ).toBe(expected);
   });
+});
+
+it("keeps the cloud's own port in this machine's MCP URL", () => {
+  const mcpUrl = (relayUrl: string) =>
+    t3ConnectMcpUrl({
+      thisMachine: true,
+      tunnelHostname: "abc.tunnel.example.test",
+      relayUrl,
+      relayEndpoint: undefined,
+    });
+  expect(mcpUrl("https://cloud.example.test:8443")).toBe(
+    "https://abc.tunnel.example.test:8443/mcp",
+  );
+  expect(mcpUrl("https://cloud.example.test")).toBe("https://abc.tunnel.example.test/mcp");
 });

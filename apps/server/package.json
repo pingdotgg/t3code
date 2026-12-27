@@ -8,8 +8,7 @@
     "directory": "apps/server"
   },
   "bin": {
-    "cabricode": "./dist/bin.mjs",
-    "t3": "./dist/bin.mjs"
+    "cabricode": "./dist/bin.mjs"
   },
   "files": [
     "dist"

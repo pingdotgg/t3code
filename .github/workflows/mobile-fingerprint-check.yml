@@ -30,7 +30,7 @@ concurrency:
 jobs:
   detect:
     name: Detect native fingerprint inputs
-    if: github.event.action != 'edited' || github.event.changes.base
+    if: ${{ github.repository == 'pingdotgg/t3code' && (github.event.action != 'edited' || github.event.changes.base) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -1,5 +1,6 @@
 import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
-import type { CabriCodeSessionPort } from "@t3tools/client-runtime/relay";
+import { type CabriCodeSessionPort, INVITATION_HEADER } from "@t3tools/client-runtime/relay";
+import { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -15,6 +16,7 @@ const decodeStoredSession = Schema.decodeUnknownOption(StoredSessionJson);
 const encodeStoredSession = Schema.encodeSync(StoredSessionJson);
 const isAccountBody = Schema.is(Schema.Struct({ user: Account }));
 const isTokenBody = Schema.is(Schema.Struct({ token: Schema.NonEmptyString }));
+const isInvitation = Schema.is(CabriCodeInvitationPreview);
 const isFailureBody = Schema.is(
   Schema.Struct({ code: Schema.optional(Schema.String), message: Schema.optional(Schema.String) }),
 );
@@ -25,7 +27,9 @@ export class CloudAuthError extends Schema.TaggedError<CloudAuthError>()("CloudA
   i18nMessage: MarkedText,
   /** 0 when the server did not answer. */
   status: Schema.Number,
+  code: Schema.optional(Schema.String),
 }) {}
+const isCloudAuthError = Schema.is(CloudAuthError);
 
 function refused(status: number, body: unknown) {
   const { code, message } = isFailureBody(body) ? body : {};
@@ -35,7 +39,7 @@ function refused(status: number, body: unknown) {
       : status === 429
         ? msg("Too many attempts. Wait a moment and try again.")
         : message || msg("The server could not complete this. Try again.");
-  return new CloudAuthError({ ...translatableMessage(text), status });
+  return new CloudAuthError({ ...translatableMessage(text), status, code });
 }
 
 export interface AuthStorage {
@@ -72,11 +76,16 @@ export function makeCabriCodeAuth(input: {
     notify();
   };
 
-  const request = async (path: string, token: string | null, body?: object) => {
+  const request = async (
+    path: string,
+    token: string | null,
+    body?: object,
+    headers?: Readonly<Record<string, string>>,
+  ) => {
     const abort = new AbortController();
     const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const response = await input.fetch(`${input.relayUrl}/api/auth${path}`, {
+      const response = await input.fetch(`${input.relayUrl}${path}`, {
         method: body === undefined ? "GET" : "POST",
         // A cookie beside the bearer token would put the request through the browser origin checks.
         credentials: "omit",
@@ -84,6 +93,7 @@ export function makeCabriCodeAuth(input: {
           accept: "application/json",
           ...(body === undefined ? {} : { "content-type": "application/json" }),
           ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+          ...headers,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: abort.signal,
@@ -105,7 +115,7 @@ export function makeCabriCodeAuth(input: {
   const getSession = async (): Promise<{ readonly user: typeof Account.Type } | null> => {
     const stored = readStored();
     if (stored === null) return null;
-    const response = await request("/get-session", stored.token).catch(() => null);
+    const response = await request("/api/auth/get-session", stored.token).catch(() => null);
     // Another account can have signed in, or this one out, while the server was answering.
     if (readStored()?.token !== stored.token) return getSession();
     if (response?.status === 401 || (response?.ok && response.body === null)) {
@@ -119,7 +129,7 @@ export function makeCabriCodeAuth(input: {
   const getJwt = async () => {
     const stored = readStored();
     if (stored === null) return null;
-    const response = await request("/token", stored.token);
+    const response = await request("/api/auth/token", stored.token);
     if (response.status === 401) {
       forget(stored);
       return null;
@@ -139,23 +149,69 @@ export function makeCabriCodeAuth(input: {
     getJwt,
   } satisfies CabriCodeSessionPort;
 
+  /** Stores the session a sign-in or sign-up answered with. The caller tells the listeners. */
+  const openSession = async (
+    path: string,
+    account: object,
+    headers?: Readonly<Record<string, string>>,
+  ): Promise<StoredSession> => {
+    const response = await request(path, null, account, headers);
+    const { body } = response;
+    const token = response.headers.get("set-auth-token") ?? (isTokenBody(body) ? body.token : null);
+    if (!response.ok || !token || !isAccountBody(body)) throw refused(response.status, body);
+    const session = { token, user: { id: body.user.id, email: body.user.email } };
+    input.storage().setSecureItem(SESSION_STORAGE_KEY, encodeStoredSession(session));
+    return session;
+  };
+
   return {
     port,
     signIn: async (credentials: { readonly email: string; readonly password: string }) => {
-      const response = await request("/sign-in/email", null, credentials);
-      const { body } = response;
-      const token =
-        response.headers.get("set-auth-token") ?? (isTokenBody(body) ? body.token : null);
-      if (!response.ok || !token || !isAccountBody(body)) throw refused(response.status, body);
-      const user = { id: body.user.id, email: body.user.email };
-      input.storage().setSecureItem(SESSION_STORAGE_KEY, encodeStoredSession({ token, user }));
+      await openSession("/api/auth/sign-in/email", credentials);
       notify();
+    },
+    previewInvitation: async (id: string): Promise<CabriCodeInvitationPreview> => {
+      const { ok, status, body } = await request(`/v1/invitations/${id}/preview`, null);
+      if (ok && isInvitation(body)) return body;
+      if (status !== 404) throw refused(status, body);
+      throw new CloudAuthError({
+        ...translatableMessage(msg("This invitation has expired or was already used.")),
+        status,
+      });
+    },
+    /** Creates the invited account, or signs in to it when that email already has one, and joins. */
+    joinOrganization: async (join: {
+      readonly invitation: CabriCodeInvitationPreview;
+      readonly name: string;
+      readonly password: string;
+    }) => {
+      const { invitation, name, password } = join;
+      const credentials = { email: invitation.email, password };
+      const session = await openSession(
+        "/api/auth/sign-up/email",
+        { ...credentials, name },
+        { [INVITATION_HEADER]: invitation.id },
+      ).catch((error: unknown) => {
+        if (!(isCloudAuthError(error) && error.code?.startsWith("USER_ALREADY_EXISTS"))) {
+          throw error;
+        }
+        return openSession("/api/auth/sign-in/email", credentials);
+      });
+      try {
+        const accepted = await request("/api/auth/organization/accept-invitation", session.token, {
+          invitationId: invitation.id,
+        });
+        if (!accepted.ok) throw refused(accepted.status, accepted.body);
+      } finally {
+        // Not before: the relay tokens listeners ask for belong to the organization joined here.
+        notify();
+      }
     },
     /** Signs this device out even when the server cannot be told. */
     signOut: async () => {
       const stored = readStored();
       if (stored === null) return;
-      await request("/sign-out", stored.token, {}).catch(() => undefined);
+      await request("/api/auth/sign-out", stored.token, {}).catch(() => undefined);
       forget(stored);
     },
   };

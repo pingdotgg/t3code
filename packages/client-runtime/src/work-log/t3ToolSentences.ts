@@ -598,103 +598,103 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Create\nCreating\nCreated\nT3 threads",
+    "Create\nCreating\nCreated\nCabriCode threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Creating T3 threads",
-            completed: "Created T3 threads",
-            failed: "Failed to create T3 threads",
-            declined: "Declined to create T3 threads",
-            stopped: "Stopped creating T3 threads",
-            other: "Creating T3 threads",
+            inProgress: "Creating CabriCode threads",
+            completed: "Created CabriCode threads",
+            failed: "Failed to create CabriCode threads",
+            declined: "Declined to create CabriCode threads",
+            stopped: "Stopped creating CabriCode threads",
+            other: "Creating CabriCode threads",
           },
         )}`,
     },
   ],
   [
-    "Start\nStarting\nStarted\na T3 thread",
+    "Start\nStarting\nStarted\na CabriCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Starting a T3 thread",
-            completed: "Started a T3 thread",
-            failed: "Failed to start a T3 thread",
-            declined: "Declined to start a T3 thread",
-            stopped: "Stopped starting a T3 thread",
-            other: "Starting a T3 thread",
+            inProgress: "Starting a CabriCode thread",
+            completed: "Started a CabriCode thread",
+            failed: "Failed to start a CabriCode thread",
+            declined: "Declined to start a CabriCode thread",
+            stopped: "Stopped starting a CabriCode thread",
+            other: "Starting a CabriCode thread",
           },
         )}`,
     },
   ],
   [
-    "List\nListing\nListed\nT3 threads",
+    "List\nListing\nListed\nCabriCode threads",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Listing T3 threads",
-            completed: "Listed T3 threads",
-            failed: "Failed to list T3 threads",
-            declined: "Declined to list T3 threads",
-            stopped: "Stopped listing T3 threads",
-            other: "Listing T3 threads",
+            inProgress: "Listing CabriCode threads",
+            completed: "Listed CabriCode threads",
+            failed: "Failed to list CabriCode threads",
+            declined: "Declined to list CabriCode threads",
+            stopped: "Stopped listing CabriCode threads",
+            other: "Listing CabriCode threads",
           },
         )}`,
     },
   ],
   [
-    "Read\nReading\nRead\na T3 thread",
+    "Read\nReading\nRead\na CabriCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Reading a T3 thread",
-            completed: "Read a T3 thread",
-            failed: "Failed to read a T3 thread",
-            declined: "Declined to read a T3 thread",
-            stopped: "Stopped reading a T3 thread",
-            other: "Reading a T3 thread",
+            inProgress: "Reading a CabriCode thread",
+            completed: "Read a CabriCode thread",
+            failed: "Failed to read a CabriCode thread",
+            declined: "Declined to read a CabriCode thread",
+            stopped: "Stopped reading a CabriCode thread",
+            other: "Reading a CabriCode thread",
           },
         )}`,
     },
   ],
   [
-    "Send\nSending\nSent\nto a T3 thread",
+    "Send\nSending\nSent\nto a CabriCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Sending to a T3 thread",
-            completed: "Sent to a T3 thread",
-            failed: "Failed to send to a T3 thread",
-            declined: "Declined to send to a T3 thread",
-            stopped: "Stopped sending to a T3 thread",
-            other: "Sending to a T3 thread",
+            inProgress: "Sending to a CabriCode thread",
+            completed: "Sent to a CabriCode thread",
+            failed: "Failed to send to a CabriCode thread",
+            declined: "Declined to send to a CabriCode thread",
+            stopped: "Stopped sending to a CabriCode thread",
+            other: "Sending to a CabriCode thread",
           },
         )}`,
     },
   ],
   [
-    "Wait\nWaiting\nWaited\nfor a T3 thread",
+    "Wait\nWaiting\nWaited\nfor a CabriCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Waiting for a T3 thread",
-            completed: "Waited for a T3 thread",
-            failed: "Failed to wait for a T3 thread",
-            declined: "Declined to wait for a T3 thread",
-            stopped: "Stopped waiting for a T3 thread",
-            other: "Waiting for a T3 thread",
+            inProgress: "Waiting for a CabriCode thread",
+            completed: "Waited for a CabriCode thread",
+            failed: "Failed to wait for a CabriCode thread",
+            declined: "Declined to wait for a CabriCode thread",
+            stopped: "Stopped waiting for a CabriCode thread",
+            other: "Waiting for a CabriCode thread",
           },
         )}`,
     },
@@ -734,18 +734,18 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Interrupt\nInterrupting\nRequested an interrupt of\na T3 thread",
+    "Interrupt\nInterrupting\nRequested an interrupt of\na CabriCode thread",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Interrupting a T3 thread",
-            completed: "Requested an interrupt of a T3 thread",
-            failed: "Failed to interrupt a T3 thread",
-            declined: "Declined to interrupt a T3 thread",
-            stopped: "Stopped interrupting a T3 thread",
-            other: "Interrupting a T3 thread",
+            inProgress: "Interrupting a CabriCode thread",
+            completed: "Requested an interrupt of a CabriCode thread",
+            failed: "Failed to interrupt a CabriCode thread",
+            declined: "Declined to interrupt a CabriCode thread",
+            stopped: "Stopped interrupting a CabriCode thread",
+            other: "Interrupting a CabriCode thread",
           },
         )}`,
     },
@@ -1533,18 +1533,18 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Update\nUpdating\nUpdated\nT3 thread metadata",
+    "Update\nUpdating\nUpdated\nCabriCode thread metadata",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Updating T3 thread metadata",
-            completed: "Updated T3 thread metadata",
-            failed: "Failed to update T3 thread metadata",
-            declined: "Declined to update T3 thread metadata",
-            stopped: "Stopped updating T3 thread metadata",
-            other: "Updating T3 thread metadata",
+            inProgress: "Updating CabriCode thread metadata",
+            completed: "Updated CabriCode thread metadata",
+            failed: "Failed to update CabriCode thread metadata",
+            declined: "Declined to update CabriCode thread metadata",
+            stopped: "Stopped updating CabriCode thread metadata",
+            other: "Updating CabriCode thread metadata",
           },
         )}`,
     },
@@ -1992,35 +1992,35 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Write\nWriting\nWrote\nT3 feedback",
+    "Write\nWriting\nWrote\nCabriCode feedback",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Writing T3 feedback",
-            completed: "Wrote T3 feedback",
-            failed: "Failed to write T3 feedback",
-            declined: "Declined to write T3 feedback",
-            stopped: "Stopped writing T3 feedback",
-            other: "Writing T3 feedback",
+            inProgress: "Writing CabriCode feedback",
+            completed: "Wrote CabriCode feedback",
+            failed: "Failed to write CabriCode feedback",
+            declined: "Declined to write CabriCode feedback",
+            stopped: "Stopped writing CabriCode feedback",
+            other: "Writing CabriCode feedback",
           },
         )}`,
     },
   ],
   [
-    "Search\nSearching\nSearched\nT3 tools",
+    "Search\nSearching\nSearched\nCabriCode tools",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
-            inProgress: "Searching T3 tools",
-            completed: "Searched T3 tools",
-            failed: "Failed to search T3 tools",
-            declined: "Declined to search T3 tools",
-            stopped: "Stopped searching T3 tools",
-            other: "Searching T3 tools",
+            inProgress: "Searching CabriCode tools",
+            completed: "Searched CabriCode tools",
+            failed: "Failed to search CabriCode tools",
+            declined: "Declined to search CabriCode tools",
+            stopped: "Stopped searching CabriCode tools",
+            other: "Searching CabriCode tools",
           },
         )}`,
     },

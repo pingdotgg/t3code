@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { ManagedRelay, parseInvitationId } from "@t3tools/client-runtime/relay";
 import {
   reportAtomCommandResult,
   runAtomCommand,
@@ -32,7 +32,6 @@ import {
   useOrganizations,
   useUser,
 } from "./cabricodeAuth";
-import { parseInvitationId } from "./cabricodeSession";
 import { signOutOfCloud } from "./cloudAccountService";
 import { refreshManagedRelayEnvironments } from "./managedRelayState";
 import { ProfileButtonRow, ProfileRow, ProfileSectionHeader } from "./ProfileRows";

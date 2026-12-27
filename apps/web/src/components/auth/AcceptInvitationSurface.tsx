@@ -1,3 +1,4 @@
+import { INVITATION_HEADER } from "@t3tools/client-runtime/relay";
 import type { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
 import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
@@ -21,7 +22,6 @@ import {
 } from "./CloudAuthForm";
 
 const isCloudError = Schema.is(CabriCodeCloudError);
-const INVITATION_HEADER = "x-cabricode-invitation-id";
 
 async function acceptInvitation(invitationId: string): Promise<void> {
   const client = await loadCabriCodeAuthClient();

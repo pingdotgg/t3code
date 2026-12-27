@@ -28,19 +28,10 @@ export function readSession({ data, error, isPending }: SessionState) {
   throw new Error("The account session is not known yet.", { cause: error });
 }
 
-/** The ID in a pasted invitation: the ID itself, or a link that ends in it or carries it. */
-export function parseInvitationId(input: string): string | null {
-  const text = input.trim();
-  if (!/^https?:\/\//i.test(text)) return /^[\w-]+$/.test(text) ? text : null;
-  try {
-    const url = new URL(text);
-    const id =
-      url.searchParams.get("invitationId") ??
-      url.searchParams.get("invitation") ??
-      url.pathname.split("/").findLast(Boolean) ??
-      "";
-    return /^[\w-]+$/.test(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
+/**
+ * Prefixes of the session cookies this server sets. Over HTTPS they are `__Host-` cookies. The Expo
+ * client strips `__Host-` from a name before it compares, so the bare prefix has to stay listed or
+ * no session is ever stored.
+ */
+export const sessionCookiePrefixes = (relayUrl: string): Array<string> =>
+  relayUrl.startsWith("https://") ? ["__Host-cabricode", "cabricode"] : ["cabricode"];

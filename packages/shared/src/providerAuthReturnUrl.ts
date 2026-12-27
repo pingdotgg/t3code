@@ -1,3 +1,4 @@
+import { hostedAppUrl } from "./connectAuth.ts";
 import { isLoopbackHost } from "./preview.ts";
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
@@ -5,7 +6,9 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
   try {
     const url = new URL(value);
     const desktop = ["cabricode:", "cabricode-dev:"].includes(url.protocol) && url.host === "app";
-    const web = ["http:", "https:"].includes(url.protocol) && isLoopbackHost(url.hostname);
+    const web =
+      ["http:", "https:"].includes(url.protocol) &&
+      (isLoopbackHost(url.hostname) || url.origin === hostedAppUrl());
     if (
       url.username ||
       url.password ||

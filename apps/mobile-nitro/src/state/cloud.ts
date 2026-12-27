@@ -199,6 +199,16 @@ export async function signInToConnect(credentials: {
   await readAccount();
 }
 
+export const previewInvitation = auth.previewInvitation;
+
+/** Joins the inviting organization, with a new account when the invited email has none. */
+export async function joinConnectOrganization(
+  join: Parameters<typeof auth.joinOrganization>[0],
+): Promise<void> {
+  await auth.joinOrganization(join);
+  await readAccount();
+}
+
 const resetRelayTokenCache = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:cloud:reset-relay-token-cache",
   execute: (_input: void) =>

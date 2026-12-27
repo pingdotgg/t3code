@@ -29,13 +29,45 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 
 ## Install
 
-### Desktop app
+CabriCode has no published release yet, so run it from source for now.
 
-Download a build for macOS, Windows, or Linux from [Releases](https://github.com/ElCabrii/CabriCode/releases) when one is published, or [build from source](./docs/operations/00_development.md#first-checkout).
+### Run from source
 
-### Command line
+You need Git and [Vite+](https://viteplus.dev/guide/), which installs the right Node version.
 
-This installs the `cabricode` command from the latest release. Run `cabricode` to start the server and open the web app.
+```bash
+git clone https://github.com/ElCabrii/CabriCode.git
+cd CabriCode
+vp i
+vp run dev
+```
+
+Open the pairing URL it prints. For the desktop app, use `vp run dev:desktop`. The [development runbook](./docs/operations/00_development.md) covers installers and mobile builds.
+
+### Host CabriCode Cloud with Docker Compose
+
+The cloud is optional. It adds accounts, organizations, issues, and access to your machines from anywhere.
+
+```bash
+cd deploy
+cp .env.example .env    # then fill it in
+docker compose up -d --build
+```
+
+This serves the cloud on `127.0.0.1:8080` for your own reverse proxy. Add `--profile caddy` to let the bundled Caddy handle TLS. [`deploy/.env.example`](./deploy/.env.example) explains every setting, including the two DNS names you need.
+
+To build clients that use your cloud, copy the root [`.env.example`](./.env.example) to `.env` and set its address before you build. On a machine without a browser, `cabricode connect` prints a code to approve on the cloud's `/device` page.
+
+If you also publish mobile apps, links to threads open in them only after you replace the placeholders in [`apps/web/public/.well-known/`](./apps/web/public/.well-known) and rebuild the web app:
+
+- `apple-app-site-association.json`: your Apple Team ID in place of `TEAMID0000`.
+- `assetlinks.json`: the SHA-256 fingerprint of each Android signing certificate, in place of the zeros.
+
+### Install a release
+
+These need the first [GitHub release](https://github.com/ElCabrii/CabriCode/releases). Until then the scripts fail, because there is nothing to download.
+
+Desktop installers for macOS, Windows, and Linux will be on the releases page. The scripts below install the `cabricode` command. Run `cabricode` to start the server and open the web app.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ElCabrii/CabriCode/main/scripts/install.sh | sh
@@ -52,10 +84,6 @@ CabriCode keeps its data in `~/.cabricode`, so it can run next to an existing T3
 ### Sign in to an agent
 
 CabriCode needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
-
-### CabriCode Cloud
-
-The cloud is optional. To build clients against your own deployment, copy [`.env.example`](./.env.example) to `.env` and set its address. On a machine without a browser, `cabricode connect` prints a code to approve on the cloud's `/device` page.
 
 ## Documentation
 
