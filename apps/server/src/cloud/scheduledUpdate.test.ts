@@ -48,6 +48,8 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
   let duringPrepare: Effect.Effect<void, ServerSelfUpdateError> = Effect.void;
   const gate = RestartGate.make();
   const launcherGone = yield* Deferred.make<void>();
+  /** What a client's own commit ends with; it returns only on failure. */
+  const clientCommit = yield* Deferred.make<never, ServerSelfUpdateError>();
   const released: string[] = [];
 
   let events = 0;
@@ -114,7 +116,7 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
             yield* Queue.offer(handoffs, "handoff");
             return { ...input, method: "boot-service" as const, updateId: "update-1" };
           }),
-        commitDesktopUpdate: () => Effect.die("a client committed"),
+        commitDesktopUpdate: () => Deferred.await(clientCommit),
       }),
     ),
     Effect.provideService(RestartGate.RestartGate, gate),
@@ -156,6 +158,7 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
     setRun,
     released,
     launcherGone,
+    clientCommit,
     sendMessage: gate.admit(Effect.void),
     /** Takes a slot as a scheduled task's check script does, and returns how to give it back. */
     occupyGate: Effect.gen(function* () {
@@ -313,7 +316,7 @@ it.effect("restarts the desktop app on the server's word, never the client's", (
       mode: "desktop",
       commit: Effect.fail(new ServerSelfUpdateError({ reason: "The installer failed." })),
     });
-    const { service, states, handoffs, setRun, sendMessage, released } = harness;
+    const { service, states, handoffs, setRun, sendMessage, released, clientCommit } = harness;
     // Nothing runs yet. A client given the token could commit after a new turn had started.
     const asked = yield* service.update(whenIdle);
     expect(asked).toEqual({ ...request, method: "desktop-app", scheduled: true });
@@ -333,6 +336,15 @@ it.effect("restarts the desktop app on the server's word, never the client's", (
     expect(released).toEqual(["token", "token"]);
     expect(yield* Queue.take(states)).toBeNull();
     yield* service.update(whenIdle);
+    expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
+    // Once that client commits, it is too late to cancel. The update waits again if that fails.
+    const committed = yield* service
+      .commitDesktopUpdate("token")
+      .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+    expect(yield* Queue.take(states)).toBeNull();
+    yield* service.cancel.pipe(Effect.flip);
+    yield* Deferred.fail(clientCommit, new ServerSelfUpdateError({ reason: "Not installed." }));
+    yield* Fiber.join(committed);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
 
     yield* setRun("thread-1", "completed");

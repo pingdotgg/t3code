@@ -3549,7 +3549,6 @@ const layerWsRpc = (
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
         const providerInstallation = yield* ProviderInstallation.ProviderInstallation;
-        const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
         const scheduledUpdate = yield* ScheduledUpdate.ScheduledServerUpdate;
         const npmRelease = yield* NpmRelease.NpmRelease;
         const config = yield* ServerConfig.ServerConfig;
@@ -4393,7 +4392,7 @@ const layerWsRpc = (
           [WS_METHODS.serverGetScheduledUpdate]: () => scheduledUpdate.scheduled,
           [WS_METHODS.serverCancelScheduledUpdate]: () => scheduledUpdate.cancel,
           [WS_METHODS.serverCommitDesktopUpdate]: (input) =>
-            serverSelfUpdate.commitDesktopUpdate(input.requestId),
+            scheduledUpdate.commitDesktopUpdate(input.requestId),
           [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
@@ -5320,7 +5319,6 @@ export const makeWsRoute = <E, R>(
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
-    const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
     const scheduledUpdate = yield* ScheduledUpdate.ScheduledServerUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
@@ -5367,7 +5365,6 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
               Layer.provide(
                 Layer.mergeAll(
-                  Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate),
                   Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates),
                   Layer.succeed(ScheduledUpdate.ScheduledServerUpdate, scheduledUpdate),
                 ),

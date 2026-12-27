@@ -51,6 +51,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -1429,12 +1430,25 @@ export function createServerEnvironmentAtoms<R, E>(
   const scheduledUpdate = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:server:scheduled-update",
     tag: WS_METHODS.serverGetScheduledUpdate,
+    // The last answer says nothing about a server that is away, perhaps restarting.
+    transform: (updates) =>
+      Stream.unwrap(
+        Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, (supervisor) =>
+          Stream.merge(
+            updates,
+            SubscriptionRef.changes(supervisor.state).pipe(
+              Stream.filter(({ phase }) => phase !== "connected"),
+              Stream.map(() => null),
+            ),
+          ),
+        ),
+      ),
   });
-  /** The update waiting for the server's threads, or whose restart failed. Null while this client restarts it. */
+  /** The update waiting for a connected server's threads, or whose restart failed. */
   const scheduledUpdateAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ServerScheduledUpdate | null =>
       get(configValueAtom(environmentId))?.environment.capabilities.serverUpdateWaitsForWork ===
-        true && get(updateStateValueAtom(environmentId)).status !== "running"
+      true
         ? AsyncResult.getOrElse(get(scheduledUpdate({ environmentId, input: {} })), () => null)
         : null,
     ).pipe(Atom.withLabel(`environment-data:server:scheduled-update-value:${environmentId}`)),

@@ -99,7 +99,11 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS, primaryScheduledUpdateAtom } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  primaryScheduledUpdateAtom,
+  primaryServerUpdateStateAtom,
+} from "../../state/server";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
@@ -142,7 +146,7 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { ScheduledServerUpdateActions, ScheduledServerUpdateText } from "../ScheduledServerUpdate";
-import { canUpdateServer } from "../ServerUpdateAction";
+import { canUpdateServer, ServerUpdateProgress } from "../ServerUpdateAction";
 import { confirmAndInstallLocalUpdate, downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
@@ -202,10 +206,12 @@ function AboutVersionSection() {
   const updateRun = useUpdateEverythingRun();
   const checkProviderUpdates = useCheckProviderUpdates();
   const primaryScheduledUpdate = useAtomValue(primaryScheduledUpdateAtom);
+  const primaryUpdateState = useAtomValue(primaryServerUpdateStateAtom);
 
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
   // Only the desktop app updates together with its server.
   const scheduledUpdate = hasDesktopBridge ? primaryScheduledUpdate : null;
+  const restarts = hasDesktopBridge && primaryUpdateState.status === "running";
   const selectedUpdateChannel = updateState?.channel ?? "latest";
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
@@ -311,30 +317,31 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
-  const description =
-    scheduledUpdate !== null ? (
-      <ScheduledServerUpdateText scheduled={scheduledUpdate} />
-    ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
-      <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
-      </>
-    ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
-    ) : action === "download" || action === "install" ? (
-      gt`Update available.`
-    ) : (
-      (disabledReason ?? gt`Current version of the application.`)
-    );
+  const description = restarts ? (
+    <ServerUpdateProgress state={primaryUpdateState} />
+  ) : scheduledUpdate !== null ? (
+    <ScheduledServerUpdateText scheduled={scheduledUpdate} />
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "download" || action === "install" ? (
+    gt`Update available.`
+  ) : (
+    (disabledReason ?? gt`Current version of the application.`)
+  );
 
   return (
     <>
@@ -342,9 +349,10 @@ function AboutVersionSection() {
         id={setting("app-version").id}
         title={<AboutVersionTitle />}
         description={description}
-        managed={updatesDenial}
+        // The actions hide what the policy denies; Cancel stays.
+        managed={scheduledUpdate === null ? updatesDenial : undefined}
         control={
-          scheduledUpdate !== null && primaryEnvironmentId !== null ? (
+          restarts ? null : scheduledUpdate !== null && primaryEnvironmentId !== null ? (
             <ScheduledServerUpdateActions
               environmentId={primaryEnvironmentId}
               serverLabel="T3 Code"

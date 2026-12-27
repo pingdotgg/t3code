@@ -43,6 +43,8 @@ export class ScheduledServerUpdate extends Context.Service<
       input: ServerSelfUpdateInput,
       reportProgress?: Parameters<Update>[1],
     ) => ReturnType<Update>;
+    /** A client's "restart now" for the desktop app. Returns only if it fails. */
+    readonly commitDesktopUpdate: ServerSelfUpdate.ServerSelfUpdate["Service"]["commitDesktopUpdate"];
     /** The update waiting to restart this server, or whose restart failed. */
     readonly scheduled: Stream.Stream<ServerScheduledUpdate | null>;
     /** Fails once the server is restarting. */
@@ -68,6 +70,11 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
   let wanted: ServerSelfUpdateInput | null = null;
   /** What a client may still commit to restart the desktop app now. */
   let clientToken: string | undefined;
+  const revokeClientToken = Effect.suspend(() => {
+    const token = clientToken;
+    clientToken = undefined;
+    return token === undefined ? Effect.void : desktopAppUpdate.release(token);
+  });
   const blockerChanges = yield* KeepAwake.restartBlockerChanges;
   const readBlockers = KeepAwake.restartBlockers.pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
@@ -178,6 +185,7 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
           ),
           Stream.runHead,
         );
+        yield* revokeClientToken;
         if ("threads" in (yield* install(request))) continue;
         // By now a desktop track switch can have nothing newer to install.
         return yield* restarting ? Effect.void : SubscriptionRef.set(scheduled, null);
@@ -208,7 +216,21 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
   const clear = Effect.suspend(() => {
     if (restarting) return Effect.fail(new ServerRestartingError());
     wanted = null;
-    return FiberHandle.clear(waiter).pipe(Effect.andThen(SubscriptionRef.set(scheduled, null)));
+    return FiberHandle.clear(waiter).pipe(
+      Effect.andThen(revokeClientToken),
+      Effect.andThen(SubscriptionRef.set(scheduled, null)),
+    );
+  });
+
+  /** Clears the way for another restart, and returns what puts the update that waited back. */
+  const takeOver = Effect.gen(function* () {
+    const replaced = yield* SubscriptionRef.get(scheduled);
+    yield* clear.pipe(
+      Effect.mapError(({ message }) => new ServerSelfUpdateError({ reason: message })),
+    );
+    return replaced === null || replaced.failure !== undefined
+      ? Effect.void
+      : scheduleRestart(replaced);
   });
 
   const prepareRestart: ScheduledServerUpdate["Service"]["update"] = Effect.fn(
@@ -244,21 +266,33 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
     input,
     reportProgress,
   ) {
-    const replaced = yield* SubscriptionRef.get(scheduled);
-    const keepReplaced =
-      replaced === null || replaced.failure !== undefined ? Effect.void : scheduleRestart(replaced);
-    yield* clear.pipe(
-      Effect.mapError(({ message }) => new ServerSelfUpdateError({ reason: message })),
-    );
+    const putBack = yield* takeOver;
     return yield* prepareRestart(input, reportProgress).pipe(
-      Effect.tapError(() => keepReplaced),
+      Effect.tapError(() => putBack),
       // Its client may never commit a desktop restart.
       Effect.tap(({ desktopUpdateToken }) => {
         clientToken = desktopUpdateToken;
-        return desktopUpdateToken === undefined ? Effect.void : keepReplaced;
+        return desktopUpdateToken === undefined ? Effect.void : putBack;
       }),
     );
   }, requests.withPermits(1));
+
+  const commitDesktopUpdate = Effect.fnUntraced(function* (token: string) {
+    // One at a time with Cancel, so the desktop app gets this or the revoked token, never both.
+    const putBack = yield* Effect.suspend(() => {
+      if (clientToken === token) clientToken = undefined;
+      return takeOver;
+    }).pipe(
+      Effect.tap(() => Effect.sync(() => (restarting = true))),
+      requests.withPermits(1),
+    );
+    return yield* selfUpdate.commitDesktopUpdate(token).pipe(
+      Effect.onError(() => {
+        restarting = false;
+        return putBack;
+      }),
+    );
+  });
 
   // A client that goes away must not interrupt a restart, or calling one off, halfway.
   const outliveClient = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -271,16 +305,12 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
         : outliveClient(requestRestart(input, reportProgress)),
     ),
     scheduled: SubscriptionRef.changes(scheduled).pipe(Stream.changes),
-    cancel: outliveClient(
-      clear.pipe(
-        Effect.andThen(
-          Effect.suspend(() =>
-            clientToken === undefined ? Effect.void : desktopAppUpdate.release(clientToken),
-          ),
-        ),
-        requests.withPermits(1),
-      ),
-    ).pipe(Effect.withSpan("ScheduledServerUpdate.cancel")),
+    commitDesktopUpdate: Effect.fn("ScheduledServerUpdate.commitDesktopUpdate")((token) =>
+      outliveClient(commitDesktopUpdate(token)),
+    ),
+    cancel: outliveClient(clear.pipe(requests.withPermits(1))).pipe(
+      Effect.withSpan("ScheduledServerUpdate.cancel"),
+    ),
   });
 });
 

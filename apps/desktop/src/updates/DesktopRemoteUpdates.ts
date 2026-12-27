@@ -355,6 +355,8 @@ export const listen: Effect.Effect<
                 if (file === "refused") yield* retryLater();
                 return false;
               }
+              // A check that found a newer build meanwhile runs this step again.
+              if ((yield* updates.getState).downloadedVersion !== downloadedVersion) return false;
               const expiresAt =
                 (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL);
               // Check cancellation inside Ref.modify so a cancel completing before raceFirst
