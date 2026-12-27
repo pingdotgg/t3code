@@ -60,20 +60,18 @@ const kiroModels = (
   agents?: ProviderOptionDescriptor,
 ) =>
   providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES).map((model) => {
-    // A custom model can hold a saved copy of the picker without its scope.
-    const descriptors = (model.capabilities?.optionDescriptors ?? []).map((descriptor) =>
-      descriptor.id === KIRO_AGENT_CONFIG_ID
-        ? { ...descriptor, scope: "thread" as const }
-        : descriptor,
-    );
-    const listsAgents = descriptors.some((descriptor) => descriptor.id === KIRO_AGENT_CONFIG_ID);
-    if (!listsAgents && agents === undefined) return model;
+    const saved = model.capabilities?.optionDescriptors ?? [];
+    // A custom model can hold a saved copy of the picker: the live agents replace it, and
+    // without them the copy stays, scoped to the thread.
+    const savedAgents = saved.find((descriptor) => descriptor.id === KIRO_AGENT_CONFIG_ID);
+    const picker =
+      agents ??
+      (savedAgents === undefined ? undefined : { ...savedAgents, scope: "thread" as const });
+    if (picker === undefined) return model;
+    const others = saved.filter((descriptor) => descriptor.id !== KIRO_AGENT_CONFIG_ID);
     return {
       ...model,
-      capabilities: createModelCapabilities({
-        optionDescriptors:
-          listsAgents || agents === undefined ? descriptors : [...descriptors, agents],
-      }),
+      capabilities: createModelCapabilities({ optionDescriptors: [...others, picker] }),
     };
   });
 
