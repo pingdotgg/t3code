@@ -365,8 +365,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // those fibers first and this flush sees a stable latestLiveSnapshot.
   yield* Effect.addFinalizer(() => flushLiveShellSnapshot);
 
-  // Each save rewrites the whole shell snapshot (often an IndexedDB blob file), and
-  // closing the environment saves the latest state anyway, so this only bounds crash staleness.
+  // Each save rewrites the whole shell snapshot (often an IndexedDB blob file). A disconnect or
+  // close saves at once, so this only bounds how stale the cache is after a crash or reload.
   yield* runCachePersistence(persistence, persist, "2 minutes").pipe(Effect.forkScoped);
 
   // Server items and deferred link fills both read the snapshot and write it back; one at a
