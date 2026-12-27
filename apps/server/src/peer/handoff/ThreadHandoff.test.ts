@@ -1432,6 +1432,58 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a refusal after a tunnel cut the import's first request releases the source thread", () =>
+  Effect.gen(function* () {
+    const nativeFetch = yield* FetchHttpClient.Fetch;
+    let imports = 0;
+    // The tunnel gives up on the first of each pair of imports, and the box takes its work back.
+    const fetch: typeof nativeFetch = async (input, init) => {
+      if (new URL(String(input)).pathname === "/mcp" && init?.body) {
+        const body = await new Response(init.body).text();
+        if (body.includes('"t3_thread_import"') && !body.includes('"confirm-only"')) {
+          imports += 1;
+          if (imports % 2 === 1) return new Response("error code: 524", { status: 524 });
+        }
+      }
+      return nativeFetch(input, init);
+    };
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopRepo, turns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        // The box has its own commit on the branch, so it refuses every import that reaches it.
+        for (const [repo, file] of [
+          [laptopRepo, "laptop.ts"],
+          [boxRepo, "box.ts"],
+        ] as const) {
+          yield* git(repo, ["checkout", "--quiet", "-b", "fix/login"]);
+          yield* fileSystem.writeFileString(path.join(repo, file), "export const v = 2;\n");
+          yield* git(repo, ["add", "."]);
+          yield* git(repo, ["commit", "--quiet", "-m", file]);
+        }
+        yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+
+        yield* a.handoff.start({ threadId, environmentId: box.environmentId }).pipe(Effect.flip);
+        // What the recovery tick does next, where a refusal may still need confirming.
+        yield* a.handoff.settle(threadId).pipe(Effect.ignore);
+
+        expect(imports).toBeGreaterThanOrEqual(2);
+        expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject({
+          state: "failed",
+          lastError: expect.stringContaining("commits the handed-off work lacks"),
+        });
+      }),
+    ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+  }).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a move a restart left on an archived thread settles once it is unarchived", () =>
   Effect.scoped(
     Effect.gen(function* () {
