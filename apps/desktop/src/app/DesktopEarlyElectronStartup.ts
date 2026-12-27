@@ -162,7 +162,10 @@ export function resolveEarlyLinuxElectronOptions(
   const isDevelopment = isDevelopmentEnvironment(input.env);
   return {
     isDevelopment,
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxDesktopEntryName:
+      input.env.T3CODE_DESKTOP_APP_USER_MODEL_ID === "com.kaventures.kepler"
+        ? "kepler-research.desktop"
+        : resolveLinuxDesktopEntryName(isDevelopment),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,
       env: input.env,

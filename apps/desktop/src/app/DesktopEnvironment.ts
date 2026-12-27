@@ -171,10 +171,13 @@ const make = Effect.fn("desktop.environment.make")(function* (
     input.isPackaged && input.platform === "win32"
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
-  const branding = resolveDesktopAppBranding({
-    isDevelopment,
-    appVersion: input.appVersion,
-  });
+  const kepler = Option.getOrNull(config.appUserModelIdOverride) === "com.kaventures.kepler";
+  const branding = kepler
+    ? { baseName: "Kepler", stageLabel: "Beta" as const, displayName: "Kepler (Beta)" }
+    : resolveDesktopAppBranding({
+        isDevelopment,
+        appVersion: input.appVersion,
+      });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
     baseDir,
@@ -199,7 +202,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appPath: input.appPath,
     resourcesPath,
     homeDirectory,
-    appDataDirectory,
+    appDataDirectory: kepler ? path.join(appDataDirectory, "Kepler Research") : appDataDirectory,
     userDataDirectoryOverride: isDevelopment
       ? Option.getOrUndefined(config.userDataDirectoryOverride)
       : undefined,
@@ -239,7 +242,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
       isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
     ),
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxDesktopEntryName: kepler
+      ? "kepler-research.desktop"
+      : resolveLinuxDesktopEntryName(isDevelopment),
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,

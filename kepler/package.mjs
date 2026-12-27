@@ -4,6 +4,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import { selectCliRuntimeExternalDependencies } from "../scripts/lib/cli-external-packages.ts";
+import { selectDesktopRuntimeExternalDependencies } from "../scripts/lib/desktop-external-packages.ts";
+import desktopManifest from "../apps/desktop/package.json" with { type: "json" };
 import manifest from "../apps/server/package.json" with { type: "json" };
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node entry point runs outside the Effect host.
@@ -24,9 +26,12 @@ const app = mac
   : win
     ? stage
     : join(stage, "opt", "kepler");
-const bundle = mac ? join(app, "Resources") : app;
+const native = process.argv.includes("--electron");
+if (native && platform !== "linux")
+  throw new Error("Use the desktop artifact builder for macOS and Windows");
+const bundle = native ? join(app, "resources/app") : mac ? join(app, "Resources") : app;
 const server = join(root, "apps/server");
-const version = "0.2.1";
+const version = native ? "0.3.0" : "0.2.1";
 const name = "Kepler-" + version + "-" + platform + "-" + arch;
 const run = (cmd, args) => NodeChildProcess.execFileSync(cmd, args, { stdio: "inherit" });
 function write(path, body, mode = 0o644) {
@@ -86,12 +91,37 @@ try {
   ]) {
     copy(join(root, file), join(bundle, file));
   }
-  copy(process.execPath, join(bundle, win ? "node.exe" : "node"));
-  copy(
-    process.env.KEPLER_NODE_LICENSE ||
-      join(dirname(process.execPath), win ? "LICENSE" : "../LICENSE"),
-    join(bundle, "NODE-LICENSE"),
-  );
+  if (native) {
+    const desktop = join(root, "apps/desktop");
+    copy(join(desktop, "node_modules/electron/dist"), app);
+    NodeFS.renameSync(join(app, "electron"), join(app, "kepler"));
+    NodeFS.chmodSync(join(app, "chrome-sandbox"), 0o4755);
+    copy(join(desktop, "dist-electron"), join(bundle, "apps/desktop/dist-electron"));
+    copy(join(root, "kepler/icon.png"), join(app, "resources/icon.png"));
+    copy(join(root, "kepler/icon.png"), join(bundle, "apps/desktop/prod-resources/icon.png"));
+    copy(join(root, "kepler/electron.cjs"), join(bundle, "electron.cjs"));
+    write(
+      join(bundle, "package.json"),
+      JSON.stringify({
+        name: "kepler-research",
+        productName: "Kepler",
+        version,
+        main: "electron.cjs",
+      }),
+    );
+    for (const key of Object.keys(
+      selectDesktopRuntimeExternalDependencies(desktopManifest.dependencies),
+    )) {
+      dependency(desktop, bundle, key, false);
+    }
+  } else {
+    copy(process.execPath, join(bundle, win ? "node.exe" : "node"));
+    copy(
+      process.env.KEPLER_NODE_LICENSE ||
+        join(dirname(process.execPath), win ? "LICENSE" : "../LICENSE"),
+      join(bundle, "NODE-LICENSE"),
+    );
+  }
   for (const key of Object.keys(selectCliRuntimeExternalDependencies(manifest.dependencies))) {
     dependency(server, bundle, key, false);
   }
@@ -173,29 +203,36 @@ SectionEnd
     if (!debianArch) throw new Error("Unsupported Debian architecture");
     write(
       join(stage, "DEBIAN/control"),
-      `Package: kepler-research
+      `Package: ${native ? "kepler-research-desktop" : "kepler-research"}
+${native ? "Conflicts: kepler-research\nReplaces: kepler-research" : "Section: science"}
 Version: ${version}
 Architecture: ${debianArch}
 Maintainer: KAVentures
-Depends: xdg-utils, libc6, libstdc++6
+Depends: xdg-utils, libc6, libstdc++6${native ? ", libgtk-3-0t64 | libgtk-3-0, libnss3, libgbm1, libasound2t64 | libasound2, libxss1, libxtst6, libnotify4, libsecret-1-0, libatk-bridge2.0-0t64 | libatk-bridge2.0-0" : ""}
 Description: Kepler local research workspace
 `,
     );
     write(
-      join(stage, "usr/share/applications/kepler.desktop"),
+      join(
+        stage,
+        native
+          ? "usr/share/applications/kepler-research.desktop"
+          : "usr/share/applications/kepler.desktop",
+      ),
       `[Desktop Entry]
 Type=Application
 Name=Kepler
 Comment=Research with multiple AI assistants
-Exec=/opt/kepler/node /opt/kepler/kepler/chat.mjs --desktop
-Icon=/opt/kepler/apps/server/dist/client/kepler.svg
+Exec=${native ? "/opt/kepler/kepler" : "/opt/kepler/node /opt/kepler/kepler/chat.mjs --desktop"}
+Icon=${native ? "/opt/kepler/resources/icon.png" : "/opt/kepler/apps/server/dist/client/kepler.svg"}
 Categories=Science;Education;
 Terminal=false
 `,
     );
-    write(
-      join(stage, "usr/share/applications/kepler-stop.desktop"),
-      `[Desktop Entry]
+    if (!native)
+      write(
+        join(stage, "usr/share/applications/kepler-stop.desktop"),
+        `[Desktop Entry]
 Type=Application
 Name=Stop Kepler
 Comment=Stop the local research host and interrupt running work
@@ -204,11 +241,11 @@ Icon=/opt/kepler/apps/server/dist/client/kepler.svg
 Categories=Science;Education;
 Terminal=false
 `,
-    );
+      );
     run("dpkg-deb", [
       "--build",
       "--root-owner-group",
-      "-Zxz",
+      native ? "-Zgzip" : "-Zxz",
       "-z3",
       "--threads-max=2",
       stage,

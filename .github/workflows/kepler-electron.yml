@@ -1,0 +1,69 @@
+name: Kepler desktop preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kepler-electron.yml"
+      - "kepler/electron.cjs"
+      - "kepler/package.mjs"
+      - "apps/web/src/components/ResearchStudio.tsx"
+      - "apps/web/src/components/researchStudio.ts"
+      - "apps/web/src/components/researchPlatforms.ts"
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: macos-latest
+            args: --platform mac --arch arm64 --target dmg
+          - os: windows-latest
+            args: --platform win --arch x64 --target nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      KEPLER_DESKTOP: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+      - run: vp run build:desktop:bundle
+      - if: runner.os != 'Linux'
+        run: node scripts/build-desktop-artifact.ts ${{ matrix.args }} --build-version 0.3.0 --skip-build --output-dir dist/native
+      - if: runner.os == 'Linux'
+        name: Build and launch the installed desktop
+        run: |
+          (cd apps/desktop && node scripts/ensure-electron-runtime.mjs)
+          node kepler/package.mjs dist/native --electron
+          sudo dpkg -i dist/native/*.deb || sudo apt-get -f install -y
+          test -x /opt/kepler/kepler
+          ELECTRON_RUN_AS_NODE=1 /opt/kepler/kepler /opt/kepler/resources/app/apps/server/dist/bin.mjs --help
+          xvfb-run -a bash -ec '
+            /opt/kepler/kepler --disable-gpu &
+            pid=$!
+            trap "kill $pid || true" EXIT
+            for i in {1..90}; do
+              kill -0 "$pid"
+              if xwininfo -root -tree | grep -i Kepler && grep -rq "bootstrap backend start requested" "$HOME/.kepler/desktop/userdata/logs"; then
+                sleep 5
+                kill -0 "$pid"
+                exit 0
+              fi
+              sleep 1
+            done
+            exit 1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Kepler-0.3.0-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/native/Kepler-*.deb
+            dist/native/Kepler-*.dmg
+            dist/native/Kepler-*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

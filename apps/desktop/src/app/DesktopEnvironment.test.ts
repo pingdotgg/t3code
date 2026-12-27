@@ -84,3 +84,19 @@ describe("DesktopEnvironment", () => {
     }),
   );
 });
+
+it.effect("uses an isolated Kepler profile and desktop identity", () =>
+  Effect.gen(function* () {
+    const env = yield* makeEnvironment(
+      { isPackaged: true, platform: "linux" },
+      {
+        T3CODE_DESKTOP_APP_USER_MODEL_ID: "com.kaventures.kepler",
+        T3CODE_HOME: "/Users/alice/.kepler/desktop",
+      },
+    );
+    assert.strictEqual(env.branding.baseName, "Kepler");
+    assert.strictEqual(env.linuxDesktopEntryName, "kepler-research.desktop");
+    assert.strictEqual(env.appDataDirectory, "/Users/alice/.config/Kepler Research");
+    assert.strictEqual(env.stateDir, "/Users/alice/.kepler/desktop/userdata");
+  }),
+);
