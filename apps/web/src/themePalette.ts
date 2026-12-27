@@ -546,18 +546,23 @@ function contextChipVariables(colors: ThemeColors): Readonly<Record<string, stri
 }
 
 const PRIMARY_TEXT_CONTRAST = 4.5;
-export const PRIMARY_TEXT_VARIABLE = "--primary-text";
+const PRIMARY_TEXT_VARIABLES = {
+  content: "--primary-text",
+  sidebar: "--sidebar-primary-text",
+} as const;
+type PrimaryTextArea = keyof typeof PRIMARY_TEXT_VARIABLES;
 
 /** `--primary` is a fill and can be too dim for text; this is its hue at a readable lightness. */
-export function primaryTextColor(colors: ThemeColors): string {
+export function primaryTextColor(colors: ThemeColors, area: PrimaryTextArea): string {
   const primary = parseThemeColor(colors.messageAction);
   if (!primary) return "var(--primary)";
   const { canvas, onCanvas } = canvasPainter(colors);
   const primaryRgb = themeOklchToRgb(primary.color, false);
-  const surfaces = [
-    canvas,
-    ...[colors.surface, colors.surfaceRaised, colors.surfaceOverlay, colors.sidebar].map(onCanvas),
-  ];
+  // Apart, because a theme can pair a dark canvas with a light sidebar.
+  const surfaces =
+    area === "sidebar"
+      ? [onCanvas(colors.sidebar)]
+      : [canvas, ...[colors.surface, colors.surfaceRaised, colors.surfaceOverlay].map(onCanvas)];
   if (
     surfaces.every((surface) => themeContrastRatio(primaryRgb, surface) >= PRIMARY_TEXT_CONTRAST)
   ) {
@@ -567,13 +572,17 @@ export function primaryTextColor(colors: ThemeColors): string {
   const washed = surfaces.map((surface) => mixThemeRgbColors(surface, primaryRgb, 0.1));
   const against = [...surfaces, ...washed];
   const { direction, minContrast } = readableTarget(against, PRIMARY_TEXT_CONTRAST);
+  // No one color reads on all of these, and a compromise could be worse than the fill.
+  if (minContrast < PRIMARY_TEXT_CONTRAST) return "var(--primary)";
   return themeRgbToHexColor(
     themeOklchToRgb(solveOklchLightness(primary.color, against, minContrast, direction)),
   );
 }
 
 function applyReadableColorVariables(root: HTMLElement, colors: ThemeColors): void {
-  root.style.setProperty(PRIMARY_TEXT_VARIABLE, primaryTextColor(colors));
+  for (const area of ["content", "sidebar"] as const) {
+    root.style.setProperty(PRIMARY_TEXT_VARIABLES[area], primaryTextColor(colors, area));
+  }
   const variables = contextChipVariables(colors);
   root.style.removeProperty(CONTEXT_CHIP_MESSAGE_VARIABLE);
   root.style.removeProperty(CONTEXT_CHIP_INVALID_VARIABLE);
@@ -855,6 +864,14 @@ export function serializeThemeFile(theme: ThemeDefinition): string {
 
 export function getThemeColorVariable(role: ThemeColorRole): string {
   return APP_THEME_VARIABLES[role];
+}
+
+/** The role's variable and those stored already solved from it, which do not follow it. */
+export function getThemeColorProbeVariables(role: ThemeColorRole): ReadonlyArray<string> {
+  const variable = getThemeColorVariable(role);
+  return role === "messageAction"
+    ? [variable, ...Object.values(PRIMARY_TEXT_VARIABLES)]
+    : [variable];
 }
 
 export const THEME_PREVIEW_ID = "__preview";

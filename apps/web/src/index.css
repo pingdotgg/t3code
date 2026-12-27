@@ -313,6 +313,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
   --color-primary-text: var(--primary-text);
+  --color-sidebar-primary-text: var(--sidebar-primary-text);
   --color-popover-foreground: var(--contrast-popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--contrast-card-foreground);
@@ -1338,6 +1339,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --primary-foreground: var(--color-white);
   /* themePalette.ts replaces this where the fill is too dim to read as text. */
   --primary-text: var(--primary);
+  --sidebar-primary-text: var(--primary);
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);

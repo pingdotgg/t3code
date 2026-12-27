@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  getThemeColorVariable,
-  PRIMARY_TEXT_VARIABLE,
-  type ThemeColorRole,
-} from "../../themePalette";
+import { getThemeColorVariable, type ThemeColorRole } from "../../themePalette";
 import {
   clearThemeInspectorHighlights,
   highlightThemeRoleUsage,
@@ -164,21 +160,22 @@ describe("inspectThemeRoleAtElement", () => {
 });
 
 describe("highlightThemeRoleUsage", () => {
-  it("counts text in the color derived from the action role", () => {
-    const root = document.documentElement;
-    using _vars = setRootThemeVars({ messageAction: "#a3004c" });
-    root.style.setProperty(PRIMARY_TEXT_VARIABLE, "#ef5b89");
-    const cssText = root.style.cssText;
-    using _dom = mount(
-      `<span data-target style="color: var(${PRIMARY_TEXT_VARIABLE})">Open</span>`,
-    );
-    try {
-      expect(highlightThemeRoleUsage(["messageAction"])).toBe(1);
-      expect(highlightThemeRoleUsage(["accent"])).toBe(0);
-      expect(root.style.cssText).toBe(cssText);
-    } finally {
-      clearThemeInspectorHighlights();
-      root.style.removeProperty(PRIMARY_TEXT_VARIABLE);
-    }
-  });
+  it.each(["--primary-text", "--sidebar-primary-text"])(
+    "counts %s with the action role",
+    (name) => {
+      const root = document.documentElement;
+      using _vars = setRootThemeVars({ messageAction: "#a3004c" });
+      root.style.setProperty(name, "#ef5b89");
+      const cssText = root.style.cssText;
+      using _dom = mount(`<span data-target style="color: var(${name})">Open</span>`);
+      try {
+        expect(highlightThemeRoleUsage(["messageAction"])).toBe(1);
+        expect(highlightThemeRoleUsage(["accent"])).toBe(0);
+        expect(root.style.cssText).toBe(cssText);
+      } finally {
+        clearThemeInspectorHighlights();
+        root.style.removeProperty(name);
+      }
+    },
+  );
 });

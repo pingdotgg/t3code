@@ -58,18 +58,50 @@ describe("primary text", () => {
   it.each(["light", "dark"] as const)("is readable on every built-in %s theme", (mode) => {
     for (const theme of BUILT_IN_THEMES) {
       const colors = getThemeColorsForMode(theme, mode)!;
-      const solved = primaryTextColor(colors);
-      const text = solved === "var(--primary)" ? colors.messageAction : solved;
-      for (const surface of [colors.canvas, colors.surface, colors.surfaceOverlay, colors.sidebar])
-        expect(contrastRatio(text, surface), `${theme.id} on ${surface}`).toBeGreaterThanOrEqual(
-          4.5,
-        );
+      for (const [area, surfaces] of [
+        ["content", [colors.canvas, colors.surface, colors.surfaceOverlay]],
+        ["sidebar", [colors.sidebar]],
+      ] as const) {
+        const solved = primaryTextColor(colors, area);
+        const text = solved === "var(--primary)" ? colors.messageAction : solved;
+        for (const surface of surfaces)
+          expect(contrastRatio(text, surface), `${theme.id} on ${surface}`).toBeGreaterThanOrEqual(
+            4.5,
+          );
+      }
     }
   });
 
   it("stays the primary color where that already reads", () => {
     const ocean = BUILT_IN_THEMES.find((theme) => theme.id === "ocean")!;
-    expect(primaryTextColor(getThemeColorsForMode(ocean, "dark")!)).toBe("var(--primary)");
+    expect(primaryTextColor(getThemeColorsForMode(ocean, "dark")!, "content")).toBe(
+      "var(--primary)",
+    );
+  });
+
+  it("solves a light sidebar apart from a dark canvas", () => {
+    const dark = "#303030";
+    const colors = {
+      ...getThemeColorsForMode(T3_CHAT_THEME, "dark")!,
+      canvas: dark,
+      surface: dark,
+      surfaceRaised: dark,
+      surfaceOverlay: dark,
+      sidebar: "#fafafa",
+      messageAction: "#fafafa",
+    };
+    expect(primaryTextColor(colors, "content")).toBe("var(--primary)");
+    expect(contrastRatio(primaryTextColor(colors, "sidebar"), "#fafafa")).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  });
+
+  it("keeps the primary color when no lightness reads on every content surface", () => {
+    const colors = {
+      ...getThemeColorsForMode(T3_CHAT_THEME, "dark")!,
+      surfaceOverlay: "#fafafa",
+    };
+    expect(primaryTextColor(colors, "content")).toBe("var(--primary)");
   });
 });
 

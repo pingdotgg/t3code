@@ -1,7 +1,6 @@
 import {
-  PRIMARY_TEXT_VARIABLE,
   THEME_COLOR_ROLES,
-  getThemeColorVariable,
+  getThemeColorProbeVariables,
   type ThemeColorRole,
 } from "../../themePalette";
 
@@ -41,6 +40,7 @@ const THEME_UTILITY_ROLES: Readonly<Partial<Record<string, ThemeColorRole>>> = {
   code: "codeBackground",
   primary: "messageAction",
   "primary-text": "messageAction",
+  "sidebar-primary-text": "messageAction",
   "primary-foreground": "messageActionForeground",
   secondary: "secondary",
   "secondary-foreground": "secondaryForeground",
@@ -344,12 +344,7 @@ function applyThemeTokenProbes(
   roles: ReadonlyArray<ThemeColorRole>,
   probeColorOverride?: string,
 ): () => void {
-  // The action role's text color is stored already solved, so probing its source misses it.
-  const variables = roles.flatMap((role) =>
-    role === "messageAction"
-      ? [getThemeColorVariable(role), PRIMARY_TEXT_VARIABLE]
-      : [getThemeColorVariable(role)],
-  );
+  const variables = roles.flatMap(getThemeColorProbeVariables);
   const restores = variables.map((variable) => applyThemeTokenProbe(variable, probeColorOverride));
   return () => {
     for (const restore of restores.toReversed()) restore();
