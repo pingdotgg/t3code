@@ -77,6 +77,7 @@ import {
 import {
   codexContinuationIdentity,
   codexHomeLaunchArgs,
+  codexSharedConfigChanges,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
   withCodexSqliteHome,
@@ -516,30 +517,22 @@ export const CodexDriver: ProviderDriver<
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
     const homeFileChanges = (
-      directory: string,
       recheckWhenReady: boolean,
     ): Stream.Stream<void, PlatformError.PlatformError> =>
       Stream.unwrap(
         Effect.gen(function* () {
           const ready = yield* Deferred.make<void>();
-          const watchesLogin = directory === accountKey;
           const changes = fileSystem
-            .watch(directory, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
             .pipe(
               Stream.map((event) => pathService.basename(event.path)),
-              Stream.filter(
-                (name) => name === "config.toml" || (watchesLogin && name === "auth.json"),
-              ),
+              Stream.filter((name) => name === "auth.json" || name === "config.toml"),
               Stream.mapEffect((name) => (name === "auth.json" ? invalidateLogin : Effect.void)),
             );
           return recheckWhenReady
             ? Stream.merge(
                 changes,
-                Stream.fromEffect(
-                  Deferred.await(ready).pipe(
-                    Effect.andThen(watchesLogin ? invalidateLogin : Effect.void),
-                  ),
-                ),
+                Stream.fromEffect(Deferred.await(ready).pipe(Effect.andThen(invalidateLogin))),
               )
             : changes;
         }),
@@ -547,27 +540,22 @@ export const CodexDriver: ProviderDriver<
         Stream.catchReason("PlatformError", "NotFound", () =>
           Stream.fromEffect(
             fileSystem
-              .exists(directory)
+              .exists(accountKey)
               .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
-          ).pipe(
-            Stream.drain,
-            Stream.concat(Stream.suspend(() => homeFileChanges(directory, true))),
-          ),
+          ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => homeFileChanges(true)))),
         ),
       );
     const watchHomeParent = yield* CodexHomeParentWatcher;
     // A watch follows the folder it opened, so when the home is replaced, watch the new one.
-    const watchHome = (directory: string) => {
-      let homeWatched = false;
-      return watchDirectoryReplacements(
-        (ready) => watchHomeParent(pathService.resolve(directory), ready),
-        Stream.suspend(() => {
-          const replaced = homeWatched;
-          homeWatched = true;
-          return homeFileChanges(directory, replaced).pipe(Stream.ignoreCause({ log: true }));
-        }),
-      );
-    };
+    let homeWatched = false;
+    const homeChanges = watchDirectoryReplacements(
+      (ready) => watchHomeParent(pathService.resolve(accountKey), ready),
+      Stream.suspend(() => {
+        const replaced = homeWatched;
+        homeWatched = true;
+        return homeFileChanges(replaced).pipe(Stream.ignoreCause({ log: true }));
+      }),
+    );
     if (effectiveConfig.enabled) {
       // A shared config created after overlay setup has no link yet. Only add the
       // missing file before debouncing both events. Leave local files and live locks alone.
@@ -580,19 +568,22 @@ export const CodexDriver: ProviderDriver<
           .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
       }).pipe(Effect.ignoreCause({ log: true }));
       const changes =
-        accountKey === homeLayout.sharedHomePath
-          ? watchHome(accountKey)
-          : Stream.merge(
-              watchHome(accountKey),
-              watchHome(homeLayout.sharedHomePath).pipe(Stream.tap(() => linkSharedConfig)),
-            );
+        homeLayout.mode === "authOverlay"
+          ? Stream.merge(
+              homeChanges,
+              codexSharedConfigChanges(homeLayout).pipe(Stream.tap(() => linkSharedConfig)),
+            )
+          : homeChanges;
+      let helperLogin = login;
       yield* changes.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
-          codexHelper.invalidateAll.pipe(
-            Effect.andThen(snapshot.refresh),
-            Effect.ignoreCause({ log: true }),
-          ),
+          Effect.suspend(() => {
+            // A config edit leaves the warm helper usable; only a new login replaces it.
+            if (helperLogin === login) return snapshot.refresh;
+            helperLogin = login;
+            return codexHelper.invalidateAll.pipe(Effect.andThen(snapshot.refresh));
+          }).pipe(Effect.ignoreCause({ log: true })),
         ),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
