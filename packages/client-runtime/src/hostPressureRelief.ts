@@ -16,11 +16,10 @@ import { offersLinkedEnvironments } from "./linkRequest.ts";
 import type { InterruptThreadTurnInput, StartThreadTurnInput } from "./operations/index.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadCanBeAskedToMove } from "./state/peerLinks.ts";
-import { isLostTransportCause } from "./rpc/client.ts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
-  isEnvironmentRpcUnavailable,
+  isDispatchError,
   squashAtomCommandFailure,
 } from "./state/runtime.ts";
 
@@ -89,8 +88,11 @@ type Command<Input, E> = (request: {
 export interface AskToMoveRetry {
   /** The thread was stopped, so a retry must not stop work resumed since. */
   readonly stopped: boolean;
-  /** Set when the send went unanswered. The server answers a repeat of it from its receipt. */
-  readonly unanswered: MessageId | null;
+  /**
+   * The id to repeat, so the server answers from its receipt what it already did. Null once it
+   * refused the command, since the receipt would refuse every repeat.
+   */
+  readonly messageId: MessageId | null;
 }
 
 export type AskToMoveOutcome =
@@ -102,19 +104,6 @@ export type AskToMoveOutcome =
       readonly error: unknown;
       readonly retry: AskToMoveRetry;
     };
-
-// A dropped connection interrupts the command, which has no text worth showing.
-const failureDetail = (result: Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>) =>
-  isAtomCommandInterrupted(result) ? undefined : squashAtomCommandFailure(result);
-
-// Not `isAtomCommandOutcomeUnknown`: it counts rejections, whose receipt would refuse every repeat.
-const sendUnanswered = (
-  result: Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>,
-) => {
-  if (isLostTransportCause(result.cause)) return true;
-  const error = squashAtomCommandFailure(result);
-  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
-};
 
 const asking = new Set<string>();
 
@@ -149,18 +138,30 @@ interface AskToMoveInput<E> {
 
 async function stopThenAsk<E>(input: AskToMoveInput<E>): Promise<AskToMoveOutcome> {
   const { environmentId, id: threadId, runtimeMode, interactionMode } = input.thread;
+  const messageId = input.retry?.messageId ?? input.messageId;
+  const failed = (
+    result: Extract<AtomCommandResult<unknown, E>, { _tag: "Failure" }>,
+    title: string,
+    stopped: boolean,
+  ): AskToMoveOutcome => {
+    const error = squashAtomCommandFailure(result);
+    return {
+      kind: "failed",
+      title,
+      // A dropped connection interrupts the command, which has no text worth showing.
+      error: isAtomCommandInterrupted(result) ? undefined : error,
+      retry: { stopped, messageId: isDispatchError(error) ? null : messageId },
+    };
+  };
   if (input.retry?.stopped !== true) {
-    const stop = await input.interruptTurn({ environmentId, input: { threadId } });
+    const stop = await input.interruptTurn({
+      environmentId,
+      input: { threadId, commandId: CommandId.make(`ask-to-move-stop:${messageId}`) },
+    });
     if (stop._tag === "Failure") {
-      return {
-        kind: "failed",
-        title: msg("Could not ask the agent to move"),
-        error: failureDetail(stop),
-        retry: { stopped: false, unanswered: null },
-      };
+      return failed(stop, msg("Could not ask the agent to move"), false);
     }
   }
-  const messageId = input.retry?.unanswered ?? input.messageId;
   const sent = await input.startTurn({
     environmentId,
     input: {
@@ -175,11 +176,6 @@ async function stopThenAsk<E>(input: AskToMoveInput<E>): Promise<AskToMoveOutcom
     },
   });
   return sent._tag === "Failure"
-    ? {
-        kind: "failed",
-        title: msg("The thread was stopped, but asking its agent to move failed"),
-        error: failureDetail(sent),
-        retry: { stopped: true, unanswered: sendUnanswered(sent) ? messageId : null },
-      }
+    ? failed(sent, msg("The thread was stopped, but asking its agent to move failed"), true)
     : { kind: "asked" };
 }

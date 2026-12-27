@@ -54,7 +54,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
 export const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
-const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+export const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
 /**
  * Holds back the unavailable failure of a query whose session went away. The
