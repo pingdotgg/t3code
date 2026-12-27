@@ -40,6 +40,7 @@ const formatResetDate = (iso: string) =>
 export function UsageLimitRecoveryCard(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly requestPending: boolean;
 }) {
   if (props.thread.runtime?.status !== "failed" || !props.thread.latestRun?.runId) return null;
   return <UsageLimitRecoveryCardContent {...props} />;
@@ -48,6 +49,7 @@ export function UsageLimitRecoveryCard(props: {
 function UsageLimitRecoveryCardContent(props: {
   readonly thread: EnvironmentThreadShell;
   readonly environmentId: EnvironmentId;
+  readonly requestPending: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -62,6 +64,8 @@ function UsageLimitRecoveryCardContent(props: {
   const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
     thread.settledOverride !== "settled" &&
+    // The server refuses recovery changes while a request is pending.
+    !props.requestPending &&
     resetAt !== null &&
     Date.parse(resetAt) >
       Date.parse(

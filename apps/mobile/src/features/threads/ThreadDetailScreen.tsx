@@ -2123,6 +2123,10 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      requestPending={
+                        props.activePendingApproval !== null ||
+                        props.activePendingUserInput !== null
+                      }
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

@@ -29,9 +29,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  requestPending,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  requestPending: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -44,6 +46,8 @@ export function UsageLimitRecoveryCard({
   const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
     thread.settledOverride !== "settled" &&
+    // The server refuses recovery changes while a request is pending.
+    !requestPending &&
     resetAt !== null &&
     Date.parse(resetAt) >
       Date.parse(

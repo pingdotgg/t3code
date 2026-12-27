@@ -1312,6 +1312,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             key={shell.latestRun?.runId}
             thread={shell}
             environmentId={environmentId}
+            requestPending={approval !== null || userInput !== null}
           />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />
@@ -1367,6 +1368,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       sideChatsShown,
       threadRef,
       toggleAgentsInspector,
+      userInput,
     ],
   );
 
