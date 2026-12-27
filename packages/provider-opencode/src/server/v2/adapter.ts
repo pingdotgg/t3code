@@ -326,8 +326,8 @@ interface ThreadState {
   unsettled: boolean;
   /** The latest turn, if the user stopped it. A steering interrupt leaves background subagents running. */
   stoppedTurn: ActiveTurn | undefined;
-  /** A subagent launch showed up after the user's Stop, so the turn's end has to look for it. */
-  launchedAfterStop: boolean;
+  /** Launches Stop could not interrupt yet; the stopped turn's end stops the ones still running. */
+  readonly lateCalls: Set<SubagentCall>;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
@@ -1148,7 +1148,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       model: undefined,
       unsettled: false,
       stoppedTurn: undefined,
-      launchedAfterStop: false,
+      lateCalls: new Set(),
       unsettledStarted: false,
       starts: 0,
       directory,
@@ -2630,6 +2630,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
+    const noteLateCall = (call: SubagentCall) => {
+      const root = rootOf(call.state);
+      if (root.active !== undefined && root.active === root.stoppedTurn) root.lateCalls.add(call);
+    };
+
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       const info = announced.get(childId);
@@ -2714,9 +2719,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       child.agent = info?.agent ?? call.agent ?? child.agent;
       child.rules = info?.permissions ?? child.rules;
       threads.set(childId, child);
-      const root = rootOf(call.state);
-      childOwners.set(childId, root);
-      if (root.stoppedTurn !== undefined) root.launchedAfterStop = true;
+      childOwners.set(childId, rootOf(call.state));
+      noteLateCall(call);
       call.child = child;
       yield* emit({ type: "app_thread.created", driver, appThread });
       yield* emitProviderThread(child);
@@ -2974,10 +2978,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       if (state.stoppedTurn !== turn) state.stoppedTurn = undefined;
-      else if (state.launchedAfterStop || state.unsettled || announced.size > 0) {
-        yield* stopLateLaunches(state);
-      }
-      state.launchedAfterStop = false;
+      else yield* stopLateLaunches(state);
+      state.lateCalls.clear();
       for (const call of endsBackground ? runningCalls(state) : Array.from(state.calls.values())) {
         if (!endsBackground && (call.turn !== turn || call.background)) continue;
         yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
@@ -3650,8 +3652,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (event.data.metadata?.["status"] === "running") {
               if (call.background) return;
               call.background = true;
-              const root = rootOf(state);
-              if (root.stoppedTurn !== undefined) root.launchedAfterStop = true;
+              noteLateCall(call);
               return yield* emitSubagent(call);
             }
             return yield* settleCall(call, "completed", subagentOutput(textOf(event.data.content)));
@@ -3729,17 +3730,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const aborted = event.data.error.type === "aborted";
           const call = state.calls.get(event.data.id);
           if (call !== undefined) {
-            const root = rootOf(state);
             // OpenCode can keep a child running after Stop aborts the call that launched it.
-            if (
-              aborted &&
-              call.child !== undefined &&
-              root.active !== undefined &&
-              root.active === root.stoppedTurn
-            ) {
-              call.stopped = true;
-              yield* stopLateChildren(root, [[call.child.sessionId, state]]);
-            }
+            if (aborted) noteLateCall(call);
             return yield* settleCall(
               call,
               aborted ? "interrupted" : "failed",
@@ -4640,6 +4632,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       }
       const turn = state.active;
       if (turn === undefined) {
+        // A resumed child has no `session.created`; only the call's progress names it.
+        if (
+          event.type === "session.tool.progress" &&
+          state.unsettled &&
+          state.stoppedTurn !== undefined
+        ) {
+          const childId = stringField(event.data.metadata, "sessionID");
+          if (childId !== undefined && threads.has(childId)) {
+            yield* stopLateChildren(rootOf(state), [[childId, state]]);
+          }
+          return;
+        }
         if (started && state.subagent === undefined) return yield* onWake(state);
         return;
       }
@@ -6063,6 +6067,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       children: Iterable<readonly [childId: string, caller: ThreadState]>,
     ) {
       for (const [childId, caller] of children) {
+        // Its report counts as a later call's unless the call that names the child is stopped.
+        const call = threads.get(childId)?.subagent?.call;
+        if (call !== undefined) call.stopped = true;
         caller.stoppedChildren.add(childId);
         strays.set(childId, caller);
       }
@@ -6072,17 +6079,30 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // The agent can launch subagents until its turn ends, after `stopBackground` listed the running ones.
     const stopLateLaunches = Effect.fnUntraced(function* (state: ThreadState) {
       const late = new Map<string, ThreadState>();
-      for (const call of runningCalls(state)) {
-        // While unsettled, the event that marks a call as background can still be on its way.
-        if (call.stopped || !(call.background || state.unsettled)) continue;
+      // While unsettled, the event that marks a call as background can still be on its way.
+      const calls = state.unsettled
+        ? new Set([...state.lateCalls, ...runningCalls(state)])
+        : state.lateCalls;
+      for (const call of calls) {
+        if (call.stopped) continue;
+        const childId = call.child?.sessionId;
+        if (isOrchestrationV2WorkActive(call.status)) {
+          if (!call.background && !state.unsettled) continue;
+        } else if (
+          call.status !== "interrupted" ||
+          // OpenCode already ended this aborted call's child.
+          (call.run !== undefined && childId !== undefined && !busy.has(childId))
+        ) {
+          continue;
+        }
         call.stopped = true;
-        if (call.child !== undefined) late.set(call.child.sessionId, call.state);
+        if (childId !== undefined) late.set(childId, call.state);
         yield* settleCall(call, "interrupted");
       }
-      const callers = new Map(sessionsOf(state).map((session) => [session.sessionId, session]));
       for (const [childId, info] of announced) {
-        const caller = callers.get(info.parentID ?? "");
-        if (caller === undefined || caller.stoppedChildren.has(childId)) continue;
+        const caller = threads.get(info.parentID ?? "");
+        if (caller === undefined || childOwners.get(childId) !== state) continue;
+        if (caller.stoppedChildren.has(childId)) continue;
         announced.delete(childId);
         childOwners.delete(childId);
         late.set(childId, caller);
@@ -6190,7 +6210,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           for (const call of calls) {
             const current = childrenOf(call);
-            // A child that appeared during the interrupts above was not among them.
+            // The interrupts above missed this call's child; the turn's end knows which one it is.
+            if (
+              state.active !== undefined &&
+              state.active === state.stoppedTurn &&
+              (call.child === undefined || !children.has(call.child.sessionId))
+            ) {
+              call.stopped = false;
+              state.lateCalls.add(call);
+              continue;
+            }
             for (const childId of current) {
               if (children.has(childId)) continue;
               call.state.stoppedChildren.add(childId);

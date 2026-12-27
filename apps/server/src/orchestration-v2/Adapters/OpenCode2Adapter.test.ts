@@ -1721,8 +1721,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           undefined,
           2,
         ),
-        ...interruptSeq(CHILD),
         execInt(),
+        ...interruptSeq(CHILD),
       ]);
       const turn = yield* thread.startTurn("hi");
       yield* turn.awaitStarted();
@@ -1749,9 +1749,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           returnedRunning("call-late", late),
           execStart(late),
           reply("session.interrupt", { interrupted: true }),
-          ...interruptSeq(late),
           ...interruptSeq(SESSION),
           execInt(),
+          ...interruptSeq(late),
           subagentReport("msg_late", "DONE", { child: late, desc: "Late" }),
           execStart(),
           ...interruptSeq(),
@@ -1782,6 +1782,54 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         ["interrupted", "interrupted"],
       );
     }),
+  );
+
+  it.effect.each([false, true])(
+    "stops an existing subagent the agent resumes as Stop lands (turnSettled=%s)",
+    (turnSettled) =>
+      Effect.gen(function* () {
+        const again = callAgain();
+        const late = [...again.slice(2), execStart(CHILD)];
+        const { harness, thread } = yield* openResumed([
+          ...launchedAndRunning,
+          execOk(CHILD),
+          subagentReport("msg_first", "FIRST"),
+          delivered("msg_first"),
+          ...again.slice(0, 2),
+          ...(turnSettled
+            ? [
+                ...interruptSeq(SESSION, false),
+                ...activeSeq(),
+                again[2]!,
+                ...interruptSeq(CHILD),
+                execOk(),
+              ]
+            : [
+                out("session.interrupt", { sessionID: SESSION }),
+                ...late,
+                reply("session.interrupt", { interrupted: true }),
+                execInt(),
+                ...interruptSeq(CHILD),
+              ]),
+          subagentReport("msg_again", "DONE"),
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          modelSel(SESSION, "last-event"),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.title === "Again");
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/last-event",
+        );
+        assert.deepEqual(
+          harness.subagents().map((each) => each.status),
+          ["completed", "interrupted"],
+        );
+      }),
   );
 
   it.effect("updates a running background subagent's policy on mode change", () =>
