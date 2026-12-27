@@ -1130,18 +1130,9 @@ describe("AcpRegistryAdapter", () => {
           ],
         },
       ];
-      const hostPlatform = yield* HostProcess.Platform;
-      const hostEnvironment = yield* HostProcess.Environment;
-      const systemRootKey =
-        hostPlatform === "win32"
-          ? Object.keys(hostEnvironment).find((key) => key.toUpperCase() === "SYSTEMROOT")
-          : undefined;
-      const systemRootValue =
-        systemRootKey === undefined ? undefined : hostEnvironment[systemRootKey];
-      const systemRootEnv =
-        systemRootValue !== undefined && systemRootValue.trim().length > 0
-          ? [{ name: "SystemRoot", value: systemRootValue }]
-          : [];
+      const systemRoot = (yield* HostProcess.isWindows)
+        ? (yield* HostProcess.Environment).SystemRoot
+        : undefined;
       const stdio = (authorization: string, proxy: boolean) => [
         {
           name: "t3-code",
@@ -1152,7 +1143,7 @@ describe("AcpRegistryAdapter", () => {
             { name: "T3_ACP_MCP_ENDPOINT", value: endpoint },
             { name: "T3_ACP_MCP_AUTHORIZATION", value: authorization },
             ...(proxy ? [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" }] : []),
-            ...systemRootEnv,
+            ...(systemRoot ? [{ name: "SystemRoot", value: systemRoot }] : []),
           ],
         },
       ];

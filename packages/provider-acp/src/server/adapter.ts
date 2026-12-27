@@ -1260,12 +1260,11 @@ function windowsSystemRootEnv(
   environment: NodeJS.ProcessEnv,
 ): ReadonlyArray<{ readonly name: string; readonly value: string }> {
   if (platform !== "win32") return [];
-  const key = Object.keys(environment).find(
-    (candidate) => candidate.toUpperCase() === "SYSTEMROOT",
-  );
-  const value = key === undefined ? undefined : environment[key];
-  // Agents that launch stdio MCP helpers with a scrubbed env drop SystemRoot, breaking Windows loopback fetch.
-  return value !== undefined && value.trim().length > 0 ? [{ name: "SystemRoot", value }] : [];
+  // Windows sockets need SystemRoot, and an agent may start MCP servers with only the env listed here.
+  const value = Object.entries(environment).find(
+    ([key]) => key.toUpperCase() === "SYSTEMROOT",
+  )?.[1];
+  return value?.trim() ? [{ name: "SystemRoot", value }] : [];
 }
 
 export function acpMcpContext(

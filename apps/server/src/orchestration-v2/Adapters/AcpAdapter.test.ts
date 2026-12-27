@@ -4093,18 +4093,9 @@ describe("AcpAdapter", () => {
       assert.equal(forked.nativeThreadRef?.nativeId, `${SESSION_ID}-fork`);
       assert.equal(forked.appThreadId, targetThreadId);
       assert.equal(forked.forkedFrom?.providerThreadId, sourceProviderThread.id);
-      const hostPlatform = yield* HostProcess.Platform;
-      const hostEnvironment = yield* HostProcess.Environment;
-      const systemRootKey =
-        hostPlatform === "win32"
-          ? Object.keys(hostEnvironment).find((key) => key.toUpperCase() === "SYSTEMROOT")
-          : undefined;
-      const systemRootValue =
-        systemRootKey === undefined ? undefined : hostEnvironment[systemRootKey];
-      const systemRootEnv =
-        systemRootValue !== undefined && systemRootValue.trim().length > 0
-          ? [{ name: "SystemRoot", value: systemRootValue }]
-          : [];
+      const systemRoot = (yield* HostProcess.isWindows)
+        ? (yield* HostProcess.Environment).SystemRoot
+        : undefined;
       assert.deepEqual(forkActivation?.mcpServers, [
         {
           name: "t3-code",
@@ -4117,7 +4108,7 @@ describe("AcpAdapter", () => {
             { name: "ELECTRON_RUN_AS_NODE", value: "1" },
             { name: "T3_ACP_MCP_ENDPOINT", value: "http://127.0.0.1:43123/mcp" },
             { name: "T3_ACP_MCP_AUTHORIZATION", value: "Bearer target-thread-token" },
-            ...systemRootEnv,
+            ...(systemRoot ? [{ name: "SystemRoot", value: systemRoot }] : []),
           ],
         },
       ]);
