@@ -167,10 +167,10 @@ import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.t
 
 import { RunAccessAction } from "./settings/AgentsCommands.ts";
 import {
-  AccessSettingRetries,
-  parseAccessSettingRetryToastId,
+  AccessSettingSaves,
+  isAccessSettingRetryToastId,
   RetryAccessSetting,
-} from "./settings/accessSettingRetry.ts";
+} from "./settings/accessSettingSaves.ts";
 import { OpenLocalWorkspace, PasteAsText } from "./app/desktopCommands.ts";
 import { desktopMenuMessage, desktopThemeOf, systemUiLanguageChanges } from "./app/desktopShell.ts";
 import * as DesktopShell from "../services/desktop/DesktopShell.ts";
@@ -2588,7 +2588,7 @@ export const AppNoDeps = Html.component({
                     };
                   }
                   // apps/web's failed Sharing & access save offers to save it again.
-                  if (parseAccessSettingRetryToastId(toast.id) !== null) {
+                  if (isAccessSettingRetryToastId(toast.id)) {
                     return {
                       label: messagesFor(model.locale)(msg("Try again")),
                       onPress: AppMessage.PressedAccessSettingRetry({ toastId: toast.id }),
@@ -2703,7 +2703,7 @@ export const AppNoDeps = Html.component({
         Layer.provideMerge(PermissionUpdateNoticesService.layer),
       ),
       ChooseProjectCloneAction.layer.pipe(Layer.provideMerge(ProjectCloneToastsService.layer)),
-      RetryAccessSetting.layer.pipe(Layer.provideMerge(AccessSettingRetries.layer)),
+      RetryAccessSetting.layer.pipe(Layer.provideMerge(AccessSettingSaves.layer)),
       LegacyThreadMigration.layer,
     ]),
     Component.provide(
