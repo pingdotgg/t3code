@@ -11,6 +11,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
+  remote: false,
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   link: vi.fn(),
@@ -77,7 +78,10 @@ vi.mock(import("../state/entities"), async (original) => ({
 }));
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
-  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
+  useRemoteOpenResolution: () => ({
+    state: { mode: state.remote ? "remote-unavailable" : "local-exec" },
+    isResolved: true,
+  }),
 }));
 vi.mock(import("../hooks/useLocalStorage"), async (original) => ({
   ...(await original()),
@@ -158,12 +162,13 @@ const serverConfig = {
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",
-  environment: { platform: { os: "linux" }, capabilities: {} },
+  environment: { platform: { os: "linux" }, capabilities: { serverBrowser: true } },
 };
 
 function setup() {
   using stack = new DisposableStack();
   state.allowed = true;
+  state.remote = false;
   state.listeners.clear();
   state.pullRequests = [];
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -235,6 +240,35 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("opens an HTML file on the host only while it is local and permitted", async () => {
+  using _setup = setup();
+  const report = "[Report](site/draft%23v2.HTM)";
+  {
+    await using screen = await renderMarkdown(report);
+    state.choose.mockResolvedValueOnce("open-in-system-browser");
+    await screen.openContextMenu();
+    expect(offeredActions()).toContain("open-in-system-browser");
+    await vi.waitFor(() =>
+      expect(state.openEditor).toHaveBeenCalledExactlyOnceWith({
+        environmentId: threadRef.environmentId,
+        input: { cwd: "/work/site/draft#v2.HTM", editor: "file-manager" },
+      }),
+    );
+    state.choose.mockImplementationOnce(() => {
+      state.allowed = false;
+      return "open-in-system-browser";
+    });
+    await screen.openContextMenu();
+    expect(state.openEditor).toHaveBeenCalledTimes(1);
+  }
+  state.allowed = true;
+  state.remote = true;
+  await using screen = await renderMarkdown(report);
+  await screen.openContextMenu();
+  expect(offeredActions()).toContain("open-in-browser");
+  expect(offeredActions()).not.toContain("open-in-system-browser");
 });
 
 it("copies a file link path over plain http, which has no async clipboard", async () => {

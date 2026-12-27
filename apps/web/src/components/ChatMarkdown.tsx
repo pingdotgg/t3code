@@ -74,6 +74,7 @@ import {
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
@@ -1269,10 +1270,8 @@ function useChatMarkdownState(
       canOperateHost &&
       availableEditors.includes("file-manager");
     const mediaPath = mediaSource ?? fileLinkMeta.filePath;
-    const canPreviewMedia =
-      mediaMimeTypeFromExtension(
-        fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf(".")),
-      ) !== null;
+    const extension = fileLinkMeta.basename.slice(fileLinkMeta.basename.lastIndexOf("."));
+    const canPreviewMedia = mediaMimeTypeFromExtension(extension) !== null;
     const panelPath =
       fileLinkMeta.workspaceRelativePath !== null
         ? projectPanelPath(fileLinkMeta.workspaceRelativePath)
@@ -1361,6 +1360,23 @@ function useChatMarkdownState(
         onOpenInBrowser={
           canPreviewFiles && isBrowserPreviewFile(fileLinkMeta.filePath)
             ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+            : undefined
+        }
+        onOpenInSystemBrowser={
+          canUseShellActions &&
+          environmentId !== null &&
+          availableEditors.includes("file-manager") &&
+          hostPreviewMimeTypeFromExtension(extension) === "text/html"
+            ? async () => {
+                const { absolutePath } = await resolveHostPath();
+                if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
+                  return AsyncResult.failure(Cause.interrupt());
+                }
+                return openInEditor({
+                  environmentId,
+                  input: { cwd: absolutePath, editor: "file-manager" },
+                });
+              }
             : undefined
         }
       >
