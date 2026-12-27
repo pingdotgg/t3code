@@ -104,7 +104,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "pending",
   "exhausted",
   "exhausted Codex hub",
-  "exhausted Codex hub, no fallback",
+  "exhausted Claude hub",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -113,8 +113,11 @@ const PREFLIGHT_PRIMARY_STATES = [
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
   Effect.gen(function* () {
-    const behindHub = primaryState.startsWith("exhausted Codex hub");
-    const primary = ProviderInstanceId.make(behindHub ? "codex_work" : "codex");
+    const behindHub = primaryState.endsWith("hub");
+    const hubDriver = ProviderDriverKind.make(
+      primaryState === "exhausted Claude hub" ? "claudeAgent" : "codex",
+    );
+    const primary = ProviderInstanceId.make(behindHub ? "hub_work" : "codex");
     const endpoint = "http://hub.test";
     const checkedAt = "1970-01-01T00:00:00Z";
     const fallback = ProviderInstanceId.make("claude_work");
@@ -132,14 +135,12 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     };
     const calls: ModelSelection[] = [];
     const ids = behindHub
-      ? [
-          primary,
-          ProviderInstanceId.make("codex"),
-          ...(primaryState === "exhausted Codex hub" ? [fallback] : []),
-        ]
+      ? [primary, ProviderInstanceId.make("codex"), fallback]
       : [primary, fallback];
     const instances: ProviderInstance[] = ids.map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : "codex");
+      const driver = ProviderDriverKind.make(
+        instanceId === fallback ? "claudeAgent" : instanceId === primary ? hubDriver : "codex",
+      );
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -152,7 +153,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         models: [],
         slashCommands: [],
         skills: [],
-        ...(behindHub && driver === "codex"
+        ...(behindHub && instanceId !== fallback
           ? {
               auth: { status: "authenticated", endpoint },
               usageLimits: { checkedAt, windows: [], unavailable: { reason: "unsupported" } },
@@ -237,35 +238,33 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           ),
           layerEmptySourceControlRegistry,
           Layer.succeed(
-            UsageLimitSources.CurrentCodexHubResets,
-            Effect.sync(() =>
-              UsageLimitSources.codexHubResets([
-                {
-                  id: UsageLimitSourceId.make("hub"),
-                  kind: "cliproxy" as const,
-                  label: "Hub",
-                  origin: endpoint,
-                  checkedAt,
-                  accounts: [100, secondUsed].map((usedPercent, index) => ({
-                    id: String(index),
-                    driver: ProviderDriverKind.make("codex"),
-                    models: ["chat-model", DEFAULT_TEXT_GENERATION_MODEL],
-                    usageLimits: {
-                      checkedAt,
-                      windows: [
-                        {
-                          id: "primary",
-                          kind: "session" as const,
-                          label: "Session",
-                          usedPercent,
-                          resetsAt: "1970-01-01T01:00:00Z",
-                        },
-                      ],
-                    },
-                  })),
-                },
-              ]),
-            ),
+            UsageLimitSources.Current,
+            Effect.sync(() => [
+              {
+                id: UsageLimitSourceId.make("hub"),
+                kind: "cliproxy" as const,
+                label: "Hub",
+                origin: endpoint,
+                checkedAt,
+                accounts: [100, secondUsed].map((usedPercent, index) => ({
+                  id: String(index),
+                  driver: hubDriver,
+                  models: ["chat-model", DEFAULT_TEXT_GENERATION_MODEL],
+                  usageLimits: {
+                    checkedAt,
+                    windows: [
+                      {
+                        id: "primary",
+                        kind: "session" as const,
+                        label: "Session",
+                        usedPercent,
+                        resetsAt: "1970-01-08T00:00:00Z",
+                      },
+                    ],
+                  },
+                })),
+              },
+            ]),
           ),
           ProviderInstallationGate.layer,
         ).pipe(Layer.provideMerge(settingsLayer)),
@@ -282,10 +281,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       projectId,
     });
     const generated = yield* Effect.exit(generate);
-    if (
-      primaryState === "disabled, fallback disabled for project" ||
-      primaryState === "exhausted Codex hub, no fallback"
-    ) {
+    if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
@@ -294,7 +290,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     if (behindHub) {
       secondUsed = 35;
       yield* generate;
-      expect(calls).toEqual([threadDefault, selection]);
+      // An old report says nothing about the hub now.
+      secondUsed = 100;
+      yield* TestClock.adjust("1 day");
+      yield* generate;
+      expect(calls).toEqual([threadDefault, selection, selection]);
       return;
     }
     expect(calls).toEqual([

@@ -79,7 +79,7 @@ export const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
-  const currentCodexHubResets = yield* UsageLimitSources.CurrentCodexHubResets;
+  const currentUsageSources = yield* UsageLimitSources.Current;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
     operation: TextGenerationOp,
     selection: ModelSelection,
@@ -103,12 +103,11 @@ export const make = Effect.gen(function* () {
       instances.some(
         (instance) => instance.instanceId === instanceId && instance.investigatesCheckout === true,
       );
-    const codexHubResets = yield* currentCodexHubResets;
+    const sources = yield* currentUsageSources;
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const hubExhausted = (provider: ServerProvider | undefined, model: string) =>
-      UsageLimitSources.codexHubExhausted(provider, codexHubResets, model, now);
     const exhausted = (provider: ServerProvider | undefined, model: string) =>
-      exhaustedUsageWindow(provider, now, model) !== undefined || hubExhausted(provider, model);
+      exhaustedUsageWindow(provider, now, model) !== undefined ||
+      UsageLimitSources.hubPoolExhausted(provider, sources, model, now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // A review guide reaches a text generator or non-investigating agent only through a fallback.
@@ -175,14 +174,6 @@ export const make = Effect.gen(function* () {
         operation,
         detail:
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
-      });
-    }
-    // Every fallback was checked above, so only a selection nothing could replace is still exhausted.
-    if (selection.instanceId === rejectedId && hubExhausted(selected, selection.model)) {
-      return yield* new TextGenerationError({
-        operation,
-        detail:
-          "Every account behind this provider's hub has reached its usage limit, and no other provider can generate text. Wait for the limit to reset or enable another provider in Settings → Providers.",
       });
     }
     return yield* installationGate.execute(
