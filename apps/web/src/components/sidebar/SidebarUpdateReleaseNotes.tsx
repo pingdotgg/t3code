@@ -236,9 +236,15 @@ export function SidebarUpdateReleaseNotes({
           <BetterT3ReleaseNotes
             className="mt-3 border-t pt-3"
             description={
-              betterT3.details
-                ? gt`Updates together with T3 Code`
-                : gt`Update coming soon. You keep your current one until then.`
+              betterT3.downloaded
+                ? gt`Ready to install`
+                : betterT3.local
+                  ? gt`Preparing local build`
+                  : betterT3.downloaded === false
+                    ? gt`Downloading Better T3`
+                    : betterT3.details
+                      ? gt`Updates together with T3 Code`
+                      : gt`Update coming soon. You keep your current one until then.`
             }
             details={betterT3.details}
             shell={shell}

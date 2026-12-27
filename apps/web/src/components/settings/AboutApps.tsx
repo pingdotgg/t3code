@@ -1,11 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { BETTER_T3_BUILD, BETTER_T3_URL, T3_CODE_REPOSITORY_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { isMacPlatform } from "../../lib/utils";
+import { installBetterT3Update, useBetterT3Update } from "../../state/betterT3Update";
+import { Switch } from "../ui/switch";
 import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { BetterT3Mark } from "../BetterT3Mark";
 import { T3AppIcon } from "../T3AppIcon";
@@ -93,6 +95,60 @@ function AppCard({
   );
 }
 
+function BetterT3Controls() {
+  const gt = useGT();
+  const status = useBetterT3Update(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  if (!status?.app) return null;
+  const run = async (action: "install" | "standard" | "on" | "off") => {
+    setBusy(true);
+    setMessage("");
+    try {
+      await installBetterT3Update(action);
+      if (action === "install") setMessage(gt`Up to date`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : gt`Update failed`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {status.target && (
+        <span>
+          {status.target === status.app ? gt`Matches T3 Code` : gt`Built for T3 Code`}{" "}
+          {status.target}
+        </span>
+      )}
+      {status.auto !== undefined && (
+        <label className="flex items-center justify-between gap-2">
+          {gt`Automatic updates`}
+          <Switch
+            disabled={busy}
+            checked={status.auto}
+            onCheckedChange={(on) => void run(on ? "on" : "off")}
+          />
+        </label>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {status.auto !== undefined && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void run("install")}>
+            {status.ready ? gt`Install update` : gt`Check and install updates`}
+          </Button>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void run("standard")}
+        >{gt`Use standard interface`}</Button>
+      </div>
+      {message && <span role="status">{message}</span>}
+    </div>
+  );
+}
+
 /** The app and the interface it is running, side by side. */
 export function AboutApps({
   id,
@@ -161,9 +217,13 @@ export function AboutApps({
           }
           note={
             isElectron && isMacPlatform(navigator.platform) ? (
-              <T>
-                <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
-              </T>
+              <>
+                {" "}
+                <T>
+                  <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
+                </T>
+                <BetterT3Controls />
+              </>
             ) : undefined
           }
           actions={

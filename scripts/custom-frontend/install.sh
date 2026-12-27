@@ -74,7 +74,7 @@ chmod 755 "$HOME/.local/bin/t3-frontend"
 # A tiny helper app runs update.sh, so macOS asks once for Documents access for this app alone
 # instead of for every bash script launchd runs.
 UPDATER_APP="$STATE/T3 Code Frontend Updater.app"
-rm -rf "$UPDATER_APP"
+if [ ! -x "$UPDATER_APP/Contents/MacOS/applet" ]; then
 osacompile -o "$UPDATER_APP" \
   -e "try" \
   -e "  do shell script \"/bin/bash \" & quoted form of \"$STATE/update.sh\"" \
@@ -85,27 +85,41 @@ defaults write "$UPDATER_APP/Contents/Info" NSDocumentsFolderUsageDescription \
   "Rebuilds your T3 Code fork when the app updates."
 plutil -convert xml1 "$UPDATER_APP/Contents/Info.plist"
 codesign --force --sign - "$UPDATER_APP"
+fi
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
 
-cat >"$AGENTS/$UPDATE_LABEL.plist" <<EOF
+for task in update prepare publish watchdog; do
+  program="<string>$(xml "$UPDATER_APP/Contents/MacOS/applet")</string>"
+  interval=600
+  if [ "$task" = watchdog ]; then
+    program="<string>/bin/bash</string><string>$(xml "$STATE/update.sh")</string><string>--watchdog</string>"
+    interval=60
+  fi
+  watch="$APP/Contents/Info.plist"
+  if [ "$task" = prepare ]; then watch="$HOME/Library/Caches/t3code-updater/pending/update-info.json"; fi
+  label="local.t3code.custom-frontend.$task"
+  cat >"$AGENTS/$label.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>$UPDATE_LABEL</string>
+  <key>Label</key><string>$label</string>
   <key>ProgramArguments</key>
-  <array><string>$(xml "$UPDATER_APP/Contents/MacOS/applet")</string></array>
+  <array>$program</array>
+  <key>EnvironmentVariables</key>
+  <dict><key>BETTER_T3_TASK</key><string>$task</string></dict>
   <key>WatchPaths</key>
-  <array><string>$(xml "$APP/Contents/Info.plist")</string></array>
+  <array><string>$(xml "$watch")</string></array>
   <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>600</integer>
+  <key>StartInterval</key><integer>$interval</integer>
   <key>ProcessType</key><string>Background</string>
   <key>LowPriorityIO</key><true/>
   <key>Nice</key><integer>10</integer>
 </dict>
 </plist>
 EOF
+done
 
 launchctl bootout "gui/$(id -u)/local.t3code.custom-frontend.github" 2>/dev/null || true
 rm -f "$AGENTS/local.t3code.custom-frontend.github.plist"
@@ -136,9 +150,14 @@ cat >"$AGENTS/$SERVICE_LABEL.plist" <<EOF
 </plist>
 EOF
 
-for label in "$SERVICE_LABEL" "$UPDATE_LABEL"; do
+for label in "$SERVICE_LABEL" "$UPDATE_LABEL" local.t3code.custom-frontend.prepare local.t3code.custom-frontend.publish local.t3code.custom-frontend.watchdog; do
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$AGENTS/$label.plist"
+  # launchd can return before the old registration has disappeared.
+  for attempt in 1 2 3 4 5; do
+    if launchctl bootstrap "gui/$(id -u)" "$AGENTS/$label.plist" 2>"$STATE/bootstrap.log"; then break; fi
+    if [ "$attempt" = 5 ]; then cat "$STATE/bootstrap.log" >&2; exit 1; fi
+    sleep 1
+  done
 done
 
 echo "Installed. Point T3 Code at this folder once (View → Use Custom Frontend…):"

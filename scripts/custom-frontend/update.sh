@@ -14,6 +14,30 @@ set -uo pipefail
 STATE="$HOME/Library/Application Support/T3 Code Custom Frontend"
 LOG="$HOME/Library/Logs/t3code-custom-frontend.log"
 exec >>"$LOG" 2>&1
+# Holding a modifier at launch can strand the applet on its startup dialog before Bash runs.
+if [ "${1:-}" = --watchdog ]; then
+  for task in update prepare publish; do
+    job="gui/$(id -u)/local.t3code.custom-frontend.$task"
+    pid=$(launchctl print "$job" 2>/dev/null | awk '$1=="pid" && $2=="=" {print $3; exit}')
+    marker="$STATE/$task.starting"
+    if [ -z "$pid" ] || [ "$(cat "$STATE/$task.started" 2>/dev/null)" = "$pid" ]; then
+      rm -f "$marker"
+    elif [ "$(cat "$marker" 2>/dev/null)" = "$pid" ]; then
+      echo "Restarting stalled $task launcher"
+      launchctl kickstart -k "$job"
+      rm -f "$marker"
+    else
+      echo "$pid" >"$marker"
+    fi
+  done
+  exit 0
+fi
+case "${BETTER_T3_TASK:-}" in
+  update|prepare|publish)
+    echo "$PPID" >"$STATE/$BETTER_T3_TASK.started"
+    set -- "--$BETTER_T3_TASK"
+    ;;
+esac
 FORCE=$([ "${1:-}" = "--force" ] && echo 1 || echo 0)
 staging=
 lock=
@@ -33,7 +57,11 @@ end run
 EOF
 }
 
-lock="$STATE/update.lock"
+case "${1:-}" in
+  --publish) lock="$STATE/publish.lock" ;;
+  --prepare) lock="$STATE/prepare.lock" ;;
+  *) lock="$STATE/update.lock" ;;
+esac
 if ! mkdir "$lock" 2>/dev/null; then
   if kill -0 "$(cat "$lock/pid" 2>/dev/null)" 2>/dev/null; then exit 0; fi
   # A second process may still be writing its PID.
@@ -111,8 +139,61 @@ publish_release() (
   log "Published $candidate for $tag"
 )
 
-if [ -n "${RELEASE_REMOTE:-}" ] && ! grep -Fqx "$tag" "$STATE/release-published" 2>/dev/null; then
-  "$NODE_BIN" "$STATE/service/apps/web/scripts/custom-frontend/frontendSwitch.ts" refresh-standard
+# Stage a pending Nightly from a detached checkout. Only reuse the exact merged tree.
+prepare_pending() (
+  set -e
+  set +u
+  pending="$HOME/Library/Caches/t3code-updater/pending"
+  archive=$(plutil -extract fileName raw -o - "$pending/update-info.json" 2>/dev/null) || exit 0
+  [[ "$archive" =~ ^T3-Code-([0-9.]+-nightly\.[0-9]+\.[0-9]+)-(arm64|x64)\.zip$ ]] || exit 0
+  next="v${BASH_REMATCH[1]}"
+  [ "$next" != "$tag" ] && [ -s "$pending/$archive" ] || exit 0
+  cd "$REPO"
+  [ "$(git symbolic-ref --short HEAD)" = "$BRANCH" ] || exit 0
+  [ -z "$(git status --porcelain)" ] || exit 0
+  base=$(git rev-parse HEAD)
+  if [ -s "$STATE/prepared/index.html" ] && [ "$(cat "$STATE/prepared-for")" = "$next $base" ]; then exit 0; fi
+  git fetch --no-tags upstream "refs/tags/$next:refs/tags/$next"
+  candidate=$base
+  if ! git merge-base --is-ancestor "$next" "$base"; then
+    tree=$(git -c merge.ours.driver=true merge-tree --write-tree "$base" "$next")
+    candidate=$(git commit-tree "$tree" -p "$base" -p "$next" -m "Merge installed T3 Code $next")
+  fi
+  export NVM_DIR="$HOME/.nvm"
+  . "$NVM_DIR/nvm.sh"
+  nvm use "$NODE_VERSION"
+  . "$HOME/.config/vite-plus/env"
+  work=$(mktemp -d "$REPO-prepare.XXXXXX")
+  trap 'cd "$REPO"; git worktree remove "$work/source"; rm -rf "${work:?}/dist"; rmdir "$work"' EXIT
+  git worktree add --detach "$work/source" "$candidate"
+  cd "$work/source"
+  vp i --frozen-lockfile
+  node_modules/.bin/effect-tsgo tsrs -p apps/web/tsconfig.json --noEmit
+  (cd apps/web && vp build --outDir "$work/dist")
+  test -s "$work/dist/index.html"
+  test -z "$(git status --porcelain)"
+  [ "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version" ] || exit 0
+  git update-ref refs/better-t3/prepared "$candidate"
+  rm -f "$STATE/prepared-for"
+  rm -rf "${STATE:?}/prepared"
+  mv "$work/dist" "$STATE/prepared"
+  echo "$next $base" >"$STATE/prepared-for"
+  log "Prepared $next"
+)
+
+if [ "${1:-}" = --prepare ]; then
+  prepare_pending
+  exit $?
+fi
+if [ "${1:-}" = --publish ]; then
+  [ -n "${RELEASE_REMOTE:-}" ] || exit 0
+  grep -Fqx "$tag" "$STATE/release-published" 2>/dev/null && exit 0
+  # Give the personal build priority, including when both jobs wake on the same rename.
+  for ((attempt=0; attempt<60; attempt++)); do
+    [ "$(cut -d' ' -f1 "$STATE/built" 2>/dev/null)" = "$tag" ] && break
+    sleep 2
+  done
+  [ "$(cat "$STATE/standard-version" 2>/dev/null)" = "$version" ] || exit 0
   # A conditional call would disable errexit throughout the publisher.
   publish_release
   if [ "$?" != 0 ]; then
@@ -120,6 +201,7 @@ if [ -n "${RELEASE_REMOTE:-}" ] && ! grep -Fqx "$tag" "$STATE/release-published"
     [ "$(cat "$STATE/release-failed" 2>/dev/null)" = "$tag" ] || notify "Better T3 release paused" "See $LOG"
     echo "$tag" >"$STATE/release-failed"
   fi
+  exit 0
 fi
 
 if [ "$FORCE" = 0 ] && [ "$(cut -d' ' -f1 "$STATE/built" 2>/dev/null)" = "$tag" ] &&
@@ -142,7 +224,6 @@ fail() {
   if [ "$FORCE" = 0 ] && [ "$(cat "$STATE/failed" 2>/dev/null)" = "$want $1" ]; then exit 0; fi
   echo "$want $1" >"$STATE/failed"
   notify "$1" "$2"
-  # The launchd AppleScript displays an extra error dialog for nonzero exits.
   [ "$FORCE" = 0 ] && exit 0
   exit 1
 }
@@ -211,6 +292,17 @@ handle_post_merge_failure() {
 if ! git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null; then
   git fetch upstream tag "$tag" || fail "Couldn't fetch $tag" "Will retry automatically"
 fi
+prepared=$(git rev-parse --verify refs/better-t3/prepared 2>/dev/null || true)
+if [ "$FORCE" = 0 ] && [ -n "$prepared" ] && [ -s "$STATE/prepared/index.html" ] &&
+  [ "$(cat "$STATE/prepared-for" 2>/dev/null)" = "$tag $head" ] &&
+  git merge-base --is-ancestor "$tag" "$prepared" && git merge-base --is-ancestor "$head" "$prepared"; then
+  clean && git merge --ff-only "$prepared" || fail "Checkout changed" "Will retry automatically"
+  head=$prepared
+  want="$tag $head"
+  staging=$(mktemp -d "$STATE/dist-next.XXXXXX") || fail "Staging failed" "See $LOG"
+  rmdir "$staging" && mv "$STATE/prepared" "$staging" || fail "Staging failed" "See $LOG"
+  rm -f "$STATE/prepared-for"
+else
 if ! git merge-base --is-ancestor "$tag" HEAD; then
   if [ "$FORCE" = 0 ] && [ "$(cat "$STATE/conflict-thread" 2>/dev/null)" = "$conflict_key" ]; then exit 0; fi
   git update-ref "refs/heads/recovery/$tag-$head" "$head" || fail "Backup failed" "See $LOG"
@@ -237,6 +329,7 @@ staging=$(mktemp -d "$STATE/dist-next.XXXXXX") || fail "Staging failed" "See $LO
 (cd apps/web && vp build --outDir "$staging" --emptyOutDir) && [ -f "$staging/index.html" ] ||
   handle_post_merge_failure "Build" "$LOG" "Run vp build in $REPO/apps/web to see why"
 
+fi
 
 clean && [ "$(defaults read "$APP/Contents/Info" CFBundleShortVersionString)" = "$version" ] ||
   fail "Source or app changed during build" "Will retry automatically"

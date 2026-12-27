@@ -13,7 +13,7 @@ if [ ! "$state" -ef "$default" ] && [ "$state" != "$default" ]; then
   echo "Removed the test install in $state."
   exit 0
 fi
-for label in local.t3code.custom-frontend.update local.t3code.custom-frontend.service \
+for label in local.t3code.custom-frontend.watchdog local.t3code.custom-frontend.prepare local.t3code.custom-frontend.publish local.t3code.custom-frontend.update local.t3code.custom-frontend.service \
   local.t3code.custom-frontend.github; do
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null
   rm -f "$HOME/Library/LaunchAgents/$label.plist"

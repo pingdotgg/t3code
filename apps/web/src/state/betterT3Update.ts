@@ -14,7 +14,14 @@ export interface BetterT3Update {
   /** A build that waits for the person. Installing it reloads the window. */
   readonly ready: BetterT3UpdateDetails | null;
   /** Better T3 for the T3 Code update on offer. `details` is null until its build is out. */
-  readonly next: { readonly details: BetterT3UpdateDetails | null } | null;
+  readonly auto?: boolean;
+  readonly target?: string;
+  readonly app?: string;
+  readonly next: {
+    readonly downloaded?: boolean;
+    readonly local?: boolean;
+    readonly details: BetterT3UpdateDetails | null;
+  } | null;
 }
 
 function createStore(nextAppVersion: string | null) {
@@ -76,11 +83,19 @@ export function useBetterT3Update(nextAppVersion: string | null): BetterT3Update
 }
 
 /** Installs the waiting build, after which the window reloads. Rejects with the reason if it can't. */
-export async function installBetterT3Update(): Promise<void> {
-  const response = await fetch(UPDATE_URL, { method: "POST" });
+export async function installBetterT3Update(
+  action: "install" | "standard" | "on" | "off" = "install",
+): Promise<void> {
+  const url =
+    action === "standard"
+      ? "http://127.0.0.1:5734/frontend/standard"
+      : action === "install"
+        ? UPDATE_URL
+        : UPDATE_URL + "?auto=" + action;
+  const response = await fetch(url, { method: "POST" });
   if (!response.ok) {
     const { error } = (await response.json()) as { readonly error: string };
     throw new Error(error);
   }
-  await storeFor(null).load();
+  await Promise.all([...stores.values()].map((store) => store.load()));
 }

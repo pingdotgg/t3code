@@ -4,12 +4,15 @@
  * (GET /frontend, POST /frontend/{toggle,custom,standard}) to the desktop app's pages only. The
  * sidebar's update button reads GET /frontend/update?app=<version on offer> and posts to it.
  */
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as NodeHttp from "node:http";
 
 import { createContributionsReader } from "../../vite/githubContributionsData.ts";
 import {
   type FrontendMode,
   SERVICE_PORT,
+  STATE_DIR,
   refreshStandard,
   status,
   toggle,
@@ -79,16 +82,57 @@ const server = NodeHttp.createServer((req, res) => {
       console.warn(`[update] ${String(error)}`);
       json(409, JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
     };
+    const params = new URL(req.url ?? "", "http://localhost").searchParams;
+    const version = params.get("app");
+    const next = version !== null && /^\d[\w.-]*$/.test(version) ? version : null;
     if (!usesDownloads()) {
-      json(200, JSON.stringify({ ready: null, next: null }));
+      try {
+        const tag = (name: string) => {
+          try {
+            return NodeFS.readFileSync(NodePath.join(STATE_DIR, name), "utf8")
+              .split(" ")[0]
+              ?.slice(1);
+          } catch {
+            return undefined;
+          }
+        };
+        json(
+          200,
+          JSON.stringify({
+            ready: null,
+            target: tag("built"),
+            app: status().appVersion,
+            next: next
+              ? {
+                  details: null,
+                  local: true,
+                  downloaded:
+                    tag("prepared-for") === next &&
+                    NodeFS.existsSync(NodePath.join(STATE_DIR, "prepared/index.html")),
+                }
+              : null,
+          }),
+        );
+      } catch (error) {
+        failed(error);
+      }
       return;
     }
-    const version = new URL(req.url ?? "", "http://localhost").searchParams.get("app");
-    const next = version !== null && /^\d[\w.-]*$/.test(version) ? version : null;
     import("./frontendDownload.ts")
-      .then(({ installNow, updateStatus }): Promise<unknown> =>
-        req.method === "GET" ? updateStatus(next) : installNow().then(() => ({ installed: true })),
-      )
+      .then(async (downloads) => {
+        if (req.method === "POST") {
+          const auto = params.get("auto");
+          if (auto === "on" || auto === "off") downloads.setAutoUpdate(auto === "on");
+          else await downloads.installNow();
+          return { ok: true };
+        }
+        return {
+          ...(await downloads.updateStatus(next)),
+          auto: downloads.autoUpdate(),
+          target: downloads.readInstalled()?.appVersion,
+          app: status().appVersion,
+        };
+      })
       .then((body) => json(200, JSON.stringify(body)), failed);
     return;
   }

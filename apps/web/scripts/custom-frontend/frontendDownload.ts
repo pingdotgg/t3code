@@ -63,7 +63,7 @@ function readText(file: string): string | null {
   }
 }
 
-function readInstalled(): Release | null {
+export function readInstalled(): Release | null {
   try {
     return JSON.parse(readText(INSTALLED_FILE) ?? "null") as Release | null;
   } catch {
@@ -389,7 +389,7 @@ export interface UpdateStatus {
   /** A build that waits for the person: pressing the button installs it now. */
   readonly ready: UpdateDetails | null;
   /** Better T3 for the T3 Code update on offer. `details` is null until its build is out. */
-  readonly next: { readonly details: UpdateDetails | null } | null;
+  readonly next: { readonly downloaded?: boolean; readonly details: UpdateDetails | null } | null;
 }
 
 function detailsOf(release: Release): UpdateDetails {
@@ -422,7 +422,12 @@ export async function updateStatus(nextAppVersion: string | null): Promise<Updat
     }
     const release = await nextCheck.release;
     if (release) fetchAhead(release);
-    next = { details: release && detailsOf(release) };
+    next = release
+      ? {
+          details: detailsOf(release),
+          downloaded: NodeFS.existsSync(NodePath.join(AHEAD_DIR, release.archive.name)),
+        }
+      : { details: null };
   }
   return { ready: ready ? detailsOf(ready) : null, next };
 }
