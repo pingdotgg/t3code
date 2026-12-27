@@ -80,6 +80,7 @@ export function reconcileProjectedSubagent<
     completedAt: timing.completedAt ? DateTime.formatIso(timing.completedAt) : null,
     updatedAt: timing.updatedAt ? DateTime.formatIso(timing.updatedAt) : agent.updatedAt,
     progress: null,
+    executedModel: undefined,
     result: null,
     error: null,
   };

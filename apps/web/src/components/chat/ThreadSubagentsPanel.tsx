@@ -490,6 +490,7 @@ function SubagentRowItem(props: {
   const metadata = resolveSubagentMetadata(
     {
       model: subagent?.model ?? null,
+      executedModel: subagent?.executedModel,
       modelSelection: metadataSelection,
       provider,
       parentThread: ctx.currentThread,
@@ -721,6 +722,7 @@ function SubagentRowItem(props: {
               <SubagentTooltipContent
                 title={title}
                 model={subagent.model ?? null}
+                executedModel={subagent.executedModel}
                 providerInstanceId={providerInstanceId}
                 origin={subagent.origin}
                 modelSelection={metadataSelection}

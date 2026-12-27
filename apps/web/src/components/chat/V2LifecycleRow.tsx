@@ -586,7 +586,8 @@ function SubagentTimelineLink(props: {
           />
         ) : null
       }
-      model={agent?.executedModel ?? agent?.model ?? null}
+      model={agent?.model ?? null}
+      executedModel={agent?.executedModel}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
       result={agent?.result ?? props.result}
@@ -753,6 +754,7 @@ function SubagentTimelineLink(props: {
 function SubagentTimelineTooltip(
   props: Parameters<typeof SubagentTimelineLink>[0] & {
     model: string | null;
+    executedModel: OrchestrationV2Subagent["executedModel"];
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
   },
@@ -771,7 +773,9 @@ function SubagentTimelineTooltip(
   const child = useThreadShell(childRef)?.source;
   const modelSelection =
     props.modelSelection ??
-    (props.origin === "app_owned" && !props.model?.trim() ? child?.modelSelection : undefined);
+    (props.origin === "app_owned" && !props.model?.trim() && !props.executedModel?.trim()
+      ? child?.modelSelection
+      : undefined);
   const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
@@ -783,6 +787,7 @@ function SubagentTimelineTooltip(
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
       model={props.model}
+      executedModel={props.executedModel}
       providerInstanceId={providerInstanceId}
       origin={props.origin}
       modelSelection={modelSelection}
