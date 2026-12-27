@@ -204,6 +204,13 @@ fragment WatchFields on PullRequest {
             }
           }
         }
+        # Named, because two statuses that trade states leave the counts alike.
+        status {
+          contexts {
+            context
+            state
+          }
+        }
       }
     }
   }

@@ -1263,6 +1263,7 @@ describe("pull request watch fingerprints", () => {
         nodes: [
           {
             commit: {
+              status: null,
               statusCheckRollup: {
                 contexts: {
                   checkRunCountsByState: [
@@ -1307,30 +1308,14 @@ describe("pull request watch fingerprints", () => {
     expect(queued.status).toBe(before.status);
   });
 
-  // Two checks trading states leave the counts alike, which only hides news when one can fail.
-  it.each([
-    {
-      name: "passed runs and statuses",
-      runs: { SUCCESS: 2, SKIPPED: 1 },
-      statuses: { PENDING: 1, SUCCESS: 2 },
-      pending: 1,
-      passed: 2,
-    },
-    {
-      name: "a status not yet reported",
-      runs: {},
-      statuses: { EXPECTED: 1, PENDING: 1 },
-      pending: 2,
-      passed: 0,
-    },
-    { name: "a failed run", runs: { SUCCESS: 1, FAILURE: 1 }, statuses: { PENDING: 1 } },
-    { name: "a running run", runs: { IN_PROGRESS: 1 }, statuses: { PENDING: 1 } },
-    { name: "a failed status", runs: {}, statuses: { PENDING: 1, ERROR: 1 } },
-    { name: "no pending status", runs: { SUCCESS: 1 }, statuses: { SUCCESS: 1 } },
-  ])("counts pending statuses beside $name as $pending", ({ runs, statuses, pending, passed }) => {
-    const counts = (states: Record<string, number>) =>
-      Object.entries({ SUCCESS: 0, ...states }).map(([state, count]) => ({ state, count }));
-    const fingerprint = toPullRequestWatchFingerprint(
+  const counts = (states: Record<string, number>) =>
+    Object.entries({ SUCCESS: 0, ...states }).map(([state, count]) => ({ state, count }));
+  const waiting = (
+    runs: Record<string, number>,
+    statuses: Record<string, number>,
+    named: Record<string, string> = {},
+  ) =>
+    toPullRequestWatchFingerprint(
       decodeWatched({
         state: "OPEN",
         mergeable: "MERGEABLE",
@@ -1342,6 +1327,9 @@ describe("pull request watch fingerprints", () => {
           nodes: [
             {
               commit: {
+                status: {
+                  contexts: Object.entries(named).map(([context, state]) => ({ context, state })),
+                },
                 statusCheckRollup: {
                   contexts: {
                     checkRunCountsByState: counts(runs),
@@ -1354,8 +1342,25 @@ describe("pull request watch fingerprints", () => {
         },
       }),
     );
-    expect(fingerprint.pendingStatuses).toBe(pending);
-    expect(fingerprint.passedStatuses).toBe(passed);
+
+  // Check runs trading states leave their counts alike, so only passed runs can be waited beside.
+  it.each([
+    { name: "passed runs", runs: { SUCCESS: 2, SKIPPED: 1 }, statuses: { PENDING: 1 }, pending: 1 },
+    { name: "an unreported status", runs: {}, statuses: { EXPECTED: 1, PENDING: 1 }, pending: 2 },
+    { name: "a failed status", runs: {}, statuses: { PENDING: 1, ERROR: 1 }, pending: 1 },
+    { name: "a failed run", runs: { SUCCESS: 1, FAILURE: 1 }, statuses: { PENDING: 1 } },
+    { name: "a running run", runs: { IN_PROGRESS: 1 }, statuses: { PENDING: 1 } },
+    { name: "no pending status", runs: { SUCCESS: 1 }, statuses: { SUCCESS: 1 } },
+  ])("counts pending statuses beside $name as $pending", ({ runs, statuses, pending }) => {
+    expect(waiting(runs, statuses).pendingStatuses).toBe(pending);
+  });
+
+  it("moves status when two commit statuses trade states", () => {
+    const states = { PENDING: 1, SUCCESS: 1 };
+    const before = waiting({}, states, { gate: "PENDING", preview: "SUCCESS" });
+    const after = waiting({}, states, { gate: "SUCCESS", preview: "PENDING" });
+    expect(after.status).not.toBe(before.status);
+    expect(after.pendingStatuses).toBe(before.pendingStatuses);
   });
 });
 

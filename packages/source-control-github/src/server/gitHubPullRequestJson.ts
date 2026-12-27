@@ -1163,7 +1163,6 @@ export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
   readonly pendingStatuses?: number;
-  readonly passedStatuses?: number;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1187,38 +1186,41 @@ const PASSED_RUN_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
 
 /**
- * Counts cannot show two checks trading states. Among passed runs and passed or pending statuses
- * a trade hides no failure, so only then are the pending and passed statuses counted.
+ * Check runs are only counted, and counts cannot show two of them trading states, so the pending
+ * statuses are counted only beside passed runs. Statuses are named in `status`.
  */
-function waitingStatusCounts(runs: StateCounts, statuses: StateCounts) {
+function pendingStatusCount(runs: StateCounts, statuses: StateCounts): number | undefined {
   // GitHub lists every run state, at zero without runs, so a missing list is one it did not give.
   if (runs === null || statuses === null) return undefined;
   if (runs.some(({ state, count }) => count > 0 && !PASSED_RUN_STATES.has(state))) return undefined;
-  let pendingStatuses = 0;
-  let passedStatuses = 0;
+  let pending = 0;
   for (const { state, count } of statuses) {
-    if (PENDING_STATUS_STATES.has(state)) pendingStatuses += count;
-    else if (state === "SUCCESS") passedStatuses += count;
-    else if (count > 0) return undefined;
+    if (PENDING_STATUS_STATES.has(state)) pending += count;
   }
-  return pendingStatuses > 0 ? { pendingStatuses, passedStatuses } : undefined;
+  return pending > 0 ? pending : undefined;
 }
 
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const commit = pr.commits.nodes?.[0]?.commit;
+  const contexts = commit?.statusCheckRollup?.contexts;
+  const pendingStatuses = pendingStatusCount(
+    contexts?.checkRunCountsByState ?? null,
+    contexts?.statusContextCountsByState ?? null,
+  );
   return {
-    ...waitingStatusCounts(
-      contexts?.checkRunCountsByState ?? null,
-      contexts?.statusContextCountsByState ?? null,
-    ),
+    ...(pendingStatuses !== undefined && { pendingStatuses }),
     status: [
       pr.state,
       pr.mergeable,
       pr.headRefOid,
       stateCounts(contexts?.checkRunCountsByState ?? null),
       stateCounts(contexts?.statusContextCountsByState ?? null),
+      (commit?.status?.contexts ?? [])
+        .map(({ context, state }) => JSON.stringify([context, state]))
+        .toSorted()
+        .join(","),
       pr.mergeQueueRemovals?.filteredCount ?? 0,
     ].join(" "),
     remarks: [

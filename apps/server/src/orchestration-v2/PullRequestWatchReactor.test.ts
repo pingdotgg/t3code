@@ -1700,22 +1700,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const { threadId, key } = yield* createWatchedThread("status-trade");
       let traded = false;
+      let detailReads = 0;
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
             layerWatchSource({
-              // The counts stay at one pending and one passed status through the trade.
+              // The counts stay at one pending and one passed status; only the names tell.
               watchFingerprint: () =>
-                Effect.succeed({
-                  status: "unchanged",
+                Effect.sync(() => ({
+                  status: traded ? "gate passed, preview pending" : "gate pending, preview passed",
                   remarks: "",
                   pendingStatuses: 1,
-                  passedStatuses: 1,
-                }),
-              detail: () =>
+                })),
+              detail: ({ projectId }) =>
                 Effect.sync(() => ({
+                  ...(projectId === `${threadId}-project` && { read: (detailReads += 1) }),
                   ...watchedPullRequestDetail({
                     projectId: ProjectId.make(`${threadId}-project`),
                     number: key.number,
@@ -1738,7 +1739,9 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
       );
       yield* reactor.sweep;
+      yield* reactor.sweep;
       yield* worker.drain();
+      assert.equal(detailReads, 1);
       assert.deepEqual(yield* summaries, []);
       traded = true;
       yield* reactor.sweep;

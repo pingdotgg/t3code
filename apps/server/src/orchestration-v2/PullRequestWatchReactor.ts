@@ -93,7 +93,7 @@ const CURSOR_FAILURE_LIMIT = 3;
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
 const QUIET_REREAD_MS = 10 * 60_000;
-/** Reread while only commit statuses are pending; state counts miss two of them trading states. */
+/** Reread while only commit statuses are pending; the fingerprint misses a base that moved on. */
 const STATUS_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
@@ -225,26 +225,14 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .join("\n");
 
 /** Whether the pending commit statuses the fingerprint counted are all the detail has unfinished. */
-function awaitsOnlyStatuses(
-  checks: PullRequestDetail["checks"],
-  pendingStatuses: number,
-  passedStatuses: number,
-) {
+function awaitsOnlyStatuses(checks: PullRequestDetail["checks"], pendingStatuses: number) {
   let pending = 0;
-  let requiredPending = false;
-  let optionalPassed = false;
   for (const check of checks) {
     // Runs awaiting approval, and a failed read of them, stay out of GitHub's rollup.
     if (check.status === "action-required") return false;
-    if (check.status === "pending") {
-      pending += 1;
-      requiredPending ||= check.required === true;
-    } else if (check.status === "success" && check.required !== true) {
-      optionalPassed = true;
-    }
+    if (check.status === "pending") pending += 1;
   }
-  // A required status passing as an optional one starts again keeps the counts and passes the gate.
-  return pending === pendingStatuses && !(passedStatuses > 0 && requiredPending && optionalPassed);
+  return pending === pendingStatuses;
 }
 
 function planRead(
@@ -911,11 +899,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       awaitsStatuses:
         fingerprint?.pendingStatuses !== undefined &&
         detail.mergeability !== "unknown" &&
-        awaitsOnlyStatuses(
-          detail.checks,
-          fingerprint.pendingStatuses,
-          fingerprint.passedStatuses ?? 0,
-        ),
+        awaitsOnlyStatuses(detail.checks, fingerprint.pendingStatuses),
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||

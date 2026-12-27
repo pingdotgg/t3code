@@ -86,8 +86,6 @@ export interface ProviderChangeRequestWatchFingerprint {
    * changes as each one settles. While they are all a detail read shows unfinished, the next can wait.
    */
   readonly pendingStatuses?: number;
-  /** With `pendingStatuses`: how many have passed. One can trade states with a pending one unseen. */
-  readonly passedStatuses?: number;
 }
 
 export interface PullRequestProviderFailure {
