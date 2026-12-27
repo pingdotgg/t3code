@@ -502,6 +502,57 @@ it.effect("a failed send comes back after what was typed since, its files too, a
 });
 
 it.effect(
+  "a failed send's files that no longer fit are named, not dropped silently, as apps/web",
+  () => {
+    const refused = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, {
+        files: [
+          new File(["a"], "returning-1.txt", { type: "text/plain" }),
+          new File(["b"], "returning-2.txt", { type: "text/plain" }),
+        ],
+      });
+      yield* TestClock.adjust("1 second");
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      // While the send is in flight the draft fills up to one short of the limit.
+      yield* play.drop(surface, {
+        files: Array.from(
+          { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 },
+          (_, index) => new File(["x"], `newer-${index}.txt`, { type: "text/plain" }),
+        ),
+      });
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(refused, undefined);
+      yield* TestClock.adjust("300 millis");
+      yield* play.expect(Locator.text("Some attachments were not restored")).toExist();
+      yield* play
+        .expect(Locator.text("returning-2.txt could not be restored", { exact: false }))
+        .toExist();
+      const api = yield* ComposerApi.ComposerApi;
+      const draft = Option.getOrThrow(
+        yield* api.loadDraft(
+          threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        ),
+      );
+      assert.lengthOf(draft.attachments, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+      assert.notInclude(draft.text, "[returning-2.txt]");
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          commands: {
+            decide: (command) =>
+              Deferred.await(refused).pipe(
+                Effect.andThen(Effect.fail(refusal(command, "offline", "dispatch"))),
+              ),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
   "a linked prompt asks before replacing an image-only draft, and Replace clears the image",
   () =>
     Effect.gen(function* () {

@@ -1812,8 +1812,9 @@ function renderUserMessage(
         h.p.class("me-1 text-2xs text-muted-foreground/70").children(m(msg("Sent by T3 Code"))),
       // apps/web GuestMessageName, where "Sent by T3 Code" sits for server messages.
       row.guest !== null &&
+        // Keeps the absolute sr-only label inside the timeline, so it cannot extend the chat column.
         h.p
-          .class("me-1 text-2xs text-guest-foreground")
+          .class("relative me-1 text-2xs text-guest-foreground")
           .children(
             row.guest,
             h.span
@@ -3810,6 +3811,7 @@ function subagentLink(
           AgentElapsed(h, {
             key: `elapsed:${member.id}`,
             props: {
+              environmentId: environmentId ?? null,
               status: member.status,
               startedAt: member.startedAt,
               completedAt: member.completedAt,
@@ -3895,7 +3897,13 @@ function workflowScriptMarkdown(script: string) {
 }
 
 /** apps/web SubagentTooltipContent for a workflow agent: its model, status and result. */
-function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: string | null) {
+function workflowMemberTooltip(
+  h: H,
+  m: M,
+  member: WorkflowMember,
+  driver: string | null,
+  environmentId: EnvironmentId | null,
+) {
   const { modelLabel } = resolveSubagentMetadata({ model: member.model }, m);
   const working = isOrchestrationV2WorkActive(member.status);
   const failed = member.status === "failed";
@@ -3938,6 +3946,7 @@ function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: strin
         AgentElapsed(h, {
           key: `tooltip-elapsed:${member.id}`,
           props: {
+            environmentId,
             status: member.status,
             startedAt: member.startedAt,
             completedAt: member.completedAt,
@@ -3985,6 +3994,7 @@ function workflowMemberRow(
         AgentElapsed(h, {
           key: `elapsed:${member.id}`,
           props: {
+            environmentId: props.environmentId ?? null,
             status: member.status,
             startedAt: member.startedAt,
             completedAt: member.completedAt,
@@ -4023,7 +4033,9 @@ function workflowMemberRow(
               Tooltip.Content(h, tooltip, {
                 variant: "glass",
                 keep: tooltip.kept,
-                children: [workflowMemberTooltip(h, m, member, opening.driver)],
+                children: [
+                  workflowMemberTooltip(h, m, member, opening.driver, props.environmentId ?? null),
+                ],
               }),
             ),
         }),
@@ -4968,7 +4980,12 @@ function backgroundSetupChip(
           children: [
             WorktreeSetupCard(h, {
               key: "background-setup-card",
-              props: { threadId: props.threadId, snapshot, embedded: true },
+              props: {
+                environmentId: props.environmentId ?? null,
+                threadId: props.threadId,
+                snapshot,
+                embedded: true,
+              },
               onEmit: (event) =>
                 TimelineRowMessage.RequestedOpenSetupTerminal({ terminalId: event.terminalId }),
             }),
@@ -5236,6 +5253,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
         WorktreeSetupCard(h, {
           key: row.id,
           props: {
+            environmentId: props.environmentId ?? null,
             threadId: props.threadId,
             snapshot: row.snapshot,
             embedded: row.embedded,

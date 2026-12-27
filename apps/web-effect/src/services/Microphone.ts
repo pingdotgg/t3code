@@ -20,6 +20,11 @@ export type MicrophoneInterruption = "microphone-disconnected" | "microphone-fai
 /** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
 const MUTE_GRACE_MS = 1_000;
 
+// One 16-bit step: the browser's noise suppression fades for seconds after a microphone goes
+// silent, so its output is not exactly zero.
+const SOUND_THRESHOLD = 1 / 32_768;
+const isSound = (sample: number) => Math.abs(sample) >= SOUND_THRESHOLD;
+
 export interface MicrophoneRecording {
   readonly stop: Effect.Effect<void>;
 }
@@ -52,13 +57,15 @@ const inputs = (devices: ReadonlyArray<MediaDeviceInfo>): ReadonlyArray<BrowserM
     .map((device) => ({ deviceId: device.deviceId, label: device.label }));
 
 /**
- * apps/web's browserPcmCapture: an ended track, a track muted past a grace period, or an audio
- * context that leaves "running" fails the recording instead of recording silence. Aborting the
- * returned controller stops watching.
+ * apps/web's browserPcmCapture: an ended track, a track muted past a grace period that has
+ * gone quiet too, or an audio context that leaves "running" fails the recording instead of
+ * recording silence. Aborting the returned controller stops watching.
  */
-const watchRecording = (
-  stream: MediaStream,
-  context: AudioContext,
+export const watchRecording = (
+  stream: Pick<MediaStream, "getTracks">,
+  context: Pick<AudioContext, "state" | "addEventListener">,
+  /** Whether the input carried sound lately: Windows can flag a microphone that still does. */
+  heardSound: () => boolean,
   onInterrupted: (interruption: MicrophoneInterruption) => void,
 ) => {
   const watch = new AbortController();
@@ -73,19 +80,19 @@ const watchRecording = (
     onInterrupted(interruption);
   };
   signal.addEventListener("abort", () => clearTimeout(muteTimeout), { once: true });
+  const onMuted = () => {
+    muteTimeout ??= setTimeout(() => {
+      muteTimeout = undefined;
+      if (!heardSound()) report("microphone-disconnected");
+    }, MUTE_GRACE_MS);
+  };
   for (const track of stream.getTracks()) {
     track.addEventListener("ended", () => report("microphone-disconnected"), {
       once: true,
       signal,
     });
-    // A muted track stays live but delivers only silence.
-    track.addEventListener(
-      "mute",
-      () => {
-        muteTimeout ??= setTimeout(() => report("microphone-disconnected"), MUTE_GRACE_MS);
-      },
-      { signal },
-    );
+    // A muted track stays live and usually delivers only silence.
+    track.addEventListener("mute", onMuted, { signal });
     track.addEventListener(
       "unmute",
       () => {
@@ -96,9 +103,9 @@ const watchRecording = (
     );
     // No event fires for a state the track already had when the stream arrived. The recording
     // subscribes to interruptions once it starts, so this waits out the grace period too.
-    if (track.readyState === "ended" || track.muted) {
+    if (track.readyState === "ended") {
       muteTimeout ??= setTimeout(() => report("microphone-disconnected"), MUTE_GRACE_MS);
-    }
+    } else if (track.muted) onMuted();
   }
   // A context created suspended resumes on its own; only one that later leaves "running" fails.
   let ran = context.state === "running";
@@ -158,11 +165,20 @@ export const layerBrowser = Layer.succeed(
           const context = new AudioContext({ sampleRate: 16_000 });
           // Small buffers keep the level meter close to the voice.
           const processor = context.createScriptProcessor(1024, 1, 1);
-          processor.onaudioprocess = (event) =>
-            onSamples(event.inputBuffer.getChannelData(0).slice(), context.sampleRate);
+          let silentFrames = Infinity;
+          processor.onaudioprocess = (event) => {
+            const samples = event.inputBuffer.getChannelData(0).slice();
+            silentFrames = samples.some(isSound) ? 0 : silentFrames + samples.length;
+            onSamples(samples, context.sampleRate);
+          };
           context.createMediaStreamSource(stream).connect(processor);
           processor.connect(context.destination);
-          const watch = watchRecording(stream, context, onInterrupted);
+          const watch = watchRecording(
+            stream,
+            context,
+            () => silentFrames < context.sampleRate / 2,
+            onInterrupted,
+          );
           return {
             stop: Effect.sync(() => {
               watch.abort();

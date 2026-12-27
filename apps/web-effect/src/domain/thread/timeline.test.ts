@@ -1091,81 +1091,89 @@ it("counts a folded wake's own time, not the wait before it, as apps/web (#58145
   assert.strictEqual(fold?._tag === "TurnFold" ? fold.durationMs : "missing", 11_000);
 });
 
-it("keeps a long answer visible when a delegated task wakes the thread after it, as apps/web (#59425)", () => {
-  const rows = projectThreadSnapshot({
-    ...projection,
-    runs: [
-      run("run-1", 1, "completed", "msg-user", { completedAt: at(6) }),
-      run("wake-a", 2, "completed", "msg-user", { startedAt: at(20), completedAt: at(25) }),
-    ],
-    visibleTurnItems: [
-      projection.visibleTurnItems[0]!,
-      item(1, { id: "delegate", type: "command_execution", input: "delegate", exitCode: 0 }),
-      item(2, {
-        id: "child-wake-a",
-        type: "subagent",
-        subagentId: "wake-a",
-        driver: "codex",
-        providerInstanceId: "codex",
-        origin: "provider_native",
-        title: "wake-a",
-        prompt: "wake-a",
-        result: null,
-        childThreadId: null,
-        status: "completed",
-      }),
-      item(5, {
-        id: "summary",
-        type: "assistant_message",
-        messageId: "msg-summary",
-        text: "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
-        streaming: false,
-      }),
-      item(20, {
-        id: "wake-a-notice",
-        runId: "wake-a",
-        type: "notification",
-        source: { kind: "delegated_task", taskIds: ["wake-a"] },
-        outcome: "completed",
-        summary: "wake-a-notice",
-      }),
-      item(21, {
-        id: "check-size",
-        runId: "wake-a",
-        type: "command_execution",
-        input: "du",
-        exitCode: 0,
-      }),
-      item(22, {
-        id: "read-logs",
-        runId: "wake-a",
-        type: "command_execution",
-        input: "cat",
-        exitCode: 0,
-      }),
-      item(25, {
-        id: "status",
-        runId: "wake-a",
-        type: "assistant_message",
-        messageId: "msg-status",
-        text: "The review approved the PR. Checking the test logs now.",
-        streaming: false,
-      }),
-    ],
-  }).rows;
-  const shown = rows.flatMap((row) =>
-    row._tag === "AssistantMessage" && row.foldId === null ? [row.id] : [],
-  );
-  assert.deepStrictEqual(shown, ["summary", "status"]);
-  assert.isFalse(
-    rows.some(
-      (row) =>
-        row._tag === "WorkGroup" &&
-        row.foldId === null &&
-        JSON.stringify(row).includes("read-logs"),
-    ),
-  );
-});
+it.each([
+  ["before", 2],
+  ["after", 10],
+])(
+  "keeps a long answer visible when a delegated task's row lands %s it, as apps/web (#66424)",
+  (_, childOrdinal) => {
+    const child = item(childOrdinal, {
+      id: "child-wake-a",
+      type: "subagent",
+      subagentId: "wake-a",
+      driver: "codex",
+      providerInstanceId: "codex",
+      origin: "provider_native",
+      title: "wake-a",
+      prompt: "wake-a",
+      result: null,
+      childThreadId: null,
+      status: "completed",
+    });
+    const rows = projectThreadSnapshot({
+      ...projection,
+      runs: [
+        run("run-1", 1, "completed", "msg-user", { completedAt: at(6) }),
+        run("wake-a", 2, "completed", "msg-user", { startedAt: at(20), completedAt: at(25) }),
+      ],
+      visibleTurnItems: [
+        projection.visibleTurnItems[0]!,
+        item(1, { id: "delegate", type: "command_execution", input: "delegate", exitCode: 0 }),
+        ...(childOrdinal < 5 ? [child] : []),
+        item(5, {
+          id: "summary",
+          type: "assistant_message",
+          messageId: "msg-summary",
+          text: "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+          streaming: false,
+        }),
+        ...(childOrdinal > 5 ? [child] : []),
+        item(20, {
+          id: "wake-a-notice",
+          runId: "wake-a",
+          type: "notification",
+          source: { kind: "delegated_task", taskIds: ["wake-a"] },
+          outcome: "completed",
+          summary: "wake-a-notice",
+        }),
+        item(21, {
+          id: "check-size",
+          runId: "wake-a",
+          type: "command_execution",
+          input: "du",
+          exitCode: 0,
+        }),
+        item(22, {
+          id: "read-logs",
+          runId: "wake-a",
+          type: "command_execution",
+          input: "cat",
+          exitCode: 0,
+        }),
+        item(25, {
+          id: "status",
+          runId: "wake-a",
+          type: "assistant_message",
+          messageId: "msg-status",
+          text: "The review approved the PR. Checking the test logs now.",
+          streaming: false,
+        }),
+      ],
+    }).rows;
+    const shown = rows.flatMap((row) =>
+      row._tag === "AssistantMessage" && row.foldId === null ? [row.id] : [],
+    );
+    assert.deepStrictEqual(shown, ["summary", "status"]);
+    assert.isFalse(
+      rows.some(
+        (row) =>
+          row._tag === "WorkGroup" &&
+          row.foldId === null &&
+          JSON.stringify(row).includes("read-logs"),
+      ),
+    );
+  },
+);
 
 it.each([false, true])(
   "folds finished subagent wakes into the turn that launched them, working=%s, as apps/web (#53157)",
@@ -1204,43 +1212,68 @@ it.each([false, true])(
         text: id,
         streaming: false,
       });
-    const present = (intervening: Projection.TurnItemFields[] = []) =>
-      projectThreadSnapshot({
-        ...projection,
-        runs: [
-          run("run-1", 1, "completed", "msg-user"),
-          run("wake-a", 2, "completed", "msg-user"),
-          run("other", 3, "completed", "msg-user"),
-          run(
-            "wake-b",
-            4,
-            working ? "running" : "completed",
-            "msg-user",
-            working ? { completedAt: null } : {},
-          ),
-        ],
-        visibleTurnItems: [
-          ...projection.visibleTurnItems.slice(0, 3),
-          child(4, "wake-a"),
-          child(5, "wake-b"),
-          answer(6, "run-1", "launched"),
-          wake(20, "wake-a", "wake-a-notice"),
-          item(21, {
-            id: "monitor-notice",
-            runId: "wake-a",
-            type: "notification",
-            source: { kind: "monitor" },
-            outcome: "completed",
-            summary: "monitor-notice",
-          }),
-          command(22, "wake-a", "read-a"),
-          answer(25, "wake-a", "ack-a"),
-          ...intervening.map((fields, index) => item(30 + index, fields)),
-          wake(40, "wake-b", "wake-b-notice"),
-          command(41, "wake-b", "read-b"),
-          ...(working ? [] : [answer(45, "wake-b", "summary")]),
-        ],
-      }).rows;
+    const present = (
+      intervening: Projection.TurnItemFields[] = [],
+      watch = false,
+      foldBackgroundUpdates = false,
+    ) =>
+      projectThreadSnapshot(
+        {
+          ...projection,
+          runs: [
+            run("run-1", 1, "completed", "msg-user"),
+            run("wake-a", 2, "completed", "msg-user"),
+            run("other", 3, "completed", "msg-user"),
+            ...(watch ? [run("watch", 5, "completed", "msg-user")] : []),
+            run(
+              "wake-b",
+              4,
+              working ? "running" : "completed",
+              "msg-user",
+              working ? { completedAt: null } : {},
+            ),
+          ],
+          visibleTurnItems: [
+            ...projection.visibleTurnItems.slice(0, 3),
+            child(4, "wake-a"),
+            child(5, "wake-b"),
+            answer(6, "run-1", "launched"),
+            wake(20, "wake-a", "wake-a-notice"),
+            item(21, {
+              id: "monitor-notice",
+              runId: "wake-a",
+              type: "notification",
+              source: { kind: "monitor" },
+              outcome: "completed",
+              summary: "monitor-notice",
+            }),
+            command(22, "wake-a", "read-a"),
+            answer(25, "wake-a", "ack-a"),
+            ...(watch
+              ? [
+                  item(28, {
+                    id: "watch",
+                    runId: "watch",
+                    type: "notification",
+                    source: { kind: "monitor" },
+                    outcome: "completed",
+                    summary: "watch",
+                  }),
+                  answer(29, "watch", "watch-update"),
+                ]
+              : []),
+            ...intervening.map((fields, index) => item(30 + index, fields)),
+            wake(40, "wake-b", "wake-b-notice"),
+            command(41, "wake-b", "read-b"),
+            ...(working ? [] : [answer(45, "wake-b", "summary")]),
+          ],
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        foldBackgroundUpdates,
+      ).rows;
     const shown = (rows: ReadonlyArray<ThreadRow>) =>
       rows.flatMap((row) =>
         row._tag === "TurnFold" ||
@@ -1249,7 +1282,7 @@ it.each([false, true])(
           ? []
           : row._tag === "AssistantMessage"
             ? [row.text]
-            : row._tag === "Notification"
+            : row._tag === "Notification" && row.foldId === null
               ? [row.id]
               : [],
       );
@@ -1292,6 +1325,23 @@ it.each([false, true])(
       );
       assert.include(separated, "unrelated");
       assert.include(separated, "summary");
+    }
+
+    const unfolded = shown(present([], true));
+    assert.include(unfolded, "watch");
+    assert.include(unfolded, "watch-update");
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const foldedRows = present([], true, true);
+    assert.deepStrictEqual(
+      foldedRows.filter((row) => row._tag === "TurnFold").map((row) => row.id),
+      ["fold:run-1"],
+      "as apps/web (#63592)",
+    );
+    const folded = shown(foldedRows);
+    assert.include(folded, "launched");
+    assert.include(folded, working ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(working ? [] : ["watch-update"])]) {
+      assert.notInclude(folded, hidden);
     }
   },
 );
@@ -1816,6 +1866,27 @@ it("says whether a lone file change created or edited its file, as apps/web (#57
   assert.strictEqual(label("create", "completed"), "Created acme-widgets/src/math.ts");
   assert.strictEqual(label("edit", "completed"), "Edited acme-widgets/src/math.ts");
   assert.strictEqual(label("create", "running"), "Creating acme-widgets/src/math.ts");
+});
+
+it("a group whose edits all failed or were declined changed no files, as apps/web (#66250)", () => {
+  const edit = (ordinal: number, file: string, status: "failed" | "cancelled") =>
+    item(ordinal, {
+      id: `change-${file}`,
+      type: "file_change",
+      status,
+      ...(status === "cancelled" ? { toolNonExecutionKind: "declined" } : {}),
+      fileName: `/repos/acme-widgets/src/${file}`,
+      operation: "edit",
+      diffStr: "@@ -1 +1 @@\n-a\n+b\n",
+    });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [edit(0, "a.ts", "failed"), edit(1, "b.ts", "cancelled")],
+  });
+  const group = snapshot.rows.find((row) => row._tag === "WorkGroup");
+  assert(group?._tag === "WorkGroup");
+  assert.strictEqual(group.summary, "Tried to change 2 files");
 });
 
 it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", () => {

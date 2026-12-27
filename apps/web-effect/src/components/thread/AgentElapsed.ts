@@ -5,6 +5,8 @@ import {
   isOrchestrationV2WorkActive,
   OrchestrationV2TurnItemStatus,
 } from "@t3tools/contracts/orchestrationV2";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
@@ -60,6 +62,8 @@ export function formatCompactElapsedSeconds(totalSeconds: number, m: M): string 
 export const AgentElapsed = Html.component({
   name: "AgentElapsed",
   props: Schema.Struct({
+    /** The machine whose host stamped the times, read on its clock; null reads this device's. */
+    environmentId: Schema.NullOr(EnvironmentId),
     status: OrchestrationV2TurnItemStatus,
     startedAt: Schema.NullOr(Schema.String),
     completedAt: Schema.NullOr(Schema.String),
@@ -76,10 +80,14 @@ export const AgentElapsed = Html.component({
   },
   subscriptions: ({ props }) => [
     isOrchestrationV2WorkActive(props.status) &&
-      Subscription.make("tick", props.startedAt ?? "", () =>
+      Subscription.make("tick", `${props.environmentId}:${props.startedAt ?? ""}`, () =>
         Stream.tick("1 second").pipe(
           Stream.mapEffect(() => Clock.currentTimeMillis),
-          Stream.map((now) => AgentElapsedMessage.Ticked({ now })),
+          Stream.map((now) =>
+            AgentElapsedMessage.Ticked({
+              now: props.environmentId === null ? now : toServerClock(props.environmentId, now),
+            }),
+          ),
         ),
       ),
   ],

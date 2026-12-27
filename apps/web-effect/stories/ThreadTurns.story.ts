@@ -23,6 +23,7 @@ import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
 import { OrchestrationV2ContextTransfer } from "@t3tools/contracts/orchestrationV2";
 
@@ -931,6 +932,56 @@ it.effect(
               ],
             },
             threads: { timelines: { [THREAD]: { projection: Turns.subagentMessage } } },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a running subagent's timer counts on its host's clock when this device's differs, as apps/web (#66297)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* TestClock.adjust("1 second");
+      // Started at 12:00:01 by the host, whose clock now reads 12:02:06.
+      yield* play.expect(Locator.text("2m 05s")).toExist();
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            serverConfig: { serverTime: "2026-11-01T12:02:05.000Z" },
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Release notes" })],
+            },
+            threads: {
+              timelines: {
+                [THREAD]: {
+                  projection: {
+                    ...Turns.subagentMessage,
+                    runs: [Turns.run("run-1", 1, "running", "msg-attachments")],
+                    visibleTurnItems: Turns.subagentMessage.visibleTurnItems.map((entry) =>
+                      entry.item.type === "subagent"
+                        ? Turns.item(1, {
+                            id: "subagent-1",
+                            type: "subagent",
+                            subagentId: "subagent-1",
+                            origin: "provider_native",
+                            driver: "codex",
+                            providerInstanceId: "codex",
+                            childThreadId: Turns.SUBAGENT,
+                            prompt: "Check clamp's bounds",
+                            result: null,
+                            status: "running",
+                            completedAt: null,
+                          })
+                        : entry,
+                    ),
+                  },
+                },
+              },
+            },
           },
         }),
       ),

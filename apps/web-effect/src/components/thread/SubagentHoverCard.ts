@@ -483,6 +483,7 @@ export const SubagentHoverCard = Html.component({
             AgentElapsed(h, {
               key: `hover-elapsed:${member.id}`,
               props: {
+                environmentId: h.props.environmentId,
                 status: member.status,
                 startedAt: member.startedAt,
                 completedAt: member.completedAt,

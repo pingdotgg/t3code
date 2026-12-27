@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { storesPastedSecretsOf } from "./composer/pendingKeys.ts";
 import { bidiTitle } from "../lib/bidi.ts";
@@ -5249,7 +5250,10 @@ const ThreadViewBase = Html.component({
                     meta?.providerSubagent != null
                       ? renderProviderSubagentBar(h, m, {
                           status: meta.providerSubagent.status,
-                          nowMs: model.nowMs ?? appClockMs(h.reads.now),
+                          nowMs: toServerClock(
+                            h.props.environmentId,
+                            model.nowMs ?? appClockMs(h.reads.now),
+                          ),
                           model: detail?.model ?? h.props.fallbackThread?.model ?? "",
                           parentThreadId: meta.parentThreadId,
                         })
@@ -6974,8 +6978,9 @@ function renderGuestPendingMessages(
           .key(message.id)
           .class("flex flex-col items-end gap-1")
           .children(
+            // Keeps the absolute sr-only label inside the timeline, so it cannot extend the chat column.
             h.p
-              .class("me-1 text-2xs text-guest-foreground")
+              .class("relative me-1 text-2xs text-guest-foreground")
               .children(
                 guestName,
                 h.span

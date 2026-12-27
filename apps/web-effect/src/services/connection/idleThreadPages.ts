@@ -36,6 +36,27 @@ interface EnvironmentShells {
   readonly hiddenTags: ReadonlyArray<string> | null;
 }
 
+type ListedShell = ReturnType<typeof presentThreadShell>;
+type ShellRequest = Parameters<typeof presentThreadShell>[2];
+
+// A row that kept its wire object keeps its shell, so the saver can skip it as unchanged.
+const presented = new WeakMap<
+  OrchestrationV2ShellSnapshot["threads"][number],
+  { readonly request: ShellRequest; readonly shell: ListedShell }
+>();
+
+const presentListed = (
+  environmentId: EnvironmentId,
+  thread: OrchestrationV2ShellSnapshot["threads"][number],
+  request: ShellRequest,
+) => {
+  const known = presented.get(thread);
+  if (known !== undefined && known.request === request) return known.shell;
+  const shell = presentThreadShell(environmentId, thread, request);
+  presented.set(thread, { request, shell });
+  return shell;
+};
+
 /**
  * The rows the sidebar lists, as client-runtime's liveNavigationThreadShellsAtom: no thread the
  * tag filter hides, no task shown under a parent another environment lists, and no copy a move
@@ -60,7 +81,7 @@ const listedThreads = (environments: ReadonlyArray<EnvironmentShells>) => {
       )
       .map((thread) => {
         const request = requests.get(thread.id);
-        return presentThreadShell(
+        return presentListed(
           environmentId,
           thread,
           request === undefined ? null : request === "user_only_input" ? "user_input" : request,
@@ -94,6 +115,7 @@ export const startIdleThreadPageSaver = (input: {
 }) => {
   // Outlives a restart of the environment streams, so a change to the list loses no transition.
   const seenByEnvironment = new Map<EnvironmentId, Seen>();
+  const previousByEnvironment = new Map<EnvironmentId, ReadonlyArray<ListedShell>>();
   const environmentShells = (environmentId: EnvironmentId) =>
     input.snapshots(environmentId).pipe(
       Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined)),
@@ -115,9 +137,15 @@ export const startIdleThreadPageSaver = (input: {
         Effect.map(DateTime.now, (now) => {
           const listed = listedThreads([...latest.values()]);
           return [...latest.keys()].map((environmentId) => {
+            const rows = listed.filter((thread) => thread.environmentId === environmentId);
+            const previous = previousByEnvironment.get(environmentId) ?? [];
+            previousByEnvironment.set(environmentId, rows);
+            // Streaming updates one row at a time, and a row that kept its object is already seen.
+            const changed = rows.filter((thread, index) => thread !== previous[index]);
+            if (changed.length === 0) return [];
             const result = threadsThatWentIdle(
               seenByEnvironment.get(environmentId) ?? new Map(),
-              listed.filter((thread) => thread.environmentId === environmentId),
+              changed,
               DateTime.formatIso(now),
             );
             seenByEnvironment.set(environmentId, result.seen);
@@ -142,6 +170,9 @@ export const startIdleThreadPageSaver = (input: {
       Effect.sync(() => {
         for (const id of seenByEnvironment.keys()) {
           if (!ids.includes(id)) seenByEnvironment.delete(id);
+        }
+        for (const id of previousByEnvironment.keys()) {
+          if (!ids.includes(id)) previousByEnvironment.delete(id);
         }
       }),
     ),

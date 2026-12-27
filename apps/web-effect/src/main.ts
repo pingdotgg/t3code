@@ -1,3 +1,4 @@
+import "@t3tools/shared/browserPolyfills";
 import "@fontsource-variable/inter";
 import "./index.css";
 

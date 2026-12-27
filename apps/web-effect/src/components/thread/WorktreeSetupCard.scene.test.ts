@@ -59,6 +59,7 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 it.effect("a running setup shows its script's output and offers Cancel and Open terminal", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(WorktreeSetupCard, {
+      environmentId: null,
       threadId,
       snapshot: snapshot("running", "running", ["resolving", "fetching", "linking"]),
       embedded: false,
@@ -84,6 +85,7 @@ it.effect(
     Effect.gen(function* () {
       const checking = snapshot("running", "pending", []);
       const s = yield* HtmlScene.make(WorktreeSetupCard, {
+        environmentId: null,
         threadId,
         snapshot: {
           ...checking,
@@ -108,6 +110,7 @@ it.effect(
 it.effect("a failed setup script keeps its last output and drops Cancel", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(WorktreeSetupCard, {
+      environmentId: null,
       threadId,
       snapshot: snapshot("done", "failed", ["ERR! missing package"]),
       embedded: false,
@@ -127,6 +130,7 @@ it.effect(
     Effect.gen(function* () {
       const failed = snapshot("done", "failed", ["ERR! missing package"]);
       const s = yield* HtmlScene.make(WorktreeSetupCard, {
+        environmentId: null,
         threadId,
         snapshot: {
           ...failed,
