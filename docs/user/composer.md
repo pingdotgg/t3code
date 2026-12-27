@@ -165,6 +165,8 @@ Queued messages appear at the end of the thread (web/desktop) or above the compo
 
 If you stop the agent, the server restarts, or you use **Edit from here** on a turn that hit a usage limit, queued messages pause in order. Click **Resume** in an empty composer (or send a new message) to continue. When the provider supports native continuation, **Resume** continues without sending a new prompt.
 
+If a restart interrupts `/compact` and [**Continue threads after restarts**](./updating.md#continue-threads-after-restarts) is on, T3 Code retries the compaction. Once it succeeds, messages that were waiting for it send in order. Messages you had already paused stay paused.
+
 ## Commands and skills
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
