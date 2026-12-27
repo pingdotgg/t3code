@@ -164,7 +164,7 @@ const quitDuringInstall = Effect.fn("desktop.lifecycle.quitDuringInstall")(funct
     yield* electronApp.quit;
     return;
   }
-  yield* logLifecycleInfo("ignoring before-quit while update install is active");
+  yield* logLifecycleInfo("ignoring quit while update install is active");
   if (quit.installNoticeOpen) return;
   quit.installNoticeOpen = true;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
@@ -251,9 +251,15 @@ function quitFromSignal(
     effect: Effect.Effect<A, E, DesktopLifecycleRegistrationServices>,
   ) => Promise<A>,
   quit: QuitState,
+  isInstallActive: () => boolean,
+  install: UpdateInstall,
 ): void {
   if (quit.phase === "waiting") {
     void runEffect(exitIfShutdownStalled(quit, signal));
+    return;
+  }
+  if (isInstallActive()) {
+    void runEffect(quitDuringInstall(quit, install));
     return;
   }
   void runEffect(
@@ -343,8 +349,11 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         ),
       );
     });
+    // Once the phase leaves "running", the updater's own quit may be relaunching the app.
     const isInstallActive = () =>
-      environment.platform === "linux" && Effect.runSyncWith(context)(install.isInstallActive);
+      quit.phase === "running" &&
+      environment.platform === "linux" &&
+      Effect.runSyncWith(context)(install.isInstallActive);
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
       // Linux runs dpkg asynchronously. On macOS and Windows, hold-to-quit has already hidden the windows.
       handleBeforeQuit(event, runEffect, quit, isInstallActive, install);
@@ -364,8 +373,7 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
           const app = yield* ElectronApp.ElectronApp;
           const state = yield* DesktopState.DesktopState;
           // An install sets `quitting` too, but closing the last window is still a request to quit.
-          const quitting =
-            (yield* Ref.get(state.quitting)) && !(quit.phase === "running" && isInstallActive());
+          const quitting = (yield* Ref.get(state.quitting)) && !isInstallActive();
           if (environment.platform !== "darwin" && !quitting) {
             yield* app.quit;
           }
@@ -403,10 +411,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
 
     if (environment.platform !== "win32") {
       yield* addScopedListener(process, "SIGINT", () => {
-        quitFromSignal("SIGINT", runEffect, quit);
+        quitFromSignal("SIGINT", runEffect, quit, isInstallActive, install);
       });
       yield* addScopedListener(process, "SIGTERM", () => {
-        quitFromSignal("SIGTERM", runEffect, quit);
+        quitFromSignal("SIGTERM", runEffect, quit, isInstallActive, install);
       });
     }
 

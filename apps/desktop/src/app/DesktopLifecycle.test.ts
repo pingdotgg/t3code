@@ -260,6 +260,12 @@ describe("DesktopLifecycle", () => {
 
           events.length = 0;
           yield* Ref.set(passwordPending, true);
+          process.listeners("SIGTERM").at(-1)?.("SIGTERM");
+          assert.deepEqual(events, ["quit"]);
+
+          events.length = 0;
+          yield* Ref.set(installing, true);
+          yield* Ref.set(state.quitting, true);
           appListeners.get("before-quit")?.(event);
           assert.deepEqual(events, ["prevent", "quit"]);
           appListeners.get("before-quit")?.(event);
