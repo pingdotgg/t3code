@@ -1,8 +1,8 @@
 # Maintainer: Akshay CM <akshaycm@hotmail.com>
 pkgname=akcode-cli-bin
-_upstream_ver=0.1.18-fork.2
+_upstream_ver=0.1.18-fork.3
 _tag="personal-${_upstream_ver}"
-pkgver=0.1.18.fork.2
+pkgver=0.1.18.fork.3
 pkgrel=1
 pkgdesc="AK Code — standalone headless CLI (akcode) and background service (unofficial fork of T3 Code)"
 arch=('x86_64')
@@ -20,7 +20,7 @@ source=(
   "LICENSE::https://raw.githubusercontent.com/akshaynexus/akcode/main/LICENSE"
 )
 sha256sums=(
-  'ac15956a9cd999f0e4caad90059f6daee8d5708e798b16e77b980b6a80ef46b8'
+  '3c4acc7955ce9fd92d5fb86482d52dc3c79d73b743809f1531ed40785d9ecbee'
   'SKIP'
   'SKIP'
 )
