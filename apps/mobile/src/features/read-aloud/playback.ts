@@ -165,7 +165,12 @@ export const readAloudController = createReadAloudController(
       Platform.OS === "ios" && rate !== 1 ? await downloadSpeech(speech.url, signal) : null;
     if (file && signal.aborted) deleteSpeech(file);
     signal.throwIfAborted();
-    const player = createAudioPlayer(file?.uri ?? speech.url, { updateInterval: 500 });
+    const player = createAudioPlayer(file?.uri ?? speech.url, {
+      updateInterval: 500,
+      // AVPlayer drops streamed audio past its buffer, then requests the stream again and plays it
+      // from the start, so it has to buffer the whole speech.
+      ...(Platform.OS === "ios" ? { preferredForwardBufferDuration: 3600 } : {}),
+    });
     if (rate !== 1) player.setPlaybackRate(rate);
     // Where in the speech the player's audio starts: Android opens it again to seek.
     let opensAt = 0;
