@@ -9,7 +9,6 @@ import type {
   PullRequestActor,
   PullRequestReferenceCandidate,
   PullRequestPreview,
-  PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
   PullRequestComment,
@@ -43,7 +42,10 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestSummary,
+  ProviderCheck,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -453,7 +455,7 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly changedFiles: number;
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
@@ -756,7 +758,7 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
  * different scopes (a branch and a tag, dispatch inputs), so their runs replace nothing.
  */
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
-  readonly check: PullRequestCheck;
+  readonly check: ProviderCheck;
   readonly workflowName: string | null;
   readonly at: string | null;
 }> {
@@ -856,7 +858,7 @@ function rollupChecksState(
 
 function toChecks(
   raw: ReadonlyArray<CheckFields> | null | undefined,
-): ReadonlyArray<PullRequestCheck> {
+): ReadonlyArray<ProviderCheck> {
   return dedupeChecks(toCheckEntries(raw));
 }
 

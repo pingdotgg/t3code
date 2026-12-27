@@ -910,6 +910,19 @@ describe("evaluatePullRequestWatch", () => {
     ]) {
       assert.deepEqual(evaluatePullRequestWatch(repeat.next, variation, [again]).changes, told);
     }
+    // A host without a review decision is judged by its reviews, the viewer's own included.
+    const undecided = detail({ checks: [job] });
+    const approval = {
+      ...remark("agent-user", "2026-10-02T12:03:00Z", ""),
+      kind: "review" as const,
+      reviewState: "APPROVED",
+    };
+    const unapproved = evaluatePullRequestWatch(watch(), undecided, [status]);
+    assert.deepEqual(evaluatePullRequestWatch(unapproved.next, undecided, [saved]).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(unapproved.next, undecided, [approval, saved]).changes,
+      [{ kind: "remarks", remarks: [saved] }],
+    );
     // A failure the agent already knows about is as unchanged as a pass.
     const failing = { ...green, checks: [job, { ...skipped, status: "failure" as const }] };
     const reported = evaluatePullRequestWatch(watch(), failing, [status]);

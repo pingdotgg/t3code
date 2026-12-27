@@ -112,6 +112,7 @@ import {
   type ProviderChangeRequestStack,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  type ProviderCheck,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
   PullRequestProviderError,
@@ -195,6 +196,11 @@ const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
+
+/** Clients never receive `attemptId`: the contract does not declare it, so encoding drops it. */
+export type ServerPullRequestDetail = Omit<PullRequestDetail, "checks"> & {
+  readonly checks: ReadonlyArray<Omit<ProviderCheck, "nativeId">>;
+};
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
@@ -284,7 +290,9 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    readonly detail: (
+      input: PullRequestRef,
+    ) => Effect.Effect<ServerPullRequestDetail, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -2521,7 +2529,7 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): ServerPullRequestDetail => ({
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -3670,7 +3678,7 @@ const make = Effect.gen(function* () {
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
   const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<ServerPullRequestDetail>(DETAIL_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;

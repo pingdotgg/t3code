@@ -12,6 +12,7 @@ import type {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
+import type { ServerPullRequestDetail } from "../pullRequest/PullRequestService.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -203,7 +204,7 @@ export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
-    PullRequestDetail,
+    ServerPullRequestDetail,
     | "capabilities"
     | "headSha"
     | "checks"
@@ -430,7 +431,6 @@ export function evaluatePullRequestWatch(
     bot.author?.isBot === true &&
     bot.body.trim() !== "" &&
     detail.headSha !== undefined &&
-    detail.reviewDecision !== undefined &&
     detail.mergeability === "mergeable" &&
     !detail.rebaseRequired &&
     !unread &&
@@ -441,7 +441,12 @@ export function evaluatePullRequestWatch(
     botUpdate = {
       evidence: watchDigest([
         detail.headSha,
-        detail.reviewDecision,
+        // Not every host reports a decision; the reviews themselves then say what changed.
+        detail.reviewDecision === undefined
+          ? remarks
+              ?.filter((remark) => remark.kind === "review")
+              .map((review) => [review.id, review.reviewState, review.approvalConfirmed])
+          : detail.reviewDecision,
         checks,
         detail.mergeQueueRemoval,
       ]),

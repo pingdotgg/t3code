@@ -24,6 +24,23 @@ describe("checksState", () => {
   });
 });
 
+describe("originCheck", () => {
+  it("tells a run updated in place from the attempt it replaced", () => {
+    const attempt = (updatedAt?: string) =>
+      originCheck({
+        id: "run-1",
+        name: "ci",
+        status: "completed",
+        conclusion: "success",
+        updatedAt,
+      }).attemptId;
+    const first = attempt("2026-10-08T04:06:10Z");
+    assert.isDefined(first);
+    assert.notStrictEqual(attempt("2026-10-08T04:08:10Z"), first);
+    assert.isUndefined(attempt());
+  });
+});
+
 describe("pullReference", () => {
   it("separates pull request numbers, Origin links, and branches", () => {
     assert.deepStrictEqual(pullReference("42"), { repository: null, number: 42 });

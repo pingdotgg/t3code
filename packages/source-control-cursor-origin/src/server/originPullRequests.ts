@@ -16,6 +16,7 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { type ChangeRequest, SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import type { ProviderCheck } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { parseChangeRequestUrl } from "../shared/definition.ts";
 
 const Int64 = Schema.Union([Schema.Number, Schema.NumberFromString]);
@@ -226,6 +227,8 @@ export const OriginCheckRunListSchema = Schema.Struct({
     Schema.NullOr(
       Schema.Array(
         Schema.Struct({
+          id: OptionalString,
+          updatedAt: OptionalString,
           name: Schema.String,
           status: OptionalString,
           conclusion: OptionalString,
@@ -315,7 +318,7 @@ export function toOriginChangeRequest(pullRequest: OriginPullRequest): ChangeReq
 
 export function originCheck(
   run: NonNullable<(typeof OriginCheckRunListSchema.Type)["checkRuns"]>[number],
-): PullRequestCheck {
+): ProviderCheck {
   const status: PullRequestCheckStatus =
     run.status !== "completed"
       ? run.status === "failing"
@@ -337,6 +340,8 @@ export function originCheck(
     status,
     description: run.output?.title ?? null,
     url: run.detailsUrl ?? null,
+    // An app can answer a re-request by updating the same run, so its ID alone is not enough.
+    ...(run.id && run.updatedAt ? { attemptId: `${run.id}/${run.updatedAt}` } : {}),
   };
 }
 
