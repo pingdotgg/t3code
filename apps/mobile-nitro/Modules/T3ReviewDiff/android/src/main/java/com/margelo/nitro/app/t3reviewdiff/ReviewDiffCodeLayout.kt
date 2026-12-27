@@ -41,7 +41,7 @@ internal class CodeWrapLayout(
   fun needsTokenLayout(
     previous: Map<String, List<DiffToken>>,
     next: Map<String, List<DiffToken>>,
-    isPatch: Boolean = false,
+    isPatch: Boolean,
   ): Boolean = if (isPatch) {
     next.keys.any { it in linesByRowId && previous[it] != next[it] }
   } else {

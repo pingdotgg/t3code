@@ -223,7 +223,7 @@ internal class ReviewDiffCanvasDrawing(context: Context) {
     configureCodePaint(theme.text, 0, style)
     val paint = TextPaint(textPaint)
     val colors = theme
-    // A wrapped layout can still be reading this map after the UI switches back to no wrap.
+    // The decode worker reads this map while it wraps rows, so the next patch must copy it.
     if (style.wordWrap) tokensShared = true
     val snapshot = if (style.wordWrap) tokens else emptyMap()
     val cache = codeLayouts.copyForPreparation()
