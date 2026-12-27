@@ -12,6 +12,7 @@ import {
   excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { nextCodeFence } from "./codeFence.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =
@@ -172,9 +173,24 @@ function splitPromptTextIntoComposerSegments(
 
   const tokenMatches = collectComposerPromptInlineTokens(text, references);
   let cursor = 0;
+  let lineStart = 0;
+  let fence: string | undefined;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
       continue;
+    }
+
+    // A quoted path starting in code must not swallow the closing fence when
+    // the editor rebuilds the draft. A real chip can itself contain fence lines.
+    if (match.source.includes("\n")) {
+      while (lineStart < match.start) {
+        const end = text.indexOf("\n", lineStart);
+        if (end === -1 || end >= match.start) break;
+        fence = nextCodeFence(text.slice(lineStart, end), fence);
+        lineStart = end + 1;
+      }
+      if (fence) continue;
+      lineStart = text.indexOf("\n", match.end) + 1;
     }
 
     if (match.start > cursor) {

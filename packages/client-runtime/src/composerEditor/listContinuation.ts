@@ -1,4 +1,4 @@
-import { isClosingFence, parseOpeningFence } from "./codeFence.ts";
+import { nextCodeFence } from "./codeFence.ts";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {
@@ -421,8 +421,7 @@ function editSelectedLines(
     const token = tokens[tokenIndex];
     const line = token && token.start < lineStart ? "" : value.slice(lineStart, lineEnd);
     // The selection can start inside a block whose opening fence is above it.
-    if (!fence) fence = parseOpeningFence(line)?.fence;
-    else if (isClosingFence(line, fence)) fence = undefined;
+    fence = nextCodeFence(line, fence);
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       lastSelected = index;
