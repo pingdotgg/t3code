@@ -6,9 +6,11 @@ import type { PullRequestDetail, PullRequestActionInput } from "@t3tools/contrac
 import { DEFAULT_PROVIDER_FALLBACK_POLICY } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Issues from "../issue/IssueService.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Fallback from "../orchestration-v2/ProviderFallbackService.ts";
 import * as ThreadIssues from "../orchestration-v2/ThreadIssueService.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -16,6 +18,7 @@ import * as Instances from "../provider/ProviderInstanceRegistry.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as PullRequests from "../pullRequest/PullRequestService.ts";
 import * as Watches from "../pullRequest/PullRequestWatchService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as Automation from "./IssueAutoFixService.ts";
 
 export const projectId = ProjectId.make("project:test");
@@ -81,6 +84,7 @@ export function fixture({ failFirstLink = false } = {}) {
   const changes: string[] = [];
   const actions: PullRequestActionInput[] = [];
   const watching: boolean[] = [];
+  const removedWorktrees: Array<{ cwd: string; path: string; force?: boolean }> = [];
   const pr = {
     projectId,
     repository: "acme/app",
@@ -192,6 +196,7 @@ export function fixture({ failFirstLink = false } = {}) {
               ...liveThreadShell(id, { activeRunId: null }),
               projectId,
               branch: pr.headBranch,
+              worktreePath: "/tmp/worktrees/issue-7",
               status: "completed" as const,
               branchPullRequest: {
                 ...pr,
@@ -231,6 +236,34 @@ export function fixture({ failFirstLink = false } = {}) {
           };
         }),
     }),
+    Layer.succeed(ProjectStore.ProjectStoreV2, {
+      getShell: (id) =>
+        Effect.succeed(
+          id === projectId
+            ? Option.some({
+                id: projectId,
+                title: "App",
+                workspaceRoot: "/tmp/repo",
+              } as unknown as import("@t3tools/contracts/orchestrationProject").OrchestrationProjectShell)
+            : Option.none(),
+        ),
+    } as Pick<
+      ProjectStore.ProjectStoreV2["Service"],
+      "getShell"
+    > as ProjectStore.ProjectStoreV2["Service"]),
+    Layer.succeed(TaskFolders.TaskFolders, {
+      removeWorktree: (input) =>
+        Effect.sync(() => {
+          removedWorktrees.push({
+            cwd: input.cwd,
+            path: input.path,
+            ...(input.force !== undefined ? { force: input.force } : {}),
+          });
+        }),
+    } as Pick<
+      TaskFolders.TaskFolders["Service"],
+      "removeWorktree"
+    > as TaskFolders.TaskFolders["Service"]),
     Layer.effect(
       Providers.ProviderRegistry,
       Effect.map(Providers.ProviderRegistry, (real) =>
@@ -259,5 +292,16 @@ export function fixture({ failFirstLink = false } = {}) {
     Instances.layerEmpty,
   ).pipe(Layer.provideMerge(base));
   const layer = Automation.layer.pipe(Layer.provide(Fallback.layer), Layer.provideMerge(deps));
-  return { layer, entries, launches, linked, comments, changes, actions, watching, pr };
+  return {
+    layer,
+    entries,
+    launches,
+    linked,
+    comments,
+    changes,
+    actions,
+    watching,
+    removedWorktrees,
+    pr,
+  };
 }

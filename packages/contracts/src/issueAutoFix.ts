@@ -54,6 +54,7 @@ export const IssueAutoFixWorkflow = Schema.Struct({
   autoMergeOnCiPass: Schema.Boolean,
   mergeMethod: Schema.Literals(["squash", "merge", "rebase"]),
   deleteBranchOnMerge: Schema.Boolean,
+  deleteWorktreeOnMerge: Schema.Boolean,
   closeIssueOnMerge: Schema.Boolean,
   extraInstructions: Schema.String.check(Schema.isMaxLength(16000)),
 });
@@ -117,6 +118,7 @@ export const ISSUE_AUTO_FIX_DEFAULTS = {
     autoMergeOnCiPass: false,
     mergeMethod: "squash",
     deleteBranchOnMerge: true,
+    deleteWorktreeOnMerge: true,
     closeIssueOnMerge: true,
     extraInstructions: "",
   },

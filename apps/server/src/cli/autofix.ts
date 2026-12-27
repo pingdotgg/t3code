@@ -15,7 +15,7 @@ import { baseDirFlag } from "./config.ts";
 import { withServiceRpc } from "./serviceRpc.ts";
 
 const decodeRule = Schema.decodeEffect(IssueAutoFixUpsertRuleInput);
-const common = { baseDir: baseDirFlag, json: Flag.Boolean("json") };
+const common = { baseDir: baseDirFlag, json: Flag.Boolean("json").pipe(Flag.withDefault(false)) };
 const ruleId = Argument.String("ruleId");
 const runId = Argument.String("runId");
 const many = (name: string) => Flag.String(name).pipe(Flag.atLeast(0));
@@ -61,11 +61,12 @@ const create = Command.make("create", {
   branchPrefix: Flag.String("branch-prefix").pipe(
     Flag.withDefault(ISSUE_AUTO_FIX_DEFAULTS.workflow.branchPrefix),
   ),
-  autoMergeOnCiPass: Flag.Boolean("auto-merge"),
+  autoMergeOnCiPass: Flag.Boolean("auto-merge").pipe(Flag.withDefault(false)),
   mergeMethod: Flag.Literals("merge-method", ["squash", "merge", "rebase"]).pipe(
     Flag.withDefault("squash"),
   ),
-  noTiers: Flag.Boolean("no-tiers"),
+  keepWorktree: Flag.Boolean("keep-worktree").pipe(Flag.withDefault(false)),
+  noTiers: Flag.Boolean("no-tiers").pipe(Flag.withDefault(false)),
 }).pipe(
   Command.withHandler(
     Effect.fn("cli.autofix.create")(function* (flags) {
@@ -88,6 +89,7 @@ const create = Command.make("create", {
           branchPrefix: flags.branchPrefix,
           autoMergeOnCiPass: flags.autoMergeOnCiPass,
           mergeMethod: flags.mergeMethod,
+          deleteWorktreeOnMerge: !flags.keepWorktree,
         },
         modelPolicy: { useProviderFallbackTiers: !flags.noTiers },
       });

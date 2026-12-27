@@ -118,6 +118,9 @@ it.effect(
       yield* advance;
       expect(f.changes).toEqual(["Done"]);
       expect(f.actions[1]?.action).toBe("delete-branch");
+      expect(f.removedWorktrees).toEqual([
+        { cwd: "/tmp/repo", path: "/tmp/worktrees/issue-7", force: false },
+      ]);
       expect((yield* service.listRuns({})).runs[0]?.status).toBe("merged");
     }).pipe(Effect.provide(f.layer));
   },

@@ -7,13 +7,16 @@ import {
 } from "@t3tools/contracts/issueAutoFix";
 import type { PullRequestDetail, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { buildAutoFixPrompt } from "@t3tools/shared/issueAutoFix";
+import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
 import { providerUnavailableReason } from "@t3tools/shared/providerFallback";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Issues from "../issue/IssueService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as Fallback from "../orchestration-v2/ProviderFallbackService.ts";
 import * as ThreadIssues from "../orchestration-v2/ThreadIssueService.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
@@ -24,6 +27,7 @@ import * as Watches from "../pullRequest/PullRequestWatchService.ts";
 import { resolveBranchTarget } from "../pullRequest/pullRequestTarget.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 function checksState(pr: PullRequestDetail) {
   const rollup = rollupCheckStatuses(pr.checks.map((check) => check.status));
@@ -44,6 +48,8 @@ export const makeWorkflow = Effect.gen(function* () {
   const prs = yield* PullRequests.PullRequestService;
   const watches = yield* Watches.PullRequestWatchService;
   const issues = yield* Issues.IssueService;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const taskFolders = yield* TaskFolders.TaskFolders;
 
   const chooseModel = Effect.fn("IssueAutoFixService.chooseModel")(function* ({
     projectId,
@@ -305,18 +311,47 @@ export const makeWorkflow = Effect.gen(function* () {
           yield* issues.setState({ ...issueRef, state: state.name });
         }
       }
+      const warnings: string[] = [];
       if (workflow.deleteBranchOnMerge && pr.viewerPermissions.actions.includes("delete-branch")) {
         const deleted = yield* prs
           .runAction({ ...ref, action: "delete-branch" })
           .pipe(Effect.result);
-        if (deleted._tag === "Failure")
-          return {
-            ...next,
-            status: "merged" as const,
-            error: "Merged, but the source branch could not be deleted.",
-          };
+        if (deleted._tag === "Failure") {
+          warnings.push("the source branch could not be deleted");
+        }
       }
-      return { ...next, status: "merged" as const };
+      if (workflow.deleteWorktreeOnMerge && thread.worktreePath) {
+        const projectShell = yield* projects
+          .getShell(projectId)
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        const workspaceRoot = Option.isSome(projectShell) ? projectShell.value.workspaceRoot : null;
+        if (
+          workspaceRoot &&
+          thread.worktreePath !== workspaceRoot &&
+          !isSameOrInsideProjectPath(thread.worktreePath, workspaceRoot)
+        ) {
+          if (thread.activeRunId !== null) {
+            warnings.push("the worktree is still in use by an active turn");
+          } else {
+            const removed = yield* taskFolders
+              .removeWorktree({
+                cwd: workspaceRoot,
+                path: thread.worktreePath,
+                force: false,
+                projectCommands: "request-not-permitted",
+              })
+              .pipe(Effect.result);
+            if (removed._tag === "Failure") {
+              warnings.push("the worktree could not be removed");
+            }
+          }
+        }
+      }
+      return {
+        ...next,
+        status: "merged" as const,
+        error: warnings.length > 0 ? `Merged, but ${warnings.join(" and ")}.` : null,
+      };
     }
     if (workflow.enablePrAutoFixCi && run.status !== "ci_watching") {
       yield* watches.setWatching({
