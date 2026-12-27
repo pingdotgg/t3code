@@ -1826,6 +1826,27 @@ it("says whether a lone file change created or edited its file, as apps/web (#57
   assert.strictEqual(label("create", "running"), "Creating acme-widgets/src/math.ts");
 });
 
+it("a group whose edits all failed or were declined changed no files, as apps/web (#66250)", () => {
+  const edit = (ordinal: number, file: string, status: "failed" | "cancelled") =>
+    item(ordinal, {
+      id: `change-${file}`,
+      type: "file_change",
+      status,
+      ...(status === "cancelled" ? { toolNonExecutionKind: "declined" } : {}),
+      fileName: `/repos/acme-widgets/src/${file}`,
+      operation: "edit",
+      diffStr: "@@ -1 +1 @@\n-a\n+b\n",
+    });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [edit(0, "a.ts", "failed"), edit(1, "b.ts", "cancelled")],
+  });
+  const group = snapshot.rows.find((row) => row._tag === "WorkGroup");
+  assert(group?._tag === "WorkGroup");
+  assert.strictEqual(group.summary, "Tried to change 2 files");
+});
+
 it("lists a rewound turn's file edits, whose diff the panel closes (#51487)", () => {
   const edit = item(1, {
     id: "edit-1",

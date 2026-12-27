@@ -1100,8 +1100,9 @@ export function subagentMemberOf(
 const stringify = (value: unknown): string =>
   value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
-function lifecycleStatus(status: OrchestrationV2TurnItem["status"]) {
-  switch (status) {
+/** apps/web projectedWorkEntryStatus: a call the user turned down reads as declined. */
+function lifecycleStatus(item: OrchestrationV2TurnItem) {
+  switch (item.status) {
     case "pending":
     case "running":
     case "waiting":
@@ -1113,7 +1114,9 @@ function lifecycleStatus(status: OrchestrationV2TurnItem["status"]) {
     case "failed":
       return "failed" as const;
     default:
-      return "stopped" as const;
+      return item.toolNonExecutionKind === "declined"
+        ? ("declined" as const)
+        : ("stopped" as const);
   }
 }
 
@@ -1191,7 +1194,7 @@ function presentationEntry(
     createdAt: iso(item.startedAt ?? item.updatedAt),
     tone: entryTone(item),
     itemType: item.type,
-    toolLifecycleStatus: lifecycleStatus(item.status),
+    toolLifecycleStatus: lifecycleStatus(item),
     structuredPayload: item,
     ...extractToolActivityPresentation(item),
   } as const;
@@ -1658,7 +1661,7 @@ export function workEntryThreadRead(
   if (item?.type !== "dynamic_tool" || target === null) return null;
   const status = t3ToolResultIndicatesFailure(item.output)
     ? "failed"
-    : liveActivityToolStatus(lifecycleStatus(item.status), presentTense);
+    : liveActivityToolStatus(lifecycleStatus(item), presentTense);
   // apps/web names no idle read.
   return status === "idle" ? null : { ...target.ref, title: target.title, status };
 }
