@@ -342,7 +342,12 @@ describe("DesktopBackendManager", () => {
               }
               const fd4 = command.options.additionalFds?.fd4;
               if (typeof fd4 === "object" && fd4.type === "input" && fd4.stream) {
-                telemetryJson = yield* fd4.stream.pipe(Stream.decodeText(), Stream.mkString);
+                // On Windows this stream stays open for the stop request.
+                telemetryJson = yield* fd4.stream.pipe(
+                  Stream.decodeText(),
+                  Stream.take(1),
+                  Stream.mkString,
+                );
               }
             }
 
