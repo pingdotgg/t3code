@@ -107,6 +107,7 @@ import {
   fileQuotePreview,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
+  resolveOwnMessageTitle,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withLiteralBareMarkers,
@@ -152,6 +153,7 @@ import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@t3too
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import type { OwnMessageNavigation, OwnMessagePosition } from "./floating-working-control";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
@@ -164,6 +166,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -173,6 +176,7 @@ import {
   type ComponentPropsWithRef,
   type Dispatch,
   type ReactNode,
+  type Ref,
   type RefObject,
   type SetStateAction,
 } from "react";
@@ -541,6 +545,8 @@ export interface ThreadFeedProps {
   readonly usesAutomaticContentInsets?: boolean;
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
+  readonly ownMessageNavigationRef?: Ref<OwnMessageNavigation>;
+  readonly onOwnMessagePositionChange?: (position: OwnMessagePosition | null) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly canCiteInThread?: boolean;
@@ -4593,6 +4599,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // still leave it hundreds of points short of the end; isAtEnd stays true through that.
   const settling = props.feed.length > 0 && landedListKey !== feedThreadKey;
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [ownMessagesOpen, setOwnMessagesOpen] = useState(false);
+  // The message last jumped to, until that jump lands, so a rapid second tap advances from it.
+  const pendingOwnMessageRef = useRef<MessageId | null>(null);
+  const reportedPositionRef = useRef("null");
   const reportMetrics = (ready: boolean) => {
     const state = listRef.current?.getState();
     if (!state) return;
@@ -4608,6 +4618,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
     // user leaving the end; only a scroll away stops end following.
     onIsAtEndChange?.(settling || state.isAtEnd || state.isFollowingEnd);
+    reportOwnMessagePosition();
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
@@ -4681,6 +4692,67 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
+  const ownMessages = useMemo(
+    () =>
+      presentedFeed.flatMap((entry, index) => {
+        const title = entry.type === "message" ? resolveOwnMessageTitle(entry.message) : null;
+        return entry.type !== "message" || title === null
+          ? []
+          : [{ index, id: entry.message.id, title }];
+      }),
+    [presentedFeed],
+  );
+  function locateOwnMessages() {
+    const state = listRef.current?.getState();
+    if (!state || state.dataKey !== feedThreadKey) return null;
+    const pending = ownMessages.findIndex(({ id }) => id === pendingOwnMessageRef.current);
+    if (pending >= 0) {
+      const [previous, next] = [ownMessages[pending - 1], ownMessages[pending + 1]];
+      return { current: pending + 1, previous, next };
+    }
+    // Row positions exclude the list header and container padding.
+    const listTop = headerSizeRef.current + FEED_PADDING_TOP;
+    const top = state.scroll + anchorTopInset + CHAT_LIST_ANCHOR_OFFSET - listTop;
+    const reached =
+      ownMessages.findLastIndex(({ index }) => state.positionAtIndex(index) <= top + 8) + 1;
+    const last = ownMessages[reached - 1];
+    const atTop = last !== undefined && state.positionAtIndex(last.index) >= top - 8;
+    return {
+      current: Math.max(1, reached),
+      previous: ownMessages[reached - (atTop ? 2 : 1)],
+      next: state.distanceFromEnd <= 2 ? undefined : ownMessages[reached],
+    };
+  }
+  function reportOwnMessagePosition() {
+    const located = locateOwnMessages();
+    if (!located && ownMessages.length > 0) return;
+    const position =
+      located && ownMessages.length > 0
+        ? {
+            threadKey: feedThreadKey,
+            current: located.current,
+            total: ownMessages.length,
+            hasPrevious: located.previous !== undefined,
+            hasNext: located.next !== undefined,
+          }
+        : null;
+    const key = JSON.stringify(position);
+    if (key === reportedPositionRef.current) return;
+    reportedPositionRef.current = key;
+    props.onOwnMessagePositionChange?.(position);
+  }
+  function jumpToOwnMessage(id: MessageId) {
+    pendingOwnMessageRef.current = id;
+    setOpenAnchorMessageId(id);
+    reportOwnMessagePosition();
+  }
+  useImperativeHandle(props.ownMessageNavigationRef, () => ({
+    jump: (direction) => {
+      const target = locateOwnMessages()?.[direction];
+      if (target) jumpToOwnMessage(target.id);
+    },
+    openPicker: () => setOwnMessagesOpen(true),
+  }));
   const jumpRunId =
     jumpReady &&
     !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
@@ -4798,6 +4870,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
     void Promise.resolve(positioning).then(() => {
       if (cancelled || listRef.current !== list) return;
+      if (!jumpsToOpenAnchor || pendingOwnMessageRef.current === jumpToMessageId) {
+        pendingOwnMessageRef.current = null;
+        reportOwnMessagePosition();
+      }
       if (jumpsToOpenAnchor) {
         setOpenAnchorMessageId(null);
         setLandedListKey(feedThreadKey);
@@ -5620,6 +5696,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onScroll={handleScroll}
             onScrollBeginDrag={(event) => {
               isDraggingRef.current = true;
+              pendingOwnMessageRef.current = null;
               keyboardDismissDragOriginRef.current =
                 Platform.OS === "ios" && KeyboardController.isVisible()
                   ? event.nativeEvent.contentOffset.y
@@ -5701,6 +5778,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               horizontalPadding={horizontalPadding}
             />
           </View>
+        ) : null}
+        {ownMessagesOpen ? (
+          <Sheet title={gt`Your messages`} onClose={() => setOwnMessagesOpen(false)}>
+            <ScrollView
+              contentInsetAdjustmentBehavior="automatic"
+              contentContainerStyle={{ padding: 16 }}
+            >
+              <ListSection>
+                {ownMessages.map(({ id, title }) => (
+                  <ListActionRow
+                    key={id}
+                    label={title || gt`User message`}
+                    onPress={() => {
+                      setOwnMessagesOpen(false);
+                      jumpToOwnMessage(id);
+                    }}
+                  />
+                ))}
+              </ListSection>
+            </ScrollView>
+          </Sheet>
         ) : null}
         <VideoPreviewModal
           source={expandedVideo}
