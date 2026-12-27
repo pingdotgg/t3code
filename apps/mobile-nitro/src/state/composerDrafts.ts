@@ -134,7 +134,8 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
-let writes: Promise<void> = Promise.resolve();
+/** Resolves with whether the drafts reached the file. */
+let writes: Promise<boolean> = Promise.resolve(true);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function mergeNewChatPicks(
@@ -200,7 +201,7 @@ function save() {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
     .then(load)
-    .then(() => {
+    .then(async () => {
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -231,7 +232,7 @@ function save() {
               ],
         ),
       );
-      return t3Platform().writeCacheFile(
+      await t3Platform().writeCacheFile(
         DRAFTS_FILE,
         encodeDocument({
           version: 1,
@@ -239,9 +240,10 @@ function save() {
           ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
         }),
       );
+      return true;
     })
     // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    .catch(() => false);
 }
 
 function scheduleSave() {
@@ -253,7 +255,7 @@ function scheduleSave() {
 }
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+export function flushComposerDrafts(): Promise<boolean> {
   if (timer !== undefined) {
     clearTimeout(timer);
     timer = undefined;

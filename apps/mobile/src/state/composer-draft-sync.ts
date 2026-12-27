@@ -13,6 +13,7 @@ import { writeFileAtomically } from "../lib/atomic-file";
 import { appAtomRegistry } from "./atom-registry";
 import {
   composerDraftTextsAtom,
+  flushComposerDrafts,
   replaceComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
@@ -41,6 +42,7 @@ export function installComposerDraftSync(): () => void {
     save: (saved) => {
       // A failed write leaves the last one, which the next connection reconciles from.
       writes = writes
+        .then(flushComposerDrafts)
         .then(async () => writeFileAtomically(await syncFile(), saved))
         .catch(() => undefined);
     },
@@ -55,7 +57,10 @@ export function installComposerDraftSync(): () => void {
   };
 }
 
-/** Call before these environments' drafts leave the device, so the server keeps its copies. */
-export function releaseComposerDraftSync(environmentIds: Iterable<EnvironmentId>): void {
-  sync?.release(environmentIds);
+/**
+ * Call before these environments' drafts leave the device, so the server keeps its copies.
+ * Returns how to resume if they stay.
+ */
+export function releaseComposerDraftSync(environmentIds: Iterable<EnvironmentId>): () => void {
+  return sync?.release(environmentIds) ?? (() => {});
 }

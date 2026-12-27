@@ -26,7 +26,8 @@ describe("reconcileComposerDraft", () => {
     ["does not bring back a sent draft whose reply was lost", "", "fix it", "fix it", ""],
   ])("%s", (_name, local, text, unanswered, expected) => {
     const remote = { text, revision: 2 };
-    expect(reconcileComposerDraft({ local, base, remote, unanswered })).toEqual({
+    const lost = new Set(unanswered === undefined ? [] : [unanswered]);
+    expect(reconcileComposerDraft({ local, base, remote, unanswered: lost })).toEqual({
       local: expected,
       base: remote,
     });
@@ -34,19 +35,25 @@ describe("reconcileComposerDraft", () => {
 });
 
 /** A device whose drafts and last sync were read from disk, connected to a server it can drive. */
-async function openDevice(drafts: Record<string, string | null>, saved: object) {
+async function openDevice(
+  drafts: Record<string, string | null>,
+  saved: Record<string, { text: string; revision: number }>,
+) {
   vi.useFakeTimers();
   const registry = AtomRegistry.make();
   const draftsAtom = Atom.make(drafts).pipe(Atom.keepAlive);
   const events = Atom.make<AsyncResult.AsyncResult<ComposerDraftsEvent>>(
     AsyncResult.initial(),
   ).pipe(Atom.keepAlive);
-  const catalogValueAtom = Atom.make({
-    isReady: true,
-    entries: new Map([[environmentId, { enabled: true }]]),
-  } as unknown as EnvironmentCatalogState).pipe(Atom.keepAlive);
+  const catalogOf = (...entries: Array<[EnvironmentId, { enabled: boolean }]>) =>
+    ({ isReady: true, entries: new Map(entries) }) as unknown as EnvironmentCatalogState;
+  const catalogValueAtom = Atom.make(catalogOf([environmentId, { enabled: true }])).pipe(
+    Atom.keepAlive,
+  );
   const writes: Array<ComposerDraftWriteInput> = [];
-  const online = Promise.withResolvers<void>();
+  const saves: Array<string> = [];
+  let server = { threadId, ...(saved[key] ?? { text: "", revision: 0 }) };
+  let reply = Promise.withResolvers<void>();
   const sync = startComposerDraftSync({
     registry,
     atoms: {
@@ -56,13 +63,9 @@ async function openDevice(drafts: Record<string, string | null>, saved: object) 
         run: (_registry, { input }) =>
           Effect.suspend(() => {
             writes.push(input);
-            const { text } = input;
-            return Effect.promise(() => online.promise).pipe(
-              Effect.as({
-                applied: true,
-                draft: { threadId, text, revision: input.baseRevision + 1 },
-              }),
-            );
+            const applied = input.baseRevision === server.revision;
+            if (applied) server = { threadId, text: input.text, revision: server.revision + 1 };
+            return Effect.promise(() => reply.promise).pipe(Effect.as({ applied, draft: server }));
           }),
       },
     },
@@ -71,7 +74,7 @@ async function openDevice(drafts: Record<string, string | null>, saved: object) 
     apply: (_thread, text) =>
       registry.update(draftsAtom, (current) => ({ ...current, [key]: text })),
     load: async () => JSON.stringify(saved),
-    save: () => {},
+    save: (text) => saves.push(text),
   });
   await vi.advanceTimersByTimeAsync(0);
   return {
@@ -79,7 +82,15 @@ async function openDevice(drafts: Record<string, string | null>, saved: object) 
     writes,
     text: () => registry.get(draftsAtom)[key],
     type: (text: string | null) => registry.update(draftsAtom, (all) => ({ ...all, [key]: text })),
-    answerWrites: () => online.resolve(),
+    saves,
+    answerWrites: () => reply.resolve(),
+    loseReply: () => {
+      reply.reject(new Error("disconnected"));
+      reply = Promise.withResolvers();
+      reply.resolve();
+    },
+    setCatalog: (...entries: Parameters<typeof catalogOf>) =>
+      registry.set(catalogValueAtom, catalogOf(...entries)),
     receive: (event: ComposerDraftsEvent) => registry.set(events, AsyncResult.success(event)),
     [Symbol.dispose]: () => {
       sync.dispose();
@@ -113,6 +124,36 @@ describe("startComposerDraftSync", () => {
     ]);
   });
 
+  it("a message sent while a save loses its reply is cleared on the server too", async () => {
+    const old = { text: "old", revision: 1 };
+    using device = await openDevice({ [key]: "old" }, { [key]: old });
+    device.receive({ snapshot: true, drafts: [{ threadId, ...old }] });
+    device.type("fix");
+    device.sync.flush();
+    device.type("");
+    await vi.runAllTimersAsync();
+    device.loseReply();
+    await vi.runAllTimersAsync();
+    expect(device.text()).toBe("");
+    expect(device.writes.at(-1)).toEqual({ threadId, text: "", baseRevision: 2 });
+  });
+
+  it("forgets a removed environment's drafts, even disabled or still saving", async () => {
+    using saving = await openDevice({}, {});
+    saving.receive({ snapshot: true, drafts: [] });
+    saving.type("fix");
+    saving.sync.flush();
+    saving.setCatalog();
+    saving.answerWrites();
+    await vi.runAllTimersAsync();
+    expect(saving.saves.at(-1)).toBe("{}");
+
+    using disabled = await openDevice({ [key]: "fix" }, { [key]: { text: "fix", revision: 1 } });
+    disabled.setCatalog([environmentId, { enabled: false }]);
+    disabled.setCatalog();
+    expect(disabled.saves.at(-1)).toBe("{}");
+  });
+
   it("leaves a draft with attachments alone until it is sent", async () => {
     const saved = { [key]: { text: "fix", revision: 1 } };
     using device = await openDevice({ [key]: null }, saved);
@@ -126,9 +167,11 @@ describe("startComposerDraftSync", () => {
   it("signing out of an environment does not clear its drafts on the server", async () => {
     using device = await openDevice({ [key]: "fix" }, { [key]: { text: "fix", revision: 1 } });
     device.receive({ snapshot: true, drafts: [{ threadId, text: "fix", revision: 1 }] });
-    device.sync.release([environmentId]);
+    const resume = device.sync.release([environmentId]);
     device.type("");
     await vi.runAllTimersAsync();
     expect(device.writes).toEqual([]);
+    resume();
+    expect(device.text()).toBe("fix");
   });
 });

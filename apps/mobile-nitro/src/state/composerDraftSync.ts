@@ -9,7 +9,11 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { draftAttachmentKeysAtom } from "./composerAttachments.ts";
-import { composerDraftTextsAtom, waitForComposerDraftsLoaded } from "./composerDrafts.ts";
+import {
+  composerDraftTextsAtom,
+  flushComposerDrafts,
+  waitForComposerDraftsLoaded,
+} from "./composerDrafts.ts";
 import { environmentCatalog } from "./environmentCatalog.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { reviewCommentThreadKeysAtom, waitForReviewCommentsLoaded } from "./reviewComments.ts";
@@ -29,6 +33,7 @@ export function installComposerDraftSync(
   /** Shows the text in the thread's composer if it is open, else saves it as the draft. */
   apply: (thread: ScopedThreadRef, text: string) => void,
 ): () => void {
+  let writes: Promise<void> = Promise.resolve();
   const sync = startComposerDraftSync({
     registry: appAtomRegistry,
     atoms: createComposerDraftAtoms(connectionAtomRuntime),
@@ -41,10 +46,13 @@ export function installComposerDraftSync(
         .readCacheFile(SYNC_FILE)
         .catch(() => null);
     },
-    save: (saved) =>
-      t3Platform()
-        .writeCacheFile(SYNC_FILE, saved)
-        .catch(() => undefined),
+    save: (saved) => {
+      writes = writes
+        .then(async () => {
+          if (await flushComposerDrafts()) await t3Platform().writeCacheFile(SYNC_FILE, saved);
+        })
+        .catch(() => undefined);
+    },
   });
   const stopFlush = onAppStateChange((state) => {
     if (state !== "active") sync.flush();

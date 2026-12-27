@@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import {
   composerDraftHasNonPromptContent,
+  flushComposerDrafts,
   resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
@@ -53,7 +54,7 @@ export function startWebComposerDraftSync(): void {
     },
     save: (saved) => {
       try {
-        window.localStorage.setItem(STORAGE_KEY, saved);
+        if (flushComposerDrafts()) window.localStorage.setItem(STORAGE_KEY, saved);
       } catch {
         // Without it, a restart treats this device's drafts as never synced.
       }

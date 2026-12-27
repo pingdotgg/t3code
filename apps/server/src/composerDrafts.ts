@@ -34,13 +34,13 @@ const make = Effect.gen(function* () {
   const columns = sql`draft.thread_id AS "threadId", draft.text, draft.revision`;
 
   const readSince = Effect.fn("ComposerDraftService.readSince")(
-    function* (revision: number) {
+    function* (revision: number, snapshot: boolean) {
       const rows = yield* sql`
         SELECT ${columns}
         FROM composer_drafts AS draft
         JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
         WHERE draft.revision > ${revision} AND thread.deleted_at IS NULL
-          AND (${revision} > 0 OR draft.text <> '')
+          AND (${snapshot ? 0 : 1} OR draft.text <> '')
         ORDER BY draft.revision
       `.pipe(NodeSqliteClient.readOnly);
       return yield* decodeRows(rows);
@@ -57,7 +57,7 @@ const make = Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
         let seen = 0;
         const read = (snapshot: boolean) =>
-          Effect.suspend(() => readSince(snapshot ? 0 : seen)).pipe(
+          Effect.suspend(() => readSince(seen, snapshot)).pipe(
             Effect.map((drafts): ComposerDraftsEvent => {
               seen = drafts.at(-1)?.revision ?? seen;
               return { snapshot, drafts };

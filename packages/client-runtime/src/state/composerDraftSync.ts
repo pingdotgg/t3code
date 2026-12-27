@@ -34,17 +34,17 @@ const encodeSyncedDrafts = Schema.encodeSync(SyncedDrafts);
 
 /**
  * Settles this device's text with the server's. `base` is what the two last agreed on, and
- * `unanswered` is a write whose reply was lost, so finding it on the server is not a conflict.
+ * `unanswered` holds writes whose reply was lost, so finding one on the server is not a conflict.
  */
 export function reconcileComposerDraft(input: {
   readonly local: string;
   readonly base: SyncedDraft;
   readonly remote: SyncedDraft;
-  readonly unanswered?: string | undefined;
+  readonly unanswered?: ReadonlySet<string> | undefined;
 }): { readonly local: string; readonly base: SyncedDraft } {
   const { local, base, remote, unanswered } = input;
   if (remote.revision === base.revision) return { local, base };
-  if (remote.text === unanswered) return { local, base: remote };
+  if (unanswered?.has(remote.text)) return { local, base: remote };
   if (local === base.text) return { local: remote.text, base: remote };
   if (local.includes(remote.text)) return { local, base: remote };
   if (remote.text.includes(local)) return { local: remote.text, base: remote };
@@ -74,8 +74,11 @@ type ComposerDraftAtoms = ReturnType<typeof createComposerDraftAtoms>;
 export interface ComposerDraftSync {
   /** Sends pending edits now, for an app about to lose its timers. */
   readonly flush: () => void;
-  /** Stops syncing environments whose drafts are about to leave this device, so that is no clear. */
-  readonly release: (environmentIds: Iterable<EnvironmentId>) => void;
+  /**
+   * Stops syncing environments whose drafts are about to leave this device, so that is no clear.
+   * Returns how to pick them up again if the drafts stay after all.
+   */
+  readonly release: (environmentIds: Iterable<EnvironmentId>) => () => void;
   readonly dispose: () => void;
 }
 
@@ -91,18 +94,20 @@ export function startComposerDraftSync(input: {
   readonly apply: (thread: ScopedThreadRef, text: string) => void;
   /** Resolves with the last `save` once this device's drafts are in `draftsAtom`. */
   readonly load: () => Promise<string | null | undefined>;
+  /** Must wait for `draftsAtom` to be saved: a base newer than its draft reads as an edit. */
   readonly save: (saved: string) => unknown;
 }): ComposerDraftSync {
   const { registry } = input;
   const bases = new Map<string, SyncedDraft>();
   const remotes = new Map<string, SyncedDraft>();
-  const unanswered = new Map<string, string>();
-  const writing = new Set<string>();
+  const unanswered = new Map<string, Set<string>>();
+  const writing = new Map<string, symbol>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const subscriptions = new Map<EnvironmentId, () => void>();
   /** Environments whose snapshot arrived. An older server never sends one. */
   const live = new Set<EnvironmentId>();
   const released = new Set<EnvironmentId>();
+  let catalogIds: ReadonlySet<EnvironmentId> = new Set();
   const stops: Array<() => void> = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -123,7 +128,6 @@ export function startComposerDraftSync(input: {
   const setBase = (key: string, base: SyncedDraft) => {
     if (bases.get(key) === base) return;
     bases.set(key, base);
-    // After the drafts themselves are saved: a base newer than its draft reads as an edit.
     // oxlint-disable-next-line effecttsgo/global-timers -- a plain store callback, outside Effect.
     saveTimer ??= setTimeout(save, SYNC_DELAY_MS);
   };
@@ -147,12 +151,15 @@ export function startComposerDraftSync(input: {
       if (read(key) !== next.local) return;
     }
     setBase(key, next.base);
+    // The server refuses a late write based on an older revision, so none of them can land now.
+    if (next.base !== base) unanswered.delete(key);
     if (next.local !== next.base.text) void write(key, ref, next.local, next.base.revision);
   };
 
   const write = async (key: string, ref: ScopedThreadRef, text: string, baseRevision: number) => {
-    writing.add(key);
-    unanswered.set(key, text);
+    const attempt = Symbol(key);
+    writing.set(key, attempt);
+    unanswered.set(key, new Set(unanswered.get(key)).add(text));
     const result = await runAtomCommand(
       registry,
       input.atoms.write,
@@ -162,13 +169,19 @@ export function startComposerDraftSync(input: {
       },
       { reportFailure: false, reportDefect: false },
     );
+    if (disposed || writing.get(key) !== attempt) return;
     writing.delete(key);
-    // The next edit or reconnect tries a failed write again.
-    if (disposed || result._tag === "Failure") return;
-    unanswered.delete(key);
+    if (result._tag === "Failure") {
+      // The next edit or reconnect tries the same text again; one made meanwhile goes out now.
+      if (read(key) !== text) sync(key);
+      return;
+    }
     const { applied, draft } = result.value;
     // Edits made meanwhile are edits of the saved text, not a conflict with it.
-    if (applied) setBase(key, draft);
+    if (applied) {
+      setBase(key, draft);
+      unanswered.delete(key);
+    }
     const known = remotes.get(key)?.revision ?? baseRevision;
     if (draft.revision > known || (!applied && known === baseRevision)) remotes.set(key, draft);
     sync(key);
@@ -203,11 +216,12 @@ export function startComposerDraftSync(input: {
 
   const forget = (environmentId: EnvironmentId) => {
     unsubscribe(environmentId);
-    for (const key of [...bases.keys(), ...remotes.keys()]) {
+    for (const key of [...bases.keys(), ...remotes.keys(), ...writing.keys()]) {
       if (parseScopedThreadKey(key)?.environmentId !== environmentId) continue;
       bases.delete(key);
       remotes.delete(key);
       unanswered.delete(key);
+      writing.delete(key);
     }
     save();
   };
@@ -215,13 +229,13 @@ export function startComposerDraftSync(input: {
   const followCatalog = (catalog: EnvironmentCatalogState) => {
     if (!catalog.isReady) return;
     const enabled = new Set(enabledEnvironmentIds(catalog));
-    for (const environmentId of subscriptions.keys()) {
-      if (!catalog.entries.has(environmentId)) forget(environmentId);
-      else if (!enabled.has(environmentId)) unsubscribe(environmentId);
+    for (const environmentId of catalogIds) {
+      if (!catalog.entries.has(environmentId)) {
+        forget(environmentId);
+        released.delete(environmentId);
+      } else if (!enabled.has(environmentId)) unsubscribe(environmentId);
     }
-    for (const environmentId of released) {
-      if (!catalog.entries.has(environmentId)) released.delete(environmentId);
-    }
+    catalogIds = new Set(catalog.entries.keys());
     for (const environmentId of enabled) {
       if (subscriptions.has(environmentId) || released.has(environmentId)) continue;
       let last: ComposerDraftsEvent | undefined;
@@ -277,6 +291,10 @@ export function startComposerDraftSync(input: {
         released.add(environmentId);
         forget(environmentId);
       }
+      return () => {
+        for (const environmentId of environmentIds) released.delete(environmentId);
+        if (!disposed) followCatalog(registry.get(input.catalogValueAtom));
+      };
     },
     dispose: () => {
       disposed = true;

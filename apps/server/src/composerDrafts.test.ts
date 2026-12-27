@@ -26,6 +26,31 @@ const addThread = (id: string) =>
 it.layer(ComposerDrafts.layer.pipe(Layer.provideMerge(Sqlite.layerMemory)))(
   "ComposerDraftService",
   (it) => {
+    it.effect("a draft saved and sent between two reads arrives as cleared", () =>
+      Effect.gen(function* () {
+        const drafts = yield* ComposerDrafts.ComposerDraftService;
+        const sent = ThreadId.make("sent");
+        const other = ThreadId.make("other");
+        yield* addThread(sent);
+        yield* addThread(other);
+        const pull = yield* Stream.toPull(drafts.subscribe());
+        assert.deepStrictEqual(yield* pull, [{ snapshot: true, drafts: [] }]);
+
+        const typed = yield* drafts.write({ threadId: sent, text: "fix", baseRevision: 0 });
+        const cleared = yield* drafts.write({
+          threadId: sent,
+          text: "",
+          baseRevision: typed.draft.revision,
+        });
+        const next = yield* drafts.write({ threadId: other, text: "next", baseRevision: 0 });
+        assert.deepStrictEqual(yield* pull, [
+          { snapshot: false, drafts: [cleared.draft, next.draft] },
+        ]);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DELETE FROM composer_drafts`;
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("a stale device can neither overwrite a draft nor bring back a sent one", () =>
       Effect.gen(function* () {
         const drafts = yield* ComposerDrafts.ComposerDraftService;

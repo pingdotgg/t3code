@@ -335,6 +335,11 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   });
 }
 
+/** Saves pending draft edits now; false when they could not be saved yet. */
+export function flushComposerDrafts(): boolean {
+  return composerDebouncedStorage.flush();
+}
+
 export const PersistedComposerImageAttachment = Schema.Struct({
   id: Schema.String,
   name: Schema.String,

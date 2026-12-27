@@ -42,7 +42,7 @@ export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntim
     const environmentIds = new Set(
       [...entries.values()].filter(removedWithRelay).map((entry) => entry.target.environmentId),
     );
-    releaseComposerDraftSync(environmentIds);
+    const resumeDraftSync = releaseComposerDraftSync(environmentIds);
     // Backup failure must retain local file owners so a later sign-in can retry.
     yield* Effect.tryPromise({
       // Resolve draft owners against every environment, not just the removed ones.
@@ -58,7 +58,7 @@ export const removeCloudEnvironments = createRuntimeCommand(connectionAtomRuntim
           hasAccountId: accountId !== null,
           cause,
         }),
-    });
+    }).pipe(Effect.tapError(() => Effect.sync(resumeDraftSync)));
     yield* registry.removeRelayEnvironments();
   }),
 });
