@@ -540,6 +540,31 @@ it.effect("a thread that stays quiet gives the turn back without a result", () =
   }),
 );
 
+it.effect(
+  "a cancellation still stops the turn on a peer that cannot stop its delegated tasks",
+  () =>
+    Effect.gen(function* () {
+      const older = peer({
+        t3_thread_interrupt: [
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "Invalid parameters for tool 't3_thread_interrupt': Unknown argument \"delegatedTasks\". Accepted arguments: environmentId, threadId, runId, reason, stop, clientRequestId.",
+          }),
+          { threadId: "thread-1", runId: "turn-1", status: "interrupt_requested" },
+        ],
+      });
+      const stopped = yield* Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.interrupt("thread-1", "env-b", "turn-1", { once: true, delegatedTasks: true }),
+      ).pipe(Effect.provide(older.layer));
+      assert.strictEqual(stopped, "stopped");
+      assert.deepStrictEqual(
+        older.calls.map((call) => "delegatedTasks" in call.arguments),
+        [true, false],
+      );
+    }),
+);
+
 it.effect("a cancellation stop asks once and distinguishes missing turns from link failures", () =>
   Effect.gen(function* () {
     const cases = [
