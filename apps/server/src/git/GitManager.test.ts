@@ -2017,9 +2017,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headRepositoryNameWithOwner: "contributor/codething-mvp",
         headRepositoryOwnerLogin: "contributor",
       };
+      // Another repository has a PR with the same number, fork head and base as origin's.
+      const checkoutUrl = "https://github.com/upstream/codething-mvp/pull/777";
       const { service, calls: providerCalls } = createFakeSourceControlProvider({
         headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
-        pullRequest: forkPr,
+        pullRequest: { ...forkPr, url: checkoutUrl },
         prListByHeadSelector: {
           "contributor:main": [
             {
@@ -2088,13 +2090,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           expect((yield* readOrigin).stdout).toBe(before.stdout);
           redirectFork = false;
           yield* runGit(repoDir, ["config", "--unset", `url.${originDir}.insteadOf`]);
-          yield* runGit(repoDir, ["config", `branch.${alias}.t3-pull-request`, forkPr.url]);
+          yield* runGit(repoDir, ["config", `branch.${alias}.t3-pull-request`, checkoutUrl]);
         }
         const result = yield* open;
         expect(
           (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
         ).toBe("");
         expect(result).toMatchObject({ status: "opened_existing", number: 777 });
+        if (alias === "pr-777/main") {
+          expect(result.url).toBe(checkoutUrl);
+          // With no new commits or explicit base, the first listed PR is still the wrong one.
+          const again = yield* runStackedAction(manager, {
+            cwd: repoDir,
+            action: "create_pr",
+          }).pipe(localSsh);
+          expect(again.push.status).toBe("skipped_not_requested");
+          expect(again.pr).toMatchObject({ status: "opened_existing", url: checkoutUrl });
+        }
         const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
         expect(
           (yield* runGit(repoDir, ["ls-remote", forkDir, "refs/heads/main"])).stdout.split("\t")[0],
@@ -2103,7 +2115,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }
       expect(providerCalls).toContainEqual({
         operation: "getChangeRequest",
-        reference: forkPr.url,
+        reference: checkoutUrl,
       });
     }),
   );

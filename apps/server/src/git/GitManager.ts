@@ -469,7 +469,7 @@ interface BranchHeadContext {
 interface PushedHead {
   readonly remoteName: string;
   readonly upstreamRef: string;
-  readonly verifiedFork?: BranchHeadContext & { readonly baseBranch: string };
+  readonly verifiedFork?: BranchHeadContext & { readonly url: string };
 }
 
 export function pullRequestRepositoryKey(value: string): string | null {
@@ -2697,6 +2697,29 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
+  // A fork head can serve several PRs, even into different repositories with the same base.
+  const checkoutPrNumber = (head: BranchHeadContext) =>
+    head.localBranch === head.headBranch
+      ? undefined
+      : /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(head.localBranch)?.[1];
+
+  const readCheckoutPr = Effect.fnUntraced(function* (
+    cwd: string,
+    head: BranchHeadContext,
+    url: string | null,
+  ) {
+    const number = url
+      ? sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number
+      : checkoutPrNumber(head);
+    if (number === undefined) return null;
+    const provider = head.provider ?? (yield* branchChangeRequestProvider(cwd, head.remoteName));
+    const pr = toPullRequestInfo(
+      yield* provider.getChangeRequest({ cwd, reference: url ?? String(number) }),
+    );
+    if (pr.number !== Number(number) || (url && pr.url !== url)) return null;
+    return pr.state === "open" && matchesBranchHeadContext(pr, head) ? pr : null;
+  });
+
   // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
   const confirmForkHead = Effect.fn("GitManager.confirmForkHead")(
     function* (
@@ -2704,33 +2727,17 @@ export const make = Effect.gen(function* () {
       input: Parameters<GitVcsDriver.ConfirmForkHead>[1],
       onVerified?: (head: PushedHead) => void,
     ) {
-      const head = yield* resolveBranchHeadContext(cwd, input);
-      if (!head.isCrossRepository) return false;
-      // Several open PRs can share this head. Look up the checkout itself when we know its number.
-      const { checkedOutUrl } = input;
-      const number = checkedOutUrl
-        ? sourceControlDefinitions.parseChangeRequestUrl(checkedOutUrl)?.link.number
-        : /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(input.branch)?.[1];
-      const provider = yield* branchChangeRequestProvider(cwd, input.remoteName);
-      let pr: PullRequestInfo | null;
-      if (number !== undefined) {
-        pr = toPullRequestInfo(
-          yield* provider.getChangeRequest({ cwd, reference: checkedOutUrl ?? String(number) }),
-        );
-        if (pr.number !== Number(number) || (checkedOutUrl && pr.url !== checkedOutUrl))
-          return false;
-      } else {
-        if (checkedOutUrl) return false;
-        pr = yield* findOpenPr(cwd, { ...head, provider }, head.preferredHeadSelector);
-      }
-      if (
-        !pr ||
-        pr.state !== "open" ||
-        !pr.isCrossRepository ||
-        !matchesBranchHeadContext(pr, head)
-      ) {
-        return false;
-      }
+      const context = yield* resolveBranchHeadContext(cwd, input);
+      if (!context.isCrossRepository) return false;
+      const head = {
+        ...context,
+        provider: yield* branchChangeRequestProvider(cwd, input.remoteName),
+      };
+      const pr =
+        input.checkedOutUrl || checkoutPrNumber(head)
+          ? yield* readCheckoutPr(cwd, head, input.checkedOutUrl)
+          : yield* findOpenPr(cwd, head, head.preferredHeadSelector);
+      if (!pr?.isCrossRepository) return false;
       const parsed = sourceControlDefinitions.parseChangeRequestUrl(pr.url);
       const repository = resolveHeadRepositoryNameWithOwner(pr);
       if (!parsed || parsed.link.number !== pr.number || !repository) return null;
@@ -2771,7 +2778,7 @@ export const make = Effect.gen(function* () {
       onVerified?.({
         remoteName: input.remoteName,
         upstreamRef: input.upstreamRef,
-        verifiedFork: { ...head, provider, baseBranch: pr.baseRefName },
+        verifiedFork: { ...head, url: pr.url },
       });
       return true;
     },
@@ -3388,21 +3395,27 @@ export const make = Effect.gen(function* () {
             Effect.map(Fiber.join),
           )
         : Effect.succeed({ baseBranch: requestedBase, baseRef: requestedBase });
-    // A fork can have open PRs into several bases. Prefer the checkout's PR unless a base was requested.
-    const lookupBase = requestedBase ?? verifiedFork?.baseBranch;
-    const findExisting = findOpenPr(cwd, headContext, undefined, lookupBase).pipe(
-      Effect.map((existing) =>
-        existing === null
-          ? null
-          : {
-              status: "opened_existing" as const,
-              url: existing.url,
-              number: existing.number,
-              baseBranch: existing.baseRefName,
-              headBranch: existing.headRefName,
-              title: existing.title,
-            },
-      ),
+    const openedExisting = (pr: OpenPrInfo) => ({
+      status: "opened_existing" as const,
+      url: pr.url,
+      number: pr.number,
+      baseBranch: pr.baseRefName,
+      headBranch: pr.headRefName,
+      title: pr.title,
+    });
+    // The host's duplicate check applies only in its default repository. The checkout
+    // can name a PR elsewhere, including when the branch needed no push.
+    if (headContext.isCrossRepository && (verifiedFork || !pushRemoteRef)) {
+      const url =
+        verifiedFork?.url ??
+        (yield* readConfigValueNullable(cwd, checkedOutPullRequestKey(branch)));
+      const checkout = yield* readCheckoutPr(cwd, headContext, url);
+      if (checkout && (requestedBase === undefined || checkout.baseRefName === requestedBase)) {
+        return openedExisting(checkout);
+      }
+    }
+    const findExisting = findOpenPr(cwd, headContext, undefined, requestedBase).pipe(
+      Effect.map((existing) => existing && openedExisting(existing)),
     );
     // A PR opened from the remote branch would leave out commits not pushed yet. The ahead
     // count is against the upstream, which a push to a separate push remote leaves behind.
