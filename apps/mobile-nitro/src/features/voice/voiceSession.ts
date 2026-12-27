@@ -208,11 +208,8 @@ class GlobalVoiceSession {
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
     // A send never fires into a draft the user has left.
-    const pendingSend =
-      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
-        ? null
-        : this.snapshot.pendingSend;
-    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
+    if (!focused) this.cancelPendingSend(ownerKey);
+    this.publish({ ...this.snapshot, focusedOwners });
   }
 
   start(target: VoiceInputTarget): Promise<void> {
@@ -259,7 +256,14 @@ class GlobalVoiceSession {
   }
 
   cancelPendingSend(ownerKey: string): void {
-    if (this.snapshot.pendingSend?.ownerKey === ownerKey) this.setPendingSend(null);
+    const pending = this.snapshot.pendingSend;
+    if (pending?.ownerKey !== ownerKey) return;
+    this.setPendingSend(null);
+    if (pending.committed) this.announceFinished();
+  }
+
+  private announceFinished(): void {
+    t3Platform().announceForAccessibility(m(msg("Voice input finished")));
   }
 
   cancel(ownerKey?: string | null): void {
@@ -344,7 +348,7 @@ class GlobalVoiceSession {
         if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
         } else {
-          t3Platform().announceForAccessibility(m(msg("Voice input finished")));
+          this.announceFinished();
         }
       },
       onStateChange: (state) => this.handleStateChange(state),
