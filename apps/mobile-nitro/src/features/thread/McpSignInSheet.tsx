@@ -28,7 +28,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import { threadEnvironment } from "../../state/threads.ts";
+import { mcpSignInNotices, threadEnvironment } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -59,12 +59,13 @@ export function useMcpSignIn(environmentId: EnvironmentId, item: OrchestrationV2
       : threadEnvironment.mcpSignInStart.permissionAtom(environmentId),
   );
   const signedIn = useAtomValue(
-    notice === null || notice.mcpSignIn === undefined
+    !canSignIn || notice?.mcpSignIn === undefined
       ? NOT_SIGNED_IN
-      : threadEnvironment.mcpSignedInAtom(environmentId, {
+      : mcpSignInNotices.signedInAtom(environmentId, {
           threadId: notice.threadId,
           server: notice.mcpSignIn.server,
           noticeAt: DateTime.toEpochMillis(notice.updatedAt),
+          requested: notice.mcpSignIn.requested === true,
         }),
   );
   const settings = useAtomValue(

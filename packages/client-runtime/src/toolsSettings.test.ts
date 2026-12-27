@@ -1,11 +1,18 @@
 import {
+  McpServerName,
   suggestMcpServerName,
   type AgentMcpServer,
   type McpServerConfig,
 } from "@t3tools/contracts/agentTools";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpGatewayServers, McpGatewayServersInput } from "@t3tools/contracts/provider";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isAgentMcpServerInT3 } from "./toolsSettings.ts";
+import { createMcpSignInNoticeAtoms, isAgentMcpServerInT3 } from "./toolsSettings.ts";
 
 const transport = { type: "http", url: "https://tracker.example/mcp", headers: [] } as const;
 const agentServer = (
@@ -67,5 +74,52 @@ describe("isAgentMcpServerInT3", () => {
         isAgentMcpServerInT3(agentServer("s", found), { s: { enabled: true, transport: own } }),
       ).toBe(expected);
     }
+  });
+});
+
+describe("createMcpSignInNoticeAtoms", () => {
+  it("settles a requested notice from the list its thread's server is in", () => {
+    const environmentId = EnvironmentId.make("environment");
+    const projectId = ProjectId.make("project");
+    const inProject = ThreadId.make("in-project");
+    const elsewhere = ThreadId.make("elsewhere");
+    const requests: Array<McpGatewayServersInput> = [];
+    const notices = createMcpSignInNoticeAtoms({
+      serverEnvironment: {
+        settingsValueAtom: () =>
+          Atom.make({
+            ...DEFAULT_SERVER_SETTINGS,
+            mcpServers: { tracker: saved },
+            projectSettingsOverrides: { [projectId]: { mcpServers: { tracker: saved } } },
+          }),
+        mcpGatewayServers: ({ input }) =>
+          Atom.make(() => {
+            requests.push(input);
+            const signIn = input.projectId === undefined ? "signed-out" : "signed-in";
+            return AsyncResult.success<McpGatewayServers>({
+              enabled: true,
+              servers: [{ name: McpServerName.make("tracker"), summary: "", signIn }],
+              ...input,
+            });
+          }),
+      },
+      mcpSignedInAtom: (_environmentId, { noticeAt }) => Atom.make(noticeAt === 0),
+      threadShellAtom: ({ threadId }) =>
+        Atom.make({ projectId: threadId === inProject ? projectId : ProjectId.make("other") }),
+    });
+    const registry = AtomRegistry.make();
+    const signedIn = (threadId: ThreadId, noticeAt: number, requested = true) =>
+      registry.get(
+        notices.signedInAtom(environmentId, { threadId, server: "tracker", noticeAt, requested }),
+      );
+
+    // Neither a sign-in made from the notice itself nor another kind of notice needs a request.
+    expect(signedIn(inProject, 0)).toBe(true);
+    expect(signedIn(inProject, 1, false)).toBe(false);
+    expect(requests).toEqual([]);
+
+    expect(signedIn(inProject, 1)).toBe(true);
+    expect(requests).toEqual([{ projectId }]);
+    expect(signedIn(elsewhere, 1)).toBe(false);
   });
 });

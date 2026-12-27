@@ -66,7 +66,7 @@ import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { serverEnvironment } from "../../state/server";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, mcpSignInNotices, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
@@ -1219,11 +1219,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const [mcpSignInOpen, setMcpSignInOpen] = useState(false);
   const signInNotice = row.projectedItem.item;
   const mcpSignedIn = useAtomValue(
-    signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
-      ? threadEnvironment.mcpSignedInAtom(props.environmentId, {
+    canSignInToMcp && signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
+      ? mcpSignInNotices.signedInAtom(props.environmentId, {
           threadId: signInNotice.threadId,
           server: signInNotice.mcpSignIn.server,
           noticeAt: DateTime.toEpochMillis(signInNotice.updatedAt),
+          requested: signInNotice.mcpSignIn.requested === true,
         })
       : NOT_SIGNED_IN,
   );

@@ -1,21 +1,15 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { threadMcpServerList } from "@t3tools/client-runtime/tools-settings";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
-import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { formatEnvironmentQueryError } from "../../state/query";
+import { mcpSignInNotices, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { McpServerIcon } from "../McpServerIcon";
 import { Button } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
 import { WorkLogRow } from "./WorkLog";
-
-const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId ?? null;
 
 /**
  * The sign-in that finishes a server an agent just added for the user: a card with the server's
@@ -38,25 +32,11 @@ export function McpSignInCard({
   const gt = useGT();
   const m = useMessages();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
-  const signedInHere = useAtomValue(
-    threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
+  const signedIn = useAtomValue(
+    mcpSignInNotices.signedInAtom(environmentId, { threadId, server, noticeAt, requested: true }),
   );
-  const projectId = useAtomValue(
-    environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId)),
-    selectProjectId,
-  );
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  // The icon and address Settings → Tools shows; absent for a server only the agent configures.
-  const gateway = useEnvironmentQuery(
-    serverEnvironment.mcpGatewayServers({
-      environmentId,
-      input: threadMcpServerList(settings, projectId, server),
-    }),
-    m,
-  ).data;
-  const listed = gateway?.servers.find((candidate) => candidate.name === server);
-  // Another client may have signed T3 in. That grant serves this thread only through the gateway.
-  const signedIn = signedInHere || (gateway?.enabled === true && listed?.signIn === "signed-in");
+  // The icon and address Settings → Tools shows.
+  const listed = useAtomValue(mcpSignInNotices.serverAtom(environmentId, { threadId, server }));
   const start = useAtomCommand(threadEnvironment.mcpSignInStart, { reportFailure: false });
   const complete = useAtomCommand(threadEnvironment.mcpSignInComplete, { reportFailure: false });
   const input = { threadId, providerThreadId, server };

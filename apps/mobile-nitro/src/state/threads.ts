@@ -9,6 +9,7 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
+import { createMcpSignInNoticeAtoms } from "@t3tools/client-runtime/tools-settings";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -125,6 +126,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+
+export const mcpSignInNotices = createMcpSignInNoticeAtoms({
+  serverEnvironment,
+  mcpSignedInAtom: threadEnvironment.mcpSignedInAtom,
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

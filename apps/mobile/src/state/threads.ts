@@ -1,3 +1,4 @@
+import { createMcpSignInNoticeAtoms } from "@t3tools/client-runtime/tools-settings";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
@@ -52,6 +53,12 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+
+export const mcpSignInNotices = createMcpSignInNoticeAtoms({
+  serverEnvironment,
+  mcpSignedInAtom: threadEnvironment.mcpSignedInAtom,
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
 export const foregroundReturnsAtom = Atom.make(0).pipe(
