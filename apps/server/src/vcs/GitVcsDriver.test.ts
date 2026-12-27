@@ -3070,7 +3070,16 @@ it.effect("prepared targeted restore keeps the files behind a linked folder", ()
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        // Git for Windows looks through a junction here. Git elsewhere refuses to look beyond a link.
+        run: (input) =>
+          liveProcess.run(
+            input.args.includes("check-ignore") ? { ...input, stdin: "./not-ignored\0" } : input,
+          ),
+      }),
+    );
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
     const cwd = path.join(root, "repo");
     const skills = path.join(cwd, "skills");
