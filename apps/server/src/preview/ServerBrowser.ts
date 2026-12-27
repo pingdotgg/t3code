@@ -82,7 +82,14 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import type { CDPSession, Download, FileChooser, Frame, Page } from "playwright-core";
+import type {
+  CDPSession,
+  Download,
+  FileChooser,
+  Frame,
+  Page,
+  Request as BrowserRequest,
+} from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -658,6 +665,9 @@ const titleChange = (reported: string) =>
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
+
+// A popup can request its first document before Playwright has a frame for it.
+const requestPage = Option.liftThrowable((request: BrowserRequest) => request.frame().page());
 
 const configuredPasskeyOrigin = (value: string | undefined) => {
   const url = value && URL.parse(value);
@@ -1494,6 +1504,16 @@ const make = Effect.gen(function* () {
       documentOrigin: snapshot.testPasskeys ? passkeyOrigin : undefined,
     });
     if (snapshot.testPasskeys) {
+      // The opener's CDP session never sees popup requests. Block them before the page event.
+      await context.route("**/*", (route) => {
+        const request = route.request();
+        if (
+          request.resourceType() === "document" &&
+          Option.getOrUndefined(requestPage(request)) !== page
+        )
+          return route.abort("blockedbyclient");
+        return route.fallback();
+      });
       await cdp.send("Network.setBypassServiceWorker", { bypass: true });
       await cdp.send("WebAuthn.enable", { enableUI: false });
       await cdp.send("WebAuthn.addVirtualAuthenticator", {
@@ -1707,8 +1727,19 @@ const make = Effect.gen(function* () {
     });
     page.on("download", (download) => void saveDownload(tab, download));
     updateFileChooserInterception(tab);
-    // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
-    page.on("popup", (popup) => void adoptPopup(tab, popup));
+    if (tab.testPasskeys) {
+      // Close even blank windows and windows with no opener. Only the test page can become a tab.
+      context.on("page", (popup) => {
+        void popup
+          .close()
+          .catch((cause) =>
+            runFork(Effect.logWarning("test passkey popup failed to close", { cause })),
+          );
+      });
+    } else {
+      // Popups become tabs and keep `window.opener`, so sign-in popups can report back.
+      page.on("popup", (popup) => void adoptPopup(tab, popup));
+    }
     const key = tabKey(tab.threadId, tab.tabId);
     if (closedPendingTabs.delete(key)) {
       if (desktop) {

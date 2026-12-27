@@ -4128,6 +4128,13 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
             : route.fulfill({ contentType: "text/html", body: "<title>Passkey test</title>" }),
         ),
       );
+      const servePopup = vi.fn();
+      yield* Effect.promise(() =>
+        context.route("https://popup.test/**", (route) => {
+          servePopup();
+          return route.fulfill({ contentType: "text/html", body: "popup" });
+        }),
+      );
       desktopRendersNext = true;
       const opened = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
@@ -4170,6 +4177,14 @@ it.live("a test passkey survives navigation and viewer disconnects in its own ta
           authenticatorSelection: { residentKey: "required", userVerification: "required" }
         } }).then(key => key.id)`),
       );
+      const popup = yield* Effect.promise(async () => {
+        const popupPage = context.waitForEvent("page");
+        await page.evaluate('void window.open("https://popup.test/")');
+        return popupPage;
+      });
+      expect(servePopup).not.toHaveBeenCalled();
+      if (!popup.isClosed()) yield* Effect.promise(() => popup.waitForEvent("close"));
+      expect(context.pages()).toEqual([page]);
       yield* Effect.scoped(browser.attachViewer(viewerInput(tabId, false)));
       yield* browser.attachViewer(viewerInput(tabId, false));
       yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
