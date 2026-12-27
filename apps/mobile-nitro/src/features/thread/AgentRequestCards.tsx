@@ -19,6 +19,12 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
+  clearSecretRequestDraft,
+  clearSecretRequestDraftsEnvironment,
+  readSecretRequestDraft,
+  secretRequestDraftKey,
+  updateSecretRequestDraft,
+  type SecretRequestDraft,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -51,10 +57,12 @@ import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -150,6 +158,8 @@ const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
+clearWhenEnvironmentRemoved(clearSecretRequestDraftsEnvironment);
+
 type FillSecret = (value: string, consume: () => void) => boolean;
 const pendingRequests = new Map<string, Set<FillSecret>>();
 
@@ -171,6 +181,14 @@ function SecretRequestCard(props: {
 }) {
   const m = useMessages();
   const { item, visibility } = props.projectedItem;
+  const answeredDraftKey =
+    item.type === "secret_request" && item.secretStatus !== "pending"
+      ? secretRequestDraftKey(props.environmentId, item)
+      : null;
+  // Drops the in-memory draft once the request is answered, declined or ended anywhere.
+  useEffect(() => {
+    if (answeredDraftKey !== null) clearSecretRequestDraft(answeredDraftKey);
+  }, [answeredDraftKey]);
   if (item.type !== "secret_request") return null;
   const display = secretRequestDisplay(item, visibility, m);
   if (display.kind === "pending") {
@@ -221,9 +239,21 @@ function PendingSecretRequest(props: {
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
+  // The source and reference outlive the card, which unmounts when another thread is opened.
+  const draftKey = secretRequestDraftKey(props.environmentId, item);
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>(
+    () => readSecretRequestDraft(draftKey).sourceId,
+  );
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
-  const [reference, setReference] = useState("");
+  const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
+  const remember = (change: Partial<SecretRequestDraft>) =>
+    updateSecretRequestDraft(draftKey, change, {
+      registry: appAtomRegistry,
+      shellAtom: environmentThreadShells.threadShellAtom({
+        environmentId: props.environmentId,
+        threadId: item.threadId,
+      }),
+    });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
@@ -248,6 +278,7 @@ function PendingSecretRequest(props: {
     setSubmitting(false);
     if (result._tag === "Success") {
       setReference("");
+      clearSecretRequestDraft(draftKey);
     } else if (!isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), mNow));
     }
@@ -351,6 +382,7 @@ function PendingSecretRequest(props: {
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
+              remember({ sourceId: null });
               setError(null);
             }}
           />
@@ -362,6 +394,7 @@ function PendingSecretRequest(props: {
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
+                remember({ sourceId: candidate.id });
                 setError(null);
               }}
             />
@@ -372,9 +405,11 @@ function PendingSecretRequest(props: {
         <RequestField
           key={source.id}
           placeholder={source.referencePlaceholder}
+          defaultValue={reference}
           editable={!submitting}
           onChange={(text) => {
             setReference(text);
+            remember({ reference: text });
             setError(null);
           }}
         />

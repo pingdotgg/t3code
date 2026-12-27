@@ -12,7 +12,7 @@ import {
   readSecretRequestDraft,
   secretRequestDraftKey,
   secretRequestValue,
-  writeSecretRequestDraft,
+  updateSecretRequestDraft,
   type SecretRequestDraft,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -44,8 +44,10 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
@@ -89,6 +91,8 @@ export function SecretRequestCard(props: {
   if (display.kind === "pending") {
     return (
       <PendingSecretRequestForm
+        // A reused feed row must not write one request's text into another's draft.
+        key={secretRequestDraftKey(props.environmentId, item)}
         environmentId={props.environmentId}
         item={item}
         iconColor={props.iconColor}
@@ -154,12 +158,17 @@ function PendingSecretRequestForm(props: {
     () => readSecretRequestDraft(draftKey).values,
   );
   const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
-  const remember = (next: Partial<SecretRequestDraft>) =>
-    writeSecretRequestDraft(draftKey, { values, reference, sourceId, ...next });
+  const remember = (change: Partial<SecretRequestDraft>) =>
+    updateSecretRequestDraft(draftKey, change, {
+      registry: appAtomRegistry,
+      shellAtom: environmentThreadShells.threadShellAtom({
+        environmentId: props.environmentId,
+        threadId: item.threadId,
+      }),
+    });
   const typeValue = (key: string, value: string) => {
-    const next = { ...values, [key]: value };
-    setValues(next);
-    remember({ values: next });
+    setValues((current) => ({ ...current, [key]: value }));
+    remember({ values: { [key]: value } });
   };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

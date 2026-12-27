@@ -13,7 +13,7 @@ import {
   readSecretRequestDraft,
   secretRequestDraftKey,
   secretRequestValue,
-  writeSecretRequestDraft,
+  updateSecretRequestDraft,
   type SecretRequestDraft,
   type SecretRequestInput,
   type SecretRequestItem,
@@ -46,8 +46,10 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } fr
 import { flushSync } from "react-dom";
 import { textDirection } from "~/textDirection";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -90,7 +92,9 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingSecretRequestForm key={draftKey} environmentId={props.environmentId} item={item} />
+  );
 }
 
 type FillSecret = (value: string) => boolean;
@@ -183,12 +187,17 @@ function PendingSecretRequestForm(props: {
     () => readSecretRequestDraft(draftKey).values,
   );
   const [reference, setReference] = useState(() => readSecretRequestDraft(draftKey).reference);
-  const remember = (next: Partial<SecretRequestDraft>) =>
-    writeSecretRequestDraft(draftKey, { values, reference, sourceId, ...next });
+  const remember = (change: Partial<SecretRequestDraft>) =>
+    updateSecretRequestDraft(draftKey, change, {
+      registry: appAtomRegistry,
+      shellAtom: environmentThreadShells.threadShellAtom({
+        environmentId: props.environmentId,
+        threadId: item.threadId,
+      }),
+    });
   const typeValue = (key: string, value: string) => {
-    const next = { ...values, [key]: value };
-    setValues(next);
-    remember({ values: next });
+    setValues((current) => ({ ...current, [key]: value }));
+    remember({ values: { [key]: value } });
   };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
