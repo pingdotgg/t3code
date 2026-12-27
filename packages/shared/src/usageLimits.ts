@@ -120,6 +120,10 @@ function modelUsageWindows(provider: ServerProvider, model?: string | null) {
   const hasClaudePlanWindows =
     provider.driver === "claudeAgent" &&
     windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  // Cursor's total only repeats its two pools, and can run out while one still has usage.
+  const hasCursorPools =
+    windows.some((window) => window.id === "apiPercentUsed") &&
+    windows.some((window) => window.id === "autoPercentUsed");
   // Antigravity's saved default aliases the model advertised by this account.
   const family =
     provider.driver === "antigravity" && model != null
@@ -129,6 +133,7 @@ function modelUsageWindows(provider: ServerProvider, model?: string | null) {
       : undefined;
   return windows.filter((window) => {
     if (hasClaudePlanWindows && window.id === "monthly_spend") return false;
+    if (hasCursorPools && window.id === "totalPercentUsed") return false;
     if (model == null) return true;
     if (window.modelIds && !window.modelIds.includes(model)) return false;
     if (window.providerIds && !window.providerIds.includes(model.split("/")[0] ?? "")) return false;
