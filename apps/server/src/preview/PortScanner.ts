@@ -804,24 +804,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           mcpServer: hasEnvironMcpServer(raw),
         });
       }
-      // Apple's own binaries (`nc`, `ssh`) hide their environment even from the native read. What
-      // an agent CLI starts stays in the CLI's session, so the session's leader names the thread.
-      const hidden = unmarked.flatMap(([pid]) =>
-        processArguments.has(pid) && rows.get(pid)?.threadId === null ? [pid] : [],
-      );
-      const sessions = yield* MacProcessEnvironment.readMacProcessSessions(hidden);
-      const leaders = yield* MacProcessEnvironment.readMacProcessArguments([
-        ...new Set(sessions.values()),
-      ]);
-      for (const [pid, session] of sessions) {
-        const raw = leaders.get(session);
-        if (raw === undefined) continue;
-        rows.set(pid, {
-          ...rows.get(pid)!,
-          threadId: parseEnvironThread(raw),
-          mcpServer: hasEnvironMcpServer(raw),
-        });
-      }
       // Without the native read, a listener belongs to its nearest marked ancestor's thread.
       const unreadable = unmarked.filter(
         ([pid, row]) => !processArguments.has(pid) && row.parent > 1,

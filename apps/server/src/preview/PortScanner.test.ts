@@ -1460,24 +1460,12 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
   }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
 });
 
-effectIt.effect.each([
-  {
-    name: "a renamed macOS server",
-    // What the kernel returns once `process.title` has padded the arguments with NULs.
-    listener: `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-    leader: "",
-  },
-  {
-    name: "an Apple binary, by its session's CLI,",
-    listener: "\x03\0\0\0/usr/bin/nc\0\0nc\0-l\x0047101\0",
-    leader: `\x01\0\0\0/usr/local/bin/claude\0\0claude\0${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-  },
-])("finds $name that was reparented to launchd", ({ listener, leader }) => {
+effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
   const thread = ThreadId.make("thread-agent");
-  const kernelArguments = new Map([
-    [4600, Buffer.from(listener)],
-    [4300, Buffer.from(leader)],
-  ]);
+  // What the kernel returns once `process.title` has padded the arguments with NULs.
+  const kernelArguments = Buffer.from(
+    `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+  );
   const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1506,12 +1494,10 @@ effectIt.effect.each([
     Effect.provide(layer),
     Effect.provideService(MacProcessEnvironment.NativeBinding, {
       DataType: FfiRs.DataType,
-      load: ((call: { funcName: string; paramsValue: [Buffer, number, Buffer, Buffer] }) => {
-        if (call.funcName === "getsid") return 4300;
+      load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
         const [mib, , output, size] = call.paramsValue;
-        const raw = kernelArguments.get(mib.readInt32LE(8));
-        if (raw === undefined) return -1;
-        size.writeBigUInt64LE(BigInt(raw.copy(output)));
+        if (mib.readInt32LE(8) !== 4600) return -1;
+        size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
         return 0;
       }) as unknown as typeof FfiRs.load,
     }),

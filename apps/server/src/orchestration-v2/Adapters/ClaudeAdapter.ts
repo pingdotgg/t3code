@@ -115,7 +115,6 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
-import * as MacProcessEnvironment from "../../process/macProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -514,6 +513,8 @@ const CLAUDE_STDERR_DRAIN_TIMEOUT = Duration.seconds(1);
 const CLAUDE_DESCENDANT_POLL = "1 second";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
 const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
+// Runs lsof with a low fd limit: macOS lsof closes every fd up to the one Node raised.
+const CLAUDE_LSOF = 'ulimit -n 256 2>/dev/null; exec /usr/sbin/lsof -nP -w "$@"';
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
 const CLAUDE_ROOT_REFUSAL =
@@ -692,26 +693,21 @@ function findProcessRootInTable(
 }
 
 /**
- * Selects the processes in a session one of `leaders` led. Each leader has the second it ended, or
- * Infinity while its session cannot have been replaced. A pid is not reused while its session has
- * members, so one that started before the leader ended proves the session is still that leader's.
+ * What Claude Code runs before each Bash command when `CLAUDE_ENV_FILE` names it: the shell holds
+ * this file open, and so do the jobs it starts, also once it has exited. `inherited` is the file
+ * the variable named before.
  */
-export function selectMacOsSessionJobs(
-  rows: ReadonlyArray<ClaudeProcessRow>,
-  sessions: ReadonlyMap<number, number>,
-  leaders: ReadonlyMap<number, number>,
-): ReadonlySet<number> {
-  const jobs = new Set<number>();
-  for (const [leader, members] of Map.groupBy(rows, (row) => sessions.get(row.pid))) {
-    const endedAt = leader === undefined ? undefined : leaders.get(leader);
-    if (endedAt === undefined || !members.some((row) => row.startTimeSeconds <= endedAt)) continue;
-    for (const row of members) jobs.add(row.pid);
-  }
-  return jobs;
+function claudeHeldFileScript(file: string, inherited: string | undefined) {
+  const quote = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`;
+  return [
+    ...(inherited ? [`[ -r ${quote(inherited)} ] && . ${quote(inherited)}`] : []),
+    `[ -r ${quote(file)} ] && exec 9<${quote(file)}`,
+    ":\n",
+  ].join("\n");
 }
 
 /**
- * Selects macOS processes carrying `marker` in `ps -E` output or listed in `inSession`, except
+ * Selects macOS processes in `holders` or carrying `marker` in `ps -E` output, except
  * LaunchServices-launched `.app` bundles (`ppid === 1` with an executable under
  * `.app/Contents/MacOS/`) and their descendants in `rows`. A launchd root whose executable is
  * unknown is spared too.
@@ -721,12 +717,12 @@ export function selectMarkedMacOsDescendants(
   psEnvOutput: string,
   marker: string,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
-  inSession: ReadonlySet<number> = new Set(),
+  holders: ReadonlySet<number> = new Set(),
 ): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
   const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
-    marked.has(row.pid) || inSession.has(row.pid)
+    marked.has(row.pid) || holders.has(row.pid)
       ? [{ row, root: findProcessRootInTable(row, byPid) }]
       : [],
   );
@@ -1816,7 +1812,6 @@ export const makeClaudeQueryRunner = (
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
     const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
-    const clock = yield* Clock.Clock;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
     const psProcessTable = processRunner
@@ -1874,14 +1869,41 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
+    const lsofPids = (args: ReadonlyArray<string>) =>
+      processRunner
+        .run({
+          command: "/bin/sh",
+          args: ["-c", CLAUDE_LSOF, "lsof", "-t", "-a", ...args],
+          timeout: "5 seconds",
+        })
+        // lsof exits 1 when a pid it was asked about matches nothing, and still lists the rest.
+        .pipe(Effect.map(({ stdout }) => new Set(stdout.split("\n").filter(Boolean).map(Number))));
     /**
-     * Which rows still carry `marker` (`NAME=value`) in their launch environment. On macOS also
-     * those in `inSession`: Apple's own binaries, like `sleep` and `sh`, hide theirs.
+     * macOS: which rows hold `heldFile` open. Apple's own binaries, like `sleep` and `sh`, hide the
+     * marker. The idle release cannot see their servers for the same reason, so a job with a
+     * listener in its group is left alone.
+     */
+    const holdersOf = Effect.fnUntraced(
+      function* (rows: ReadonlyArray<ClaudeProcessRow>, heldFile: string) {
+        const pids = rows.map((row) => row.pid).join(",");
+        const holders = yield* lsofPids(["-p", pids, "--", heldFile]);
+        if (holders.size === 0) return holders;
+        const listeners = yield* lsofPids(["-p", [...holders].join(","), "-iTCP", "-sTCP:LISTEN"]);
+        const serving = new Set(rows.flatMap((row) => (listeners.has(row.pid) ? [row.pgid] : [])));
+        return new Set(
+          rows.flatMap((row) => (holders.has(row.pid) && !serving.has(row.pgid) ? [row.pid] : [])),
+        );
+      },
+      Effect.orElseSucceed(() => new Set<number>()),
+    );
+    /**
+     * Which rows still carry `marker` (`NAME=value`) in their launch environment, or on macOS hold
+     * `heldFile` open.
      */
     const withMarker = (
       rows: ReadonlyArray<ClaudeProcessRow>,
       marker: string,
-      inSession: ReadonlySet<number>,
+      heldFile: string | undefined,
     ) => {
       if (rows.length === 0) return Effect.succeed([]);
       if (platform === "linux") {
@@ -1896,7 +1918,7 @@ export const makeClaudeQueryRunner = (
         ).pipe(Effect.map((marked) => marked.flat()));
       }
       // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      return processRunner
+      const psEnvOutput = processRunner
         .run({
           command: "ps",
           args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
@@ -1906,27 +1928,27 @@ export const makeClaudeQueryRunner = (
         .pipe(
           Effect.map((result) => result.stdout),
           Effect.orElseSucceed(() => ""),
-          Effect.flatMap((psEnvOutput) =>
-            selectMarkedMacOsDescendants(
-              rows,
-              psEnvOutput,
-              marker,
-              (pids) =>
-                processRunner
-                  .run({
-                    command: "ps",
-                    args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-                    timeout: "5 seconds",
-                  })
-                  // `ps -p` exits 1 when any pid has exited but still lists the rest.
-                  .pipe(
-                    Effect.map((comm) => comm.stdout),
-                    Effect.orElseSucceed(() => ""),
-                  ),
-              inSession,
-            ),
-          ),
         );
+      const readExecutables = (pids: ReadonlyArray<number>) =>
+        processRunner
+          .run({
+            command: "ps",
+            args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
+            timeout: "5 seconds",
+          })
+          // `ps -p` exits 1 when any pid has exited but still lists the rest.
+          .pipe(
+            Effect.map((comm) => comm.stdout),
+            Effect.orElseSucceed(() => ""),
+          );
+      return Effect.all([
+        psEnvOutput,
+        heldFile === undefined ? Effect.undefined : holdersOf(rows, heldFile),
+      ]).pipe(
+        Effect.flatMap(([output, holders]) =>
+          selectMarkedMacOsDescendants(rows, output, marker, readExecutables, holders),
+        ),
+      );
     };
     // Rootless containers share helpers (conmon, pasta, aardvark-dns) that outlive the command that
     // started them. Each leads its own group in a user namespace mapping subordinate ids. A job left
@@ -1956,34 +1978,25 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
-    const trackDescendants = (cliPid: number, marker: string) => {
+    const trackDescendants = (cliPid: number, marker: string, heldFile?: string) => {
       const tracker = descendantPoll.track(cliPid);
-      // The CLI and each gateway command are spawned detached, so each leads a session.
-      const leaders = new Map([[cliPid, Infinity]]);
       const work = () => {
         tracker.work();
         startPolling();
       };
       work();
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
-      // shell's group, so what started since the CLI is also checked for its marker and session.
+      // shell's group, so what started since the CLI is also checked for its marker and held file.
       const stop = tracker.leftovers.pipe(
-        Effect.flatMap(
-          Effect.fnUntraced(function* ({ tracked, startedSince }) {
-            // Read before the tracked jobs are killed: they too show whose session it is.
-            const rows = platform === "darwin" ? [...tracked, ...startedSince] : [];
-            const sessions = yield* MacProcessEnvironment.readMacProcessSessions(
-              rows.map((row) => row.pid),
-            );
-            yield* killUnlessContainerHelper(tracked);
-            return yield* withMarker(
-              startedSince,
-              marker,
-              selectMacOsSessionJobs(rows, sessions, leaders),
-            );
-          }),
+        Effect.flatMap(({ tracked, startedSince }) =>
+          killUnlessContainerHelper(tracked).pipe(
+            Effect.andThen(withMarker(startedSince, marker, heldFile)),
+          ),
         ),
         Effect.flatMap(killUnlessContainerHelper),
+        Effect.ensuring(
+          heldFile === undefined ? Effect.void : Effect.ignore(fileSystem.remove(heldFile)),
+        ),
       );
       return {
         refresh: tracker.refresh,
@@ -1991,15 +2004,7 @@ export const makeClaudeQueryRunner = (
         settle: tracker.settle,
         retire: tracker.retire,
         stop,
-        /** Tracks a gateway command until the returned function is told whether its CLI goes on. */
-        command: (pid: number) => {
-          tracker.commands.add(pid);
-          leaders.set(pid, Infinity);
-          return (cliGoesOn: boolean) => {
-            tracker.commands.delete(pid);
-            if (cliGoesOn) leaders.set(pid, Math.floor(clock.currentTimeMillisUnsafe() / 1000));
-          };
-        },
+        commands: tracker.commands,
       };
     };
 
@@ -2133,11 +2138,22 @@ export const makeClaudeQueryRunner = (
             // Node can report "exit" before it has read the stderr the CLI wrote.
             let stderrDone = () => {};
             stderrClosed = new Promise((resolve) => (stderrDone = resolve));
+            // The PowerShell tool drops the variables hooks set unless the file has only assignments.
+            const heldFile =
+              platform === "darwin" &&
+              unit === undefined &&
+              !spawnOptions.env.CLAUDE_CODE_USE_POWERSHELL_TOOL
+                ? path.join(spawnOptions.env.TMPDIR || "/tmp", `t3-claude-${cliId}.sh`)
+                : undefined;
             const child = spawnClaudeProcessGroup(
               unit === undefined
                 ? {
                     ...spawnOptions,
-                    env: { ...spawnOptions.env, [CLAUDE_CLI_MARKER_ENV]: cliId },
+                    env: {
+                      ...spawnOptions.env,
+                      [CLAUDE_CLI_MARKER_ENV]: cliId,
+                      ...(heldFile && { CLAUDE_ENV_FILE: heldFile }),
+                    },
                   }
                 : spawnOptions,
               stopScope,
@@ -2158,8 +2174,14 @@ export const makeClaudeQueryRunner = (
                   input.untracked ? undefined : input.threadId,
                 );
                 if (unregister) child.once("exit", unregister);
-                const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
-                descendants = tracker;
+                if (heldFile !== undefined) {
+                  // Claude Code reads it at its first Bash command, long after this.
+                  const script = claudeHeldFileScript(heldFile, spawnOptions.env.CLAUDE_ENV_FILE);
+                  runFork(
+                    Effect.ignore(fileSystem.writeFileString(heldFile, script, { mode: 0o600 })),
+                  );
+                }
+                descendants = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`, heldFile);
               };
               if (child.pid !== undefined) track(child.pid);
               else child.once("spawn", () => child.pid !== undefined && track(child.pid));
@@ -2212,9 +2234,9 @@ export const makeClaudeQueryRunner = (
                 startedStdio = true;
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
-                const release = descendants?.command(pid);
+                descendants?.commands.add(pid);
                 return () => {
-                  release?.(!closed && !processExited);
+                  descendants?.commands.delete(pid);
                   unregister?.();
                 };
               },
@@ -2226,8 +2248,8 @@ export const makeClaudeQueryRunner = (
                   cli,
                   `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
                 ));
-                const release = tracker.command(pid);
-                return () => release(!closed && !processExited);
+                tracker.commands.add(pid);
+                return () => tracker.commands.delete(pid);
               },
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),

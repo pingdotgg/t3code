@@ -69,34 +69,6 @@ function readProcessArguments<A>(
   return processes;
 }
 
-/** Reads each process's session with `getsid`; processes that cannot be read are left out. */
-function readSessions({ DataType, load }: Binding, pids: ReadonlyArray<number>) {
-  const sessions = new Map<number, number>();
-  try {
-    for (const pid of pids) {
-      const session = load({
-        library: LIB_SYSTEM,
-        funcName: "getsid",
-        retType: DataType.I32,
-        paramsType: [DataType.I32],
-        paramsValue: [pid],
-      });
-      if (session > 0) sessions.set(pid, session);
-    }
-  } catch {
-    // Sessions read before the failure are kept.
-  }
-  return sessions;
-}
-
-/** The session each process is in, which macOS `ps` prints as 0. */
-export const readMacProcessSessions = Effect.fn("process.readMacProcessSessions")(function* (
-  pids: ReadonlyArray<number>,
-) {
-  const binding = pids.length === 0 ? null : yield* NativeBinding;
-  return binding === null ? new Map<number, number>() : readSessions(binding, pids);
-});
-
 /**
  * Each process's NUL-separated arguments and launch environment, as `ps -E` reads them. Setting
  * Node's `process.title` pads the arguments with NULs, where `ps` stops before the environment.
