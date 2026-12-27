@@ -951,6 +951,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             stringToBytes(payload.endpointRuntime === null ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
           )
         : secrets.remove(CLOUD_DIRECT_ACCESS);
+      // Otherwise startup restores the access an earlier link command asked for.
+      if (yield* readCliDesiredCloudLink.pipe(withSecrets)) {
+        const access = payload.endpointRuntime === null ? "direct" : "managed";
+        yield* setCliDesiredCloudLink(true, directAccess ? access : "publish_only").pipe(
+          withSecrets,
+        );
+      }
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
       yield* endpointRuntime.setAccessWanted(directAccess);
       yield* requestAwarenessCatchUp();

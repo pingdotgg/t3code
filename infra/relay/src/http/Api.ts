@@ -1259,7 +1259,8 @@ export const layerClientApi = HttpApiBuilder.group(
             .issueTunnelHandover({
               userId,
               from: params.environmentId,
-              tunnelId: linked.allocation?.tunnelId ?? null,
+              // Without a tunnel there is nothing to take over, and no tunnel has this ID.
+              tunnelId: linked.allocation?.tunnelId ?? "none",
               to: payload.to,
               jti: yield* random.uuidV4(),
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
@@ -1584,7 +1585,6 @@ const turnOffEnvironmentTunnelRecord = Effect.fn("relay.api.turnOffEnvironmentTu
 
 /** False once that tunnel is off, also when the owner has since given the machine a new one. */
 const isHandoverPending = Effect.fnUntraced(function* (handover: RelayTokens.TunnelHandover) {
-  if (handover.tunnelId === null) return false;
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const from = yield* links.getWithAllocationForUser({
     userId: handover.userId,
@@ -1646,8 +1646,9 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
         origin: input.origin,
       }));
     if (!enabled) {
-      // Turned off or unlinked meanwhile, so the link must not name a tunnel that is gone.
-      yield* turnOffEnvironmentTunnelRecord(key);
+      const current = (yield* links.getWithAllocationForUser(key))?.allocation?.tunnelId;
+      // Turned off meanwhile, so the link must not name a tunnel that is gone. A relink keeps its own.
+      if (!current || current === tunnelId) yield* turnOffEnvironmentTunnelRecord(key);
       return { endpoint: provisioned.endpoint, endpointRuntime: null };
     }
     return { endpoint: provisioned.endpoint, endpointRuntime: provisioned.runtime };

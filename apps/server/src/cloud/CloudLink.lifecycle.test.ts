@@ -1273,6 +1273,30 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
+  it.effect.each([
+    { from: "direct", directAccess: false, to: "publish_only" },
+    { from: "managed", directAccess: false, to: "publish_only" },
+    { from: "publish_only", directAccess: true, to: "direct" },
+  ])("keeps what Settings chose over a $from link command: $to", ({ from, directAccess, to }) => {
+    const { values, run } = makeReleaseHarness([
+      ...linkSecrets,
+      [CLOUD_CLI_DESIRED_LINK_SECRET, from],
+    ]);
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* link.applyRelayConfig({
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "user-123",
+        environmentCredential: "fresh-credential",
+        cloudMintPublicKey,
+        endpointRuntime: null,
+        directAccess,
+      });
+      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(to);
+      expect(yield* link.resumeDirectAccess()).toBe(directAccess);
+    }).pipe(run);
+  });
+
   it.effect("does not let devices in for a link that only publishes activity", () => {
     const { run } = makeReleaseHarness([
       ...linkSecrets,

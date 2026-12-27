@@ -42,14 +42,14 @@ export type LinkChallengeClaims = typeof LinkChallengeClaims.Type;
 const TunnelHandoverClaims = Schema.Struct({
   sub: Schema.String,
   from: Schema.String,
-  tunnelId: Schema.NullOr(Schema.String),
+  tunnelId: Schema.String,
   to: Schema.String,
 });
 
 export interface TunnelHandover {
   readonly userId: string;
   readonly from: string;
-  readonly tunnelId: string | null;
+  readonly tunnelId: string;
 }
 
 const RelayDpopAccessTokenClaims = Schema.Struct({
@@ -108,7 +108,7 @@ export class RelayTokens extends Context.Service<
     readonly issueTunnelHandover: (input: {
       readonly userId: string;
       readonly from: string;
-      readonly tunnelId: string | null;
+      readonly tunnelId: string;
       readonly to: string;
       readonly jti: string;
       readonly issuedAtEpochSeconds: number;
