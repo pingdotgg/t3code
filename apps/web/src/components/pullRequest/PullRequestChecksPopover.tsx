@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { isWaitingCheck } from "@t3tools/client-runtime/pull-request-checks";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
@@ -147,6 +148,7 @@ function ChecksBody({
 
 export function PullRequestChecksPopover({
   checksState,
+  checksWaiting = false,
   checks,
   stale = false,
   environmentId,
@@ -159,6 +161,8 @@ export function PullRequestChecksPopover({
   render,
 }: {
   checksState: PullRequestChecksState;
+  /** The summary's word on whether pending checks only wait, used until the checks are here. */
+  checksWaiting?: boolean;
   checks?: ReadonlyArray<PullRequestCheck>;
   stale?: boolean;
   environmentId?: EnvironmentId;
@@ -174,17 +178,21 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
+  const leading =
+    checksState === "pending" && !stale && checks !== undefined
+      ? leadingUnfinishedCheck(checks)
+      : undefined;
+  const presentation = pullRequestChecksStatePresentation(
+    checksState,
+    resolve,
+    leading === undefined ? checksWaiting : isWaitingCheck(leading),
+  );
   const summary =
     checks === undefined || stale ? null : summarizePullRequestChecks(checks, resolve);
   const countLabel =
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
       : null;
-  const leading =
-    checksState === "pending" && !stale && checks !== undefined
-      ? leadingUnfinishedCheck(checks)
-      : undefined;
   return (
     <Popover
       onOpenChange={(open, details) => {

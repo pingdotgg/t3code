@@ -331,11 +331,16 @@ const CHECKS_STATE_PRESENTATION = {
   { label: string; Icon: typeof CircleCheckIcon; toneClassName: string }
 >;
 
+/** `waiting` is the summary's `checksWaiting`: pending checks of which none has started. */
 export function pullRequestChecksStatePresentation(
   state: PullRequestChecksState,
   resolve: MessageResolver = mSource,
+  waiting = false,
 ) {
-  const presentation = CHECKS_STATE_PRESENTATION[state];
+  const presentation =
+    state === "pending" && waiting
+      ? { ...WAITING_CHECK_PRESENTATION, label: msg("Checks waiting") }
+      : CHECKS_STATE_PRESENTATION[state];
   return { ...presentation, label: resolve(presentation.label) };
 }
 

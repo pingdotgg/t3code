@@ -114,11 +114,13 @@ const LINKED_SORT_OPTIONS = [
 
 function ChecksGlyph({
   state,
+  waiting,
 }: {
   state: NonNullable<ThreadPullRequestLink["snapshot"]>["checksState"] & string;
+  waiting: boolean;
 }) {
   const resolve = useMessages();
-  const presentation = pullRequestChecksStatePresentation(state, resolve);
+  const presentation = pullRequestChecksStatePresentation(state, resolve, waiting);
   return (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
@@ -173,7 +175,7 @@ function LinkRowImpl({
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
-  const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
+  const { checksState, checksWaiting, reviewDecision, additions, deletions, author, updatedAt } =
     linkedPullRequestRowDetails(summary, snapshot);
   const watching = link.watch !== undefined;
   const linkHost =
@@ -305,7 +307,7 @@ function LinkRowImpl({
                     <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
-                {checksState ? <ChecksGlyph state={checksState} /> : null}
+                {checksState ? <ChecksGlyph state={checksState} waiting={checksWaiting} /> : null}
                 {reviewDecision ? (
                   <PullRequestReviewDecisionGlyph decision={reviewDecision} />
                 ) : null}

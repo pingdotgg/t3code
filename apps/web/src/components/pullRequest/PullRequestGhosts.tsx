@@ -147,7 +147,12 @@ export function PullRequestDetailGhost({
   // Passing list rollups can omit workflows awaiting approval; wait for detail.
   const checksPresentation =
     seed?.checksState === "failing" || seed?.checksState === "pending"
-      ? pullRequestChecksStatePresentation(seed.checksState, resolve)
+      ? pullRequestChecksStatePresentation(
+          seed.checksState,
+          resolve,
+          // From whichever of the two named the checks state, not a flag the other left behind.
+          (summary?.checksState !== undefined ? summary : entry)?.checksWaiting === true,
+        )
       : null;
   const checkout = checkoutCommand ?? null;
   const changedFiles = summary?.changedFiles ?? null;

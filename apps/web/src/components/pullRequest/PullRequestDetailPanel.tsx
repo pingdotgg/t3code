@@ -1649,12 +1649,12 @@ export function PullRequestDetailPanel({
   const latestChecksState =
     sharedSummary?.checksState === undefined ? detailChecksState : sharedSummary.checksState;
   // List rollups can omit workflows awaiting approval. Only refreshed detail can clear those.
+  const awaitsAction = detail?.checks.some((check) => check.status === "action-required") === true;
   const checksState =
-    latestChecksState !== "failing" &&
-    detail?.checks.some((check) => check.status === "action-required")
-      ? "pending"
-      : latestChecksState;
+    latestChecksState !== "failing" && awaitsAction ? "pending" : latestChecksState;
   const checksStale = checksState !== detailChecksState;
+  // Read only while the detail's checks are stale; fresh ones are drawn from the checks themselves.
+  const checksWaiting = !awaitsAction && sharedSummary?.checksWaiting === true;
   const primaryAction = detail
     ? resolvePullRequestPrimaryControl({
         state: detail.state,
@@ -1708,7 +1708,7 @@ export function PullRequestDetailPanel({
   const checksSummary = checksStale
     ? checksState === null
       ? gt`No checks reported`
-      : pullRequestChecksStatePresentation(checksState, resolve).label
+      : pullRequestChecksStatePresentation(checksState, resolve, checksWaiting).label
     : detail
       ? summarizePullRequestChecks(detail.checks, resolve)
       : null;
@@ -2256,6 +2256,7 @@ export function PullRequestDetailPanel({
                         checks={detail.checks}
                         stale={checksStale}
                         checksState={checksState}
+                        checksWaiting={checksWaiting}
                         threadRef={threadRef}
                       />
                     ) : (

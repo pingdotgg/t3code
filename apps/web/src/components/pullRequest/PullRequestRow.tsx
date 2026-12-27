@@ -101,6 +101,7 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
     entry.checksState === undefined ? null : (
       <PullRequestChecksPopover
         checksState={entry.checksState}
+        checksWaiting={entry.checksWaiting === true}
         environmentId={entry.environmentId}
         reference={{
           ...pullRequestPanelReference({ ...entry, host: entry.host.toLowerCase() }),
@@ -147,7 +148,9 @@ function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: Messa
       </PullRequestRowStatusWord>
     );
   }
-  if (entry.checksState === "pending") return checks(<T>Checks running</T>);
+  if (entry.checksState === "pending") {
+    return checks(entry.checksWaiting === true ? <T>Checks waiting</T> : <T>Checks running</T>);
+  }
   if (review && entry.reviewDecision === "review-required") {
     return (
       <PullRequestRowStatusWord Icon={review.Icon} toneClassName={review.toneClassName}>

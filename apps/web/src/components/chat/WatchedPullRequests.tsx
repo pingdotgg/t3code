@@ -47,7 +47,7 @@ const watchSummaries = Atom.family((key: string) => {
 });
 
 function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary | null) {
-  const { checksState, reviewDecision, author } = linkedPullRequestRowDetails(
+  const { checksState, checksWaiting, reviewDecision, author } = linkedPullRequestRowDetails(
     summary,
     link.snapshot,
   );
@@ -63,6 +63,7 @@ function watchDetails(link: ThreadPullRequestLink, summary: PullRequestSummary |
     isDraft: pr?.isDraft ?? link.snapshot?.isDraft ?? false,
     mergeability: pr?.mergeability ?? link.snapshot?.mergeability,
     checksState,
+    checksWaiting,
     reviewDecision,
   };
 }
@@ -157,6 +158,7 @@ function WatchedPullRequest({
           variant="count"
           align="end"
           checksState={checksState}
+          checksWaiting={pr.checksWaiting}
           environmentId={threadRef.environmentId}
           reference={reference}
           threadRef={threadRef}
