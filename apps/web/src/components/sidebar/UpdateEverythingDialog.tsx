@@ -42,6 +42,7 @@ const runningThreadsAtom = Atom.family((environmentIds: string) =>
       needsInput: threads.filter(
         ({ pendingRuntimeRequest: request }) =>
           request !== null &&
+          request.blocking !== false &&
           request.kind !== "dynamic_tool_call" &&
           request.kind !== "auth_refresh",
       ).length,
