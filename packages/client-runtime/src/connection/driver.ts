@@ -420,9 +420,9 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Addresses that took a DPoP token for a ticket right after an upgrade with it did not open,
-  // such as behind a proxy that drops headers. Later connects skip that upgrade for a while. The
-  // reason can pass, so each address expires.
+  // Addresses where a DPoP upgrade with headers did not open, such as behind a proxy that drops
+  // them. Later connects use a ticket, so one that is never answered, which Android cannot cancel,
+  // is not sent again and again. The reason can pass, so each address expires.
   const ticketAddresses = new Map<string, bigint>();
   const needsTicket = Effect.fnUntraced(function* (address: string) {
     const since = ticketAddresses.get(address);
@@ -491,6 +491,7 @@ export const make = Effect.gen(function* () {
           address !== null && (yield* needsTicket(address)) ? { socketTicket: true } : undefined,
         );
         const sentHeaders = first.socketHeaders !== undefined;
+        const headerDpopToken = sentHeaders ? dpopToken(first) : undefined;
         const directBearerToken =
           sentHeaders && first.httpAuthorization?._tag === "Bearer"
             ? first.httpAuthorization.token
@@ -514,8 +515,8 @@ export const make = Effect.gen(function* () {
           yield* reportProgress({ stage: "preparing" });
           const ticketed = yield* resolver.prepare(routed, { socketTicket: true });
           // A token that had to be replaced was the reason, not the headers.
-          if (address !== null && dpopToken(ticketed) === dpopToken(first)) {
-            ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+          if (address !== null && dpopToken(ticketed) !== headerDpopToken) {
+            ticketAddresses.delete(address);
           }
           const opened = yield* open(ticketed);
           yield* opened.session.ready;
@@ -524,11 +525,17 @@ export const make = Effect.gen(function* () {
         const { prepared, session } = yield* Effect.gen(function* () {
           const opened = yield* open(first).pipe(Scope.provide(firstScope));
           return yield* opened.session.ready.pipe(
+            Effect.onExit(
+              Effect.fnUntraced(function* () {
+                if (headerDpopToken === undefined || address === null) return;
+                if (yield* opened.session.socketOpened) return;
+                ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+              }),
+            ),
             Effect.as(opened),
             Effect.catchIf(
               (error) =>
-                sentHeaders &&
-                dpopToken(first) !== undefined &&
+                headerDpopToken !== undefined &&
                 error._tag === "ConnectionTransientError" &&
                 error.reason === "transport",
               (transportError) => retryWithTicket(opened.session, transportError),
