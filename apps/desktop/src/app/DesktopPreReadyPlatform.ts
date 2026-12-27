@@ -24,6 +24,7 @@ import {
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
+import { spawnOnX11AfterExit } from "../electron/appImageRelaunch.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
@@ -55,8 +56,6 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
   });
 }
 
-const REFRESH_CHECK_TIMEOUT_MS = 1_000;
-
 // Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
 // ready, and its platform is already fixed. Only another thread can notice and replace the process.
 function watchWaylandOutputs(isDevelopment: boolean): void {
@@ -65,7 +64,7 @@ function watchWaylandOutputs(isDevelopment: boolean): void {
   // The dev runner owns restarts of the dev app.
   const canRestart = Boolean(process.env.DISPLAY) && !isDevelopment;
   // Cinnamon has no wp_presentation (linuxmint/muffin#947), without which Chromium draws at 60 Hz.
-  const refreshCheck =
+  const preferX11 =
     canRestart &&
     DesktopEarlyElectronStartup.isDesktopSession(process.env, "x-cinnamon") &&
     !process.argv.some((arg) => /^--?ozone-platform=/.test(arg))
@@ -78,18 +77,18 @@ function watchWaylandOutputs(isDevelopment: boolean): void {
         workerData: {
           args: process.argv.slice(1),
           canRestart,
-          refreshCheck,
+          preferX11,
         } satisfies DesktopWaylandOutputWorkerData,
       },
     );
     worker.unref();
     worker.on("error", () => undefined);
-    Electron.app.once("ready", () => void worker.terminate());
-    if (refreshCheck !== null) {
-      // Nothing has started yet, so this is the last moment a restart loses no work.
-      Atomics.wait(refreshCheck, 0, 0, REFRESH_CHECK_TIMEOUT_MS);
-      Atomics.store(refreshCheck, 0, 1);
-    }
+    Electron.app.once("ready", () => {
+      void worker.terminate();
+      // The backend and windows start after this listener, so a restart loses no work.
+      if (preferX11 === null || Atomics.load(preferX11, 0) === 0) return;
+      if (spawnOnX11AfterExit(process.argv.slice(1)).pid !== undefined) Electron.app.exit(0);
+    });
   } catch {}
 }
 
