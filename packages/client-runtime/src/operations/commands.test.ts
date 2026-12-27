@@ -8,6 +8,9 @@ import {
   NodeId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -55,6 +58,11 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
+import {
+  deriveThreadRuntime,
+  threadStopInput,
+  threadStopTargetId,
+} from "../state/threadExecution.ts";
 import {
   confirmSideChatTurn,
   forkSideChat,
@@ -1149,6 +1157,56 @@ describe("V2 environment commands", () => {
           { type: "thread.stop", commandId: "lineage-stop", threadId: childThreadId },
         ]);
       }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("a failed run's turn that never stopped still offers Stop, by thread alone", () =>
+    Effect.gen(function* () {
+      const attemptId = RunAttemptId.make("attempt-gave-up");
+      const sessionId = ProviderSessionId.make("session-gave-up");
+      const providerThreadId = ProviderThreadId.make("provider-thread-gave-up");
+      const turnId = ProviderTurnId.make("provider-turn-gave-up");
+      const withTurn = (status: "running" | "interrupted") =>
+        ({
+          ...v2Projection,
+          runs: [{ id: RunId.make("run-gave-up"), ordinal: 1, status: "failed" }],
+          attempts: [{ id: attemptId, runId: RunId.make("run-gave-up") }],
+          providerSessions: [{ id: sessionId, status: "ready" }],
+          providerThreads: [
+            { id: providerThreadId, providerSessionId: sessionId, ownerNodeId: null },
+          ],
+          providerTurns: [{ id: turnId, providerThreadId, runAttemptId: attemptId, status }],
+        }) as unknown as OrchestrationV2ThreadProjection;
+      const runtime = deriveThreadRuntime(withTurn("running"));
+      expect(threadStopTargetId(runtime)).toBe(turnId);
+      expect(threadStopTargetId(deriveThreadRuntime(withTurn("interrupted")))).toBeNull();
+
+      // Another client's run took over between the render that showed Stop and the press.
+      const nextRunId = RunId.make("run-next");
+      const movedOn = deriveThreadRuntime({
+        ...withTurn("running"),
+        runs: [{ id: nextRunId, ordinal: 2, status: "running", requestedAt: v2Now }],
+      } as unknown as OrchestrationV2ThreadProjection);
+      expect(threadStopInput(v2ThreadId, movedOn, turnId)).toBeNull();
+      expect(threadStopInput(v2ThreadId, movedOn, nextRunId)).toEqual({
+        threadId: v2ThreadId,
+        runId: nextRunId,
+      });
+
+      const input = threadStopInput(v2ThreadId, runtime, turnId);
+      assert(input !== null);
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({
+        commands,
+        projects: [],
+        advertiseThreadStop: true,
+      });
+      yield* interruptThreadTurn(input).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+      expect(commands).toEqual([
+        { type: "thread.stop", commandId: expect.any(String), threadId: v2ThreadId },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("stops a thread without relying on background work in the history window", () =>

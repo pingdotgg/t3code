@@ -96,6 +96,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerThreadId: ProviderThreadId;
     readonly providerTurnId: ProviderTurnId;
     readonly interruptedAttemptId: RunAttemptId;
+    readonly requestRuntimeRestart?: boolean;
   }) => Effect.Effect<void, ProviderTurnControlError>;
 }
 
@@ -372,6 +373,7 @@ export const layer: Layer.Layer<
           yield* loaded.session.value.interruptTurn({
             providerThread: loaded.providerThread,
             providerTurnId: loaded.providerTurn.id,
+            ...(input.requestRuntimeRestart ? { requestRuntimeRestart: true } : {}),
           });
 
           const settled = yield* awaitSettled(input.threadId, {

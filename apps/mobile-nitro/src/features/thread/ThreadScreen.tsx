@@ -37,11 +37,9 @@ import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   isBackgroundWorkRefusal,
-  threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -65,7 +63,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -512,12 +510,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const runControls = useThreadRunControls(threadRef);
   const guestShare = useThreadGuestShare(threadRef);
 
-  // This screen shows one thread of one environment for its lifetime, so the run names the target.
-  const confirmedStopRunIds = useRef(new Set<RunId>());
+  // One thread of one environment for the screen's lifetime, so the target's id is enough.
+  const confirmedStopTargetIds = useRef(new Set<string>());
   const stop = async () => {
-    const runId = runControls.interruptibleRunId;
-    if (runId === null) return;
-    if (!confirmedStopRunIds.current.has(runId)) {
+    const targetId = runControls.stopTargetId;
+    if (targetId === null) return;
+    if (!confirmedStopTargetIds.current.has(targetId)) {
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
@@ -525,13 +523,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         destructive: true,
       });
       if (!confirmed) return;
-      // The run can end, or another start, while the alert is up.
-      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
-      confirmedStopRunIds.current.add(runId);
+      confirmedStopTargetIds.current.add(targetId);
     }
-    void stopThread(threadRef, runId);
+    void stopThread(threadRef, targetId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {

@@ -3,12 +3,13 @@ import * as NodeVM from "node:vm";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderSessionId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider turn startup", () => {
@@ -302,6 +303,30 @@ NodeV8.setFlagsFromString("--expose-gc");
 const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("[#66223] a turn whose start context never reads fails and frees the thread", () => {
+    const thread = Thread.ref("unreadable-start-context");
+    let unreadableRunId: RunId | undefined;
+    return Story.make({
+      name: "unreadable-start-context",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (threadId, runId) => {
+          unreadableRunId ??= runId;
+          return runId === unreadableRunId
+            ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
+            : store.getTurnStartContext(threadId, runId);
+        },
+      }),
+    })(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "first")),
+      [100, 200, 400, 800].map((delay) => Story.advance(Duration.millis(delay))),
+      assertStartupFailure(thread, "Turn failed to start"),
+      Story.when(Thread.send(thread, "second")),
+      Story.turnStarts(thread, /second/),
+    );
+  });
+
   it.effect("a turn started after a provider switch lets go of earlier handoffs", () => {
     const thread = Thread.ref("switch-back-release");
     const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };

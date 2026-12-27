@@ -13,6 +13,7 @@ import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/u
 import {
   backgroundWorkRefusedRunId,
   isBackgroundWorkRefusal,
+  threadStopInput,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
@@ -43,7 +44,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
 } from "@t3tools/contracts/auth";
-import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -1122,31 +1123,31 @@ function ThreadRouteContent(
     void navigation.navigate("Connections");
   };
   const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
+  const handleStopThread = useStableCallback(
+    (threadKey: string, confirmedTargetId: string | null) => {
+      if (
+        !selectedThread ||
+        scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
+        !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
+        composer.stopTargetId === null
+      ) {
+        return;
+      }
+      const input = threadStopInput(
         selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-      },
-    });
-  });
+        composer.selectedThreadRuntime,
+        confirmedTargetId ?? composer.stopTargetId,
+      );
+      if (input === null) return;
+      confirmedStopTargetsRef.current.add(
+        JSON.stringify([selectedThread.environmentId, selectedThread.id, composer.stopTargetId]),
+      );
+      return interruptThreadTurn({
+        environmentId: selectedThread.environmentId,
+        input,
+      });
+    },
+  );
 
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
@@ -1379,11 +1380,11 @@ function ThreadRouteContent(
     });
   };
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread && (awaitingBootstrapTurn || composer.stopTargetId !== null)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
-          composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+          composer.stopTargetId ?? worktreeSetup?.startedAt,
         ])
       : null;
   const stopConfirmedRun = useStableCallback(async (target: string) => {
@@ -1395,7 +1396,7 @@ function ThreadRouteContent(
     }
     void handleStopThread(
       scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      composer.interruptibleRunId,
+      composer.stopTargetId,
     );
   });
   const handleRequestStopThread = () => {

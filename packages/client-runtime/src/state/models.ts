@@ -10,6 +10,7 @@ import type {
   ProjectId,
   RunId,
   ThreadId,
+  ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
@@ -132,6 +133,8 @@ export interface ThreadRunSummary {
 export interface ThreadRuntimeSummary {
   readonly status: OrchestrationV2RunStatus | "idle";
   readonly activeRunId: RunId | null;
+  /** A failed run's turn that its provider may still be running. Stop reaches it by thread, not by run. */
+  readonly unstoppedTurnId?: ProviderTurnId;
   readonly activityStartedAt?: string | null | undefined;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerName: string | null;

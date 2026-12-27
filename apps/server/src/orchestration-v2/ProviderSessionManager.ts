@@ -9,6 +9,7 @@ import {
   type RunId,
   type ProviderThreadId,
   type ProviderTurnId,
+  type RunAttemptId,
 } from "@t3tools/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -4069,6 +4070,28 @@ export const layerWithOptions = (
           ),
         );
 
+      const readFailedAttemptIds = Effect.fn("ProviderSessionManager.readFailedAttemptIds")(
+        function* (
+          threadId: ThreadId,
+          turns: ReadonlyArray<{ readonly runAttemptId: RunAttemptId | null }>,
+        ) {
+          const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
+            attemptIds: turns.flatMap((turn) =>
+              turn.runAttemptId === null ? [] : [turn.runAttemptId],
+            ),
+          });
+          const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+            runIds: attempts.map((attempt) => attempt.runId),
+          });
+          const failed = new Set(runs.flatMap((run) => (run.status === "failed" ? [run.id] : [])));
+          return new Set(
+            attempts.flatMap((attempt) => (failed.has(attempt.runId) ? [attempt.id] : [])),
+          );
+        },
+        // The detach goes on with the plain interrupt when these cannot be read.
+        Effect.orElseSucceed(() => new Set<RunAttemptId>()),
+      );
+
       return ProviderSessionManagerV2.of({
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
@@ -4565,9 +4588,21 @@ export const layerWithOptions = (
                     .map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
+                // An account switch rebinds the thread before releasing the source, so a turn
+                // still running there never confirmed it stopped. It needs the hard stop.
+                const handoffSource = input.handoffProviderThread;
+                if (handoffSource !== undefined) {
+                  providerThreads.set(handoffSource.id, handoffSource);
+                }
                 const activeTurns = projection.value.providerTurns.filter(
                   (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
                 );
+                // Archive and settle find no live run to stop when a restart gave up on this turn,
+                // and that restart already saw the plain interrupt ignored.
+                const failedAttemptIds =
+                  activeTurns.length === 0
+                    ? new Set<RunAttemptId>()
+                    : yield* readFailedAttemptIds(input.threadId, activeTurns);
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
@@ -4575,6 +4610,10 @@ export const layerWithOptions = (
                       .interruptTurn({
                         providerThread: providerThreads.get(turn.providerThreadId)!,
                         providerTurnId: turn.id,
+                        ...(turn.providerThreadId === handoffSource?.id ||
+                        (turn.runAttemptId !== null && failedAttemptIds.has(turn.runAttemptId))
+                          ? { requestRuntimeRestart: true }
+                          : {}),
                       })
                       .pipe(
                         Effect.catchCause((cause) =>
