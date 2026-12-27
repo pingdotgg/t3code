@@ -1137,7 +1137,7 @@ export const make = Effect.gen(function* () {
       return yield* new GitManagerError({
         operation: "createPullRequest",
         cwd,
-        detail: `Cannot tell whether ${status.branch} tracks its base or its published head. Set the branch base or use git push -u with the intended remote and branch, then try again.`,
+        detail: `Cannot tell whether ${status.branch} tracks its base or its published head. To publish it under its own name, run git push -u <remote> HEAD. To keep the current upstream as the head, set branch.${status.branch}.t3-merge-base to the actual base branch with git config. Then retry.`,
       });
     }
     return target?.needsPushWhenCurrent === true;
