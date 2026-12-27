@@ -1580,6 +1580,24 @@ describe("threadHistoryPaging", () => {
     expect(attachmentIds.has("item-83")).toBe(true);
     expect(attachmentIds.has("item-164")).toBe(true);
 
+    // A final deliverable with an attachment is not a plain build status.
+    const beforeStatus = [
+      userRow(0),
+      ...Array.from({ length: 160 }, (_, i) => workItem(1 + i)),
+      assistantRow(161, "x".repeat(1024)),
+      workItem(162),
+    ];
+    const keepsAnswer = (status: ReturnType<typeof assistantRow>) =>
+      deferWorkHistoryRows([...beforeStatus, status], undefined, undefined, "turn").some(
+        (row) => String(row.sourceItemId) === "item-161",
+      );
+    const statusText = "Build finished. ".padEnd(443, "x");
+    expect(keepsAnswer(assistantRow(163, statusText))).toBe(true);
+    expect(keepsAnswer(assistantRow(163, statusText, { hasAttachments: true }))).toBe(false);
+    expect(keepsAnswer(assistantRow(163, statusText, { attachments: [{ id: "report" }] }))).toBe(
+      false,
+    );
+
     // 2. Workflow subagents and latest-run subagents stay inline.
     const withSubagents = [
       userRow(0),

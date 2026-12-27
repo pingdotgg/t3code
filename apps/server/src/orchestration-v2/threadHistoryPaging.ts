@@ -395,6 +395,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       kind: "assistant",
       id: String(row.sourceItemId),
       text: item.text ?? "",
+      hasAttachments: itemHasAttachments(item),
       ...(item.phase === undefined ? {} : { phase: item.phase }),
       ...(item.delivery === "async" ? { delivery: "async" as const } : {}),
     };
