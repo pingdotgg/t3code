@@ -38,7 +38,7 @@ import { readProject, readProjects, subscribeProjects, useProjects } from "../..
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { DraftSessionState } from "../../composerDraftStore";
+import type { ComposerThreadDraftState, DraftSessionState } from "../../composerDraftStore";
 import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
@@ -97,6 +97,16 @@ function worktreeBase(draft: DraftSessionState) {
 function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) {
   return (
     draft.environmentId !== projectRef.environmentId || draft.projectId !== projectRef.projectId
+  );
+}
+
+export function hasRoutingAttachments(draft: ComposerThreadDraftState | null, isScratch: boolean) {
+  return (
+    draft !== null &&
+    (draft.images.length > 0 ||
+      draft.files.length > 0 ||
+      // Unlike a shared project's files, these exist only on the draft's machine.
+      (isScratch && promptMentionsFile(draft.prompt)))
   );
 }
 
@@ -581,12 +591,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     setBusyEnvironmentChange(null);
     const readSwitchingDraft = () => {
       const currentDraft = getDraftSession(draftId);
-      const prompt = getComposerDraft(draftId)?.prompt ?? "";
+      const composer = getComposerDraft(draftId);
       if (
         environmentChangeRef.current !== request ||
-        pastedSecretReferenceFiles(prompt).length > 0 ||
-        // No project files exist only on the machine the draft would leave.
-        (selection === "auto" && promptMentionsFile(prompt)) ||
+        pastedSecretReferenceFiles(composer?.prompt ?? "").length > 0 ||
+        (selection === "auto" && hasRoutingAttachments(composer, activeProjectIsScratch)) ||
         environmentChangeScopeRef.current !== request.scope ||
         sendInFlightRef.current ||
         !currentDraft ||

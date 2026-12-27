@@ -482,8 +482,10 @@ import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
-import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
-import { promptMentionsFile } from "@t3tools/shared/composerInlineTokens";
+import {
+  hasRoutingAttachments,
+  useDraftEnvironmentRouting,
+} from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
@@ -1624,12 +1626,9 @@ export default function ChatView(props: ChatViewProps) {
   );
   const composerHasAttachments = useComposerDraftStore((store) => {
     if (!canAutoBalanceDraft) return false;
-    const draft = store.getComposerDraft(composerDraftTarget);
-    return (
-      (draft?.images.length ?? 0) > 0 ||
-      (draft?.files.length ?? 0) > 0 ||
-      // Unlike a shared project's files, these exist only on the draft's machine.
-      (activeProjectIsScratch && promptMentionsFile(draft?.prompt ?? ""))
+    return hasRoutingAttachments(
+      store.getComposerDraft(composerDraftTarget),
+      activeProjectIsScratch,
     );
   });
   const automaticEnvironment = Boolean(

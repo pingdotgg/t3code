@@ -834,16 +834,6 @@ it("moves a No project draft to the balanced machine and opens a folder only the
   await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
   // Written while the other machine is still opening the folder.
   store.setPrompt(draftId, "Keep this prompt too");
-  store.addFiles(draftId, [
-    {
-      type: "file",
-      id: "notes",
-      name: "notes.txt",
-      mimeType: "text/plain",
-      sizeBytes: 5,
-      file: new File(["notes"], "notes.txt", { type: "text/plain" }),
-    },
-  ]);
   await act(async () => opening.resolve());
   await expect.element(screen.getByText(b, { exact: true })).toBeInTheDocument();
   expect(store.getDraftSession(draftId)).toMatchObject({
@@ -852,10 +842,7 @@ it("moves a No project draft to the balanced machine and opens a folder only the
     loadBalancedEnvironmentId: b,
   });
   expect(resources.openScratchProject.mock.calls.map(([id]) => id)).toEqual([b]);
-  expect(store.getComposerDraft(draftId)).toMatchObject({
-    prompt: "Keep this prompt too",
-    files: [{ name: "notes.txt" }],
-  });
+  expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt too");
 });
 
 it.each([
@@ -877,23 +864,44 @@ it.each([
   expect(resources.openScratchProject).toHaveBeenCalledTimes(opens);
 });
 
-it("keeps a No project draft whose prompt mentions a file before the balanced machine is ready", async () => {
-  const { a, b, draftId, input, store, scratchOn } = scratchSetup({ "machine-b": 100 });
-  const opening = Promise.withResolvers<EnvironmentProject>();
-  resources.openScratchProject.mockReturnValue(opening.promise);
-  await using screen = await render(<Harness input={input} />);
-  await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
-  store.setPrompt(draftId, "Summarize @notes.txt");
-  // ChatView stops balancing a draft that mentions a file.
-  await screen.rerender(
-    <Harness input={{ ...input, automaticEnvironment: false, composerHasAttachments: true }} />,
-  );
-  const project = scratchOn(b);
-  resources.projects = [...resources.projects, project];
-  await act(async () => opening.resolve(project));
-  await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
-});
+it.each(["a file mention", "an uploaded file"])(
+  "keeps a No project draft on its machine when you add %s during a switch",
+  async (kind) => {
+    const { a, b, draftId, input, store, scratchOn } = scratchSetup({ "machine-b": 100 });
+    const opening = Promise.withResolvers<EnvironmentProject>();
+    resources.openScratchProject.mockReturnValue(opening.promise);
+    await using screen = await render(<Harness input={input} />);
+    await vi.waitFor(() => expect(resources.openScratchProject).toHaveBeenCalled());
+    if (kind === "a file mention") {
+      store.setPrompt(draftId, "Summarize @notes.txt");
+    } else {
+      store.addFiles(draftId, [
+        {
+          type: "file",
+          id: "notes",
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 5,
+          file: null,
+          uploadedAttachmentId: "upload",
+          uploadEnvironmentId: a,
+        },
+      ]);
+    }
+    // ChatView stops balancing when the composer gains an attachment.
+    await screen.rerender(
+      <Harness input={{ ...input, automaticEnvironment: false, composerHasAttachments: true }} />,
+    );
+    const project = scratchOn(b);
+    resources.projects = [...resources.projects, project];
+    await act(async () => opening.resolve(project));
+    await expect.element(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    if (kind === "an uploaded file") {
+      expect(store.getComposerDraft(draftId)?.files[0]?.uploadedAttachmentId).toBe("upload");
+    }
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  },
+);
 
 it("never moves a No project draft to a Manual only machine while the primary is offline", async () => {
   const { a, draftId, input, store } = scratchSetup({ "machine-b": 0 });
