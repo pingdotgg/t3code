@@ -55,6 +55,7 @@ const mocks = vi.hoisted(() => ({
   projectWords: {} as Record<string, SpeechCustomWords>,
   transcripts: [] as Array<string | Error>,
   committed: vi.fn(),
+  storedAudio: vi.fn(),
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
@@ -275,6 +276,7 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.projectWords = {};
   mocks.transcripts = [];
   mocks.committed.mockClear();
+  mocks.storedAudio.mockClear();
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
@@ -309,6 +311,7 @@ function Probe(props: {
           commitStoredText: (text) => {
             mocks.storedDraft = text;
           },
+          attachStoredAudio: mocks.storedAudio,
           open: () => {},
         }
       : undefined,
@@ -809,6 +812,30 @@ it("keeps a raw recording in its thread draft while a question prompt takes the 
     using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
     await act(() => mocks.voice.stop());
     await vi.waitFor(() => expect(mocks.committed).toHaveBeenCalledOnce());
+    expect(mocks.transcribeCalls).toEqual([]);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
+it("attaches a raw recording stopped from the indicator to its stored draft", async () => {
+  setup({ destination: "env-a" });
+  const key = "t3code:voice-raw-audio:v1";
+  localStorage.setItem(key, "true");
+  try {
+    const view = (editor: boolean) => (
+      <>
+        {editor ? <Probe ownerKey="thread-draft" persistent acceptsAudio /> : null}
+        <GlobalVoiceInputIndicator />
+      </>
+    );
+    await using screen = await render(view(true));
+    await act(() => mocks.voice.start());
+    await screen.rerender(view(false));
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array(160).buffer));
+    await page.getByRole("button", { name: "Stop voice input" }).click();
+    await vi.waitFor(() => expect(mocks.storedAudio).toHaveBeenCalledOnce());
+    expect(mocks.committed).not.toHaveBeenCalled();
     expect(mocks.transcribeCalls).toEqual([]);
   } finally {
     localStorage.removeItem(key);
