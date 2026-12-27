@@ -98,6 +98,7 @@ import {
   citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
+import { CopyButton, COPY_FEEDBACK_MS, COPY_LAYOUT_30 } from "./CopyButton.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
@@ -276,20 +277,6 @@ function summarySymbol(kind: ToolGroupSummaryKind): string {
   }
 }
 
-const COPY_FEEDBACK_MS = 1200;
-
-const COPY_LAYOUT_28 = {
-  width: 28,
-  height: 28,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
-const COPY_LAYOUT_30 = {
-  width: 30,
-  height: 30,
-  alignItems: "center",
-  justifyContent: "center",
-} as const;
 const FLEX_ONE = { flex: 1 } as const;
 const FLEX_ONE_MIN_ZERO = { flex: 1, minWidth: 0 } as const;
 const FLEX_SHRINK = { flexShrink: 1 } as const;
@@ -437,48 +424,6 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
   }
   return cached;
 }
-
-/** apps/mobile's CopyTextButton: copies with a haptic and shows a checkmark for a moment. */
-export const CopyButton = memo(function CopyButton(props: {
-  readonly text: string;
-  readonly size?: number;
-  readonly title?: string;
-}) {
-  const theme = useTheme();
-  const m = useMessages();
-  const [copiedText, setCopiedText] = useState<string | null>(null);
-  const copied = copiedText === props.text && props.text.length > 0;
-  const size = props.size ?? 28;
-  const layout =
-    size === 28
-      ? COPY_LAYOUT_28
-      : size === 30
-        ? COPY_LAYOUT_30
-        : {
-            width: size,
-            height: size,
-            alignItems: "center" as const,
-            justifyContent: "center" as const,
-          };
-  return (
-    <Pressable
-      onPress={() => {
-        const text = props.text;
-        if (text.length === 0) return;
-        copyText(text);
-        setCopiedText(text);
-        setTimeout(
-          () => setCopiedText((current) => (current === text ? null : current)),
-          COPY_FEEDBACK_MS,
-        );
-      }}
-      accessibilityTitle={copied ? m(msg("Copied")) : (props.title ?? m(msg("Copy message")))}
-      layout={layout}
-    >
-      <Icon name={copied ? "checkmark" : "doc.on.doc"} size={13} color={theme.iconSubtle} />
-    </Pressable>
-  );
-});
 
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;

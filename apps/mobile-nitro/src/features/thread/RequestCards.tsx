@@ -4,8 +4,6 @@ import {
   approvalTextParts,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
-  PROJECT_APPROVAL_LABEL,
-  PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
@@ -13,13 +11,14 @@ import {
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ProviderApprovalOption } from "@t3tools/contracts/providerPolicy";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
+import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
@@ -40,7 +39,14 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { useTheme } from "../../ui/theme.ts";
+import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
+import {
+  approvalActions,
+  approvalHeader,
+  approvalSectionText,
+  submitApproval,
+} from "./approvalCard.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -195,26 +201,66 @@ export function PendingApprovalCard(props: {
   );
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const [explanationOpen, setExplanationOpen] = useState(false);
-  const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
-    { decision: "accept", label: m(msg("Allow once")) },
-    { decision: "acceptForSession", label: m(msg("Allow session")) },
+  const submitting = useRef<RuntimeRequestId | null>(null);
+  const header = approvalHeader(approval, m);
+  const { rows, warning, canRespond, disabled } = approvalActions(
+    approval,
     {
-      decision: "decline",
-      label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
+      canOperate: props.canOperate,
+      canRememberApproval,
+      responding,
     },
-  ];
-  const warning = options.find((option) => option.warning)?.warning;
-  const canRespond = approval.responseCapability === "live";
+    m,
+  );
   const { pushHooks } = approval;
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
-  const detailText = (parts: ReadonlyArray<{ readonly text: string }>) =>
-    parts.map((part) => part.text).join("");
+  const tones = {
+    primary: {
+      background: theme.primary,
+      borderColor: theme.primary,
+      color: theme.primaryForeground,
+    },
+    danger: {
+      background: theme.dangerBackground,
+      borderColor: theme.dangerBorder,
+      color: theme.danger,
+    },
+    secondary: {
+      background: theme.cardAlt,
+      borderColor: colorWithAlpha(theme.foreground, 0.15),
+      color: theme.foreground,
+    },
+  };
   return (
-    <Card>
-      <Eyebrow>{m(msg("Approval needed"))}</Eyebrow>
-      <Text fontSize={18} fontWeight="bold" color={theme.foreground}>
-        {pushHooks ? m(PUSH_HOOKS_APPROVAL_QUESTION) : (approval.appName ?? approval.requestKind)}
-      </Text>
+    <View
+      layout={{ gap: 10, padding: 12, borderWidth: 1 }}
+      style={{ background: theme.cardAlt, cornerRadius: 16, borderColor: theme.border }}
+    >
+      <View layout={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+        <View
+          layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
+          style={{ background: colorWithAlpha(theme.foreground, 0.07), cornerRadius: 8 }}
+        >
+          <Icon name={header.icon} size={16} color={theme.foreground} />
+        </View>
+        <Text
+          layout={{ flex: 1 }}
+          fontSize={16}
+          fontWeight="bold"
+          color={theme.foreground}
+          textAlign={textAlignOf(header.title)}
+        >
+          {withTextDirectionMark(header.title)}
+        </Text>
+        <View
+          layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
+          style={{ background: colorWithAlpha(theme.foreground, 0.07), cornerRadius: 14 }}
+        >
+          <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
+            {m(msg("Approval"))}
+          </Text>
+        </View>
+      </View>
       {pushHooks ? (
         <View layout={{ gap: 6 }}>
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
@@ -222,7 +268,7 @@ export function PendingApprovalCard(props: {
               <Text fontSize={12} color={theme.muted}>
                 {row.label}
               </Text>
-              <Text fontSize={14} lineHeight={20} color={theme.foreground}>
+              <Text font={monoFont} fontSize={13} lineHeight={19} color={theme.foreground}>
                 {row.name ? `${row.name}  ${row.code}` : row.code}
               </Text>
             </View>
@@ -230,7 +276,7 @@ export function PendingApprovalCard(props: {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll text={detailText(detail.parts)} />
+          <ApprovalTextScroll text={approvalSectionText(detail.parts)} />
           {detail.hiddenLength > 0 ? (
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
@@ -238,21 +284,44 @@ export function PendingApprovalCard(props: {
                   msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
-              <ApprovalTextScroll text={detailText(detail.tail)} />
+              <ApprovalTextScroll text={approvalSectionText(detail.tail)} ending />
             </>
           ) : null}
         </>
       ) : null}
-      {approval.reason ? (
-        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
-          {approval.reason}
-        </Text>
+      {approval.reason || warning ? (
+        <View
+          layout={{ gap: 4, borderWidth: 1, padding: 8 }}
+          style={{
+            background: theme.warningBackground,
+            borderColor: theme.warningBorder,
+            cornerRadius: 8,
+          }}
+        >
+          {approval.reason ? (
+            <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+              {approval.reason}
+            </Text>
+          ) : null}
+          {warning ? (
+            <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+              {warning}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
       {approval.fullAccessOverride ? (
         <Pressable onPress={() => setExplanationOpen((open) => !open)} layout={{ gap: 4 }}>
-          <Text fontSize={12} fontWeight="bold" color={theme.secondary}>
-            {m(FULL_ACCESS_OVERRIDE_QUESTION)}
-          </Text>
+          <View layout={{ minHeight: 36, flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <Text layout={{ flex: 1 }} fontSize={13} fontWeight="medium" color={theme.secondary}>
+              {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+            </Text>
+            <Icon
+              name={explanationOpen ? "chevron.up" : "chevron.down"}
+              size={14}
+              color={theme.secondary}
+            />
+          </View>
           {explanationOpen ? (
             <Text fontSize={12} lineHeight={18} color={theme.muted}>
               {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
@@ -265,56 +334,85 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      {warning ? (
-        <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
-          {warning}
-        </Text>
-      ) : null}
       <View layout={{ gap: 8 }}>
-        {options
-          .filter((option) => option.scope !== "project" || canRememberApproval)
-          .map((option) => (
-            <Button
-              key={option.decision}
-              label={option.scope === "project" ? m(PROJECT_APPROVAL_LABEL) : option.label}
-              tone={
-                option.decision === "accept"
-                  ? "primary"
-                  : option.decision === "decline"
-                    ? "danger"
-                    : "secondary"
-              }
-              disabled={!canRespond || responding || !props.canOperate}
-              onPress={() =>
-                void respondToApproval(props.threadRef, approval.requestId, option.decision)
-              }
-              fullWidth
-            />
-          ))}
+        {rows.map((row) => (
+          <View key={row[0]!.decision} layout={{ flexDirection: "row", gap: 8 }}>
+            {row.map(({ decision, label, tone }) => (
+              <Pressable
+                key={decision}
+                disabled={disabled}
+                onPress={() =>
+                  void submitApproval(submitting, approval.requestId, disabled, () =>
+                    respondToApproval(props.threadRef, approval.requestId, decision),
+                  )
+                }
+                layout={{
+                  flex: 1,
+                  minHeight: 44,
+                  padding: 6,
+                  borderWidth: 1,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                style={{
+                  background: tones[tone].background,
+                  borderColor: tones[tone].borderColor,
+                  cornerRadius: 12,
+                  opacity: disabled ? 0.5 : 1,
+                }}
+              >
+                <Text
+                  fontSize={14}
+                  fontWeight="medium"
+                  color={tones[tone].color}
+                  textAlign="center"
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ))}
       </View>
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.muted}>
           {m(msg("This connection cannot respond to approvals."))}
         </Text>
       )}
-    </Card>
+    </View>
   );
 }
 
-function ApprovalTextScroll(props: { readonly text: string }) {
+function ApprovalTextScroll(props: { readonly text: string; readonly ending?: boolean }) {
   const theme = useTheme();
+  const m = useMessages();
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="never"
-      isNestedScrollingEnabled
-      layout={{ flex: undefined, maxHeight: 160 }}
+    <View
+      layout={{ flexDirection: "row", alignItems: "flex-start", borderWidth: 1 }}
+      style={{
+        background: "#0d1016",
+        borderColor: colorWithAlpha(theme.foreground, 0.15),
+        cornerRadius: 12,
+      }}
     >
-      <ScrollViewContent>
-        <Text fontSize={14} lineHeight={20} color={theme.secondary}>
-          {props.text}
-        </Text>
-      </ScrollViewContent>
-    </ScrollView>
+      <ScrollView
+        contentInsetAdjustmentBehavior="never"
+        isNestedScrollingEnabled
+        layout={{ flex: 1, maxHeight: 160 }}
+      >
+        <ScrollViewContent layout={{ paddingLeft: 12, paddingTop: 11, paddingBottom: 11 }}>
+          <Text font={monoFont} fontSize={13} lineHeight={19} color="#f1f5f9">
+            {props.text}
+          </Text>
+        </ScrollViewContent>
+      </ScrollView>
+      <CopyButton
+        text={props.text}
+        size={40}
+        color="#cbd5e1"
+        title={props.ending ? m(msg("Copy ending")) : m(msg("Copy details"))}
+      />
+    </View>
   );
 }
 
