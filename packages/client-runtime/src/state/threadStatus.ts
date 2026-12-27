@@ -148,3 +148,19 @@ export function shouldRecedeThreadListRow(input: {
   }
   return false;
 }
+
+/**
+ * Whether a mobile row that steps back also mutes its title. Only the title: the lines under it are
+ * already muted, so fading the whole row would make them unreadable.
+ */
+export function shouldMuteThreadRowTitle(input: {
+  readonly status: ThreadListStatus;
+  /** From shouldRecedeThreadListRow. */
+  readonly recede: boolean;
+  /** The row can be out of date, so "read" is not certain yet. */
+  readonly syncing: boolean;
+}): boolean {
+  if (!input.recede) return false;
+  if (input.status === "ready") return !input.syncing;
+  return input.status === "preparing" || input.status === "working" || input.status === "waiting";
+}
