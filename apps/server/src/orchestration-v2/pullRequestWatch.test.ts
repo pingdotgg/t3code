@@ -904,6 +904,8 @@ describe("evaluatePullRequestWatch", () => {
       "Ready",
       "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
     );
+    const button =
+      '<a href="https://vercel.com/vercel-agent/request-review?owner=o&repo=r&pr=1" rel="noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://agents-vade-review.vercel.sh/request-review-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://agents-vade-review.vercel.sh/request-review-light.svg"><img src="https://agents-vade-review.vercel.sh/request-review-light.svg" alt="Request Review"></picture></a>';
     const summary: PullRequestComment = {
       ...remark(
         "vercel",
@@ -914,7 +916,9 @@ The latest updates on your projects. Learn more about [Vercel for GitHub](https:
 | Project | Deployment | Actions | Updated |
 | :--- | :----- | :------ | :------ |
 ${ready}
-${deployment("Skipped")}`,
+${deployment("Skipped")}
+
+${button}`,
       ),
       kind: "issue-comment",
       path: null,
@@ -924,14 +928,15 @@ ${deployment("Skipped")}`,
     assert.equal(first.next.wakes, 0);
     assert.equal(first.next.remarksThrough, summary.createdAt);
 
-    for (const row of [
-      deployment("Error"),
-      deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)"),
-      ready.replace(updated, "Action required"),
-    ]) {
+    for (const [routine, actionable] of [
+      [ready, deployment("Error")],
+      [ready, deployment("Ready", "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)")],
+      [ready, ready.replace(updated, "Action required")],
+      [button, `<a href="https://vercel.com/app">Action required</a> ${button}`],
+    ] as const) {
       const edited = {
         ...summary,
-        body: summary.body.replace(ready, row),
+        body: summary.body.replace(routine, actionable),
         editedAt: "2026-10-02T12:06:00Z",
       };
       const report = evaluatePullRequestWatch(first.next, detail(), [edited]);

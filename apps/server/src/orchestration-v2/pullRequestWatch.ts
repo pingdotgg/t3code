@@ -107,6 +107,8 @@ const vercelDeployment =
 const vercelAction = /^\[(Preview|v0)\]\(https:\/\/[^\s()]+\)$/;
 const vercelUpdated =
   /^<relative-time datetime="[\dT:.Z-]+">[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}[ap]m UTC<\/relative-time>$/;
+const vercelRequestReview =
+  /^<a href="https:\/\/vercel\.com\/vercel-agent\/request-review\?[^\s"<>]+" rel="noreferrer"><picture><source media="\(prefers-color-scheme: dark\)" srcset="https:\/\/agents-vade-review\.vercel\.sh\/request-review-dark\.svg"><source media="\(prefers-color-scheme: light\)" srcset="https:\/\/agents-vade-review\.vercel\.sh\/request-review-light\.svg"><img src="https:\/\/agents-vade-review\.vercel\.sh\/request-review-light\.svg" alt="Request Review"><\/picture><\/a>$/;
 
 function isRoutineVercelUpdate(body: string): boolean {
   if (!/^\[vc\]: #\S+\r?\n/.test(body)) return false;
@@ -126,8 +128,7 @@ function isRoutineVercelUpdate(body: string): boolean {
       line === "| :--- | :----- | :------ | :------ |" ||
       /^<details><summary>\d+ Skipped Deployments?<\/summary>$/.test(line) ||
       line === "</details>" ||
-      (line.startsWith('<a href="https://vercel.com/') &&
-        line.endsWith('alt="Request Review"></picture></a>'))
+      vercelRequestReview.test(line)
     ) {
       continue;
     }
