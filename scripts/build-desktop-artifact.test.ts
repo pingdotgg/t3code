@@ -31,6 +31,7 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveWindowsSidecarAllowBuilds,
   StagePackageMutationOutsideStageError,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
@@ -47,6 +48,7 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  wslRuntimeRequiredNativeMembers,
 } from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
@@ -60,6 +62,7 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
   readonly root: string;
   readonly stem: string;
+  readonly nativeArch?: "x64" | "arm64";
   readonly extraMembers?: ReadonlyArray<string>;
   readonly omitMembers?: ReadonlyArray<string>;
 }) {
@@ -72,6 +75,7 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
     `${input.stem}/client/index.html`,
     `${input.stem}/node_modules/node-pty/package.json`,
     `${input.stem}/node_modules/node-pty/build/Release/pty.node`,
+    ...(input.nativeArch !== undefined ? wslRuntimeRequiredNativeMembers(input.nativeArch) : []),
     ...(input.extraMembers ?? []),
   ].filter((member) => !(input.omitMembers ?? []).includes(member));
   for (const member of members) {
@@ -99,6 +103,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   readonly wslRuntime?: "valid" | "loose-server-tree" | "missing-pty" | "bad-digest";
   readonly targetArch?: "x64" | "arm64";
   readonly ptyPrebuildArch?: "x64" | "arm64";
+  readonly nativeArch?: "x64" | "arm64" | "none";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -136,7 +141,9 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
 
   if (input.wslRuntime !== undefined) {
-    const stem = wslRuntimeArchiveStem(input.targetArch ?? "x64");
+    const targetArch = input.targetArch ?? "x64";
+    const stem = wslRuntimeArchiveStem(targetArch);
+    const nativeArch = input.nativeArch === "none" ? undefined : (input.nativeArch ?? targetArch);
     const sourceArchivePath =
       input.wslRuntime === "loose-server-tree"
         ? yield* makeLinuxCliArchiveFixture({
@@ -148,6 +155,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
         : yield* makeLinuxCliArchiveFixture({
             root: path.join(tempDir, "wsl-runtime"),
             stem,
+            ...(nativeArch !== undefined ? { nativeArch } : {}),
             ...(input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
               ? { omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`] }
               : {}),
@@ -690,8 +698,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect.each(["x64"] as const)(
-    "accepts an embedded archive with the Linux %s node-pty prebuild",
+  it.effect.each(["x64", "arm64"] as const)(
+    "accepts an embedded archive with the Linux %s node-pty prebuild and native bindings",
     (targetArch) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -713,7 +721,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
-  it.effect.each(["x64"] as const)(
+  it.effect.each(["x64", "arm64"] as const)(
     "rejects a node-pty prebuild for the wrong architecture in a Linux %s archive",
     (targetArch) =>
       Effect.scoped(
@@ -736,6 +744,90 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }),
       ),
   );
+
+  it.effect.each(["x64", "arm64"] as const)(
+    "rejects a Linux %s WSL runtime archive missing arch-matching ffi-rs, fff-bin, or koffi bindings",
+    (targetArch) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeWindowsPayloadFixture({
+            copyUnpackedNatives: true,
+            wslRuntime: "valid",
+            targetArch,
+            nativeArch: "none",
+          });
+          const error = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch,
+            expectWslRuntime: true,
+          }).pipe(Effect.flip);
+
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "wsl-runtime-invalid");
+          assert.deepStrictEqual(error.missingFiles, wslRuntimeRequiredNativeMembers(targetArch));
+        }),
+      ),
+  );
+
+  it.effect.each(["x64", "arm64"] as const)(
+    "rejects a Linux %s WSL runtime archive with wrong-architecture ffi-rs, fff-bin, and koffi bindings",
+    (targetArch) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wrongArch = targetArch === "x64" ? "arm64" : "x64";
+          const stem = wslRuntimeArchiveStem(targetArch);
+          const fixture = yield* makeWindowsPayloadFixture({
+            copyUnpackedNatives: true,
+            wslRuntime: "valid",
+            targetArch,
+            nativeArch: "none",
+          });
+          // Also verify a fixture carrying the opposite architecture's native packages fails.
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-wrong-arch-native-" });
+          const wrongArchive = yield* makeLinuxCliArchiveFixture({
+            root: tempDir,
+            stem,
+            extraMembers: [
+              `${stem}/node_modules/@yuuang/ffi-rs-linux-${wrongArch}-gnu/package.json`,
+              `${stem}/node_modules/@ff-labs/fff-bin-linux-${wrongArch}-gnu/package.json`,
+              `${stem}/node_modules/@koromix/koffi-linux-${wrongArch}/package.json`,
+            ],
+          });
+          const resourcesDir = path.join(fixture.packagedAppDir, "resources");
+          yield* stageWslRuntimeArchive({
+            sourceArchivePath: wrongArchive,
+            archivePath: path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME),
+            hashPath: path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME),
+          });
+          const error = yield* validateWindowsPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch,
+            expectWslRuntime: true,
+          }).pipe(Effect.flip);
+
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "wsl-runtime-invalid");
+          assert.deepStrictEqual(error.missingFiles, wslRuntimeRequiredNativeMembers(targetArch));
+        }),
+      ),
+  );
+
+  it("disables host node-pty compilation when cross-staging the Windows server sidecar", () => {
+    const allowBuilds = { "node-pty": true, sharp: true };
+    assert.deepStrictEqual(resolveWindowsSidecarAllowBuilds(allowBuilds, "linux"), {
+      "node-pty": false,
+      sharp: true,
+    });
+    assert.deepStrictEqual(resolveWindowsSidecarAllowBuilds(allowBuilds, "darwin"), {
+      "node-pty": false,
+      sharp: true,
+    });
+    assert.deepStrictEqual(resolveWindowsSidecarAllowBuilds(allowBuilds, "win32"), allowBuilds);
+  });
 
   it.effect("rejects a Windows package missing its expected WSL runtime", () =>
     Effect.scoped(

@@ -340,6 +340,7 @@ type FailedNodePtyResult = Extract<
 const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(function* (input: {
   readonly distro: string | null;
   readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
+  readonly runtimeArchiveMissingReason?: "missing" | "invalid-hash";
   readonly allowBuild: boolean;
 }): Effect.fn.Return<
   WslPreflightSuccess | WslPreflightFailure,
@@ -424,12 +425,13 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     return { ok: false, reason, fatal: false } as const;
   });
 
+  const packagedWindows = environment.isPackaged && environment.platform === "win32";
   let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
   const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
     ({
       _tag: "Failed",
       reason: `WSL runtime unavailable: ${failure.reason}`,
-      fatal: !failure.timedOut,
+      fatal: !(failure.timedOut === true || failure.retryable === true),
     }) as const;
 
   if (input.runtimeArchive !== null) {
@@ -437,6 +439,20 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
     if (stagedProbe.ok) {
+      const archMismatch =
+        input.runtimeArchive.arch !== undefined && stagedProbe.machineArch
+          ? DesktopWslEnvironment.formatWslRuntimeArchMismatchReason(
+              input.runtimeArchive.arch,
+              stagedProbe.machineArch,
+            )
+          : null;
+      if (archMismatch !== null) {
+        return {
+          _tag: "Failed",
+          reason: `WSL runtime unavailable: ${archMismatch}`,
+          fatal: true,
+        } as const;
+      }
       const runtime = yield* wslEnv.prepareRuntime(
         runningDistro,
         input.runtimeArchive,
@@ -456,16 +472,37 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
       }
       stagedFailure = runtime;
       yield* Effect.logWarning(
-        "Could not stage the WSL runtime; launching from the mounted server tree instead.",
+        packagedWindows
+          ? "Could not stage the WSL runtime."
+          : "Could not stage the WSL runtime; launching from the mounted server tree instead.",
         { reason: runtime.reason },
       );
     } else {
       yield* Effect.logWarning(
-        "The staged WSL runtime probe failed; retrying from the mounted server tree.",
+        packagedWindows
+          ? "The staged WSL runtime probe failed."
+          : "The staged WSL runtime probe failed; retrying from the mounted server tree.",
         { reason: stagedProbe.reason },
       );
       stagedFailure = stagedProbe;
     }
+  }
+
+  // Packaged Windows builds ship a Windows-only server.asar without Linux native bindings
+  // (ffi-rs, fff-bin, koffi) or Linux ARM64 node-pty; extracting it into wsl-server-tree cannot
+  // start the server on Linux and would mask staged runtime failures.
+  if (packagedWindows) {
+    if (stagedFailure !== undefined) {
+      return failedStaged(stagedFailure);
+    }
+    return {
+      _tag: "Failed",
+      reason:
+        input.runtimeArchiveMissingReason === "invalid-hash"
+          ? "WSL runtime unavailable: the packaged WSL runtime archive's SHA-256 identity is missing or invalid. Reinstall T3 Code to restore WSL support."
+          : "WSL support is missing from this T3 Code build: the packaged Linux WSL runtime archive (wsl-runtime.tar.gz) was not included. Install a build that includes WSL support.",
+      fatal: true,
+    } as const;
   }
 
   const timeoutPrefix = stagedFailure?.timedOut ? `${stagedFailure.reason}\n` : "";
@@ -660,13 +697,17 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     : null;
   if (hasArchive && archiveHash === null) {
     yield* Effect.logWarning(
-      "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
+      "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid.",
       { hashPath: archiveHashPath },
     );
   }
 
   // Rechecked on every start: each step below runs wsl.exe, which prompts to install a missing WSL.
   const wslAvailable = yield* wslEnvironment.recheckAvailability;
+  const runtimeArchiveArch =
+    environment.processArch === "arm64" || environment.processArch === "x64"
+      ? environment.processArch
+      : undefined;
   const preflight = wslAvailable
     ? yield* runWslPreflight({
         distro: input.distro,
@@ -677,7 +718,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
                 windowsPath: archivePath,
                 runtimeId: `sha256-${archiveHash}`,
                 sha256: archiveHash,
+                ...(runtimeArchiveArch !== undefined ? { arch: runtimeArchiveArch } : {}),
               },
+        ...(archiveHash === null
+          ? { runtimeArchiveMissingReason: hasArchive ? ("invalid-hash" as const) : ("missing" as const) }
+          : {}),
         allowBuild: !environment.isPackaged,
       })
     : ({

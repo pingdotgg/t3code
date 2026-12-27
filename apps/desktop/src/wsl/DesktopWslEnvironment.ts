@@ -45,12 +45,14 @@ export interface WslRuntimeArchive {
   readonly windowsPath: string;
   readonly runtimeId: string;
   readonly sha256: string;
+  readonly arch?: "x64" | "arm64";
 }
 
 export interface WslRuntimeFailure {
   readonly ok: false;
   readonly reason: string;
   readonly timedOut?: boolean;
+  readonly retryable?: boolean;
 }
 
 export type PrepareWslRuntimeResult =
@@ -79,6 +81,7 @@ export type ProbeWslRuntimeResult =
       readonly ok: true;
       readonly resolvedPath: string;
       readonly t3Home: string | null;
+      readonly machineArch?: string | null;
     }
   | WslRuntimeFailure;
 
@@ -284,16 +287,62 @@ const runtimeParentAssignment = (t3Home: string | null): string =>
     ? 'runtime_parent="$HOME/.t3/wsl-runtime"'
     : `runtime_parent=${shellQuote(`${t3Home}/wsl-runtime`)}`;
 
+export const normalizeWslMachineArch = (machine: string): "x64" | "arm64" | null => {
+  const normalized = machine.trim().toLowerCase();
+  if (normalized === "x86_64" || normalized === "amd64") return "x64";
+  if (normalized === "aarch64" || normalized === "arm64") return "arm64";
+  return null;
+};
+
+export const formatWslRuntimeArchMismatchReason = (
+  appArch: "x64" | "arm64",
+  wslMachineArch: string,
+): string | null => {
+  const trimmed = wslMachineArch.trim();
+  if (trimmed.length === 0) return null;
+  const wslArch = normalizeWslMachineArch(trimmed);
+  if (wslArch === appArch) return null;
+  const appLabel = appArch === "arm64" ? "Windows ARM64" : "Windows x64";
+  if (wslArch === "arm64" || wslArch === "x64") {
+    const recommendedLabel = wslArch === "arm64" ? "Windows ARM64" : "Windows x64";
+    return `Architecture mismatch: this T3 Code app is the ${appLabel} build (Linux ${appArch} WSL runtime), but the WSL distro is ${trimmed}. Install the ${recommendedLabel} build of T3 Code to use WSL on this machine.`;
+  }
+  return `Architecture mismatch: this T3 Code app is the ${appLabel} build (Linux ${appArch} WSL runtime), which cannot run on this WSL distro (${trimmed}).`;
+};
+
+const buildWslRuntimeArchGuard = (expectedArch: "x64" | "arm64"): ReadonlyArray<string> => {
+  const appLabel = expectedArch === "arm64" ? "Windows ARM64" : "Windows x64";
+  const otherLabel = expectedArch === "arm64" ? "Windows x64" : "Windows ARM64";
+  const expectedPattern = expectedArch === "arm64" ? "aarch64|arm64" : "x86_64|amd64";
+  const otherPattern = expectedArch === "arm64" ? "x86_64|amd64" : "aarch64|arm64";
+  return [
+    'wsl_arch=$(uname -m 2>/dev/null || true)',
+    'case "$wsl_arch" in',
+    `  ""|${expectedPattern}) ;;`,
+    `  ${otherPattern})`,
+    `    printf 'Architecture mismatch: this T3 Code app is the ${appLabel} build (Linux ${expectedArch} WSL runtime), but the WSL distro is %s. Install the ${otherLabel} build of T3 Code to use WSL on this machine.\\n' "$wsl_arch" >&2`,
+    "    exit 1",
+    "    ;;",
+    "  *)",
+    `    printf 'Architecture mismatch: this T3 Code app is the ${appLabel} build (Linux ${expectedArch} WSL runtime), which cannot run on this WSL distro (%s).\\n' "$wsl_arch" >&2`,
+    "    exit 1",
+    "    ;;",
+    "esac",
+  ];
+};
+
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
 export const buildWslRuntimeInstallScript = (
   linuxArchivePath: string | null,
   runtimeId: string,
   archiveSha256: string,
   t3Home: string | null,
+  expectedArch?: "x64" | "arm64",
 ): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   const readyCheck = [
     "set -eu",
+    ...(expectedArch !== undefined ? buildWslRuntimeArchGuard(expectedArch) : []),
     runtimeParentAssignment(t3Home),
     `runtime_root="$runtime_parent/${safeRuntimeId}"`,
     `ready_marker="$runtime_root/${WSL_RUNTIME_READY_MARKER}"`,
@@ -458,6 +507,7 @@ export const parseWslRuntimeRoot = (stdout: string): string | null =>
   parseAbsolutePathField(stdout, "runtimeRoot");
 
 const NODE_PTY_BINARY_MISSING_EXIT_CODE = 4;
+const LINUX_NATIVE_BINDINGS_MISSING_EXIT_CODE = 5;
 
 const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
   exitCode === NODE_PTY_BINARY_MISSING_EXIT_CODE
@@ -468,8 +518,9 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported T3CODE_HOME if passed on.
 const T3_HOME_LINE = `printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`;
+const MACHINE_ARCH_LINE = `printf 'machineArch:%s\\n' "$(uname -m 2>/dev/null || true)"`;
 
-const NODE_PTY_PROBE_SCRIPT = (
+export const buildWslNodePtyProbeScript = (
   linuxServerDir: string,
 ) => `printf 'nodePath:%s\\n' "$(command -v node 2>/dev/null)"
 printf 'nodeVersion:%s\\n' "$(node -p 'process.versions.node' 2>/dev/null)"
@@ -486,6 +537,18 @@ cd ${shellQuote(linuxServerDir)} && node <<'NODE' >/dev/null 2>&1
 // inlines its JS dependencies, so only the native packages exist on disk.
 // Resolving node-pty is what actually validates the unpacked tree.
 try { require.resolve("node-pty/package.json"); } catch (_e) { process.exit(3); }
+// Confirm eager Linux native bindings load on this distro/architecture before
+// building or loading node-pty; node-gyp rebuild cannot install missing prebuilt
+// Linux optional packages such as @yuuang/ffi-rs-linux-* or @ff-labs/fff-bin-linux-*.
+try {
+  require("ffi-rs");
+  const fff = require("@ff-labs/fff-node");
+  if (typeof fff.binaryExists === "function" && !fff.binaryExists()) {
+    process.exit(${LINUX_NATIVE_BINDINGS_MISSING_EXIT_CODE});
+  }
+} catch (_e) {
+  process.exit(${LINUX_NATIVE_BINDINGS_MISSING_EXIT_CODE});
+}
 const fs = require("node:fs");
 const path = require("node:path");
 const pkgDir = path.dirname(require.resolve("node-pty/package.json"));
@@ -503,7 +566,7 @@ NODE`;
 // Resolve version-managed Node for providers without making runtime readiness depend on it.
 // The install script already ran the staged t3, so running it again here only adds a second startup.
 export const buildWslRuntimeProbeScript = () =>
-  `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}`;
+  `{ bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}; }; ${MACHINE_ARCH_LINE}`;
 
 const TOOLCHAIN_CHECK_SCRIPT = [
   "for tool in node make g++ python3; do",
@@ -577,6 +640,14 @@ export const parseResolvedPath = (stdout: string): string | null => {
 // Relative values are ignored: the runtime scripts and the server would resolve them from different cwds.
 const parseT3Home = (stdout: string): string | null => parseAbsolutePathField(stdout, "t3Home");
 
+const parseMachineArch = (stdout: string): string | null => {
+  const prefix = "machineArch:";
+  const line = stdout.split("\n").find((candidate) => candidate.startsWith(prefix));
+  if (line === undefined) return null;
+  const value = line.slice(prefix.length).replace(/\r$/, "").trim();
+  return value.length > 0 ? value : null;
+};
+
 const formatMissingToolsReason = (
   report: ToolchainReport,
   requiredRange: string | null,
@@ -633,6 +704,7 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
       ok: false,
       reason: transportFailureReason,
       timedOut: probe.transportFailure === "timeout",
+      retryable: true,
     } as const;
   }
   const resolvedPath = parseResolvedPath(probe.stdout);
@@ -642,7 +714,12 @@ const probeWslRuntimeImpl = Effect.fn("DesktopWslEnvironment.probeWslRuntimeImpl
       reason: "WSL login-shell PATH could not be resolved during backend preflight.",
     } as const;
   }
-  return { ok: true, resolvedPath, t3Home: parseT3Home(probe.stdout) } as const;
+  return {
+    ok: true,
+    resolvedPath,
+    t3Home: parseT3Home(probe.stdout),
+    machineArch: parseMachineArch(probe.stdout),
+  } as const;
 });
 
 const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(function* (
@@ -656,7 +733,7 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
 
   const probe = yield* runWslShell(
     distro,
-    NODE_PTY_PROBE_SCRIPT(linuxServerDir),
+    buildWslNodePtyProbeScript(linuxServerDir),
     PROBE_TIMEOUT,
     options,
   );
@@ -706,6 +783,23 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     } as const;
   }
 
+  // Check the Node.js engine range before interpreting probe exit codes: older Node (< 22.12)
+  // lacks unflagged require(esm) and hits exit code 5 on @ff-labs/fff-node even when native
+  // bindings are present, so reporting the Node version mismatch first avoids masking it.
+  const rawVersion = parseNodeVersion(probe.stdout);
+  if (
+    rawVersion !== null &&
+    options.nodeEngineRange &&
+    !satisfiesSemverRange(rawVersion, options.nodeEngineRange.trim())
+  ) {
+    const range = options.nodeEngineRange.trim();
+    return {
+      ok: false,
+      reason: `WSL Node.js ${rawVersion} does not satisfy the server's required engine range (${range}). Install a compatible version, and restart the desktop app.`,
+      fatal: true,
+    } as const;
+  }
+
   if (probe.exitCode === 3) {
     return {
       ok: false,
@@ -715,20 +809,16 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
     } as const;
   }
 
+  if (probe.exitCode === LINUX_NATIVE_BINDINGS_MISSING_EXIT_CODE) {
+    return {
+      ok: false,
+      reason:
+        "WSL server native bindings for Linux (such as ffi-rs and @ff-labs/fff-node) could not be loaded from the mounted server tree. Install Linux dependencies for this architecture or use a packaged build with an embedded WSL runtime.",
+      fatal: true,
+    } as const;
+  }
+
   if (probe.exitCode === 0) {
-    const rawVersion = parseNodeVersion(probe.stdout);
-    if (
-      rawVersion !== null &&
-      options.nodeEngineRange &&
-      !satisfiesSemverRange(rawVersion, options.nodeEngineRange.trim())
-    ) {
-      const range = options.nodeEngineRange.trim();
-      return {
-        ok: false,
-        reason: `WSL Node.js ${rawVersion} does not satisfy the server's required engine range (${range}). Install a compatible version, and restart the desktop app.`,
-        fatal: true,
-      } as const;
-    }
     return { ok: true, nodePath, resolvedPath, t3Home } as const;
   }
 
@@ -816,6 +906,7 @@ type WslRuntimeInstallOutcome = { readonly ok: true; readonly stdout: string } |
 const runtimeInstallTimeout = {
   ok: false,
   timedOut: true,
+  retryable: true,
   reason:
     "WSL runtime installation timed out. Check that the distro has free disk space, then retry.",
 } as const;
@@ -828,7 +919,13 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
 ): Effect.fn.Return<WslRuntimeInstallOutcome, never, ChildProcessSpawner.ChildProcessSpawner> {
   const install = yield* runWslShell(
     distro,
-    buildWslRuntimeInstallScript(linuxArchivePath, archive.runtimeId, archive.sha256, t3Home),
+    buildWslRuntimeInstallScript(
+      linuxArchivePath,
+      archive.runtimeId,
+      archive.sha256,
+      t3Home,
+      archive.arch,
+    ),
     RUNTIME_INSTALL_TIMEOUT,
     { resolveNode: false },
   );
@@ -836,6 +933,7 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
   if (install.transportFailure !== null) {
     return {
       ok: false,
+      retryable: true,
       reason:
         "WSL runtime installation lost communication with wsl.exe. Retry, or check that the distro is healthy.",
     } as const;
@@ -907,6 +1005,7 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
         const trimmedTail = copy.stderr.trim().slice(-500);
         return {
           ok: false,
+          ...(copy.transportFailure !== null ? { retryable: true } : {}),
           reason: `Could not copy the WSL runtime archive into the distro (exit ${copy.exitCode})${trimmedTail ? `: ${trimmedTail}` : ""}`,
         } as const;
       }
