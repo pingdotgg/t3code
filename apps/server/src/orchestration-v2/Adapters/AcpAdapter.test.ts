@@ -3330,7 +3330,8 @@ describe("AcpAdapter", () => {
               u.termChunk("a", "!"),
               u.termChunk("c", "!"),
               u.termChunk("e", "!"),
-              // The kept text is still g's, so it cannot seed f.
+              u.tcc("swap", "."),
+              // The appended text still belongs to g, so it cannot seed f.
               u.tcu("swap", { content: refs("f") }),
               u.termChunk("f", "!"),
               u.term("a", { output: { data: "b2s-" } }),
@@ -3352,7 +3353,7 @@ describe("AcpAdapter", () => {
       };
       assert.equal(last("run c").output, "done!");
       assert.equal(last("run e").output, "done!");
-      assert.equal(last("run f and g").output, "bee");
+      assert.equal(last("run f and g").output, "bee.");
       assert.equal(last("run both").output, "done!?");
       assert.equal(last("echo done").output, "done!");
       assert.equal(last("echo done").status, "completed");

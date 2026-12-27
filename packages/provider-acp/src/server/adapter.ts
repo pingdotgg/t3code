@@ -3053,7 +3053,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const toolCallIdsByAgentTerminalId = new Map<string, Set<string>>();
         const agentTerminalsById = new Map<string, AcpAgentTerminalState>();
         let terminalHistory = makeAcpTerminalHistory();
-        // Replacing rawOutput also drops the previous terminal's ownership.
+        // A provider replacement has no owner. Local rewrites preserve the tag.
         const projectedOutputTerminal = new WeakMap<object, string>();
         const rememberEmbeddedTerminals = (input: {
           readonly sessionId: string;
@@ -6450,16 +6450,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return textFromUnknown(toolCall.data.rawOutput) ?? "";
         };
 
-        const setToolOutputText = (toolCall: AcpToolCallState, text: string): AcpToolCallState => ({
-          ...toolCall,
-          data: {
-            ...toolCall.data,
-            rawOutput: {
-              type: "Text",
-              text,
-            },
-          },
-        });
+        const setToolOutputText = (
+          toolCall: AcpToolCallState,
+          text: string,
+          terminalKey?: string,
+        ): AcpToolCallState => {
+          const previousOutput = unknownRecord(toolCall.data.rawOutput);
+          const owner =
+            terminalKey ?? (previousOutput && projectedOutputTerminal.get(previousOutput));
+          const rawOutput = { type: "Text", text };
+          if (owner !== undefined) projectedOutputTerminal.set(rawOutput, owner);
+          return { ...toolCall, data: { ...toolCall.data, rawOutput } };
+        };
 
         const appendToolOutputText = (
           toolCall: AcpToolCallState,
@@ -8030,13 +8032,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const projectedToolCallIds = linked
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
-          const projectOutput = (tool: AcpToolCallState, text: string) => {
-            if (next.omittedOutput) return tool;
-            const projected = setToolOutputText(tool, text);
-            const raw = unknownRecord(projected.data.rawOutput);
-            if (raw) projectedOutputTerminal.set(raw, terminalKey);
-            return projected;
-          };
+          const projectOutput = (tool: AcpToolCallState, text: string) =>
+            next.omittedOutput ? tool : setToolOutputText(tool, text, terminalKey);
           const chunk =
             update.sessionUpdate === "terminal_output_chunk" &&
             next.exitStatus === undefined &&
