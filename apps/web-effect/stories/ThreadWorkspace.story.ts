@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope, AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import { missingWorkspaceMessage } from "@t3tools/contracts/orchestrationV2";
 import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -198,6 +199,60 @@ it.effect(
                   ],
                 },
               },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a started thread in a folder of repositories keeps the composer context strip, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const strip = Locator.attr("data-slot", "composer-context-strip");
+      yield* play.expect(Locator.inside(strip, Locator.text("Local checkout"))).toExist();
+    }).pipe(
+      Effect.provide(
+        threadApp({
+          url: "/local/thread-1",
+          storage: {
+            local: {
+              "t3code:client-settings:v1": JSON.stringify({ persistComposerContextStrip: true }),
+            },
+          },
+          primary: {
+            shell: {
+              projects: [
+                project({
+                  id: "proj-1",
+                  title: "workspace",
+                  workspaceRoot: "/workspace",
+                  trackedFolders: [{ path: "/workspace/api", name: "api", discovered: true }],
+                }),
+              ],
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            // The folder holds repositories but is none itself.
+            sourceControl: {
+              vcs: {
+                _tag: "snapshot",
+                local: {
+                  isRepo: false,
+                  hasPrimaryRemote: false,
+                  isDefaultRef: false,
+                  refName: null,
+                  hasWorkingTreeChanges: false,
+                  workingTree: { files: [], insertions: 0, deletions: 0 },
+                },
+                remote: null,
+              },
+            },
+            answers: {
+              [WS_METHODS.workspaceListFolders]: () => ({
+                folders: [{ name: "api", path: "/workspace/api", state: "git" as const }],
+              }),
             },
           },
         }),

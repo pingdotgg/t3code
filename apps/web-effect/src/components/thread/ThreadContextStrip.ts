@@ -4,7 +4,7 @@ import * as Component from "effect/ui/Component";
 import * as Query from "effect/ui/Query";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
 import { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
@@ -21,6 +21,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import { LiveWorktreeRepositories } from "../../queries/LiveWorktreeRepositories.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { LucideIcon, Menu, PlainButton, Separator, Tooltip } from "../../ui/index.ts";
@@ -65,6 +66,8 @@ const ThreadContextStripProps = Schema.Struct({
   /** The checkout the thread works in: its worktree, else the project folder. */
   cwd: Schema.String,
   worktreePath: Schema.NullOr(Schema.String),
+  /** The thread's project and its folder, whose tracked repositories offer workspace modes. */
+  project: Schema.optional(Schema.Struct({ projectId: ProjectId, workspaceRoot: Schema.String })),
   /** The thread's branch, named until git status answers. */
   branch: Schema.NullOr(Schema.String),
   /** apps/web's shouldShowEnvironmentIndicator: set when another machine could run it. */
@@ -208,6 +211,14 @@ export const ThreadContextStrip = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
       restore: false,
     },
+    repositories: {
+      query: LiveWorktreeRepositories,
+      args: ({ props }) =>
+        props.project === undefined
+          ? undefined
+          : { environmentId: props.environmentId, ...props.project },
+      restore: false,
+    },
     facts: {
       query: LiveThreadFacts,
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
@@ -276,13 +287,16 @@ export const ThreadContextStrip = Html.component({
       const status = valueOf(h.queries.vcs);
       // apps/web's isGitRepo: a repository until git status says otherwise.
       const isRepo = status?.isRepo ?? true;
+      // apps/web's offersWorkspaceModes: a folder of repositories has a checkout without a branch.
+      const offersWorkspaceModes =
+        isRepo || valueOf(h.queries.repositories)?.tracksGitRepositories === true;
       const addTo = props.addToMachine ?? null;
       const writable = valueOf(h.queries.cloneAccess) ?? [];
       const addTargets =
         addTo?.candidates.filter((target) => writable.includes(target.environmentId)) ?? [];
       // apps/web: a project on one machine still names it when it can be added to another.
       const machine = props.machine ?? (addTargets.length > 0 ? (addTo?.source ?? null) : null);
-      if (!isRepo && machine === null) return h.div.class("hidden");
+      if (!offersWorkspaceModes && machine === null) return h.div.class("hidden");
       const stripLabel = (label: string, dir?: TextDirection) =>
         h.span
           .attr("data-composer-label", "")
@@ -498,9 +512,9 @@ export const ThreadContextStrip = Html.component({
                     ? locked("machine", machine.label, MachineIcon(h, machine.kind ?? "server", 12))
                     : machineMenu(machine, addTargets)),
                 machine !== null &&
-                  isRepo &&
+                  offersWorkspaceModes &&
                   Separator(h, { orientation: "vertical" }).class("mx-0.5 h-3.5!"),
-                isRepo &&
+                offersWorkspaceModes &&
                   locked(
                     "workspace",
                     workspace,
@@ -571,6 +585,7 @@ export const ThreadContextStrip = Html.component({
     Component.provide(
       Layer.mergeAll(
         LiveVcsStatus.layer,
+        LiveWorktreeRepositories.layer,
         LiveThreadFacts.layer,
         LinkedIssueStates.layer,
         SwitchStripRef.layer,

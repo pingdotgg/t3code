@@ -4491,6 +4491,14 @@ const ThreadViewBase = Html.component({
             threadId: h.props.threadId,
             cwd: workspaceCwd,
             worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+            ...(h.props.fallbackThread?.projectId === undefined
+              ? {}
+              : {
+                  project: {
+                    projectId: h.props.fallbackThread.projectId,
+                    workspaceRoot: h.props.cwd,
+                  },
+                }),
             branch: h.props.fallbackThread?.branch ?? null,
             machine: h.props.contextStrip.machine,
             addToMachine: h.props.contextStrip.addToMachine ?? null,
