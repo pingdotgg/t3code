@@ -960,6 +960,7 @@ describe("v2 thread shell lists", () => {
       "continuation",
       task.id,
     ]);
+    expect(registry.get(inputs)).toEqual([]);
     const helperRow = () =>
       resolveListedAncestorThreadRef(
         { environmentId: remoteEnvironmentId, threadId: helper.id },
@@ -972,6 +973,7 @@ describe("v2 thread shell lists", () => {
       ...helper,
       id: ThreadId.make("left-subagent"),
       lineage: { ...helper.lineage, parentThreadId: parent.id },
+      pendingRuntimeRequest: approval,
     };
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [moved, left] });
     registry.set(snapshotAtom(remoteEnvironmentId), {
@@ -992,6 +994,7 @@ describe("v2 thread shell lists", () => {
     ]);
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
     expect(helperRow()).toEqual({ environmentId: remoteEnvironmentId, threadId: task.id });
+    expect(registry.get(inputs).map((thread) => thread.id)).toEqual([left.id]);
 
     registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [parent] });
     registry.set(snapshotAtom(remoteEnvironmentId), {

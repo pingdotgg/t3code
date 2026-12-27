@@ -1059,8 +1059,9 @@ export function createEnvironmentThreadShellAtoms(input: {
           (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
         ) {
           addChild({ environmentId, threadId: parent }, environmentId, thread);
-        } else if (thread.delegatedFrom !== undefined) {
-          addChild(thread.delegatedFrom, environmentId, thread);
+        } else {
+          const from = delegatingParent(get, thread);
+          if (from !== undefined) addChild(from, environmentId, thread);
         }
       }
     }
