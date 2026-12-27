@@ -824,11 +824,13 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    if (trimmedPlain === "<IPython.core.display.Markdown object>") {
-      // This Markdown is optional; when oversized, keep the label instead of failing the preview.
-      const raw = notebookText(data["text/markdown"], Infinity);
-      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
-      if (markdown.trim()) return markdown;
+    const label = /^<IPython\.core\.display\.(Markdown|Math|Latex) object>$/.exec(trimmedPlain);
+    if (label) {
+      // This source is optional; when oversized, keep the label instead of failing the preview.
+      const mime = label[1] === "Markdown" ? "text/markdown" : "text/latex";
+      const raw = notebookText(data[mime], Infinity);
+      const source = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
+      if (source.trim()) return source;
     }
     return plain;
   }
