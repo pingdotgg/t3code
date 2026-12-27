@@ -1,4 +1,8 @@
-import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
+import {
+  DEVICE_KEYBOARD_USAGES,
+  type DeviceKeyboardKeys,
+  ISO_KEY_USAGE,
+} from "@t3tools/contracts/device";
 
 export interface LayoutKey {
   readonly usage: number;
@@ -7,28 +11,11 @@ export interface LayoutKey {
 }
 
 const SPACE: LayoutKey = { usage: 0x2c, shift: false, option: false };
-const ISO_KEY_USAGE = 0x64;
-/** The HID usages behind the characters of each `DeviceKeyboardKeys` level. */
-const LEVEL_USAGES = [
-  ...Array.from({ length: 36 }, (_, index) => 0x04 + index),
-  0x2d,
-  0x2e,
-  0x2f,
-  0x30,
-  0x31,
-  0x33,
-  0x34,
-  0x35,
-  0x36,
-  0x37,
-  0x38,
-  ISO_KEY_USAGE,
-];
 
 const keyAt = (index: number): LayoutKey => {
-  const level = Math.floor(index / LEVEL_USAGES.length);
+  const level = Math.floor(index / DEVICE_KEYBOARD_USAGES.length);
   return {
-    usage: LEVEL_USAGES[index % LEVEL_USAGES.length] ?? 0,
+    usage: DEVICE_KEYBOARD_USAGES[index % DEVICE_KEYBOARD_USAGES.length] ?? 0,
     shift: level % 2 === 1,
     option: level >= 2,
   };

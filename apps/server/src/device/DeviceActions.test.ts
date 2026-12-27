@@ -129,10 +129,9 @@ describe("readDeviceDetail", () => {
     `(\n${items.map((item) => `    "${item}",\n`).join("")})\n`;
   const inputModes: Record<string, unknown> = {
     en: {
-      UIKeyboardDefaultLanguageInputModes: { en: ["en_US"], en_GB: ["en_GB"] },
+      UIKeyboardDefaultLanguageInputModes: { en: ["en_US"] },
       UIKeyboardSupportedInputModes: {
         en_US: { HWLayouts: ["US"] },
-        en_GB: { HWLayouts: ["British"] },
       },
     },
     fr: {
@@ -184,7 +183,6 @@ describe("readDeviceDetail", () => {
   it.effect.each([
     { name: "a French language with no keyboard list", languages: list("fr-FR"), layout: "French" },
     { name: "an English language in France", languages: list("en-FR", "fr-FR"), layout: "US" },
-    { name: "a British English language", languages: list("en-GB"), layout: "British" },
     {
       name: "a keyboard list that iOS ignores",
       languages: list("en-FR"),

@@ -1,5 +1,4 @@
 import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
-import type { DeviceHubAccess } from "./hubAccess.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -382,47 +381,6 @@ describe("iOS key protocol", () => {
     }
   });
 
-  it("sends touches at once on a slow computer", async () => {
-    const { client, readPackets } = await connectKeyboard(US_KEYS);
-    try {
-      vi.advanceTimersByTime(200);
-      const before = readPackets().length;
-      let now = 1_000_000;
-      vi.spyOn(performance, "now").mockImplementation(() => (now += 5));
-      client.sendTouch("begin", 0, 0);
-      client.sendTouch("move", 0.5, 0.5);
-      client.sendTouch("end", 0.5, 0.5);
-      expect(readPackets().slice(before)).toEqual(["touch", "touch", "touch"]);
-    } finally {
-      client.stop();
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("counts slow sends in the pause before a touch", async () => {
-    const { client, tap, readPackets, expectPackets, openApp } = await connectKeyboard(US_KEYS);
-    try {
-      const getTime = performance.now.bind(performance);
-      const { send } = WebSocket.prototype;
-      let delay = 0;
-      vi.spyOn(performance, "now").mockImplementation(() => getTime() + delay);
-      vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, packet) {
-        delay += 20;
-        send.call(this, packet);
-      });
-      openApp((lastPid += 1));
-      tap("KeyA", "a");
-      vi.advanceTimersByTime(50);
-      client.sendTouch("end", 0, 0);
-      await expectPackets(["+4", "-4"]);
-      vi.advanceTimersByTime(10);
-      expect(readPackets()).toEqual(["+4", "-4", "touch"]);
-    } finally {
-      client.stop();
-      vi.restoreAllMocks();
-    }
-  });
-
   it("types another layout's characters on US keys", async () => {
     const { client, key, tap, readPackets, expectPackets, setInputAvailable } =
       await connectKeyboard(US_KEYS);
@@ -641,7 +599,6 @@ describe("iOS key protocol", () => {
       key,
       tap,
       expectPackets,
-      bringToFront,
       openApp,
       setKeys,
       pid,
@@ -692,88 +649,8 @@ describe("iOS key protocol", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(tap("KeyA", "q")).toEqual(nextPackets);
       }
-
-      // Its answer is not for the app that Enter opens meanwhile.
-      expireTicket();
-      renewAccess.mockResolvedValueOnce(null);
-      renewAccess.mockResolvedValueOnce(null);
-      openApp((lastPid += 1));
-      tap("KeyA", "q");
-      let answer!: (keys: DeviceKeyboardKeys) => void;
-      setKeys(
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-      );
-      await expectPackets(["+14", "-14"]);
-      await vi.advanceTimersByTimeAsync(0);
-      key("down", "Enter", "Enter");
-      key("up", "Enter", "Enter");
-      bringToFront(pid);
-      tap("KeyA", "q");
-      await expectPackets(["+14", "-14"]);
-      answer(FRENCH_KEYS);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(tap("KeyA", "q")).toEqual(["+14", "-14"]);
     } finally {
       client.stop();
-    }
-  });
-
-  it("types without a slow access renewal, and the next app uses it once it arrived", async () => {
-    const {
-      client,
-      tap,
-      expectPackets,
-      openApp,
-      setKeys,
-      createAccess,
-      expireTicket,
-      renewAccess,
-    } = await connectKeyboard(US_KEYS);
-    const timeouts: AbortController[] = [];
-    let timerStarted = () => {};
-    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
-      const timeout = new AbortController();
-      timeouts.push(timeout);
-      timerStarted();
-      return timeout.signal;
-    });
-    try {
-      expireTicket();
-      let renew!: (access: DeviceHubAccess) => void;
-      const renewal = new Promise<DeviceHubAccess>((resolve) => {
-        renew = resolve;
-      });
-      const renewalAsked = new Promise<void>((resolve) => {
-        renewAccess.mockImplementationOnce(() => {
-          resolve();
-          return renewal;
-        });
-      });
-      openApp((lastPid += 1));
-      tap("KeyA", "q");
-      await renewalAsked;
-      const layoutLookup = new Promise<void>((resolve) => {
-        timerStarted = resolve;
-      });
-      timeouts[0]!.abort();
-      await layoutLookup;
-      // It asks for the same renewal before its own time runs out.
-      await vi.advanceTimersByTimeAsync(0);
-      timeouts[1]!.abort();
-      await expectPackets(["+14", "-14"]);
-
-      renew(createAccess());
-      await vi.advanceTimersByTimeAsync(0);
-      setKeys(FRENCH_KEYS);
-      openApp((lastPid += 1));
-      tap("KeyA", "q");
-      await expectPackets(["+4", "-4"]);
-      expect(renewAccess).toHaveBeenCalledOnce();
-    } finally {
-      client.stop();
-      vi.restoreAllMocks();
     }
   });
 

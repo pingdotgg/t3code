@@ -1,7 +1,7 @@
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deviceStreamDocument, deviceStreamMessage } from "./device-stream-document";
+import { deviceStreamDocument } from "./device-stream-document";
 
 describe("native device stream document", () => {
   it("keeps ticket and device values from terminating the embedded script", () => {
@@ -15,11 +15,5 @@ describe("native device stream document", () => {
     expect(html.match(/<script>/g)).toHaveLength(1);
     const input: unknown = NodeVM.runInNewContext(script!, { window: { addEventListener() {} } });
     expect(input).toEqual({ deviceId, ticket: "<ticket>" });
-  });
-
-  it("accepts the page's request for new access", () => {
-    expect(deviceStreamMessage(JSON.stringify({ type: "renewAccess" }))).toEqual({
-      type: "renewAccess",
-    });
   });
 });

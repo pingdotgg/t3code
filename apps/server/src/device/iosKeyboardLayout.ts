@@ -1,22 +1,9 @@
-import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
+import {
+  DEVICE_KEYBOARD_USAGES,
+  type DeviceKeyboardKeys,
+  ISO_KEY_USAGE,
+} from "@t3tools/contracts/device";
 
-const ISO_KEY = 0x64;
-/** The keys of a `DeviceKeyboardKeys` level. */
-const USAGES = [
-  ...Array.from({ length: 36 }, (_, index) => 0x04 + index),
-  0x2d,
-  0x2e,
-  0x2f,
-  0x30,
-  0x31,
-  0x33,
-  0x34,
-  0x35,
-  0x36,
-  0x37,
-  0x38,
-  ISO_KEY,
-];
 const SPACE = { usage: 0x2c, modifiers: 0 };
 /** No modifier, Shift, Option, and both, as UCKeyboardLayout numbers them. */
 const LEVEL_MODIFIERS = [0, 2, 8, 10];
@@ -85,7 +72,7 @@ const isCharacter = (text: string) => [...text].length === 1 && !/[\p{Cc}\p{Cs}]
 export const decodeIosKeyboardLayout = (bytes: Buffer): DeviceKeyboardKeys => {
   const press = readUchr(bytes);
   const keys = LEVEL_MODIFIERS.flatMap((modifiers) =>
-    USAGES.map((usage) => {
+    DEVICE_KEYBOARD_USAGES.map((usage) => {
       const { text, next } = press(usage, modifiers) ?? { text: "", next: 0 };
       return {
         usage,
@@ -96,7 +83,9 @@ export const decodeIosKeyboardLayout = (bytes: Buffer): DeviceKeyboardKeys => {
     }),
   );
   const bases = new Map([[" ", SPACE]]);
-  const isoKeysLast = keys.toSorted((a, b) => +(a.usage === ISO_KEY) - +(b.usage === ISO_KEY));
+  const isoKeysLast = keys.toSorted(
+    (a, b) => +(a.usage === ISO_KEY_USAGE) - +(b.usage === ISO_KEY_USAGE),
+  );
   for (const key of isoKeysLast) if (!bases.has(key.character)) bases.set(key.character, key);
 
   const deadKeys = keys.flatMap(({ deadState }, index) => {

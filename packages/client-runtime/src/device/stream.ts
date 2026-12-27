@@ -1268,15 +1268,14 @@ export function createDeviceStreamClient(
     }
   };
 
-  const readIosKeyboardLayout = async (cancel: AbortSignal) => {
+  const readIosKeyboardLayout = async (cancel: AbortSignal, timeoutMs = 10_000) => {
     const getUrl = () =>
       withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access);
-    // Typing waits for this, so a stuck host must not hold it back for long.
-    const read = decodeKeyboardLayout(await fetchJson(getUrl, 10_000, cancel));
+    const read = decodeKeyboardLayout(await fetchJson(getUrl, timeoutMs, cancel));
     return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
   };
 
-  const findIosAppLayout = async (cancel: AbortSignal) => {
+  const findIosAppLayout = async (cancel: AbortSignal, layoutTimeoutMs?: number) => {
     const foreground = decodeForegroundApp(
       await fetchJson(() => httpUrl(`/helper/${device}/foreground`), 2_000, cancel),
     );
@@ -1288,7 +1287,7 @@ export function createDeviceStreamClient(
     if (iosApp !== unconfirmedIosApp) unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
-      layout = await readIosKeyboardLayout(cancel);
+      layout = await readIosKeyboardLayout(cancel, layoutTimeoutMs);
       if (cancel.aborted) return;
       if (layout !== undefined) unconfirmedIosApp = iosApp;
     }
@@ -1304,7 +1303,9 @@ export function createDeviceStreamClient(
     const request = new AbortController();
     iosKeyboardRequest = request;
     iosAppMayHaveChanged = false;
-    await findIosAppLayout(request.signal);
+    // Typing and taps wait for this, so a stuck host must not hold them back for long. A retry
+    // while typing has more time.
+    await findIosAppLayout(request.signal, 4_000);
     if (request.signal.aborted) return;
     iosKeyboardRequest = null;
     runWaitingInput();
