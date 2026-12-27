@@ -1106,6 +1106,10 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
+// Older servers refuse arguments they do not know, naming them in quotes.
+const refusesExcludeLocalSubagents = (error: { readonly _tag: string; readonly message: string }) =>
+  error._tag === "ThreadToolFailedError" && error.message.includes('"excludeLocalSubagents"');
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
@@ -1122,13 +1126,32 @@ const threadListCommand = Command.make("list", {
       Effect.fn("cli.thread.list")(function* (tools) {
         const project = yield* resolveProject(tools, flags.project);
         const threads: Array<OrchestratorMcpThreadListRow> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
+        const listPage = (cursor: number, excludeLocalSubagents: boolean) =>
+          tools.call(
             "t3_thread_list",
-            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            {
+              projectId: project.id,
+              includeSubagents: true,
+              ...(excludeLocalSubagents ? { excludeLocalSubagents } : {}),
+              limit: 100,
+              cursor,
+            },
             OrchestratorMcpThreadListResult,
           );
+        let excludeLocalSubagents = true;
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const pageCursor: number = cursor;
+          const page: OrchestratorMcpThreadListResult = yield* listPage(
+            pageCursor,
+            excludeLocalSubagents,
+          ).pipe(
+            Effect.catchIf(refusesExcludeLocalSubagents, () => {
+              excludeLocalSubagents = false;
+              return listPage(pageCursor, false);
+            }),
+          );
+          // Servers without excludeLocalSubagents still return local subagents.
           threads.push(
             ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
           );
