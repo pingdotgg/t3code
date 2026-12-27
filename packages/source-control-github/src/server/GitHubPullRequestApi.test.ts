@@ -157,6 +157,7 @@ const mockedStackMemberships = vi.fn<(call: ApiCall) => ApiAnswer>(() =>
 const mockApi = Layer.succeed(
   GitHubRest.GitHubRest,
   GitHubRest.GitHubRest.of({
+    isPublic: () => Effect.succeed(false),
     rest: (input) =>
       input.path === "meta" ? mockedMeta(input.host) : mockedExecute({ kind: "rest", ...input }),
     credential: (host) => mockedCredential(host),

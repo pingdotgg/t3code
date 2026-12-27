@@ -123,6 +123,161 @@ describe("environmentToken", () => {
 });
 
 describe("GitHubRest", () => {
+  it.effect("uses the shared public budget before the account and resumes it after reset", () => {
+    const host = "github.com";
+    const { layer, requests } = harness((request) => {
+      if (request.url.endsWith("/repos/acme/web"))
+        return json({ full_name: "Acme/Web", visibility: "public" });
+      return json(
+        {
+          number: 7,
+          title: "Preview",
+          html_url: "https://github.com/acme/web/pull/7",
+          state: "open",
+          merged_at: null,
+          created_at: "2026-01-01T00:00:00Z",
+          user: null,
+        },
+        request.headers.authorization
+          ? {}
+          : {
+              headers: {
+                etag: '"guest"',
+                "x-ratelimit-resource": "core",
+                "x-ratelimit-remaining": "5",
+                "x-ratelimit-limit": "60",
+                "x-ratelimit-reset": String(NOW / 1000 + 60),
+              },
+            },
+      );
+    });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const rest = yield* GitHubRest.GitHubRest;
+      const api = yield* GitHubPullRequestApi.make.pipe(Effect.provide(GitHubAppAccess.layer));
+      yield* rest.rest({ host, operation: "getRepository", path: "repos/acme/web" });
+      const preview = api.getPullRequestPreview({
+        cwd: "/w",
+        host,
+        repository: "acme/web",
+        number: 7,
+      });
+      expect((yield* preview).title).toBe("Preview");
+      yield* preview;
+      yield* TestClock.adjust("61 seconds");
+      yield* preview;
+      expect(
+        requests.map(({ headers }) => [headers.authorization, headers["if-none-match"]]),
+      ).toEqual([
+        ["Bearer first", undefined],
+        [undefined, undefined],
+        ["Bearer first", undefined],
+        [undefined, '"guest"'],
+      ]);
+    }).pipe(
+      Effect.provideService(SourceControlRateLimit.Interactive, true),
+      Effect.provide(Layer.mergeAll(layer, TestSourceControlHost.layer(), NodeServices.layer)),
+    );
+  });
+
+  it.effect(
+    "learns visibility from the PR base and retries a stale public hint as the selected account",
+    () => {
+      let visibility = "public";
+      const { layer, requests } = harness((request) => {
+        if (visibility === "private" && !request.headers.authorization)
+          return new Response(null, { status: 404 });
+        return json({
+          base: { repo: { full_name: "acme/web", visibility } },
+          head: { repo: { full_name: "someone/web", visibility: "public" } },
+        });
+      });
+      return Effect.gen(function* () {
+        const rest = yield* GitHubRest.GitHubRest;
+        const input = {
+          host: "github.com",
+          operation: "getPullRequest",
+          path: "repos/acme/web/pulls/7",
+          metadata: true,
+        };
+        yield* rest.rest(input);
+        yield* rest.rest({ ...input, path: "repos/Acme/Web/issues/9" });
+        yield* rest.rest({ ...input, path: "repos/someone/web/issues/9" });
+        yield* rest.rest({ ...input, method: "PATCH" });
+        visibility = "private";
+        yield* rest.rest(input);
+        yield* rest.rest(input);
+        expect(requests.map(({ headers }) => headers.authorization)).toEqual([
+          "Bearer first",
+          undefined,
+          "Bearer first",
+          "Bearer first",
+          undefined,
+          "Bearer first",
+          "Bearer first",
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("retries a primary anonymous limit once and preserves signed-out retry times", () => {
+    const host = "github.com";
+    const input = { host, operation: "getIssue", path: "repos/acme/web/issues/7" };
+    const limited = () =>
+      json(
+        { message: "API rate limit exceeded" },
+        {
+          status: 403,
+          headers: {
+            "x-ratelimit-resource": "core",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-limit": "60",
+            "x-ratelimit-reset": String(NOW / 1000 + 60),
+          },
+        },
+      );
+    const { layer, requests } = harness((request) => {
+      if (request.headers.authorization)
+        return json({ full_name: "acme/web", visibility: "public" });
+      if (request.url.endsWith("/8"))
+        return json(
+          { message: "secondary rate limit" },
+          { status: 403, headers: { "retry-after": "30" } },
+        );
+      return limited();
+    });
+    const signedOut = harness(limited, new GitHubCredentials.GitHubNotSignedInError({ host }));
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const rest = yield* GitHubRest.GitHubRest;
+      yield* rest.rest({ host, operation: "getRepository", path: "repos/acme/web" });
+      yield* GitHubRest.readMetadata(rest, input);
+      yield* GitHubRest.readMetadata(rest, input);
+      expect(requests.map(({ headers }) => headers.authorization)).toEqual([
+        "Bearer first",
+        undefined,
+        "Bearer first",
+        "Bearer first",
+      ]);
+      yield* TestClock.adjust("61 seconds");
+      expect(
+        yield* Effect.flip(
+          GitHubRest.readMetadata(rest, { ...input, path: "repos/acme/web/issues/8" }),
+        ),
+      ).toMatchObject({
+        _tag: "GitHubApiRateLimitError",
+        retryAt: NOW + 91_000,
+      });
+      expect(requests).toHaveLength(5);
+      yield* TestClock.setTime(NOW);
+      const guest = yield* GitHubRest.GitHubRest.pipe(Effect.provide(Layer.fresh(signedOut.layer)));
+      expect(yield* Effect.flip(GitHubRest.readMetadata(guest, input))).toMatchObject({
+        _tag: "GitHubApiRateLimitError",
+        retryAt: NOW + 60_000,
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect(
     "limits anonymous access to public metadata and keeps validators account-specific",
     () => {

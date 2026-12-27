@@ -41,7 +41,7 @@ export interface GitHubRestInput {
   readonly accept?: string;
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
-  /** Revalidate an issue or PR lookup and allow public reads when signed out. */
+  /** Revalidate an issue or PR lookup and prefer anonymous reads for known public repositories. */
   readonly metadata?: boolean;
   readonly maxResponseBytes?: number;
   /** Use the status and headers for a success, but still read error bodies. */
@@ -56,6 +56,7 @@ export class GitHubRest extends Context.Service<
   GitHubRest,
   {
     readonly rest: (input: GitHubRestInput) => Effect.Effect<GitHubRestResponse, GitHubApiError>;
+    readonly isPublic: (host: string, repository: string) => Effect.Effect<boolean>;
     readonly credential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["credential"];
     readonly appCredential: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["appCredential"];
     readonly withRepositoryAccount: GitHubRequestPolicy.GitHubRequestPolicy["Service"]["withRepositoryAccount"];
@@ -101,10 +102,14 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
   });
 }
 
-export const primaryLimit = (error: GitHubApiError, resource: "graphql" | "core") =>
-  (error._tag === "GitHubApiRateLimitError" ||
-    error._tag === "SourceControlRateLimitPausedError") &&
-  error.resource === resource;
+const RepositoryVisibility = Schema.Struct({
+  full_name: Schema.String,
+  visibility: Schema.String,
+});
+const decodeRepository = Schema.decodeUnknownOption(Schema.fromJsonString(RepositoryVisibility));
+const decodePull = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ base: Schema.Struct({ repo: RepositoryVisibility }) })),
+);
 
 /** Enterprise retains its existing queries. A secondary pause applies to both APIs. */
 export function readMetadata(
@@ -114,8 +119,13 @@ export function readMetadata(
   if (normalizeHost(input.host) !== "github.com") return Effect.succeed(null);
   return api.rest({ ...input, metadata: true }).pipe(
     Effect.catchIf(
-      (error) => primaryLimit(error, "core"),
-      () => Effect.succeed(null),
+      (error) => GitHubRequestPolicy.primaryLimit(error, "core"),
+      // A signed-out caller cannot fall back to GraphQL. Keep the original retry time.
+      (error) =>
+        api.credential(input.host).pipe(
+          Effect.as(null),
+          Effect.mapError(() => error),
+        ),
     ),
   );
 }
@@ -143,6 +153,12 @@ export const make = Effect.gen(function* () {
   const scopedClient = HttpClient.withScope(httpClient);
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
 
+  const visibility = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "10 minutes",
+    lookup: (_key: string) => Effect.succeed<"public" | "private" | "unknown">("unknown"),
+  });
+
   const metadata = yield* Cache.make({
     capacity: 128,
     timeToLive: "1 hour",
@@ -161,19 +177,28 @@ export const make = Effect.gen(function* () {
     readonly discardSuccessBody: boolean;
   }) {
     const host = normalizeHost(input.host);
+    const path = new URL(input.request.url).pathname;
     // Query strings can expose SHAs or branches in traces.
     yield* Effect.annotateCurrentSpan({
       "github.kind": "rest",
       "http.request.method": input.request.method,
-      "url.path": new URL(input.request.url).pathname,
+      "url.path": path,
     });
+    const match =
+      host === "github.com" && input.request.method === "GET"
+        ? /^\/repos\/([^/]+\/[^/]+)(?:\/(pulls|issues)\/\d+)?$/.exec(path)
+        : null;
+    const repository = match?.[1]?.toLowerCase();
+    const kind = match?.[2];
+    const access =
+      input.metadata && repository && kind ? yield* Cache.get(visibility, repository) : "private";
     return yield* policy.request(
       {
         host,
         operation: input.operation,
         // All current paths spend `core`; search would need a different resource.
         resource: "core",
-        allowAnonymous: input.metadata,
+        anonymous: access === "public" ? "prefer" : access === "unknown" ? "fallback" : undefined,
         allowReserve: input.allowReserve,
         timeout: input.timeout,
       },
@@ -214,6 +239,30 @@ export const make = Effect.gen(function* () {
             truncated: collected.truncated,
             invalidUtf8: collected.invalidUtf8,
           };
+          const result = classify({ answer, acceptNotModified: input.acceptNotModified });
+          if (repository !== undefined) {
+            if (
+              headers.authorization === undefined &&
+              (result._tag === "NotFound" ||
+                result._tag === "Unauthorized" ||
+                (result._tag === "Failed" && status === 403))
+            ) {
+              yield* Cache.invalidate(visibility, repository);
+            } else if (status === 200 && kind !== "issues" && !answer.truncated) {
+              // A public fork says nothing about the repository the PR targets.
+              const repo =
+                kind === "pulls"
+                  ? Option.map(decodePull(answer.body), (pr) => pr.base.repo)
+                  : decodeRepository(answer.body);
+              if (Option.isSome(repo) && repo.value.full_name.toLowerCase() === repository) {
+                yield* Cache.set(
+                  visibility,
+                  repository,
+                  repo.value.visibility === "public" ? "public" : "private",
+                );
+              }
+            }
+          }
           if (status === 304 && cached !== null) {
             return {
               _tag: "Ok",
@@ -229,7 +278,7 @@ export const make = Effect.gen(function* () {
               ? Cache.set(metadata, key, Option.some({ etag, body: answer.body }))
               : Cache.invalidate(metadata, key);
           }
-          return classify({ answer, acceptNotModified: input.acceptNotModified });
+          return result;
         }).pipe(
           Effect.scoped,
           Effect.mapError(
@@ -282,6 +331,13 @@ export const make = Effect.gen(function* () {
 
   return GitHubRest.of({
     rest,
+    isPublic: Effect.fn("GitHubRest.isPublic")((host, repository) =>
+      normalizeHost(host) !== "github.com"
+        ? Effect.succeed(false)
+        : Cache.get(visibility, repository.toLowerCase()).pipe(
+            Effect.map((value) => value === "public"),
+          ),
+    ),
     credential: policy.credential,
     appCredential: policy.appCredential,
     withRepositoryAccount: policy.withRepositoryAccount,

@@ -257,7 +257,7 @@ export interface GitHubRequest {
   readonly operation: string;
   /** The quota the request spends: `core` for REST, `graphql` for GraphQL. */
   readonly resource: string;
-  readonly allowAnonymous?: boolean;
+  readonly anonymous?: "prefer" | "fallback" | undefined;
   readonly allowReserve: boolean;
   /** Covers sending and reading the answer. Defaults to 30 seconds. */
   readonly timeout?: Duration.Input | undefined;
@@ -352,6 +352,15 @@ function refusedToApp<A>(answer: GitHubAnswer<A>): boolean {
       return false;
   }
 }
+
+const isLimit = Schema.is(
+  Schema.Union([GitHubApiRateLimitError, SourceControlRateLimit.SourceControlRateLimitPausedError]),
+);
+const isDenied = Schema.is(Schema.Union([GitHubApiNotFoundError, GitHubApiAuthenticationError]));
+const isResponseError = Schema.is(GitHubApiResponseError);
+
+export const primaryLimit = (error: unknown, resource: "graphql" | "core") =>
+  isLimit(error) && error.resource === resource;
 
 export const canReadAnonymously = (error: GitHubApiError) =>
   error._tag === "GitHubCliMissingError" ||
@@ -509,10 +518,9 @@ export const make = Effect.gen(function* () {
     const key = { provider: SourceControlProviderKind.make("github"), host };
 
     const chosen = yield* Effect.result(choose(host, false, undefined));
-    if (
-      Result.isFailure(chosen) &&
-      (!input.allowAnonymous || host !== "github.com" || !canReadAnonymously(chosen.failure))
-    ) {
+    const anonymous =
+      host === "github.com" && input.resource === "core" ? input.anonymous : undefined;
+    if (Result.isFailure(chosen) && (!anonymous || !canReadAnonymously(chosen.failure))) {
       return yield* chosen.failure;
     }
 
@@ -575,19 +583,16 @@ export const make = Effect.gen(function* () {
       slots
         .withPermit(
           Effect.gen(function* () {
-            const lease = yield* quota
-              .admit(host, input.resource, { allowReserve: input.allowReserve })
-              .pipe(
-                Effect.andThen(
-                  limits.check(key, input.allowReserve ? { allowPaused: true } : undefined),
-                ),
-                Effect.tapError((paused) =>
-                  Effect.annotateCurrentSpan({
-                    "github.paused": true,
-                    "github.retry_at": paused.retryAt,
-                  }),
-                ),
-              );
+            const allowReserve = input.allowReserve && (held !== null || Result.isFailure(chosen));
+            const lease = yield* quota.admit(host, input.resource, { allowReserve }).pipe(
+              Effect.andThen(limits.check(key, allowReserve ? { allowPaused: true } : undefined)),
+              Effect.tapError((paused) =>
+                Effect.annotateCurrentSpan({
+                  "github.paused": true,
+                  "github.retry_at": paused.retryAt,
+                }),
+              ),
+            );
             // One deadline covers the headers and the body: a host that answers headers and then
             // stalls must not hold a shared slot for undici's own five-minute body timeout.
             const answer = yield* send(
@@ -628,10 +633,21 @@ export const make = Effect.gen(function* () {
           ),
         );
 
-    // Only an app credential is handed on, so this runs at most twice.
-    let held = Result.isSuccess(chosen) ? chosen.success : null;
+    // Public metadata can fall back to the selected account, then an app refusal to a personal login.
+    const account = Result.isSuccess(chosen) ? chosen.success : null;
+    let held = anonymous === "prefer" ? null : account;
     while (true) {
-      const outcome = yield* attempt(held);
+      const outcome = yield* attempt(held).pipe(
+        Effect.catchIf(
+          (error) =>
+            held === null &&
+            account !== null &&
+            (isDenied(error) ||
+              (isResponseError(error) && error.status === 403) ||
+              primaryLimit(error, "core")),
+          () => Effect.succeed({ _tag: "Retry", with: account } as const),
+        ),
+      );
       if (outcome._tag === "Done") return outcome.value;
       held = outcome.with;
     }
