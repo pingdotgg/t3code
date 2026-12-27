@@ -11,7 +11,7 @@ import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
 import { WRAPPED_UNTIL } from "@t3tools/shared/wrappedEveryone";
 import {
   type WrappedMachineSource,
-  usageProviderOf,
+  diskHistoryProviderOf,
   wrappedMachines,
   wrappedSpendSince,
 } from "@t3tools/shared/wrappedMachines";
@@ -182,7 +182,6 @@ const PATIENCE = "5 seconds";
 const USAGE_PATIENCE = "8 seconds";
 
 const LAST_AT = Date.parse(WRAPPED_UNTIL) - 1;
-
 const utcDay = (at: number) => UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(at)));
 
 export function createWrappedViewAtom(options: WrappedAtomOptions) {
@@ -292,7 +291,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
         })) {
-          if (usageProviderOf(driver) === null) continue;
+          if (diskHistoryProviderOf(driver) === null) continue;
           accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
         }
         // Half a scan would make T3 Code's share look too large.
@@ -313,7 +312,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                   config?.providers.some(
                     ({ instanceId, driver, enabled }) =>
                       enabled &&
-                      usageProviderOf(driver) !== null &&
+                      diskHistoryProviderOf(driver) !== null &&
                       config.settings.providerInstances[instanceId]?.usageAccess === "denied",
                   ) === true,
               };
