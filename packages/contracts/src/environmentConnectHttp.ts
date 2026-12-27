@@ -128,7 +128,10 @@ export const EnvironmentConnectMintCredentialEndpoint = HttpApiEndpoint.post(
   },
 );
 
-/** Authorized by the cloud's signed proof alone. Ends grantees' sessions, never the owner's. */
+/**
+ * Authorized by the cloud's signed proof alone. Ends the cloud sessions of the account it names, or
+ * of every grantee, but not the owner, when it names nobody.
+ */
 export const CabriCodeRevokeActorEndpoint = HttpApiEndpoint.post(
   "cabricodeRevokeActor",
   "/api/cabricode/cloud/revoke-actor",

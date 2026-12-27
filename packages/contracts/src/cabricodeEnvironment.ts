@@ -35,7 +35,10 @@ export const RelayCloudRevokeActorProofPayload = Schema.Struct({
   environmentId: EnvironmentId,
   nonce: TrimmedNonEmptyString,
   scope: Schema.Tuple([Schema.Literal("environment:revoke-actor")]),
-  /** Absent: end the access of every grantee. The link's owner is never one. */
+  /**
+   * Absent: end the access of every grantee, never the owner's. Naming the link's owner ends the
+   * sessions the cloud gave the owner.
+   */
   actorUserId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type RelayCloudRevokeActorProofPayload = typeof RelayCloudRevokeActorProofPayload.Type;

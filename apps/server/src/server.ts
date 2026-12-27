@@ -232,6 +232,7 @@ import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as CabriCodeTunnelClient from "./cloud/CabriCodeTunnelClient.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
+import * as TurnAttributionStore from "./cloud/TurnAttributionStore.ts";
 import * as HostEnrollment from "./cloud/HostEnrollment.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
@@ -984,7 +985,12 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   Layer.provideMerge(layerServerEnvironment),
   Layer.provideMerge(layerAuth),
   Layer.provideMerge(
-    Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),
+    Layer.mergeAll(
+      AssetSigner.layer,
+      EnvironmentKeys.layer,
+      WorkspacePreviewRevisions.layer,
+      TurnAttributionStore.layer,
+    ),
   ),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(

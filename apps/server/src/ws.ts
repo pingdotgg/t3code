@@ -270,7 +270,9 @@ import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/s
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
+import * as CabricodeActors from "./cloud/cabricodeActors.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
+import * as TurnAttributionStore from "./cloud/TurnAttributionStore.ts";
 import * as NpmRelease from "./cloud/npmRelease.ts";
 import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -3283,6 +3285,8 @@ export const layerOrchestrationDispatchWsRpc = (options: {
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const attribution = yield* TurnAttributionStore.TurnAttributionStore;
+      const sessionUserId = yield* CabricodeActors.sessionUserId(currentSession.subject);
       const recordClientCommandAnalytics = (command: OrchestrationV2Command) => {
         const usage = commandFeatureUsage(command);
         return Effect.all(
@@ -3345,6 +3349,12 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   ),
                 )
                 .pipe(
+                  Effect.tap((result) => {
+                    const written = TurnAttributionStore.messageWrittenBy(command, result);
+                    return written === null
+                      ? Effect.void
+                      : attribution.recordMessageAuthor({ ...written, userId: sessionUserId });
+                  }),
                   Effect.tap((result) =>
                     result.replayed ? Effect.void : recordClientCommandAnalytics(command),
                   ),
@@ -3472,6 +3482,8 @@ const layerWsRpc = (
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
+        const attribution = yield* TurnAttributionStore.TurnAttributionStore;
+        const sessionUserId = yield* CabricodeActors.sessionUserId(currentSession.subject);
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
         const intakeContext = yield* Effect.context<
@@ -3757,8 +3769,8 @@ const layerWsRpc = (
               Effect.map(([local, remote]) => (remote.length === 0 ? local : { ...local, remote })),
             ),
           [WS_METHODS.issuesSubscribeRefreshes]: () => issueSync.refreshes,
-          // shortcut: attributes nothing, replace once the host records who sent each message.
-          [WS_METHODS.cabricodeSubscribeThreadAuthors]: () => Stream.empty,
+          [WS_METHODS.cabricodeSubscribeThreadAuthors]: ({ threadId }) =>
+            attribution.streamThreadAuthors(threadId, sessionUserId),
           [WS_METHODS.issuesCreate]: (input) => issues.create(input),
           [WS_METHODS.issuesComment]: (input) => issues.comment(input),
           [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
@@ -3947,6 +3959,21 @@ const layerWsRpc = (
                     }).pipe(Effect.provide(intakeContext)),
                   )
                   .pipe(
+                    Effect.tap((result) => {
+                      if (result.resumed || input.initialMessage === undefined) return Effect.void;
+                      // A launch needs an empty thread, so its first message is the one sent here.
+                      const messageId =
+                        input.initialMessage.messageId ??
+                        result.projection.messages.find((message) => message.role === "user")?.id;
+                      return messageId === undefined
+                        ? Effect.void
+                        : attribution.recordMessageAuthor({
+                            threadId: result.threadId,
+                            messageId,
+                            userId: sessionUserId,
+                            edited: false,
+                          });
+                    }),
                     // A resumed launch is a retry of one already counted.
                     Effect.tap((result) =>
                       result.resumed

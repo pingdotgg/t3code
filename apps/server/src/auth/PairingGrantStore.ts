@@ -261,7 +261,7 @@ export class PairingGrantStore extends Context.Service<
     }) => Effect.Effect<IssuedBootstrapCredential, BootstrapCredentialInternalError>;
     /** A device's open or denied request, reused so retries keep one request and one code. */
     readonly findPendingConnect: (
-      proofKeyThumbprint: string,
+      input: Omit<AuthPairingLinks.FindPendingConnectPairingLinkInput, "now">,
     ) => Effect.Effect<Option.Option<IssuedBootstrapCredential>, BootstrapCredentialInternalError>;
     /** Shows approvers what a waiting device says it is. Only its first description sticks. */
     readonly recordConnectRequestClient: (
@@ -288,6 +288,10 @@ export class PairingGrantStore extends Context.Service<
     ) => Effect.Effect<boolean, BootstrapCredentialInternalError>;
     readonly revokeConnectDevicesExcept: (
       keepProofKeyThumbprint: string | null,
+    ) => Effect.Effect<number, BootstrapCredentialInternalError>;
+    /** Revokes unspent links by subject and returns how many. Waiting devices are not denied. */
+    readonly revokeUnspentBySubject: (
+      input: Omit<AuthPairingLinks.RevokeUnspentBySubjectInput, "revokedAt">,
     ) => Effect.Effect<number, BootstrapCredentialInternalError>;
     readonly listActive: () => Effect.Effect<
       ReadonlyArray<AuthPairingLink>,
@@ -726,14 +730,14 @@ const make = Effect.gen(function* () {
   const findPendingConnect: PairingGrantStore["Service"]["findPendingConnect"] = Effect.fn(
     "PairingGrantStore.findPendingConnect",
   )(
-    function* (proofKeyThumbprint) {
+    function* (input) {
       const now = yield* DateTime.now;
-      const row = yield* pairingLinks.findPendingConnect({ proofKeyThumbprint, now });
+      const row = yield* pairingLinks.findPendingConnect({ ...input, now });
       return Option.map(row, (link): IssuedBootstrapCredential => ({
         id: link.id,
         credential: link.credential,
         ...(link.label ? { label: link.label } : {}),
-        proofKeyThumbprint,
+        proofKeyThumbprint: input.proofKeyThumbprint,
         expiresAt: link.expiresAt,
       }));
     },
@@ -814,6 +818,17 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(ids, emitRemoved, { discard: true });
   });
 
+  const revokeUnspentBySubject: PairingGrantStore["Service"]["revokeUnspentBySubject"] = Effect.fn(
+    "PairingGrantStore.revokeUnspentBySubject",
+  )(function* (input) {
+    const revokedAt = yield* DateTime.now;
+    const ids = yield* pairingLinks
+      .revokeUnspentBySubject({ ...input, revokedAt })
+      .pipe(Effect.mapError((cause) => new ConnectDevicesError({ operation: "revoke", cause })));
+    yield* Effect.forEach(ids, emitRemoved, { discard: true });
+    return ids.length;
+  });
+
   const revokeConnectDevice: PairingGrantStore["Service"]["revokeConnectDevice"] = Effect.fn(
     "PairingGrantStore.revokeConnectDevice",
   )(function* (proofKeyThumbprint) {
@@ -854,6 +869,7 @@ const make = Effect.gen(function* () {
     listConnectDevices,
     revokeConnectDevice,
     revokeConnectDevicesExcept,
+    revokeUnspentBySubject,
     listActive,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
