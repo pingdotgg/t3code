@@ -21,6 +21,7 @@ import {
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 
@@ -655,13 +656,29 @@ export function fileSearchFailureText(
     : preview;
 }
 
+// Rows read their output on every render, and a long one takes milliseconds to fold.
+const commandOutputTexts = new WeakMap<OrchestrationV2TurnItem, string>();
+
+/** Stored command output keeps its redraws and colours; these views show plain text. */
+function commandOutputText(item: OrchestrationV2TurnItem, output: string): string {
+  let text = commandOutputTexts.get(item);
+  if (text === undefined) {
+    text = terminalOutputPlainText(output);
+    commandOutputTexts.set(item, text);
+  }
+  return text;
+}
+
 export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
-    case "notification":
-      return item.detail?.trim() || null;
+    case "notification": {
+      const detail = item.detail ?? "";
+      const text = item.source.kind === "command" ? commandOutputText(item, detail) : detail;
+      return text.trim() || null;
+    }
     case "command_execution": {
-      const output = commandItemOutput(item);
-      return output?.trim() ? output : null;
+      const output = commandOutputText(item, commandItemOutput(item) ?? "");
+      return output.trim() ? output : null;
     }
     case "dynamic_tool":
       return item.outputOmitted === true ? null : dynamicToolOutputText(item);

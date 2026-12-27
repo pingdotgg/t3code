@@ -407,6 +407,33 @@ describe("MCP app tool output", () => {
   });
 });
 
+describe("command output text", () => {
+  const {
+    type: _type,
+    toolName: _toolName,
+    input: _input,
+    output: _output,
+    ...base
+  } = toolItem(null);
+  const redraw = "downloading\r下载完成   \n\u001b[32mok\u001b[0m";
+
+  it("shows a redrawn line as the terminal left it", () => {
+    expect(
+      turnItemOutputText({ ...base, type: "command_execution", input: "get", output: redraw }),
+    ).toBe("下载完成   \nok");
+    expect(
+      turnItemOutputText({
+        ...base,
+        type: "notification",
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: "Background command completed",
+        detail: `Output tail:\n${redraw}`,
+      }),
+    ).toBe("Output tail:\n下载完成   \nok");
+  });
+});
+
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
