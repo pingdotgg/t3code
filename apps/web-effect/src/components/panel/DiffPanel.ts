@@ -1,4 +1,5 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { bidiTitle } from "../../lib/bidi.ts";
 import { compactCount } from "../../lib/diffStats.ts";
@@ -63,7 +64,7 @@ import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from "@t3tools/contracts/checkpointDiff";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
@@ -776,7 +777,7 @@ const turnEntries = (
   }));
 };
 
-const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
+const editorLabel = (id: EditorId) => editorDisplayName(id);
 
 // apps/web's file context menu on a diff file's header.
 const headerMenuItemsFor = (

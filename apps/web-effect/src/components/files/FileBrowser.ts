@@ -1,4 +1,5 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
+import { editorDisplayName } from "@t3tools/client-runtime/contract-labels";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -7,7 +8,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
-import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Clock from "effect/Clock";
@@ -340,7 +341,7 @@ export const StampTreeDoubleClick = Command.make(
     Effect.map(Clock.currentTimeMillis, (at) => FileBrowserMessage.StampedTreeDoubleClick({ at })),
 );
 
-const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
+const editorLabel = (id: EditorId) => editorDisplayName(id);
 
 // apps/web's tree menu: preview, the file context menu, then download, copy and mention actions.
 const rowMenuItems = (
