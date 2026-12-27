@@ -2645,10 +2645,27 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     let frame: number | null = null;
+    let pressed = false;
+    let refocusOnRelease = false;
     const doc = view.document;
     let focusedOnBlur = doc.activeElement;
+    const refocusComposer = () => {
+      if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+      // Tab in from the browser toolbar focuses a new control; switching windows back
+      // restores the old one, which still yields to the composer.
+      const active = doc.activeElement;
+      if (active !== focusedOnBlur && active?.matches(":focus-visible")) return;
+      if (
+        !isInSideChatPane(doc.activeElement) &&
+        shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
+      ) {
+        focusComposerStable();
+      }
+    };
     const onWindowBlur = () => {
       focusedOnBlur = doc.activeElement;
+      pressed = false;
+      refocusOnRelease = false;
     };
     const onWindowFocus = () => {
       if (frame !== null) window.cancelAnimationFrame(frame);
@@ -2656,25 +2673,33 @@ export default function ChatView(props: ChatViewProps) {
       frame = window.requestAnimationFrame(() => {
         frame = window.requestAnimationFrame(() => {
           frame = null;
-          if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
-          // Tab in from the browser toolbar focuses a new control; switching windows back
-          // restores the old one, which still yields to the composer.
-          const active = doc.activeElement;
-          if (active !== focusedOnBlur && active?.matches(":focus-visible")) return;
-          if (
-            !isInSideChatPane(doc.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
-          ) {
-            focusComposerStable();
-          }
+          // The press that activated the window may be starting a text selection, which moving focus cancels.
+          if (pressed) refocusOnRelease = true;
+          else refocusComposer();
         });
       });
     };
+    const onPointerDown = (event: PointerEvent) => {
+      pressed = event.button === 0;
+      refocusOnRelease = false;
+    };
+    const onPointerEnd = () => {
+      pressed = false;
+      if (!refocusOnRelease) return;
+      refocusOnRelease = false;
+      refocusComposer();
+    };
     view.addEventListener("blur", onWindowBlur);
     view.addEventListener("focus", onWindowFocus);
+    view.addEventListener("pointerdown", onPointerDown, true);
+    view.addEventListener("pointerup", onPointerEnd, true);
+    view.addEventListener("pointercancel", onPointerEnd, true);
     return () => {
       view.removeEventListener("blur", onWindowBlur);
       view.removeEventListener("focus", onWindowFocus);
+      view.removeEventListener("pointerdown", onPointerDown, true);
+      view.removeEventListener("pointerup", onPointerEnd, true);
+      view.removeEventListener("pointercancel", onPointerEnd, true);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
   }, [
