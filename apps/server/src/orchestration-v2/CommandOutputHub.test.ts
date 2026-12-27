@@ -306,6 +306,38 @@ layer("CommandOutputHub", (it) => {
       });
       const late = yield* subscribeFrames(threadId);
       assert.equal((yield* takeFrame(late)).text, "retained\nmore\n");
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "", replace: true });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "");
+      assert.equal((yield* takeFrame(late)).text, "");
+    }),
+  );
+
+  it.effect("recovers an evicted tail for existing and late viewers on the next append", () =>
+    Effect.gen(function* () {
+      const hub = yield* CommandOutputHub.CommandOutputHub;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "running" });
+      const target = { threadId, itemId: ITEM_ID };
+      yield* hub.append({ ...target, chunk: "start", replace: true });
+      const existing = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(existing)).text, "start");
+      let reads = 0;
+      const snapshot = () => {
+        reads++;
+        return "start middle end";
+      };
+      yield* hub.append({ ...target, chunk: " middle", snapshot });
+      assert.equal(reads, 0);
+      for (let i = 0; i < 64; i++) {
+        yield* hub.append({ threadId, itemId: TurnItemId.make("other-" + i), chunk: "busy" });
+      }
+      yield* hub.append({ ...target, chunk: " end", snapshot });
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* takeFrame(existing)).text, "start middle end");
+      const late = yield* subscribeFrames(threadId);
+      assert.equal((yield* takeFrame(late)).text, "start middle end");
+      assert.equal(reads, 1);
     }),
   );
 
