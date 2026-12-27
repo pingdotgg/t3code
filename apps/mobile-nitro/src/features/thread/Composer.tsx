@@ -795,9 +795,7 @@ export const Composer = memo(function Composer(props: {
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    // A send that clears the draft would only flash its transcript; a hand-off keeps it on screen.
-    pendingEditorSync.current =
-      hasQueuedDictationSend(composerKey) && text !== "" && props.onSend === undefined;
+    pendingEditorSync.current = hasQueuedDictationSend(composerKey) && text !== "";
     setHoldsTranscript(pendingEditorSync.current);
     if (!pendingEditorSync.current) {
       editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
@@ -876,9 +874,20 @@ export const Composer = memo(function Composer(props: {
     return settle;
   });
 
+  // The saved draft stays as the send left it: a new chat that failed to save may already be queued.
+  const revealTranscript = () => {
+    pendingEditorSync.current = false;
+    setHoldsTranscript(false);
+    const text = draftRef.current;
+    const { start, end } = selection.current ?? { start: text.length, end: text.length };
+    editor.current?.setDocument({ text, selectionStart: start, selectionEnd: end }, chipsFor(text));
+  };
+
   const latestReplaceDraft = useRef(replaceDraft);
+  const latestReveal = useRef(revealTranscript);
   useLayoutEffect(() => {
     latestReplaceDraft.current = replaceDraft;
+    latestReveal.current = revealTranscript;
   });
 
   // A composer that opened before the saved drafts were read takes its own once they are.
@@ -1064,12 +1073,10 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  // A successful send clears the draft. Only a cancelled or blocked send needs to show it.
+  // Only a send that did not go through shows its transcript.
   useLayoutEffect(() => {
-    if (!holdsTranscript || dictation.sendQueued || sendInFlight) return;
-    const range = selection.current;
-    latestReplaceDraft.current(draftRef.current, range?.start, range?.end);
-  }, [holdsTranscript, dictation.sendQueued, sendInFlight, selection]);
+    if (holdsTranscript && !dictation.sendQueued && !sendInFlight) latestReveal.current();
+  }, [holdsTranscript, dictation.sendQueued, sendInFlight]);
   const editable = canEdit && !dictation.sendQueued && !holdsTranscript && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
