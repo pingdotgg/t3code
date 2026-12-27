@@ -612,6 +612,7 @@ const checkContextsPage = (
         pullRequest: {
           state: "OPEN",
           headRefOid,
+          baseRefName: "main",
           headRefName: "feat/page",
           headRepositoryOwner: null,
           isCrossRepository: false,
@@ -3798,11 +3799,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
   );
 
   // Agents pin approvals and merges to this head, so its checks must be of the same commit.
-  it.effect("reads one document when a push lands between the parallel ones", () =>
+  it.effect("reads one document when a push or retarget lands between the parallel ones", () =>
     Effect.gen(function* () {
-      const at = (headRefOid: string, name: string) =>
+      const at = (headRefOid: string, name: string, baseRefName = "main") =>
         coreResponse({
           headRefOid,
+          baseRefName,
           commits: {
             nodes: [
               {
@@ -3820,17 +3822,19 @@ layer("GitHubPullRequestApi.layer", (it) => {
           },
         });
       const [overview, mergeState] = detailRoutes(at("pushed", "new"));
-      route(
-        overview!,
-        mergeState!,
-        ["query PullRequestCheckContexts", at("replaced", "old")],
-        ["query PullRequestCore", at("pushed", "new")],
-      );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
-      expect(detail.headSha).toBe("pushed");
-      expect(detail.checks.map((check) => check.name)).toEqual(["new"]);
-      expect(detail.workflowRuns).toBeUndefined();
+      for (const stale of [at("replaced", "old"), at("pushed", "old", "release")]) {
+        route(
+          overview!,
+          mergeState!,
+          ["query PullRequestCheckContexts", stale],
+          ["query PullRequestCore", at("pushed", "new")],
+        );
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.headSha).toBe("pushed");
+        expect(detail.checks.map((check) => check.name)).toEqual(["new"]);
+        expect(detail.workflowRuns).toBeUndefined();
+      }
     }),
   );
 

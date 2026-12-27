@@ -790,6 +790,8 @@ export const HeadChecks = Schema.Struct({
   potentialMergeCommit: Schema.optionalKey(Schema.NullOr(HeadChecksPotentialMergeCommitCommit)),
   /** Identifies the state of the pull request. */
   state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String,
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
   /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
@@ -1481,6 +1483,8 @@ export declare namespace PullRequestOverview {
 
 /** A repository pull request. */
 export const PullRequestMergeStateRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String,
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
   /** Detailed information about the current pull request merge state status. */
@@ -1509,7 +1513,7 @@ export const PullRequestMergeState = GraphQL.query("PullRequestMergeState", {
       { name: "number", body: "Int!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid mergeStateStatus viewerCanUpdateBranch}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){baseRefName headRefOid mergeStateStatus viewerCanUpdateBranch}}"] }
     ],
     fragments: []
   },
@@ -1788,7 +1792,7 @@ export const PullRequestCheckContexts = GraphQL.query("PullRequestCheckContexts"
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "HeadChecks", "}}"] }
     ],
     fragments: [
-      { name: "HeadChecks", body: ["on PullRequest{potentialMergeCommit@include(if:$", "mergeChecks", "){oid statusCheckRollup{state contexts(first:100 after:$", "mergeAfter", "){...", "CheckContextPage", "}}}state headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){...", "CheckContextPage", "}}}}}}"] },
+      { name: "HeadChecks", body: ["on PullRequest{potentialMergeCommit@include(if:$", "mergeChecks", "){oid statusCheckRollup{state contexts(first:100 after:$", "mergeAfter", "){...", "CheckContextPage", "}}}state baseRefName headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){...", "CheckContextPage", "}}}}}}"] },
       { name: "CheckContextPage", body: ["on StatusCheckRollupContextConnection{nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}"] },
       { name: "CheckContext", body: ["on StatusCheckRollupContext{__typename...CheckContextBase...on StatusContext{isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}...on CheckRun{pendingDeploymentRequest@include(if:$", "required", "){...DeploymentReviewers}isRequired(pullRequestNumber:$", "number", ")@include(if:$", "required", ")}}"] },
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] },
@@ -1847,7 +1851,7 @@ export const PullRequestChecks = GraphQL.query("PullRequestChecks", {
       { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "HeadChecks", " baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}}}"] }
     ],
     fragments: [
-      { name: "HeadChecks", body: ["on PullRequest{potentialMergeCommit@include(if:$", "mergeChecks", "){oid statusCheckRollup{state contexts(first:100 after:$", "mergeAfter", "){...", "CheckContextPage", "}}}state headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){...", "CheckContextPage", "}}}}}}"] },
+      { name: "HeadChecks", body: ["on PullRequest{potentialMergeCommit@include(if:$", "mergeChecks", "){oid statusCheckRollup{state contexts(first:100 after:$", "mergeAfter", "){...", "CheckContextPage", "}}}state baseRefName headRefOid headRefName headRepositoryOwner{__typename login}isCrossRepository commits(last:1){nodes{commit{checkSuites(first:100 filterBy:{appId:15368})@include(if:$", "workflowRuns", "){totalCount nodes{status conclusion workflowRun{id url workflow{name}}}}statusCheckRollup{state contexts(first:100 after:$", "after", "){...", "CheckContextPage", "}}}}}}"] },
       { name: "PullRequestRefUpdateRule", body: ["on Ref{refUpdateRule{requiresLinearHistory requiredStatusCheckContexts}}"] },
       { name: "PullRequestMergeRules", body: ["on RepositoryRuleConnection{nodes{type parameters{__typename...on PullRequestParameters{allowedMergeMethods}...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}pageInfo{hasNextPage endCursor}}"] },
       { name: "CheckContextPage", body: ["on StatusCheckRollupContextConnection{nodes{__typename...", "CheckContext", "}pageInfo{hasNextPage endCursor}}"] },
@@ -1906,6 +1910,8 @@ export interface PullRequestCheckContextsLegacyRepositoryPullRequestCommitsPullR
 
 /** A repository pull request. */
 export const PullRequestCheckContextsLegacyRepositoryPullRequestPullRequest = Schema.Struct({
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String,
   /** Identifies the oid of the head ref associated with the pull request, even if the ref has been deleted. */
   headRefOid: Shared.GitObjectID,
   /** A list of commits present in this pull request's head branch not present in the base branch. */
@@ -1930,7 +1936,7 @@ export const PullRequestCheckContextsLegacy = GraphQL.query("PullRequestCheckCon
       { name: "after", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100 after:$", "after", "){nodes{__typename...CheckContextBase}pageInfo{hasNextPage endCursor}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){baseRefName headRefOid commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100 after:$", "after", "){nodes{__typename...CheckContextBase}pageInfo{hasNextPage endCursor}}}}}}}}"] }
     ],
     fragments: [
       { name: "CheckContextBase", body: ["on StatusCheckRollupContext{__typename...on StatusContext{context state targetUrl createdAt description}...on CheckRun{name status conclusion startedAt completedAt detailsUrl checkSuite{workflowRun{event runNumber workflow{id name}}}}}"] }

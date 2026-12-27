@@ -1658,6 +1658,7 @@ export function toPullRequestCheckContextsPage(
   result: PullRequestCheckContexts.Result | PullRequestCheckContextsLegacy.Result | CoreResult,
 ): {
   readonly headSha: string;
+  readonly baseBranch: string;
   readonly mergeSha: string | null;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
@@ -1670,6 +1671,7 @@ export function toPullRequestCheckContextsPage(
     ?.contexts;
   return {
     headSha: pr.headRefOid,
+    baseBranch: pr.baseRefName,
     mergeSha: merge?.oid ?? null,
     contexts: toCheckContexts(nodesOf(contexts)),
     nextCursor: nextCursorOf(contexts?.pageInfo),

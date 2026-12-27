@@ -321,6 +321,7 @@ query PullRequestOverview(
 query PullRequestMergeState($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      baseRefName
       headRefOid
       mergeStateStatus
       viewerCanUpdateBranch
@@ -489,6 +490,7 @@ fragment HeadChecks on PullRequest {
     }
   }
   state
+  baseRefName
   headRefOid
   headRefName
   headRepositoryOwner {
@@ -533,6 +535,7 @@ query PullRequestCheckContextsLegacy(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      baseRefName
       headRefOid
       commits(last: 1) {
         nodes {

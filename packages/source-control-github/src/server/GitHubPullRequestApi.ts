@@ -1950,11 +1950,16 @@ export const make = Effect.gen(function* () {
             ...(first.mergeSha === null ? {} : { after: null, mergeAfter: after }),
           });
       const next = toPullRequestCheckContextsPage(result);
-      if (next === null || next.headSha !== first.headSha || next.mergeSha !== first.mergeSha) {
+      if (
+        next === null ||
+        next.headSha !== first.headSha ||
+        next.baseBranch !== first.baseBranch ||
+        next.mergeSha !== first.mergeSha
+      ) {
         return yield* readError(
           input.cwd,
           "getPullRequestDetail",
-          new Error("Pull request commit changed while reading checks."),
+          new Error("Pull request base or commit changed while reading checks."),
         );
       }
       if (next.nextCursor === after) return { contexts, truncated: true };
@@ -2159,7 +2164,7 @@ export const make = Effect.gen(function* () {
             .PullRequestCoreEnterprise(variables)
             .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
     });
-    // The same answer from three documents read side by side. Null when they saw different heads.
+    // A retarget can change the required checks without changing the head commit.
     const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {
       const subject = { owner, name, number: input.number };
       const [overview, mergeState, checks] = yield* Effect.all(
@@ -2183,7 +2188,13 @@ export const make = Effect.gen(function* () {
       const state = mergeState.repository?.pullRequest;
       const head = checks.repository?.pullRequest;
       if (overview.repository == null || pr == null || state == null || head == null) return null;
-      if (state.headRefOid !== pr.headRefOid || head.headRefOid !== pr.headRefOid) return null;
+      if (
+        state.headRefOid !== pr.headRefOid ||
+        head.headRefOid !== pr.headRefOid ||
+        state.baseRefName !== pr.baseRefName ||
+        head.baseRefName !== pr.baseRefName
+      )
+        return null;
       const result: PullRequestCore.Result = {
         repository: {
           ...overview.repository,
