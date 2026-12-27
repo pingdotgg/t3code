@@ -279,6 +279,8 @@ function storageCleanupActivityAt(thread: OrchestrationV2ThreadShell): number {
   );
 }
 
+type CleanupOwner = Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "projectId">;
+
 /** Only a complete subagent or side chat chain within this worktree shares ownership. */
 function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
   threads: ReadonlyArray<T>,
@@ -306,6 +308,23 @@ function worktreeOwner<T extends Pick<OrchestrationV2ThreadShell, "id" | "lineag
     }
   }
   return owner;
+}
+
+/**
+ * Deleting a thread leaves subagents in another project alive, and those of a side chat there. They
+ * keep the worktree under their own project's rules, so the deleted thread no longer owns it.
+ */
+function deletedWorktreeOwner<Deleted extends CleanupOwner, Live extends CleanupOwner>(
+  deleted: Deleted,
+  live: ReadonlyArray<Live>,
+) {
+  if (
+    live.length > 0 &&
+    (deleted.lineage.sideChat === true ||
+      live.some((thread) => thread.projectId !== deleted.projectId))
+  )
+    return undefined;
+  return worktreeOwner<Deleted | Live>([deleted, ...live]);
 }
 
 function worktreeSettlementChain(
@@ -2025,7 +2044,7 @@ const make = Effect.gen(function* () {
             ?.find(
               (deleted) =>
                 resolveWorktreeCleanup(serverSettings, deleted.projectId).worktreeOnDelete &&
-                worktreeOwner([deleted, ...group]) === deleted,
+                deletedWorktreeOwner(deleted, group) === deleted,
             ) ??
           worktreeOwner(group) ??
           group[0]!,
@@ -2227,7 +2246,9 @@ const make = Effect.gen(function* () {
             const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
               shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
             );
-            const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
+            const latestOwner = deleted
+              ? deletedWorktreeOwner(thread, latestGroup)
+              : worktreeOwner(latestGroup);
             if (
               latestGroup.length !== group.length ||
               latestOwner?.id !== thread.id ||

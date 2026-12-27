@@ -31,16 +31,17 @@ type AlertRequest = {
   readonly options: Parameters<typeof Alert.alert>[3];
 };
 
-type DialogRequest =
+type DialogRequest = { readonly queue?: boolean } & (
   | { readonly kind: "alert"; readonly request: AlertRequest }
   | { readonly kind: "confirm"; readonly request: ConfirmDialogRequest }
-  | { readonly kind: "text-input"; readonly request: TextInputDialogRequest };
+  | { readonly kind: "text-input"; readonly request: TextInputDialogRequest }
+);
 
 type PresentedDialog = DialogRequest & { readonly id: number };
 
 // App services raise dialogs before the root mounts, so the request lives in
-// the module and the Host renders whatever is current. One dialog shows at a
-// time: a new request replaces the presented one.
+// the module and the Host renders whatever is current.
+const waiting: DialogRequest[] = [];
 let presented: PresentedDialog | null = null;
 let nextPresentationId = 0;
 const listeners = new Set<() => void>();
@@ -51,10 +52,15 @@ function setPresented(next: PresentedDialog | null) {
 }
 
 function submitRequest(dialog: DialogRequest) {
+  if (presented && dialog.queue) {
+    waiting.push(dialog);
+    return;
+  }
   const replaced = presented;
   setPresented({ ...dialog, id: ++nextPresentationId });
   // A replaced dialog closed without an answer, which its owner hears as a dismissal.
-  if (replaced) closeUnanswered(replaced);
+  if (replaced?.queue) waiting.unshift(replaced);
+  else if (replaced) closeUnanswered(replaced);
 }
 
 function closeUnanswered(dialog: DialogRequest) {
@@ -65,7 +71,8 @@ function closeUnanswered(dialog: DialogRequest) {
 /** Closes the dialog only if it is still the one the action came from. */
 function dismiss(id: number) {
   if (presented?.id !== id) return false;
-  setPresented(null);
+  const next = waiting.shift();
+  setPresented(next ? { ...next, id: ++nextPresentationId } : null);
   return true;
 }
 
@@ -98,7 +105,37 @@ export function choose(title: string, choices: readonly AlertButton[]): void {
 }
 
 export function confirm(request: ConfirmDialogRequest): void {
-  submitRequest({ kind: "confirm", request });
+  const queue = request.queue === true;
+  const fallback: DialogRequest | undefined = request.messageOnAbort
+    ? {
+        kind: "alert",
+        queue,
+        request: {
+          title: request.title,
+          message: request.messageOnAbort,
+          buttons: undefined,
+          options: undefined,
+        },
+      }
+    : undefined;
+  if (request.signal?.aborted) {
+    if (fallback) submitRequest(fallback);
+    return;
+  }
+  request.signal?.addEventListener(
+    "abort",
+    () => {
+      if (presented?.request === request) {
+        if (fallback) setPresented({ ...fallback, id: ++nextPresentationId });
+        else dismiss(presented.id);
+      } else {
+        const index = waiting.findIndex((dialog) => dialog.request === request);
+        if (index >= 0) waiting.splice(index, 1, ...(fallback ? [fallback] : []));
+      }
+    },
+    { once: true },
+  );
+  submitRequest({ kind: "confirm", request, queue });
 }
 
 export function prompt(request: TextInputDialogRequest): void {

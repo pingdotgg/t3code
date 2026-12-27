@@ -386,9 +386,15 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
       Story.when(Thread.archive(parent)),
-      Story.call(Provider.unloadThread, { threadId: parent }),
-      Story.succeed(Provider.unloadThread),
+      Story.call(Story.tag("parent", Provider.unloadThread), { threadId: parent }),
+      Story.succeed(Story.tag("parent", Provider.unloadThread)),
+      // The finished subagent is archived with its parent.
+      Story.call(Story.tag("child", Provider.unloadThread), { threadId: child, archive: true }),
+      Story.succeed(Story.tag("child", Provider.unloadThread)),
       Story.projection(parent, (p) => {
+        assert.isNotNull(p.thread.archivedAt);
+      }),
+      Story.projection(child, (p) => {
         assert.isNotNull(p.thread.archivedAt);
       }),
     );
@@ -622,8 +628,11 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Story.call(Provider.interruptTurn, { threadId: parent }),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(parent)),
-        Story.call(Provider.unloadThread, { threadId: parent }),
-        Story.succeed(Provider.unloadThread),
+        Story.call(Story.tag("parent", Provider.unloadThread), { threadId: parent }),
+        Story.succeed(Story.tag("parent", Provider.unloadThread)),
+        // The finished subagent is archived with its parent.
+        Story.call(Story.tag("child", Provider.unloadThread), { threadId: child, archive: true }),
+        Story.succeed(Story.tag("child", Provider.unloadThread)),
         Story.runs(parent, ["interrupted", "cancelled"]),
         Story.when(Thread.unarchive(parent)),
         Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),

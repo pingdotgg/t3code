@@ -648,14 +648,17 @@ export function useThreadActions() {
       family?._tag === "Success" ? [...knownThreads, ...family.value.threads] : knownThreads;
     const removedIds = new Set<ThreadId>(deletedIds);
     const visited = new Set<ThreadId>([threadRef.threadId, ...removedIds]);
-    // Mirror Orchestrator.liveDeletionCascadeIds: side chats and subagents cascade.
+    const projectIds = new Map(entries.map((entry) => [entry.id, entry.projectId]));
+    // Mirror Orchestrator.lockDeletionFamily: a moved thread leaves subagents behind in its old
+    // project. They survive, and so do the descendants of a side chat left there.
     for (const parentId of visited) {
-      for (const { id, lineage } of entries) {
+      for (const { id, projectId, lineage } of entries) {
         if (lineage.parentThreadId !== parentId) continue;
-        if (lineage.sideChat === true || lineage.relationshipToParent === "subagent") {
-          visited.add(id);
-          removedIds.add(id);
-        }
+        const sideChat = lineage.sideChat === true;
+        if (!sideChat && lineage.relationshipToParent !== "subagent") continue;
+        const sameProject = projectId === projectIds.get(parentId);
+        if (sameProject || sideChat) removedIds.add(id);
+        if (sameProject) visited.add(id);
       }
     }
     const survivingThreads = knownThreads.filter(

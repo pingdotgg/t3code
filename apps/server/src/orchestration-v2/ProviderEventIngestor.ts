@@ -231,6 +231,7 @@ export interface ProviderEventIngestInput {
   /** When the event arrived, for a write that a storage outage may hold until later. */
   readonly observedAt?: DateTime.Utc;
   readonly analyticsContext?: ProviderTurnAnalyticsContext;
+  readonly onChildRefused?: Effect.Effect<void>;
 }
 
 export interface ProviderEventIngestorV2Shape {
@@ -698,6 +699,18 @@ export const layer: Layer.Layer<
             case "app_thread.created": {
               const offered = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
+              if (
+                existing === null &&
+                offered.lineage.relationshipToParent === "subagent" &&
+                offered.lineage.parentThreadId !== null
+              ) {
+                // A queued creation can acquire the parent's lock after deletion commits.
+                const parent = yield* projections.findThread(offered.lineage.parentThreadId);
+                if (!parent || parent.deletedAt !== null) {
+                  if (input.onChildRefused) yield* input.onChildRefused;
+                  return [];
+                }
+              }
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||
@@ -1256,15 +1269,24 @@ export const layer: Layer.Layer<
                   });
                 }),
               ),
-              (effect) =>
-                input.event.type === "app_thread.created"
-                  ? threadCommands.withLock(input.event.appThread.id, effect)
-                  : input.event.type === "thread_model_selection.updated"
-                    ? threadCommands.withLock(input.event.threadId, effect)
-                    : opensLiveTurnQuestion(input.event)
-                      ? // An agent's steer checks for this question under the same lock.
-                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
-                      : effect,
+              (effect) => {
+                if (input.event.type === "app_thread.created") {
+                  const { id, lineage } = input.event.appThread;
+                  const create = threadCommands.withLock(id, effect);
+                  // Deletion discovers children under the parent's lock.
+                  return lineage.relationshipToParent === "subagent" &&
+                    lineage.parentThreadId !== null &&
+                    lineage.parentThreadId !== id
+                    ? threadCommands.withLock(lineage.parentThreadId, create)
+                    : create;
+                }
+                return input.event.type === "thread_model_selection.updated"
+                  ? threadCommands.withLock(input.event.threadId, effect)
+                  : opensLiveTurnQuestion(input.event)
+                    ? // An agent's steer checks for this question under the same lock.
+                      threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                    : effect;
+              },
             ),
         ),
     });

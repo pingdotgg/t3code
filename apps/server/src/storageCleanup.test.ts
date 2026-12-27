@@ -2666,6 +2666,37 @@ describe("deleted thread worktrees", () => {
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 
+  it.live.each([
+    ["parent in another project", "dirty"],
+    ["side chat", "dirty"],
+    ["side chat", "clean"],
+  ] as const)(
+    "leaves a surviving subagent's worktree alone after deleting its %s (%s)",
+    ([kind, state]) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const { service, fs, worktree, setThreads, setDeletedThreads } = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeAfterDays: null,
+            worktreeOnDelete: true,
+          }).pipe(withBigFiles());
+          const deleted = parent(worktree);
+          const owner =
+            kind === "side chat"
+              ? { ...deleted, lineage: { ...deleted.lineage, sideChat: true } }
+              : { ...deleted, projectId: ProjectId.make("project-2") };
+          setDeletedThreads([owner]);
+          setThreads([subagent(owner)]);
+          const install = `${worktree}/node_modules/big.bin`;
+          yield* fs.makeDirectory(`${worktree}/node_modules`);
+          yield* fs.writeFileString(install, "package\n");
+          if (state === "dirty") yield* fs.writeFileString(`${worktree}/tracked.txt`, "edited\n");
+          yield* service.runNow;
+          expect(yield* fs.exists(install)).toBe(true);
+        }),
+      ),
+  );
+
   it.effect("inspects a dirty worktree shared by deleted threads once per sweep", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
