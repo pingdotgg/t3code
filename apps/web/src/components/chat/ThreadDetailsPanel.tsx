@@ -65,7 +65,7 @@ interface ThreadDetailsPanelProps extends Pick<
   threadId: ThreadId;
   projectId: ProjectId;
   worktreePath: string | null;
-  sharedCheckoutPath: string | undefined;
+  sharedCheckoutPath?: string | undefined;
   isServerThread: boolean;
   draftId?: DraftId;
   composerDraftTarget: ComposerThreadTarget;
