@@ -618,6 +618,23 @@ it.effect("writes again after the writer stops, with the caller's pragmas intact
       yield* sql`INSERT INTO after_stop VALUES ('saved')`;
       assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [{ name: "saved" }]);
       assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 1 }]);
+
+      // A transaction must not carry on outside itself on the replacement.
+      const error = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO after_stop VALUES ('before the stop')`;
+            yield* Effect.promise(() => startedWorkers.at(-1)!.terminate());
+            yield* sql`INSERT INTO after_stop VALUES ('after the stop')`;
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.include(String(error.reason.cause), "Database writer exited");
+      yield* sql.withTransaction(sql`INSERT INTO after_stop VALUES ('next')`);
+      assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [
+        { name: "saved" },
+        { name: "next" },
+      ]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

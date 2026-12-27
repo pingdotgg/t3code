@@ -205,6 +205,11 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 // Only drain small batches: zero and overflowing counts can vacuum the entire free list.
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
+// Captures the name of a connection setting. The excluded pragmas store data in the file, so
+// replaying one could overwrite a newer value. The call form also runs commands, so it never matches.
+const settingPragma =
+  /^\s*PRAGMA\s+(?:\w+\s*\.\s*)?(?!(?:user_version|application_id|schema_version)\b)(\w+)\s*=/i;
+
 // One thread history page can read more than SQLite's default 2 MiB cache holds.
 // Every pooled reader can fill its own cache, and 64 MiB measured no faster than this.
 const READER_CACHE_KIB = 16 * 1024;
@@ -228,6 +233,7 @@ try {
   });
   next.exec("PRAGMA busy_timeout = 5000;");
   if (workerData.readOnly) next.exec("PRAGMA cache_size = -${READER_CACHE_KIB};");
+  for (const setting of workerData.settings) next.prepare(setting).all();
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -569,10 +575,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     | undefined;
   let nextRequestId = 0;
-  // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
-  const pendingSavepoints: string[] = [];
-  // A replacement writer would lose the pragmas callers set on it, such as foreign_keys.
-  let writerStopped: string | undefined;
+  // Pragmas callers set on the writer, such as foreign_keys; a replacement starts with them.
+  const settings = new Map<string, string>();
+  let writerClosed = false;
 
   const start = () => {
     const worker = new NodeWorkerThreads.Worker(workerSource, {
@@ -583,8 +588,11 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         requireWal: options.role === "reader",
         allowExtension: false,
         prepareCacheSize: 200,
+        settings: [...settings.values()],
       },
     });
+    // Materialize nested savepoints with the next statement; empty jobs need no worker round trip.
+    const pendingSavepoints: string[] = [];
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -601,7 +609,6 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
-      if (options.role === "writer") writerStopped = message;
       announce({ type: "unavailable", message });
       if (current?.worker === worker) current = undefined;
       for (const [id, request] of pending) {
@@ -663,6 +670,12 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             resume: (reply) => {
               if ("error" in reply)
                 return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
+              if (options.role === "writer") {
+                for (const { sql } of "batch" in input ? input.batch : [input]) {
+                  const name = settingPragma.exec(sql)?.[1]?.toLowerCase();
+                  if (name !== undefined) settings.set(name, sql);
+                }
+              }
               if (!reply.counts) return resume(Effect.succeed(reply.rows));
               let offset = 0;
               return resume(
@@ -791,6 +804,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
 
   yield* Effect.addFinalizer(() =>
     Effect.promise(async () => {
+      writerClosed = options.role === "writer";
       const open = current;
       if (open === undefined) return;
       if (options.role === "writer") {
@@ -811,8 +825,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   };
 
   return Effect.suspend((): Effect.Effect<SqlConnection.Connection, SqlError.SqlError> => {
-    if (current === undefined && writerStopped !== undefined) {
-      return Effect.fail(failedWith({ message: writerStopped }, "execute"));
+    if (current === undefined && writerClosed) {
+      return Effect.fail(failedWith({ message: `${label} is closed` }, "execute"));
     }
     let entry: NonNullable<typeof current>;
     try {
