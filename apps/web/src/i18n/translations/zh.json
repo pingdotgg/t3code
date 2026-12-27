@@ -17905,6 +17905,33 @@
     ],
     " 及其中被 Git 忽略的文件吗？分支、分支历史和聊天记录都将保留。"
   ],
+  "9ee71fe1b0325664": [
+    "Clean safe worktrees (",
+    [
+      "count"
+    ],
+    " · ",
+    [
+      "size"
+    ],
+    ")"
+  ],
+  "1f2e079963aa2e31": [
+    "Clean safe worktrees (",
+    [
+      "count"
+    ],
+    ")"
+  ],
+  "00e17b3df2dab2c3": [
+    "Remove these merged worktrees and their ignored files to reclaim about ",
+    [
+      "size"
+    ],
+    "? Branches and chats will be kept."
+  ],
+  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
+  "6597f5425ec4cf82": "Sizes unavailable",
   "b4f7b1026cc9d789": "正在加载仓库...",
   "649cf2b56d20bc6c": "此会话更改仓库后，仓库会显示在这里。",
   "712008dc3d24f18f": "此会话还没有仓库工作树。",
@@ -20037,6 +20064,27 @@
   "b4a42c255cfd77b7": "通知内容",
   "e17631514b1249e7": "发送",
   "abf353ad9fc0ef97": "未知",
+  "9fcd775addd6fad1": [
+    "Checkout ",
+    [
+      "size"
+    ],
+    " · Worktrees (",
+    [
+      "count"
+    ],
+    ") ",
+    [
+      "bytes"
+    ]
+  ],
+  "46895e21f85707fc": "Reclaimable size unknown",
+  "085ae7528ceb49df": [
+    [
+      "size"
+    ],
+    " reclaimable"
+  ],
   "0765135698602fa1": "纬度",
   "36a71e4aa21e0b7a": "经度",
   "90487122b9954f87": "位置预设",
@@ -27655,6 +27703,17 @@
   ],
   "e913ae62f3907911": "你将退出此浏览器配置中各网站的登录。服务器上使用此配置的浏览器标签页会立即关闭。",
   "7a4464dfc6c856e5": "清除数据",
+  "9c075c9ebf1380da": [
+    "Enter a value from ",
+    [
+      "min"
+    ],
+    " to ",
+    [
+      "max"
+    ],
+    "."
+  ],
   "a7c420e54506ca34": "issue 跟踪器",
   "6098c24bf1ab71d1": "无法加载 issue 跟踪器",
   "81166a3a6d78cf1e": [
@@ -28512,6 +28571,52 @@
   "8ee7d7ae0ae8d019": "默认模型的提供方额度耗尽时，新会话使用此模型。",
   "63e5ae80405f2664": "重置备用模型为默认值",
   "c190142bc3ddfe92": "备用模型",
+  "ae4ea6adee0a9045": "Project default",
+  "b35f3e01cce70c76": "Reset",
+  "515500c6974c2640": [
+    [
+      "count"
+    ],
+    " of ",
+    [
+      "total"
+    ],
+    " matched"
+  ],
+  "c68809d1cad1b2c1": "This environment is outside the selected devices. The rule cannot run here.",
+  "0bcac6b45b843efe": "No open issues found.",
+  "5788c8b77d644c15": "Cooldown",
+  "a0c8f70db5003d6c": [
+    "Duplicate of ",
+    [
+      "issue"
+    ]
+  ],
+  "5a0932bd309f1de9": [
+    [
+      "id"
+    ],
+    " (offline)"
+  ],
+  "7d3929301704c77b": "Leave all devices unchecked to run only on this device.",
+  "8d2882e2a014b4c2": "Only selected devices can run this rule. Save it on each device separately.",
+  "b8a5f0cf66a55bda": "This device is excluded. The rule won’t run here.",
+  "60bbe09b8a44e0d9": "Branch, pull request and cleanup",
+  "eb2426a00653939a": "Auto-Fix PR checks",
+  "205cc77213324bfe": "Merge method",
+  "d7e96722d8f11112": "Squash",
+  "a35ed3a8f81d2d76": "Rebase",
+  "f33ae1414fdcef6b": "Delete remote branch after merge",
+  "7844c217ff01ef6f": "Close issue after merge",
+  "75c31febdd7180d7": "Extra instructions",
+  "e6f0c97ca3b44c2f": "Optional guidance for the agent",
+  "ac16a2cf4d12fce6": "Use a valid RE2 expression without nested repetitions, up to 512 characters.",
+  "833844c231ee088f": "Edit Issue Auto-Fix rule",
+  "0d7f4e32e58f5f52": "New Issue Auto-Fix rule",
+  "c25d8b6e092fe6cb": "Each matching open issue starts a fix thread in its own worktree.",
+  "498f59a628250103": "Rule and target devices",
+  "8e637c754bf34708": "Rule name",
+  "919f720fc2ca6983": "Bug reports",
   "367731ba52fe87d8": "无",
   "c79388eb51b3174d": "未保存备用模型",
   "bd96d1be6b0a3e4e": "新会话",
@@ -29388,6 +29493,14 @@
       "name"
     ]
   ],
+  "ee3624f690dee81b": "Run now",
+  "dda0b75fc5854fda": "Delete",
+  "6ee479507d6f4899": [
+    "Test matches for ",
+    [
+      "name"
+    ]
+  ],
   "61eb4b3061c7057d": [
     "已移除 ",
     [
@@ -29741,6 +29854,34 @@
   "422555fc3d8132fd": "外接电源",
   "964dfac8128e3c84": "低电量模式",
   "d5042c871aa6729a": "已启用",
+  "b1abf4956fb2adf6": "Debounce (s)",
+  "a92370ff2615ae44": "Poll interval (s)",
+  "724f5a1a933deb42": "Matching rules",
+  "b2b56fe1b7561f47": "Without filters, this rule will match every open issue in the project.",
+  "e337e17f583219cb": "Title prefixes (comma or newline separated)",
+  "f0df9d3df94f6f1e": "[AUTO], [BUG], fix:",
+  "4a6c45026634a469": "Case-sensitive",
+  "59f162e927afa607": "Exclude pull requests",
+  "cbd5959079118e98": "Title regex",
+  "303b3789ff937675": "Body regex",
+  "5f71ccaa51c9d08a": "Required labels",
+  "f154f2f99c7e2a93": "Excluded labels",
+  "b85d0f18d71298e8": "Allowed authors",
+  "afad28a19459b610": "Any author",
+  "ecea0195303bda42": "Testing…",
+  "0b8d7f4b23427ecf": "Test matches",
+  "38f593db43e81ed6": "Deduplication and concurrency",
+  "45386d77633e28f7": "Check open threads",
+  "1be8b172d5444b47": "Check open issues",
+  "1e8d50036c9eaf6f": "Similarity threshold",
+  "f1e573bab33ffe22": "Cooldown (min)",
+  "0b958fd424c8274e": "Max concurrent runs",
+  "f4cb2eb78d311f35": "Comment on duplicate",
+  "7191f7be26cb79a4": "Model selection",
+  "89fc0203ea8e288c": "Use Provider Fallback tiers",
+  "d917c71f24875deb": "Use the first model with available quota in Settings → Providers → Provider fallback.",
+  "83a68f8910fd3f76": "Runtime mode",
+  "27164853a02e45f0": "Approval required",
   "e42fd25c651cf773": "已停用",
   "8d60a0a27c146cab": "闲置",
   "2cca418a60f63106": "活跃",
@@ -30254,6 +30395,45 @@
     [
       "number"
     ]
+  ],
+  "93e050199ef07bca": [
+    [
+      "projectTitle"
+    ],
+    " · ",
+    [
+      "message"
+    ]
+  ],
+  "5a4e206424dec9f8": [
+    "Auto-Fix · ",
+    [
+      "queued"
+    ],
+    " queued · ",
+    [
+      "duplicates"
+    ],
+    " duplicates"
+  ],
+  "47b186bcbb5c0a7d": [
+    [
+      "failed"
+    ],
+    " failed or cancelled"
+  ],
+  "b8c177d2a8f236c7": "View runs",
+  "1900f2b160df511c": "Auto-Fix selected",
+  "1ed56ffcffd3de6a": "Select only open issues to start Auto-Fix.",
+  "d952f9595a2d1226": "Start one worktree per issue with project defaults. Skip debounce and check for duplicates.",
+  "d48992ddc80619e0": "Auto-merge on CI pass",
+  "f2c6ecaea83c56eb": "Delete worktree after merge",
+  "6a9fb998a59ea676": [
+    "Start Auto-Fix (",
+    [
+      "count"
+    ],
+    ")"
   ],
   "93b04434101c9bf1": "搜索全部会话…",
   "541e21fa1e96b792": "定时任务信息不完整",
@@ -32046,13 +32226,57 @@
     " ",
     "/ 30 秒"
   ],
+  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
+  "8024e969a1ad4374": [
+    [
+      "total"
+    ],
+    " measured across all drives"
+  ],
+  "1f6b03f6dc94b9ff": "Scan app data, projects and worktrees across all drives. This can take several minutes.",
   "bd5351a590d4bb8b": "工作树占用空间",
-  "f6ffe03f3e6873fa": "比较此磁盘上的项目和工作树。扫描可能需要几分钟。",
-  "37c6f1071a63c1ca": "取消扫描工作树",
-  "1ee7d745991d2241": "重新扫描工作树",
-  "ad3e268a806b68db": "扫描工作树",
-  "38eb97f4859f3e6a": "仅显示部分结果。部分仓库或大小信息不可用。",
-  "8dac594d4fecd6ac": "此磁盘上未找到工作树。",
+  "109644bf86b5f5a5": [
+    "Partial footprint · ",
+    [
+      "size"
+    ]
+  ],
+  "e6f5deec26450b26": [
+    "Total footprint · ",
+    [
+      "size"
+    ]
+  ],
+  "cdf3eb3525d4c095": [
+    "Database ",
+    [
+      "size"
+    ]
+  ],
+  "7932b373b86c3b43": [
+    "Attachments ",
+    [
+      "size"
+    ]
+  ],
+  "8a1b189d6d8986bf": [
+    "Logs ",
+    [
+      "size"
+    ]
+  ],
+  "38a925d3e8a8c3a1": [
+    "Caches ",
+    [
+      "size"
+    ]
+  ],
+  "bf68e65de4019953": [
+    "Other ",
+    [
+      "size"
+    ]
+  ],
   "cbb42ac83e50c305": [
     "复制 ",
     [
@@ -32121,6 +32345,7 @@
     ]
   ],
   "643ce90b70e3e880": "工作树",
+  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
   "6b24800eb19dce6d": "轮转日志",
   "d2ec244eb75fd586": "浏览器产物",
   "a799e6d770a336e4": [
@@ -32441,6 +32666,8 @@
   "2b8dab4fb69cde56": "在此磁盘上查找大型文件夹和文件。扫描可能需要几分钟。",
   "e2a09504e23bd191": "取消扫描",
   "48c179da7ad0221e": "重新扫描",
+  "3eb1902392eea5c6": "Scan storage",
+  "069a6c1223b558ad": "App data",
   "4f29ac277971eb60": "扫描磁盘",
   "aaf3cefaca4c809b": [
     "此文件夹中有 ",
@@ -33767,6 +33994,14 @@
   "8ba0ddb6979fa0a7": "无法更改转写硬件",
   "b39569de40146057": "转写硬件",
   "bad8d825cfbc6c4c": "自动",
+  "3edad2fe9b8fdb3d": "Interaction mode",
+  "f1e1dc74eb233c16": "Plan",
+  "397ac027d972eb99": "Choose an available project.",
+  "10de01effc621631": "Check the highlighted regex fields.",
+  "abdf6bf3e85d18b5": "Check numeric ranges, filter lengths and branch names.",
+  "f63e1ba340a697c0": "Save rule",
+  "904aa7ca9cbeb638": "Existing thread",
+  "e81c62259fa0f471": "Fix thread",
   "5c46bffea2df776d": "已选择的 GPU",
   "41672160686ac197": "从内存卸载模型",
   "df473787d3255703": "模型闲置达到指定时长后，释放它在环境中占用的内存。",
@@ -33956,6 +34191,118 @@
   "a65e0a1b71d7c38a": "请添加项目以管理其工作树。",
   "c987ec2fc859a611": "你没有查看工作树的权限。",
   "687143a2e1c07fbe": "已删除工作树",
+  "8b82aa7d33e2d0b4": "Could not check worktree",
+  "d591e59cad123ed6": "The worktree is still present.",
+  "5a468e8c4387ef39": "Could not verify worktree cleanup.",
+  "7bc2983e711984e0": "Check worktree",
+  "390237a987abd64d": "Auto-Fix runs",
+  "5b2f4608917f8750": "No runs yet. Test a rule to see which open issues match.",
+  "d9d9a3d7a0cf8739": [
+    "PR #",
+    [
+      "number"
+    ]
+  ],
+  "4fd25d0be0915f38": "CI passed",
+  "eb25e783391a191f": "CI failed",
+  "042968bb6c9b7fc0": "CI pending",
+  "8ca7546ca7913e0c": [
+    "Tier ",
+    [
+      "tier"
+    ]
+  ],
+  "39cf002e7bdb2760": "Position in the current provider fallback order",
+  "5288b4c072720ac6": "Match open issues, skip duplicates and follow each fix through review and CI.",
+  "79c5047d077062fe": "Connect an environment that supports Issue Auto-Fix.",
+  "25ba1f02b951fce2": [
+    "You don’t have permission to view rules on ",
+    [
+      "device"
+    ],
+    "."
+  ],
+  "c7f3552d3a3072f1": [
+    "Prefix ",
+    [
+      "prefix"
+    ]
+  ],
+  "74aa402f0e80e31b": [
+    "Title /",
+    [
+      "pattern"
+    ],
+    "/"
+  ],
+  "1db6e89ef63e33c8": [
+    "Body /",
+    [
+      "pattern"
+    ],
+    "/"
+  ],
+  "765e62bef74fa200": [
+    "Label ",
+    [
+      "label"
+    ]
+  ],
+  "36f73407dd204b7f": [
+    "Exclude ",
+    [
+      "label"
+    ]
+  ],
+  "5e89af612aa57139": [
+    "Author ",
+    [
+      "author"
+    ]
+  ],
+  "a2a8ab50c41b7017": [
+    "+",
+    [
+      "count"
+    ],
+    " filters"
+  ],
+  "dfcc8185b90b0998": "All open issues",
+  "3b02c5983f367441": [
+    [
+      "seconds"
+    ],
+    "s debounce"
+  ],
+  "d12febe10bfb8f9c": "Provider Fallback tiers",
+  "772f75ad1bcdf277": [
+    "Delete “",
+    [
+      "name"
+    ],
+    "”? This cannot be undone."
+  ],
+  "bdb7b59ac7b536af": "Could not apply rule action",
+  "139652b5238bf754": [
+    "Queued ",
+    [
+      "count"
+    ],
+    " new fixes"
+  ],
+  "630b9356027d02cc": "Could not update run",
+  "b008c078318ceeab": "Refresh rules and runs",
+  "03ed2b35c6f2a73f": "New rule",
+  "41964cf90adf4671": "Loading rules…",
+  "fa4da3dfea8be633": "Add a project to create an Auto-Fix rule.",
+  "1eaacbee17e59977": "No Auto-Fix rules for this selection.",
+  "d2d329ea9a762565": [
+    "Selected devices (",
+    [
+      "count"
+    ],
+    ")"
+  ],
   "d4e4ce83f0ea9296": "无法删除工作树",
   "f3e02bc6e6de138f": "工作树存储空间图",
   "be97cd47644f5de0": "已测量空间",
@@ -33976,7 +34323,23 @@
   ],
   "34d202d2cd3d01a3": "基准分支未知",
   "0c80b53389be4040": "你没有删除工作树的权限。",
+  "3ca33170f56b64fb": "Measure sizes",
   "4afc4bccf786214f": "未找到工作树。",
+  "5bb467b76adb3866": "Some worktrees could not be removed",
+  "c0f704e894013fa0": "Worktrees cleaned",
+  "c2f751897201c423": "Clean all safe",
+  "e9c69c753e28a171": "Clean safe worktrees?",
+  "056c1fcece84d8b2": "Remove worktrees",
+  "f5ce05caf97b62aa": [
+    "Cleaning ",
+    [
+      "cleaning"
+    ],
+    " of ",
+    [
+      "count"
+    ]
+  ],
   "e2f8afb758461735": "没有匹配的工作树。",
   "86a1f9ca691fc5d2": "要删除工作树吗？",
   "0eba8eab6c85aa02": "删除工作树",
@@ -34137,6 +34500,16 @@
     ],
     " 分钟后停止"
   ],
+  "8c8d8d474465a35e": "Launching",
+  "d1dd2ec7365a7434": "Linking issue",
+  "d9ad92e1f38b52d6": "Fixing",
+  "96d6e664ee9ed6b3": "PR open",
+  "e87caef39f18c765": "Watching CI",
+  "c8c39fada60bf585": "Waiting for debounce",
+  "2d624edf6528decf": "Matched",
+  "6ae9a5340c467365": "Prefix mismatch",
+  "af61e26b31979a1a": "Title regex mismatch",
+  "84c0c07575f0815f": "Other filters did not match",
   "36e9b6a5b074cbec": "此设备已关闭",
   "764ba54ee0a0919d": "关闭",
   "733ae453e1c6c0c0": "此设备已开启 · 无模型",
@@ -34368,6 +34741,11 @@
   "e3c934558953f8ae": "共享与访问",
   "cb42df13dee0dc91": "凭据",
   "bc8eac5a8919c85d": "维护",
+  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
+  "283d8f3aef501152": "Projects on all drives",
+  "14b5e1b0fa0f54d1": "Worktree graph scope",
+  "be31ac3b7a2e23a3": "All drives",
+  "1d99b0d5c64884bf": "This disk only",
   "65be55ab7a5695a0": "实验功能",
   "b9048fe222bb7936": "关于",
   "816a5b426cba009e": "归档",
@@ -34551,6 +34929,8 @@
   "4789486105d5b4aa": "模型 api api 密钥 openai openrouter anthropic ollama lm studio 自定义 端点 base url 会话标题 提交信息",
   "ba742ef27be1950e": "健康检查间隔",
   "17705d2a5c2f4986": "刷新 可用性 版本 认证状态 模型 后台 探测 秒 关闭",
+  "c60d52171f6b1cb1": "Issue Auto-Fix",
+  "07f1c5a03f9d78c6": "auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
   "d0a704131bf21945": "工具 tools mcp 服务器 添加 编辑 移除 登录 退出 oauth 网关 连接器 令牌 撤销",
   "152ac21fae301582": "导入 mcp 服务器 claude codex grok cursor kiro antigravity 配置",
   "9218dce2812c9f0d": "允许 禁用 启用 打开 操控 预览 工具 智能体会话 项目 覆盖",
