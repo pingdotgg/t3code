@@ -5,6 +5,7 @@
   "settings": {
     "addProjectBaseDirectory": { "value": "", "locked": true },
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
+    "agentUsageLimitsVisible": { "value": false, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
