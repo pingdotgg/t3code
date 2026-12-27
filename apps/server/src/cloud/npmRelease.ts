@@ -4,6 +4,7 @@ import {
   type ServerNpmRelease,
 } from "@t3tools/contracts/server";
 import { npmReleaseDatabaseMigration } from "@t3tools/shared/cliRelease";
+import { isAkCodeReleaseVersion } from "@t3tools/shared/cliRelease";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
@@ -81,7 +82,7 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
   const cache = yield* Cache.makeWith(
     Effect.fn("NpmRelease.lookup")(function* (spec: string) {
       // The fleet update dialog must not advance a personal desktop's offer to upstream npm's latest.
-      if (spec === "latest" && /-fork\.\d+$/.test(packageJson.version)) {
+      if (spec === "latest" && isAkCodeReleaseVersion(packageJson.version)) {
         return yield* resolveNewestVersion("stable").pipe(
           Effect.provideService(HttpClient.HttpClient, http),
           Effect.map((version) => ({ version })),

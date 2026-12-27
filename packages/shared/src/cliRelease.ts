@@ -15,10 +15,23 @@ export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 export function isAkCodeForkVersion(version: string | null | undefined): boolean {
   const trimmed = version?.trim();
   if (!trimmed) return false;
-  return /-fork\.\d+$/.test(trimmed.replace(/^(?:personal-|v)(?=\d)/, ""));
+  return /-fork\.\d+(?:\+[^\s]+)?$/.test(trimmed.replace(/^(?:personal-|v)(?=\d)/, ""));
 }
 
-/** Whether a server environment is running AK Code (by capability or legacy `-fork.N` version). */
+/**
+ * Whether a version string belongs to AK Code: either legacy `*-fork.N`
+ * or plain SemVer `>= 1.0.0` (clear of upstream T3 Code's `0.x` line).
+ */
+export function isAkCodeReleaseVersion(version: string | null | undefined): boolean {
+  const trimmed = version?.trim();
+  if (!trimmed) return false;
+  const bare = trimmed.replace(/^(?:personal-|v)(?=\d)/, "");
+  if (isAkCodeForkVersion(bare)) return true;
+  if (cliReleaseChannelOf(bare) !== "stable") return false;
+  return compareSemverVersions(bare, "1.0.0") >= 0;
+}
+
+/** Whether a server environment is running AK Code (by capability or AK Code version). */
 export function isAkCodeServer(
   env:
     | {
@@ -35,7 +48,7 @@ export function isAkCodeServer(
   return (
     env.capabilities?.akCode === true ||
     env.capabilities?.issueAutoFix === true ||
-    isAkCodeForkVersion(env.serverVersion)
+    isAkCodeReleaseVersion(env.serverVersion)
   );
 }
 
@@ -84,7 +97,7 @@ export function cliReleaseTags(version: string, baseUrl?: string) {
     (version !== personal &&
       mirror &&
       mirror !== CLI_RELEASE_DEFAULT_BASE_URL &&
-      !/-fork\.\d+$/.test(bare))
+      !isAkCodeReleaseVersion(bare))
     ? ([legacy, personal] as const)
     : ([personal, legacy] as const);
 }

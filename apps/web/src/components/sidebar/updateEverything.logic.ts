@@ -12,7 +12,7 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   cliReleaseChannelOf,
   desktopUpdateChannelOf,
-  isAkCodeForkVersion,
+  isAkCodeReleaseVersion,
   isAkCodeServer,
 } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
@@ -119,7 +119,7 @@ export function collectServerUpdateTargets(
   const skipped: SkippedMachine[] = [];
   let hasRefusal = false;
   const targetsAkCode =
-    isAkCodeForkVersion(targetVersion) ||
+    isAkCodeReleaseVersion(targetVersion) ||
     machines.some((entry) => isAkCodeServer(entry.serverConfig?.environment));
   for (const machine of machines) {
     const config = machine.serverConfig;

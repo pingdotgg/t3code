@@ -16,6 +16,7 @@ import {
   type DirectoryRecord,
 } from "@electron/asar";
 
+import { isAkCodeReleaseVersion } from "@t3tools/shared/cliRelease";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
@@ -3044,7 +3045,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   buildConfig.publish = null;
   if (!isDesktopPreviewVersion(version)) {
     const publishConfig =
-      /-fork\.\d+$/.test(version) && !mockUpdates
+      isAkCodeReleaseVersion(version) && !mockUpdates
         ? personalDesktopFeed
         : yield* resolveGitHubPublishConfig(updateChannel);
     if (publishConfig) {

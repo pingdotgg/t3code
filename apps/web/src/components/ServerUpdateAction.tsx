@@ -45,7 +45,7 @@ import {
   AKCODE_ARCH_INSTALL_COMMAND,
   AKCODE_RELEASES_LATEST_URL,
   crossesReleaseTrack,
-  isAkCodeForkVersion,
+  isAkCodeReleaseVersion,
   isAkCodeServer,
 } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
@@ -238,8 +238,8 @@ export function ServerUpdatesAction({
   const hasAkCodeHost = [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
   const eligible = targets.filter((target) => {
     const config = serverConfigs.get(target.environmentId);
-    const isAkCodeTarget = hasAkCodeHost || isAkCodeForkVersion(target.targetVersion);
-    if (isAkCodeTarget && config !== undefined && !isAkCodeServer(config.environment)) {
+    const isAkCodeTarget = hasAkCodeHost || isAkCodeReleaseVersion(target.targetVersion);
+    if (isAkCodeTarget && !isAkCodeServer(config?.environment)) {
       return false;
     }
     return (
@@ -350,10 +350,9 @@ export function ServerUpdateAction({
   const serverConfig = serverConfigs.get(environmentId);
   const serverVersion = serverConfig?.environment.serverVersion;
   const isAkCodeTarget =
-    isAkCodeForkVersion(targetVersion) ||
+    isAkCodeReleaseVersion(targetVersion) ||
     [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
-  const requiresAkCodeMigration =
-    isAkCodeTarget && serverConfig !== undefined && !isAkCodeServer(serverConfig.environment);
+  const requiresAkCodeMigration = isAkCodeTarget && !isAkCodeServer(serverConfig?.environment);
   const isLinuxHost = serverConfig?.environment.platform?.os === "linux";
   const refusal = refusedUpdateReason(serverConfig, targetVersion);
   const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
@@ -551,7 +550,7 @@ export function OutdatedServerUpdateAction({
   const serverConfigs = useServerConfigs();
   const serverConfig = serverConfigs.get(environmentId);
   const isAkCodeTarget =
-    isAkCodeForkVersion(targetVersion) ||
+    isAkCodeReleaseVersion(targetVersion) ||
     [...serverConfigs.values()].some((cfg) => isAkCodeServer(cfg.environment));
   const requiresAkCodeMigration =
     isAkCodeTarget && !isAkCodeServer(serverConfig?.environment ?? { serverVersion: fromVersion });

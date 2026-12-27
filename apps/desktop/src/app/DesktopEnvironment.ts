@@ -16,6 +16,7 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
+import { isAkCodeReleaseVersion } from "@t3tools/shared/cliRelease";
 import { CLIENT_SETTINGS_FILE_NAME } from "@t3tools/shared/clientSettingsFile";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
 
@@ -96,7 +97,7 @@ export function resolveInPlaceDesktop(
   appVersion: string,
   configured: Option.Option<boolean>,
 ): boolean {
-  return Option.getOrElse(configured, () => /-fork\.\d+(?:\+[^\s]+)?$/.test(appVersion));
+  return Option.getOrElse(configured, () => isAkCodeReleaseVersion(appVersion));
 }
 
 function resolveDesktopAppStageLabel(input: {
