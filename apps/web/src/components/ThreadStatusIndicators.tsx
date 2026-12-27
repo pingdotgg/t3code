@@ -61,7 +61,6 @@ import {
 } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
-import { observeVisibleAnimation } from "../lib/visibleAnimation";
 import { threadPopoutWindow } from "../threadPopoutStore";
 import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
@@ -1168,8 +1167,7 @@ export function ThreadTerminalStatusButton({
       label={label}
     >
       <TerminalIcon
-        ref={observeVisibleAnimation}
-        className="size-3.5 motion-safe:visible-animate-status-pulse"
+        className="size-3.5 motion-safe:animate-status-pulse"
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>
@@ -1381,8 +1379,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
           label={terminalStatus.label}
         >
           <TerminalIcon
-            ref={observeVisibleAnimation}
-            className={`size-3 ${terminalStatus.pulse ? "motion-safe:visible-animate-status-pulse" : ""}`}
+            className={`size-3 ${terminalStatus.pulse ? "motion-safe:animate-status-pulse" : ""}`}
             onAnimationStart={synchronizeTerminalPulse}
           />
         </SharedTooltipTrigger>

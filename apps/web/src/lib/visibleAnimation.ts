@@ -30,8 +30,6 @@ function updateAnimation(animation: ObservedAnimation) {
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
-  // For animations that are removed while out of sight instead of paused (index.css).
-  animation.element.toggleAttribute("data-visible-animation", running);
 }
 
 function updateAnimations() {
@@ -51,7 +49,6 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
-  element.removeAttribute("data-visible-animation");
   if (typeof IntersectionObserver === "undefined") return;
 
   if (observer === null) {
@@ -92,7 +89,6 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     animations.delete(element);
     releaseVisibility(animation);
     observer?.unobserve(element);
-    element.removeAttribute("data-visible-animation");
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
     if (animations.size === 0) {

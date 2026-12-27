@@ -746,14 +746,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Removed, not paused, while out of sight: the terminal pulse sets its start time to stay in
-   sync, which overrides a paused play state. It syncs again when the animation restarts. */
-@utility visible-animate-status-pulse {
-  &[data-visible-animation] {
-    animation: var(--animate-status-pulse);
-  }
-}
-
 @keyframes live-activity-focus {
   from {
     transform: translateX(0);
