@@ -578,6 +578,31 @@ describe("DirectEndpoints over T3 Connect", () => {
     }),
   );
 
+  effectIt.effect("keeps the LAN closed when a cloud's network arrives late", () =>
+    Effect.gen(function* () {
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo0: INTERFACES.lo0 };
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+            this: NodeNet.Socket,
+          ) {
+            if (interfaces !== INTERFACES) return this.destroy();
+            queueMicrotask(() => this.emit("data", Buffer.from("HTTP/1.0 200 OK")));
+            return this;
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      const { tunnelWanted, listened } = yield* makeLinked("win32", {}, () => interfaces);
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
+      interfaces = INTERFACES;
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* Queue.clear(listened)).at(-1)).toEqual(["100.101.102.103"]);
+    }),
+  );
+
   effectIt.effect.each([
     [
       "a known DMI vendor",

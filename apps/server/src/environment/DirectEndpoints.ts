@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -43,6 +44,8 @@ type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
 // Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
 const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+
+const ADDRESS_CHECK_INTERVAL = Duration.seconds(30);
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -195,21 +198,22 @@ export const make = Effect.gen(function* () {
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
   const listener = yield* PrivateNetworkListener.PrivateNetworkListener;
   const endpointRuntime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
-  // Only a listener nobody asked for checks once whether it runs in a cloud. Not every provider
+  // Only a listener nobody asked for checks whether it runs in a cloud. Not every provider
   // serves metadata, so one that T3 Connect opens stays off the LAN of any virtual machine; `--lan`
   // opens it at home.
   const isVirtualMachine =
     config.loopbackByDefault && platform === "linux"
       ? isLinuxVirtualMachine().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))
       : Effect.succeed(false);
-  const onCloudVm =
+  const [onCloudVm, forgetCloudVm] =
     config.privateNetworkOnly || config.loopbackByDefault
-      ? yield* Effect.cached(
+      ? yield* Effect.cachedInvalidateWithTTL(
           isVirtualMachine.pipe(
             Effect.flatMap((virtual) => (virtual ? Effect.succeed(true) : probeCloudMetadata())),
           ),
+          Duration.infinity,
         )
-      : Effect.succeed(false);
+      : [Effect.succeed(false), Effect.void];
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);
 
@@ -252,12 +256,26 @@ export const make = Effect.gen(function* () {
   // The tunnel already publishes this whole server behind the same sign-in, so a device on a
   // shared network may skip it. Each read follows the machine's current addresses.
   let tunnelWanted = false;
+  let resolvedAddresses: ReadonlySet<string> | null = null;
+  const readAddresses = () =>
+    Object.values(networkInterfaces()).flatMap((entries = []) =>
+      entries.map((entry) => entry.address),
+    );
+  const hasNewAddress = (addresses: ReadonlyArray<string>) =>
+    addresses.some((address) => !resolvedAddresses?.has(address));
   const connectLock = yield* Semaphore.make(1);
   const resolveConnectOnly = Effect.gen(function* () {
+    const addresses = tunnelWanted ? readAddresses() : [];
+    // Without a network the metadata probe finds no cloud, so only a yes outlives a new address.
+    if (resolvedAddresses !== null && hasNewAddress(addresses) && !(yield* onCloudVm)) {
+      yield* forgetCloudVm;
+    }
     const endpoints = tunnelWanted ? yield* resolveBound("0.0.0.0") : [];
     const listening = yield* listener.listen(
       endpoints.map((endpoint) => new URL(endpoint.httpBaseUrl).hostname),
     );
+    // Recorded last: a caller can be interrupted before it listens.
+    if (tunnelWanted) resolvedAddresses = new Set(addresses);
     return endpoints.filter((endpoint) => listening.has(new URL(endpoint.httpBaseUrl).hostname));
   }).pipe(connectLock.withPermits(1));
   if (config.loopbackByDefault) {
@@ -268,6 +286,11 @@ export const make = Effect.gen(function* () {
       }),
       Effect.forkScoped,
     );
+    // Node reports no address changes, and during a relay outage no client can get in to cause a
+    // read. A lost address alone changes nothing, so a Wi-Fi drop keeps its open connections.
+    yield* Effect.suspend(() =>
+      tunnelWanted && hasNewAddress(readAddresses()) ? resolveConnectOnly : Effect.void,
+    ).pipe(Effect.repeat(Schedule.spaced(ADDRESS_CHECK_INTERVAL)), Effect.forkScoped);
   }
 
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
