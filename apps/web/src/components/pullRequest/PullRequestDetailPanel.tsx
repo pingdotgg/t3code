@@ -455,7 +455,7 @@ export function PullRequestDetailPanel({
   onClose?: () => void;
   context?: "page" | "thread";
   composerDraftTarget?: ScopedThreadRef | DraftId;
-  onComposerFocusRequest?: () => void;
+  onComposerFocusRequest?: (canFocus?: () => boolean) => void;
   onBack?: (() => void) | undefined;
   onGuideShown?: (() => void) | undefined;
   /** A clicked link into this pull request, waiting to be shown. */
@@ -1248,7 +1248,8 @@ export function PullRequestDetailPanel({
     if (attachTarget !== null && task !== null) {
       releaseClaim();
       writeHandoffToComposer(attachTarget, task);
-      if (!preclaimed || canFocusAfterFetch(attachTarget)) onComposerFocusRequest?.();
+      const canFocus = preclaimed ? () => canFocusAfterFetch(attachTarget) : undefined;
+      if (!canFocus || canFocus()) onComposerFocusRequest?.(canFocus);
       toastManager.add({
         type: "success",
         title: resolve(msg("Added to the composer")),

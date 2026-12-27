@@ -57,7 +57,7 @@ type RightPanelTerminalProps = Omit<
 >;
 
 interface RightPanelPullRequestProps {
-  readonly onComposerFocusRequest: () => void;
+  readonly onComposerFocusRequest: (canFocus?: () => boolean) => void;
   readonly capabilityKnown: boolean;
   readonly supported: boolean;
   readonly projectId: ProjectId | null;
