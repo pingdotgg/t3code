@@ -96,7 +96,9 @@ import { isToolOutputExpired, projectTurnItemForDetail } from "./WireProjection.
 import {
   answeringRestartContinuation,
   cancelledBeforeStart,
+  isRestartNoteSource,
   neverStarted,
+  otherLostWorkOwners,
   restartContinuedRunIds,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
@@ -1471,6 +1473,33 @@ const make = Effect.gen(function* () {
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
+    const owesOutput = (run: OrchestrationV2Run) =>
+      input.untilOutput === true &&
+      run.status === "completed" &&
+      run.outputSchema !== undefined &&
+      run.output === undefined;
+    // A restart links the rerun of an earlier run's lost work to the thread's latest run. The rerun
+    // owes the result of the newest run that lost work, so it answers for no other owner.
+    const rerunOwingOutput = Effect.fnUntraced(function* (
+      runs: ReadonlyArray<OrchestrationV2Run>,
+      followed: ReadonlySet<RunId>,
+    ) {
+      const runsById = new Map(runs.map((run) => [run.id, run]));
+      for (const rerun of runs) {
+        if (rerun.restartContinuationOfRunId === undefined || followed.has(rerun.id)) continue;
+        const source = runsById.get(rerun.restartContinuationOfRunId);
+        if (source === undefined) continue;
+        const owner = otherLostWorkOwners(source)
+          .flatMap((runId) => runsById.get(runId) ?? [])
+          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        if (owner === undefined || !followed.has(owner.id)) continue;
+        const { providerTurns } = yield* getProjectThreadRecords(input, ["providerTurns"], {
+          providerTurnAttemptIds: source.activeAttemptId === null ? [] : [source.activeAttemptId],
+        });
+        if (isRestartNoteSource(source, providerTurns)) return rerun;
+      }
+      return undefined;
+    });
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const requestedId = input.runId ?? targetRunId;
       const found = runs.find((candidate) => candidate.id === requestedId);
@@ -1502,8 +1531,14 @@ const make = Effect.gen(function* () {
         restartContinuedRunIds(source).some((runId) => followed.has(runId));
       let latest =
         input.runId === undefined ? answeringRestartContinuation(chain, current) : current;
-      while (input.runId !== undefined && follows(latest)) {
-        const next = chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id);
+      while (input.runId !== undefined) {
+        let next = follows(latest)
+          ? chain.find((candidate) => candidate.restartContinuationOfRunId === latest.id)
+          : undefined;
+        if (next === undefined && owesOutput(latest)) {
+          chain = yield* readRunsWith(undefined);
+          next = yield* rerunOwingOutput(chain, followed);
+        }
         if (next === undefined || followed.has(next.id)) break;
         followed.add(next.id);
         latest = next;
@@ -1539,16 +1574,11 @@ const make = Effect.gen(function* () {
           return { run, held: true, settled: false };
         }
       }
-      const owesOutput =
-        input.untilOutput === true &&
-        run.status === "completed" &&
-        run.outputSchema !== undefined &&
-        run.output === undefined;
       return {
         run,
         held: false,
         settled:
-          (terminal && !pending && !owesOutput) ||
+          (terminal && !pending && !owesOutput(run)) ||
           (input.untilStarted === true && run.status !== "queued"),
       };
     });
