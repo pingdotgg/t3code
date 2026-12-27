@@ -619,7 +619,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.reconcile("startup"),
         Story.runs(child, ["completed", "cancelled"]),
         Story.when(Thread.respond(child, "ask-color", { answers: { color: "Teal" } })),
-        Story.turnStarts(child, /Which color\?\nTeal$/),
+        Story.turnStarts(child, /Which color\?\nTeal/),
         Story.projection(child, (p) => {
           assert.deepEqual(p.runs[2]?.outputSchema, outputSchema);
         }),
