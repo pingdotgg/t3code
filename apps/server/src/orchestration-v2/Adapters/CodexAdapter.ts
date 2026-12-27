@@ -156,6 +156,7 @@ import {
 } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
+import * as WindowsSystemProxy from "../../process/windowsSystemProxy.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -2457,49 +2458,58 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
 const CODEX_LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "::1"];
 
 /**
- * Codex sends requests to T3's local MCP server through a proxy, the macOS system proxy included,
- * unless its bypass list names the loopback hosts. `"*"` does not cover IP addresses there.
+ * Codex sends requests to T3's local MCP server through a proxy, the macOS or Windows system proxy
+ * included, unless its bypass list names the loopback hosts. `"*"` does not cover IP addresses
+ * there.
  */
-export function codexLoopbackProxyBypass(
-  environment: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
-): {
-  readonly environment: NodeJS.ProcessEnv;
-  readonly shellProxyBypass?: CodexShellProxyBypass;
-} {
-  const windows = platform === "win32";
-  // Of the spellings Windows treats as one variable, a spawn keeps the first in sort order.
-  const spellings = (name: string) =>
-    Object.keys(environment)
-      .filter(
-        (key) =>
-          environment[key] !== undefined &&
-          (windows ? key.toUpperCase() === name : key === name || key === name.toLowerCase()),
-      )
-      .sort();
-  // Codex reads the first spelling that is set, even to nothing.
-  const name = spellings("NO_PROXY")[0] ?? "NO_PROXY";
-  const configured = environment[name]?.trim() ?? "";
-  if (configured === "") {
-    // Codex reads the Windows system proxy's exceptions only without a list, so none is made there.
-    if (windows) return { environment };
-    const proxied = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
-      .flatMap(spellings)
-      .some((key) => environment[key]?.trim());
-    if (!proxied && platform !== "darwin") return { environment };
-  }
-  const hosts = configured.split(",").map((host) => host.trim().toLowerCase());
-  const missing = CODEX_LOOPBACK_HOSTS.filter((host) => !hosts.includes(host));
-  if (missing.length === 0) return { environment };
-  return {
-    environment: { ...environment, [name]: [configured, ...missing].filter(Boolean).join(",") },
-    // A list where there was none stops Python from looking up the macOS system proxy, and shell
-    // tools read "*" only when it stands alone.
-    ...(configured === "" || configured === "*"
-      ? { shellProxyBypass: { name, value: configured } }
-      : {}),
-  };
-}
+export const codexLoopbackProxyBypass = Effect.fn("CodexAdapter.codexLoopbackProxyBypass")(
+  function* (environment: NodeJS.ProcessEnv) {
+    const unchanged: {
+      readonly environment: NodeJS.ProcessEnv;
+      readonly shellProxyBypass?: CodexShellProxyBypass;
+    } = { environment };
+    const platform = yield* HostProcess.Platform;
+    const windows = platform === "win32";
+    // Of the spellings Windows treats as one variable, a spawn keeps the first in sort order.
+    const spellings = (name: string) =>
+      Object.keys(environment)
+        .filter(
+          (key) =>
+            environment[key] !== undefined &&
+            (windows ? key.toUpperCase() === name : key === name || key === name.toLowerCase()),
+        )
+        .sort();
+    // Codex reads the first spelling that is set, even to nothing.
+    const name = spellings("NO_PROXY")[0] ?? "NO_PROXY";
+    const configured = environment[name]?.trim() ?? "";
+    let list = configured;
+    if (configured === "") {
+      const proxied = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .flatMap(spellings)
+        .some((key) => environment[key]?.trim());
+      // Codex reads the Windows system proxy's exceptions only without a list, so the list made
+      // here starts with them, converted as Codex converts them.
+      const exceptions = windows ? yield* yield* WindowsSystemProxy.Exceptions : undefined;
+      if (!proxied && exceptions === undefined && platform !== "darwin") return unchanged;
+      list = (exceptions ?? "")
+        .split(";")
+        .flatMap((host) => host.trim() || [])
+        .join(",")
+        .replaceAll("*.", "");
+    }
+    const hosts = list.split(",").map((host) => host.trim().toLowerCase());
+    const missing = CODEX_LOOPBACK_HOSTS.filter((host) => !hosts.includes(host));
+    if (missing.length === 0) return unchanged;
+    return {
+      environment: { ...environment, [name]: [list, ...missing].filter(Boolean).join(",") },
+      // A list where there was none stops Python from looking up the system proxy, and shell
+      // tools read "*" only when it stands alone.
+      ...(configured === "" || configured === "*"
+        ? { shellProxyBypass: { name, value: configured } }
+        : {}),
+    };
+  },
+);
 
 export const openCodexAppServerClient: (
   input: CodexAppServerClientOpenInput,
@@ -2529,7 +2539,7 @@ export const openCodexAppServerClient: (
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-  const bypass = codexLoopbackProxyBypass(environment, yield* HostProcess.Platform);
+  const bypass = yield* codexLoopbackProxyBypass(environment);
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
     args,
@@ -2953,8 +2963,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
-        // Without the config, nothing says its shell policy decides the bypass variable itself.
-        const unreadCodexConfig: CodexMcpServerNames = {
+        // A failed read restores the shells' bypass variable only where the workspace's config
+        // last left it alone: unread, its shell policy may set the variable itself.
+        const restoresShellProxyBypass = new Set<string>();
+        const unreadRestoringConfig: CodexMcpServerNames = {
           ...NO_CODEX_MCP_SERVER_NAMES,
           shellProxyBypass: client.shellProxyBypass,
         };
@@ -2967,9 +2979,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config, client.shellProxyBypass)),
+            Effect.map((response) => {
+              const names = codexMcpServerNames(response.config, client.shellProxyBypass);
+              if (names.shellProxyBypass === undefined) restoresShellProxyBypass.delete(cwd ?? "");
+              else restoresShellProxyBypass.add(cwd ?? "");
+              return names;
+            }),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(Effect.as(unreadCodexConfig)),
+              Effect.logDebug("Codex config read failed.").pipe(
+                Effect.as(
+                  restoresShellProxyBypass.has(cwd ?? "")
+                    ? unreadRestoringConfig
+                    : NO_CODEX_MCP_SERVER_NAMES,
+                ),
+              ),
             ),
             withAppServerDeadline("config/read"),
           );
@@ -2993,7 +3016,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Codex merges our entry into its own of that name, and one with both a command and a URL
           // fails the thread. Without its config, any name could clash.
           const clashes = (name: string) =>
-            codexServers === unreadCodexConfig || codexServers.all.includes(name);
+            codexServers === NO_CODEX_MCP_SERVER_NAMES ||
+            codexServers === unreadRestoringConfig ||
+            codexServers.all.includes(name);
           const servers = session?.tools?.servers.map((server) =>
             clashes(server.name) ? { ...server, eager: true } : server,
           );

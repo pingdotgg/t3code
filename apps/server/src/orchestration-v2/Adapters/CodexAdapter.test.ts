@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Path from "effect/Path";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import { ServerConfig } from "../../config.ts";
@@ -69,6 +70,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as WindowsSystemProxy from "../../process/windowsSystemProxy.ts";
 import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { type: "json" };
 import * as ModelManifest from "../../provider/ModelManifest.ts";
@@ -1945,10 +1947,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   const loopback = "127.0.0.1,localhost,::1";
-  it.each<{
+  it.effect.each<{
     name: string;
     platform: NodeJS.Platform;
     environment: NodeJS.ProcessEnv;
+    windowsExceptions?: string;
     added?: NodeJS.ProcessEnv;
     restored?: CodexShellProxyBypass;
   }>([
@@ -1991,41 +1994,77 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       name: "a mixed-case list on Windows",
       platform: "win32",
       environment: { Http_Proxy: "http://proxy:8080", No_Proxy: "internal.corp" },
+      windowsExceptions: "unread.corp",
       added: { No_Proxy: `internal.corp,${loopback}` },
     },
     {
-      name: "no list on Windows, where one would replace the system proxy's exceptions",
+      name: "a proxy variable on Windows without a system proxy",
       platform: "win32",
       environment: { HTTP_PROXY: "http://proxy:8080" },
+      added: { NO_PROXY: loopback },
+      restored: { name: "NO_PROXY", value: "" },
     },
-  ])("keeps local MCP requests out of the proxy: $name", (row) => {
-    const launch = CodexAdapter.codexLoopbackProxyBypass(row.environment, row.platform);
-    assert.deepEqual(launch.environment, { ...row.environment, ...row.added });
-    assert.deepEqual(launch.shellProxyBypass, row.restored);
-  });
+    {
+      name: "the Windows system proxy, keeping its exceptions",
+      platform: "win32",
+      environment: {},
+      windowsExceptions: "*.corp.test; 10.*;<local>",
+      added: { NO_PROXY: `corp.test,10.*,<local>,${loopback}` },
+      restored: { name: "NO_PROXY", value: "" },
+    },
+    { name: "no proxy on Windows", platform: "win32", environment: {} },
+  ])("keeps local MCP requests out of the proxy: $name", (row) =>
+    Effect.gen(function* () {
+      const launch = yield* CodexAdapter.codexLoopbackProxyBypass(row.environment);
+      assert.deepEqual(launch.environment, { ...row.environment, ...row.added });
+      assert.deepEqual(launch.shellProxyBypass, row.restored);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, row.platform),
+      Effect.provideService(WindowsSystemProxy.Exceptions, Effect.succeed(row.windowsExceptions)),
+    ),
+  );
 
   it.effect.each([
-    { policy: "unreadable", expected: "" },
     { policy: { inherit: "all" }, expected: "" },
     { policy: { inherit: "core" }, expected: undefined },
     { policy: { set: { no_proxy: "internal" } }, expected: undefined },
-  ])("gives shells back their proxy bypass unless the config decides it: $policy", (row) =>
-    Effect.gen(function* () {
-      const { controller } = yield* openCodexHarness({
-        shellProxyBypass: { name: "NO_PROXY", value: "" },
-        client: {
-          onRequest: (method, _params, _ctrl, fallback) =>
-            method !== "config/read"
-              ? fallback()
-              : row.policy === "unreadable"
-                ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable"))
-                : Effect.succeed({ config: { shell_environment_policy: row.policy }, origins: {} }),
-        },
-      });
-      const params = controller.requests().find(({ method }) => method === "thread/start")
-        ?.params as { readonly config: Record<string, unknown> };
-      assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  ])(
+    "gives shells back their proxy bypass unless the config decides it: $policy",
+    ({ policy, expected }) =>
+      Effect.gen(function* () {
+        let readable = true;
+        const { controller, harness } = yield* openCodexHarness({
+          shellProxyBypass: { name: "NO_PROXY", value: "" },
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method !== "config/read"
+                ? fallback()
+                : readable
+                  ? Effect.succeed({ config: { shell_environment_policy: policy }, origins: {} })
+                  : Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable")),
+          },
+        });
+        // A failed read goes by what the workspace's config said last, and by nothing without it.
+        readable = false;
+        yield* harness.ensureThread({
+          threadId: ThreadId.make("thread-unread"),
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
+        yield* harness.ensureThread({
+          threadId: ThreadId.make("thread-elsewhere"),
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd: "/never-read" },
+        });
+        const restored = controller
+          .requests()
+          .filter(({ method }) => method === "thread/start")
+          .map(
+            ({ params }) =>
+              (params as { readonly config: Record<string, unknown> }).config[
+                "shell_environment_policy.set.NO_PROXY"
+              ],
+          );
+        assert.deepEqual(restored, [expected, expected, undefined]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
