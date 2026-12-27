@@ -1,4 +1,5 @@
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { markdownMathRanges, mayContainMath } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
@@ -1073,6 +1074,9 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 );
 
 const HTML_IMAGE = /<img\b/i;
+
+/** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
+export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = markdownWithHtmlImages(text);
