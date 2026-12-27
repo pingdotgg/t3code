@@ -3212,6 +3212,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           ReadonlyArray<OrchestrationV2PendingBackgroundTask>
         >();
+        // A run that read a non-empty roster stays open for it until it reads the clear.
+        const runReadRosters = new Set<string>();
         const setRootProviderThread = (
           nativeThreadId: string,
           providerThread: OrchestrationV2ProviderThread,
@@ -3829,12 +3831,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             };
             publishedAwaitedRosters.set(nativeThreadId, tasks);
             rootProviderThreads.set(nativeThreadId, updated);
+            const runReads =
+              activeNativeThreadIds.has(nativeThreadId) || runReadRosters.has(nativeThreadId);
+            if (runReads && tasks.length > 0) runReadRosters.add(nativeThreadId);
+            else runReadRosters.delete(nativeThreadId);
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: CODEX_PROVIDER,
               providerThread: updated,
-              // No run reads this stream between turns, so the session stores the roster itself.
-              ...(activeNativeThreadIds.has(nativeThreadId) ? {} : { sessionScoped: true }),
+              // With no run reading this stream, the session stores the roster itself.
+              ...(runReads ? {} : { sessionScoped: true }),
             });
           }
         });

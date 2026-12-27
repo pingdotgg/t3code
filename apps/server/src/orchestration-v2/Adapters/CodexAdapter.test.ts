@@ -5726,7 +5726,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
   );
 
   const openAwaitedCommandHarness = Effect.fn("CodexAdapter.test.openAwaitedCommandHarness")(
-    function* (scenario: string, processId: string | null) {
+    function* (scenario: string, processId: string | null, endTurn?: Deferred.Deferred<void>) {
       const released = yield* Deferred.make<void>();
       const opened = yield* openCodexHarness({
         scenario,
@@ -5741,7 +5741,16 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                 processId,
                 status: "inProgress",
               });
-              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              const completeTurn = controller.completeTurn({
+                threadId,
+                turnId,
+                status: "completed",
+              });
+              if (endTurn === undefined) yield* completeTurn;
+              else
+                yield* controller.schedule(
+                  Deferred.await(endTurn).pipe(Effect.andThen(completeTurn)),
+                );
               yield* controller.schedule(
                 Deferred.await(released).pipe(
                   Effect.andThen(
@@ -5770,14 +5779,18 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       });
       const { harness } = opened;
       const seen = new Set(harness.eventsOf("provider_thread.updated"));
-      const nextRoster = Effect.fn("CodexAdapter.test.nextRoster")(function* () {
+      const nextRosterEvent = Effect.fn("CodexAdapter.test.nextRosterEvent")(function* () {
         const next = yield* harness.awaitEventOf(
           "provider_thread.updated",
           (event) => !seen.has(event) && event.providerThread.pendingBackgroundTasks !== undefined,
         );
         seen.add(next);
-        return next.providerThread.pendingBackgroundTasks ?? [];
+        return next;
       });
+      const nextRoster = () =>
+        nextRosterEvent().pipe(
+          Effect.map((event) => event.providerThread.pendingBackgroundTasks ?? []),
+        );
       const mark = (taskIds: ReadonlyArray<string>, awaited = true, needsUserAction?: boolean) =>
         harness.session.awaitBackgroundTasks!({
           providerThread: opened.thread.currentProviderThread(),
@@ -5785,7 +5798,7 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
           awaited,
           ...(needsUserAction === undefined ? {} : { needsUserAction }),
         });
-      return { ...opened, released, nextRoster, mark };
+      return { ...opened, released, nextRosterEvent, nextRoster, mark };
     },
   );
 
@@ -5827,6 +5840,32 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
       );
       assert.deepEqual(yield* mark(["4242"]), { matched: [] });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("clears a roster on the run that read it after its turn ends", () =>
+    Effect.gen(function* () {
+      const endTurn = yield* Deferred.make<void>();
+      const { thread, harness, released, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
+        "codex-bg-awaited-in-turn",
+        "4242",
+        endTurn,
+      );
+      const turn = yield* thread.startTurn("Start bg.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "running",
+      );
+      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
+      const listed = yield* nextRosterEvent();
+      assert.isUndefined(listed.sessionScoped);
+      yield* Deferred.succeed(endTurn, undefined);
+      yield* harness.awaitTerminal(turn);
+      yield* Deferred.succeed(released, undefined);
+      // The run that read the roster stays open for it, so the clear must reach that run.
+      const cleared = yield* nextRosterEvent();
+      assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
+      assert.isUndefined(cleared.sessionScoped);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
