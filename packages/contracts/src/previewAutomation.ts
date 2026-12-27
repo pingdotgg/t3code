@@ -139,6 +139,7 @@ export const PreviewAutomationStatus = Schema.Struct({
         ownedByCaller: Schema.optional(Schema.Boolean),
         visible: Schema.optional(Schema.Boolean.annotate({ description: VISIBLE_DESCRIPTION })),
         profileId: Schema.optional(BrowserProfileId),
+        testPasskeys: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -171,6 +172,12 @@ export const PreviewAutomationOpenInput = Schema.Struct({
       description: "Old alias for `open`.",
     }),
   ),
+  testPasskeys: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Test accounts only. New incognito tab. Automatic WebAuthn on one server-approved origin until closed.",
+    }),
+  ),
   reuseExistingTab: Schema.optional(
     Schema.Boolean.annotate({
       description: "Reuse `tabId`, or your current tab. Default true. False makes a new tab.",
@@ -184,6 +191,14 @@ export const PreviewAutomationOpenInput = Schema.Struct({
     (input) =>
       !(input.tabId !== undefined && input.reuseExistingTab === false) ||
       "tabId cannot be combined with reuseExistingTab=false.",
+  ),
+  Schema.makeFilter(
+    (input) =>
+      !input.testPasskeys ||
+      (input.tabId === undefined &&
+        input.profileId === undefined &&
+        input.reuseExistingTab !== true) ||
+      "testPasskeys requires a new tab. Omit tabId, profileId and reuseExistingTab.",
   ),
 );
 export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;

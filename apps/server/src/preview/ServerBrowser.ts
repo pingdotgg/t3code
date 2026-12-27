@@ -57,12 +57,14 @@ import {
 } from "@t3tools/contracts/previewAutomation";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { normalizeHostname } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { normalizePreviewUrl, previewEnvironmentPortUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
@@ -399,9 +401,35 @@ interface EncoderWindow {
   };
 }
 
+// Chromium removes the tab's virtual authenticator when *any* page CDP session detaches.
+// Keep stopped viewer and recording sessions for reuse until the test tab closes.
+const openScreencast = async (tab: ServerTab, kind: "viewer" | "recording") => {
+  const idle = tab.testPasskeys?.idleScreencasts;
+  const session = idle?.pop() ?? (await tab.page.context().newCDPSession(tab.page));
+  type FrameListener = Parameters<typeof session.on<"Page.screencastFrame">>[1];
+  let listener: FrameListener | undefined;
+  return {
+    session,
+    onFrame(handle: FrameListener) {
+      listener = handle;
+      session.on("Page.screencastFrame", handle);
+    },
+    async release() {
+      if (!idle) {
+        if (kind === "viewer") await session.send("Page.stopScreencast").catch(Function.constVoid);
+        return session.detach().catch(Function.constVoid);
+      }
+      if (listener) session.off("Page.screencastFrame", listener);
+      if (tab.closing) return;
+      await session.send("Page.stopScreencast").then(() => idle.push(session), Function.constVoid);
+    },
+  };
+};
+
 interface Recording {
   readonly encoder: Page;
   readonly session: CDPSession;
+  readonly release: () => Promise<void>;
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
@@ -440,6 +468,9 @@ interface ServerTab {
   readonly tabId: string;
   readonly page: Page;
   readonly cdp: CDPSession;
+  readonly testPasskeys:
+    | { readonly idleScreencasts: CDPSession[]; closed?: Promise<void> }
+    | undefined;
   readonly frameSessions: Map<Frame, CDPSession>;
   /** Copy reads run in key order, outside the input queue. */
   copyReads: Promise<void>;
@@ -628,7 +659,31 @@ const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
 const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
 
+const configuredPasskeyOrigin = (value: string | undefined) => {
+  const url = value && URL.parse(value);
+  if (!url || url.username || url.password || url.href !== url.origin + "/") return undefined;
+  // Chromium accepts loopback IPs as secure contexts, but rejects them as WebAuthn RP IDs.
+  if (NodeNet.isIP(normalizeHostname(url.hostname))) return undefined;
+  if (url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost"))
+    return url.origin;
+  return undefined;
+};
+
 const make = Effect.gen(function* () {
+  const passkeyOrigin = configuredPasskeyOrigin(
+    (yield* HostProcess.Environment).T3CODE_TEST_PASSKEY_ORIGIN,
+  );
+  const passkeyOriginError = () =>
+    new ServerBrowserPage.ServerBrowserOperationError({
+      tag: "PreviewAutomationExecutionError",
+      message:
+        "Test passkeys require the exact origin in T3CODE_TEST_PASSKEY_ORIGIN. Use an HTTPS hostname or http://localhost with the configured port. Check redirects too.",
+    });
+  const checkPasskeyOrigin = (url: string | undefined) => {
+    if (!passkeyOrigin || (url && URL.parse(url)?.origin !== passkeyOrigin)) {
+      throw passkeyOriginError();
+    }
+  };
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
@@ -732,7 +787,9 @@ const make = Effect.gen(function* () {
       );
       dropTab(tab, false, true);
       // A context that is still closing would take the new page down with it.
-      if (tab.isolatedContext) await tab.page.context().close().catch(Function.constVoid);
+      if (tab.isolatedContext) {
+        await (tab.testPasskeys?.closed ?? tab.page.context().close()).catch(Function.constVoid);
+      }
       const { sessions } = await runPromise(manager.list({ threadId: tab.threadId }));
       const snapshot = sessions.find(
         (session) => session.tabId === tab.tabId && session.runtime === "server",
@@ -1205,7 +1262,13 @@ const make = Effect.gen(function* () {
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
     void tab.control.close().catch(Function.constVoid);
     if (tab.desktop) void tab.desktop.close().catch(Function.constVoid);
-    else {
+    else if (tab.testPasskeys) {
+      // Destroy the authenticator with its context, without waiting for page unload handlers.
+      tab.testPasskeys.closed = tab.page.context().close();
+      void tab.testPasskeys.closed.catch((cause) =>
+        runFork(Effect.logWarning("test passkey context failed to close", { cause })),
+      );
+    } else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
       // must wait for it. A pending dialog would block `beforeunload` from running at all.
@@ -1314,6 +1377,12 @@ const make = Effect.gen(function* () {
       desktop === null &&
       ((snapshot.automationOwner !== undefined && snapshot.profileId === undefined) ||
         snapshot.profileId === INCOGNITO_BROWSER_PROFILE_ID);
+    if (snapshot.testPasskeys && (!isolatedContext || !passkeyOrigin)) {
+      throw new ServerBrowserPage.ServerBrowserOperationError({
+        tag: "PreviewAutomationExecutionError",
+        message: "Test passkeys require an isolated tab and a server-approved origin.",
+      });
+    }
     const context =
       adopted?.page.context() ??
       desktop?.page.context() ??
@@ -1342,6 +1411,7 @@ const make = Effect.gen(function* () {
       tabId: snapshot.tabId,
       page,
       cdp,
+      testPasskeys: snapshot.testPasskeys ? { idleScreencasts: [] } : undefined,
       frameSessions: new Map(),
       copyReads: Promise.resolve(),
       copyKeyedUntil: 0,
@@ -1362,7 +1432,9 @@ const make = Effect.gen(function* () {
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
-      desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
+      desktopMissed:
+        adopted?.desktopMissed ??
+        (desktopChannel.available && desktop === null && !snapshot.testPasskeys),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
       downloads: [],
@@ -1417,7 +1489,24 @@ const make = Effect.gen(function* () {
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: !desktop,
+      documentOrigin: snapshot.testPasskeys ? passkeyOrigin : undefined,
+    });
+    if (snapshot.testPasskeys) {
+      await cdp.send("Network.setBypassServiceWorker", { bypass: true });
+      await cdp.send("WebAuthn.enable", { enableUI: false });
+      await cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+    }
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1652,6 +1741,12 @@ const make = Effect.gen(function* () {
           ? page.reload(options)
           : page.goto(url, options)
         ).catch((cause: unknown) => {
+          if (
+            tab.testPasskeys &&
+            cause instanceof Error &&
+            cause.message.includes("ERR_BLOCKED_BY_CLIENT")
+          )
+            throw passkeyOriginError();
           throw ServerBrowserPage.toOperationError(cause, NAVIGATION_TIMEOUT_MS);
         }),
       );
@@ -2479,6 +2574,7 @@ const make = Effect.gen(function* () {
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
           visible: candidate === tab ? visible : isVisible(candidate),
+          ...(candidate.testPasskeys ? { testPasskeys: true } : {}),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
@@ -2497,8 +2593,7 @@ const make = Effect.gen(function* () {
     const target = input.target!;
     if (target.kind === "url") return normalizePreviewUrl(target.url);
 
-    const path = target.path ?? "";
-    return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
+    return previewEnvironmentPortUrl(target);
   };
 
   /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
@@ -2512,6 +2607,7 @@ const make = Effect.gen(function* () {
     timeout: number,
     startedAt = performance.now(),
   ) => {
+    if (tab.testPasskeys) checkPasskeyOrigin(url);
     tab.pendingInitialRequestUrl = null;
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
     await leaveBusyPage(tab, tab.cdp, remaining() / 2);
@@ -2545,6 +2641,8 @@ const make = Effect.gen(function* () {
       })
       .catch((cause: unknown) => {
         const message = cause instanceof Error ? cause.message : String(cause);
+        if (tab.testPasskeys && message.includes("ERR_BLOCKED_BY_CLIENT"))
+          throw passkeyOriginError();
         if (message.includes("Download is starting")) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
@@ -2604,7 +2702,7 @@ const make = Effect.gen(function* () {
       }
       if (tab.recording) return tab.recording;
       const encoder = await contexts.scratchPage();
-      let session: CDPSession | null = null;
+      let cast: Awaited<ReturnType<typeof openScreencast>> | undefined;
       let encoderCrashed = false;
       let recording: Recording | null = null;
       encoder.once("crash", () => {
@@ -2629,8 +2727,8 @@ const make = Effect.gen(function* () {
             firstFrame,
           );
         }
-        const opened = await tab.page.context().newCDPSession(tab.page);
-        session = opened;
+        cast = await openScreencast(tab, "recording");
+        const opened = cast.session;
         const framesInFlight = new Set<Promise<void>>();
         // Chrome withholds frames while acks are outstanding, so ack on arrival and let a
         // slow encoder skip to the newest frame instead of throttling the capture.
@@ -2663,7 +2761,7 @@ const make = Effect.gen(function* () {
             }
           }
         };
-        opened.on("Page.screencastFrame", (frame) => {
+        cast.onFrame((frame) => {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
             .catch(Function.constVoid);
@@ -2687,6 +2785,7 @@ const make = Effect.gen(function* () {
         recording = {
           encoder,
           session: opened,
+          release: cast.release,
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
@@ -2697,7 +2796,7 @@ const make = Effect.gen(function* () {
         return recording;
       } catch (cause) {
         await encoder.close().catch(Function.constVoid);
-        await session?.detach().catch(Function.constVoid);
+        await cast?.release();
         throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
     });
@@ -2895,7 +2994,7 @@ const make = Effect.gen(function* () {
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
     tab.recording = null;
     await settleScreencasts([
-      recording.session.detach().catch(Function.constVoid),
+      recording.release(),
       recording.encoder.close().catch(Function.constVoid),
     ]);
   };
@@ -3041,7 +3140,8 @@ const make = Effect.gen(function* () {
           });
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
-        const reuse = open.reuseExistingTab ?? true;
+        if (open.testPasskeys) checkPasskeyOrigin(url);
+        const reuse = !open.testPasskeys && (open.reuseExistingTab ?? true);
         if (
           reuse &&
           !request.tabIdExplicit &&
@@ -3079,13 +3179,23 @@ const make = Effect.gen(function* () {
               : "The requested server preview tab does not exist.",
           });
         }
-        // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
+        // A silent switch to an ordinary tab would lose the test key and could prompt a real device.
         const existing =
           found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
             ? found
             : undefined;
+        if (existing?.testPasskeys && !request.tabIdExplicit) {
+          throw new ServerBrowserPage.ServerBrowserOperationError({
+            tag: "PreviewAutomationExecutionError",
+            message: `Pass tabId "${existing.tabId}" to continue with automatic test passkeys, or reuseExistingTab=false for a new ordinary tab.`,
+          });
+        }
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = open.testPasskeys
+          ? INCOGNITO_BROWSER_PROFILE_ID
+          : existing
+            ? undefined
+            : resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3098,6 +3208,7 @@ const make = Effect.gen(function* () {
                 runtime: "server",
                 reveal: false,
                 automationOwner: request.agentSessionId,
+                ...(open.testPasskeys ? { testPasskeys: true } : {}),
               },
               { reclaimIdleSlot: true },
             ),
@@ -3247,6 +3358,7 @@ const make = Effect.gen(function* () {
         });
       await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
       dropTab(tab, false);
+      if (tab.testPasskeys) await tab.testPasskeys.closed;
       return {};
     }
     // Resolve dialogs outside the queue, with ownership checked, to unblock waiting clicks.
@@ -3881,20 +3993,14 @@ const make = Effect.gen(function* () {
       capacity: VIEWER_OUTPUT_LIMIT,
       strategy: "dropping",
     });
-    const session = yield* Effect.acquireRelease(
+    const cast = yield* Effect.acquireRelease(
       Effect.tryPromise({
-        try: () => tab.page.context().newCDPSession(tab.page),
+        try: () => openScreencast(tab, "viewer"),
         catch: (cause) => new ServerBrowserLaunchError({ cause }),
       }),
-      (session) =>
-        Effect.promise(() =>
-          session
-            .send("Page.stopScreencast")
-            .catch(Function.constVoid)
-            .then(() => session.detach())
-            .catch(Function.constVoid),
-        ),
+      (cast) => Effect.promise(cast.release),
     );
+    const { session } = cast;
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;
@@ -4151,7 +4257,7 @@ const make = Effect.gen(function* () {
         settleTimer = null;
       }),
     );
-    session.on("Page.screencastFrame", (frame) => {
+    cast.onFrame((frame) => {
       if (viewerClosed || streamPaused) {
         void session
           .send("Page.screencastFrameAck", { sessionId: frame.sessionId })

@@ -4085,6 +4085,130 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("only the server can authorize an origin for test passkeys", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const result = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { testPasskeys: true, url: "https://example.test", open: false },
+        })
+        .pipe(Effect.flip);
+      expect(result.message).toContain("T3CODE_TEST_PASSKEY_ORIGIN");
+      expect(contextRequests).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {})),
+);
+
+it.live("a test passkey survives navigation and viewer disconnects in its own tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, browser, tabId: original } = yield* ready;
+      const rejected = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "https://example.test:444/register", testPasskeys: true },
+        })
+        .pipe(Effect.flip);
+      expect(rejected.message).toContain("T3CODE_TEST_PASSKEY_ORIGIN");
+      expect(contextRequests).toHaveLength(1);
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      yield* Effect.promise(() =>
+        context.route("https://example.test/**", (route) =>
+          route.request().url().endsWith("/redirect")
+            ? route.fulfill({ status: 302, headers: { location: "https://example.test:444/sign" } })
+            : route.fulfill({ contentType: "text/html", body: "<title>Passkey test</title>" }),
+        ),
+      );
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "https://example.test/register", testPasskeys: true, open: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      expect(tabId).not.toBe(original);
+      expect(opened.tabs?.find((tab) => tab.tabId === tabId)).toMatchObject({
+        profileId: "incognito",
+        testPasskeys: true,
+      });
+      expect(desktopConnections).toHaveLength(0);
+      yield* broker.invoke({ scope, tabId: original, operation: "close", input: {} });
+      const implicit = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { url: "https://example.test/sign" },
+        })
+        .pipe(Effect.flip);
+      expect(implicit._tag).toBe("PreviewAutomationExecutionError");
+      expect(implicit.message).toContain(tabId);
+      const blocked = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://example.test:444/" },
+        })
+        .pipe(Effect.flip);
+      expect(blocked.message).toContain("T3CODE_TEST_PASSKEY_ORIGIN");
+      const page = context.pages()[0]!;
+      const id = yield* Effect.promise(() =>
+        page.evaluate<string>(`navigator.credentials.create({ publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          rp: { name: "Test" },
+          user: { id: new Uint8Array([1]), name: "test", displayName: "Test" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: { residentKey: "required", userVerification: "required" }
+        } }).then(key => key.id)`),
+      );
+      yield* Effect.scoped(browser.attachViewer(viewerInput(tabId, false)));
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+      yield* broker.invoke({ scope, tabId, operation: "recordingStop", input: {} });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "open",
+        input: { url: "https://example.test/sign", open: false },
+      });
+      expect(page.url()).toBe("https://example.test/sign");
+      const assertion = yield* Effect.promise(() =>
+        page.evaluate(`navigator.credentials.get({ publicKey: {
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          userVerification: "required"
+        } }).then(key => key.id)`),
+      );
+      expect(assertion).toBe(id);
+      const redirect = yield* broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "navigate",
+          input: { url: "https://example.test/redirect" },
+        })
+        .pipe(Effect.flip);
+      expect(redirect.message).toContain("T3CODE_TEST_PASSKEY_ORIGIN");
+      yield* broker.invoke({ scope, tabId, operation: "close", input: {} });
+      expect(page.isClosed()).toBe(true);
+      expect(chromiumBrowser.contexts()).not.toContain(context);
+    }),
+  ).pipe(
+    Effect.provide(layer),
+    Effect.provideService(HostProcess.Environment, {
+      T3CODE_TEST_PASSKEY_ORIGIN: "https://example.test",
+    }),
+  ),
+);
+
 it.effect(
   "preview_open picks a reported profile by id or name and defaults to the reported one",
   () =>

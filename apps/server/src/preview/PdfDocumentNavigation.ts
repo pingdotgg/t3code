@@ -18,19 +18,33 @@ export const isPdfAssetUrl = (url: string) => {
  */
 export async function installPdfDocumentNavigation(
   cdp: CDPSession,
-  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+  {
+    handleAuthRequests,
+    documentOrigin,
+  }: {
+    readonly handleAuthRequests: boolean;
+    readonly documentOrigin?: string | undefined;
+  },
 ) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
     returnByValue: true,
   });
   const interceptPdfs = nativeViewer.result?.value !== true;
-  if (!interceptPdfs && !handleAuthRequests) return;
+  const interceptDocuments = handleAuthRequests || documentOrigin !== undefined;
+  if (!interceptPdfs && !interceptDocuments) return;
   const { frameTree } = await cdp.send("Page.getFrameTree");
   // The shell cannot open PDFs. Commit a document at the original URL so the
   // client can embed its signed bytes while Back and Forward keep working.
   cdp.on("Fetch.requestPaused", (event) => {
     const { requestId, request, frameId } = event;
+    // Check every document before commit, including redirects and frames. Never fail open here.
+    if (documentOrigin && URL.parse(request.url)?.origin !== documentOrigin) {
+      void cdp
+        .send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" })
+        .catch(Function.constVoid);
+      return;
+    }
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
       if (
@@ -87,7 +101,7 @@ export async function installPdfDocumentNavigation(
             } as const,
           ]
         : []),
-      ...(handleAuthRequests
+      ...(interceptDocuments
         ? [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" } as const]
         : []),
     ],
