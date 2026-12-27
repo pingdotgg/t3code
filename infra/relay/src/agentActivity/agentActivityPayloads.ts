@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 
 import type { ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
 
-export function isTerminalPhase(state: RelayAgentActivityState): boolean {
+export function isTerminalPhase(state: Pick<RelayAgentActivityState, "phase">): boolean {
   return state.phase === "completed" || state.phase === "failed";
 }
 
@@ -72,7 +72,7 @@ function sanitizeDeepLink(value: string): string {
   return truncateText(trimmed, MAX_DEEP_LINK_LENGTH);
 }
 
-function sanitizeAgentActivityAggregateRow(
+export function sanitizeAgentActivityAggregateRow(
   row: RelayAgentActivityAggregateRow,
 ): RelayAgentActivityAggregateRow {
   return {

@@ -2,11 +2,15 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
-import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
+  activityAlertHistory,
+  activityAlertDelivery,
+  alertHistoryRow,
   attentionTransitionRows,
+  reconcileAndroidAlerts,
   terminalTransitionRows,
   shouldAlertForActivity,
+  silentDeliveryBaseline,
 } from "./agentActivityAlerts.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
@@ -55,24 +59,118 @@ describe("shared agent activity policy", () => {
     },
   );
 
-  it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
+  it("alerts once for a hidden completion even when an approval goes first", () => {
+    const running = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`running-${i}`),
+    }));
+    const finished: RelayAgentActivityState = { ...state, phase: "completed" };
+    const approval: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("approval"),
+      phase: "waiting_for_approval",
+    };
+    const alreadySent = { ...finished, threadId: ThreadId.make("already-sent") };
+    const states = [approval, ...running.slice(1), finished, alreadySent];
+    const card = aggregate(states);
+    const nextAggregate = activityAlertHistory(card, states, 0, null);
+    const options = { preferences, nowMs: 0, canAlert: () => true };
+    expect(card.activities).toHaveLength(5);
+
+    const first = activityAlertDelivery({
+      ...options,
+      previousAggregate: aggregate([state, alreadySent]),
+      nextAggregate,
+    });
+    expect(first.rows).toMatchObject([{ threadId: approval.threadId }]);
+    const second = activityAlertDelivery({
+      ...options,
+      previousAggregate: first.baseline,
+      nextAggregate,
+    });
+    expect(second.rows).toMatchObject([{ threadId: finished.threadId }]);
+    const refresh = activityAlertDelivery({
+      ...options,
+      previousAggregate: second.baseline,
+      nextAggregate: aggregate(states.slice(1)),
+    });
+    expect(refresh.rows).toEqual([]);
+  });
+
+  it("alerts once for a new result after a hidden restart and a late acknowledgement", () => {
+    const waiting = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`waiting-${i}`),
+      phase: "waiting_for_input" as const,
+    }));
+    const first = { ...state, phase: "completed" as const, runCompletedAt: state.updatedAt };
+    const restarted = { ...state, updatedAt: "1970-01-01T00:00:01.000Z" };
+    const secondAt = "1970-01-01T00:00:02.000Z";
+    const second = { ...first, updatedAt: secondAt, runCompletedAt: secondAt };
+    const renamed = { ...first, threadTitle: "Renamed", updatedAt: restarted.updatedAt };
+    const baseline = (
+      thread: RelayAgentActivityState,
+      previous: ReturnType<typeof aggregate> | null = null,
+    ) => {
+      const states = [...waiting, thread];
+      return activityAlertHistory(aggregate(states), states, 2000, previous);
+    };
+    const current = baseline(restarted);
+    expect(current.activities).toHaveLength(5);
+    const reconciled = reconcileAndroidAlerts(current, [alertHistoryRow(first)]);
+    const deliver = (previousAggregate: typeof current, result: RelayAgentActivityState) =>
+      activityAlertDelivery({
+        previousAggregate,
+        nextAggregate: baseline(result, previousAggregate),
+        preferences,
+        nowMs: 2000,
+        canAlert: () => true,
+      });
+    expect(deliver(reconciled, first).rows).toEqual([]);
+    expect(deliver(reconciled, renamed).rows).toEqual([]);
+    const legacy = { ...state, phase: "completed" as const };
+    expect(deliver(baseline(legacy), { ...legacy, updatedAt: renamed.updatedAt }).rows).toEqual([]);
+    const next = deliver(reconciled, second);
+    expect(next.rows).toMatchObject([{ threadId: state.threadId, updatedAt: second.updatedAt }]);
+    expect(deliver(next.baseline, second).rows).toEqual([]);
+    const delayed = deliver(next.baseline, first);
+    expect(delayed.rows).toEqual([]);
+    expect(deliver(delayed.baseline, second).rows).toEqual([]);
+  });
+
+  it("leaves a hidden result pending when a delivery carries no alert", () => {
+    const running = Array.from({ length: 6 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`running-${i}`),
+    }));
+    const states = [...running.slice(1), { ...running[0]!, phase: "completed" as const }];
+    const previousAggregate = aggregate(running);
+    const card = aggregate(states);
+    const nextAggregate = activityAlertHistory(card, states, 0, previousAggregate);
+    const input = { previousAggregate, nextAggregate, preferences, nowMs: 0, canAlert: () => true };
+    expect(
+      terminalTransitionRows({
+        ...input,
+        previousAggregate: silentDeliveryBaseline({ ...input, card }),
+      }),
+    ).toMatchObject([{ threadId: "running-0" }]);
+  });
+
+  it("allows fresh unobserved completions, but not without a baseline or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
     ]);
     const nextAggregate = aggregate([{ ...state, phase: "completed" }]);
     const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
-    expect(terminalTransitionRows(input)).toEqual([]);
-    expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toHaveLength(1);
+    expect(terminalTransitionRows({ ...input, previousAggregate: null })).toEqual([]);
+    expect(terminalTransitionRows(input)).toHaveLength(1);
     expect(
       terminalTransitionRows({
         ...input,
-        includeUnobserved: true,
         previousAggregate: nextAggregate,
       }),
     ).toEqual([]);
-    expect(terminalTransitionRows({ ...input, includeUnobserved: true, nowMs: 180_000 })).toEqual(
-      [],
-    );
+    expect(terminalTransitionRows({ ...input, nowMs: 180_000 })).toEqual([]);
   });
 
   it("checks current permission, event preferences, and freshness together", () => {
@@ -186,38 +284,38 @@ describe("shared agent activity policy", () => {
       status: "Approval",
     };
     expect(
-      AgentActivityAlerts.alertForAttentionTransition({
+      attentionTransitionRows({
         previousAggregate: base,
         nextAggregate: { ...base, activeCount: 2, activities: [...base.activities, attentionRow] },
         preferences,
       }),
-    ).toEqual({ title: "Blocked thread", body: "Approval: Project" });
+    ).toEqual([attentionRow]);
     expect(
-      AgentActivityAlerts.alertForAttentionTransition({
+      attentionTransitionRows({
         previousAggregate: null,
         nextAggregate: { ...base, activities: [attentionRow] },
         preferences,
       }),
-    ).toBeNull();
+    ).toEqual([]);
 
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
     const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
+      terminalTransitionRows({
         previousAggregate: base,
         nextAggregate: next,
         preferences,
         nowMs: 0,
       }),
-    ).toEqual({ title: "Thread", body: "Done: Project" });
+    ).toEqual([doneRow]);
     expect(
-      AgentActivityAlerts.alertForNewlyTerminal({
+      terminalTransitionRows({
         previousAggregate: base,
         nextAggregate: next,
         preferences: { ...preferences, notifyOnCompletion: false },
         nowMs: 0,
       }),
-    ).toBeNull();
+    ).toEqual([]);
   });
 
   it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {

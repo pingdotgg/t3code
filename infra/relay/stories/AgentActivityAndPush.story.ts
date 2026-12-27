@@ -334,6 +334,130 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     );
   });
 
+  it.effect.each([
+    { host: "a current host", sendsResultTime: true },
+    { host: "a host without result times", sendsResultTime: false },
+  ])("alerts once per phone for a result the full card cannot show, from $host", (testCase) => {
+    const alice = Story.User.ref("user_full_card");
+    const box = Story.Host.ref("env-full-card");
+    const phone = Story.Device.ios("ios-full-card", { label: "iPhone", pushToken: "push-full" });
+    const pixel = Story.Device.android("android-full-card", {
+      label: "Pixel",
+      pushToken: "fcm-full",
+    });
+    const t1Result = testCase.sendsResultTime
+      ? {
+          runCompletedAt: DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 7_000)),
+        }
+      : {};
+    const publish = (
+      threadId: string,
+      phase: "running" | "completed",
+      options: { readonly threadTitle?: string; readonly runCompletedAt?: string } = {},
+    ) => [
+      Story.advance("1 second"),
+      Story.Host.publishActivity(box, threadId, { phase, threadTitle: threadId, ...options }),
+      Story.ok(),
+      Story.drainApns(),
+      Story.drainFcm(),
+    ];
+    const expectAlerts = (label: string, expected: ReadonlyArray<string>) =>
+      Story.expect(label, ({ ctx }) => {
+        const cards = ctx.http.apnsRequests.map(
+          (request) =>
+            decodeJson(request.bodyText).aps as {
+              readonly alert?: { readonly title: string };
+              readonly "content-state"?: unknown;
+            },
+        );
+        expect(cards.length).toBeGreaterThan(0);
+        expect(cards.flatMap(({ alert }) => (alert ? [alert.title] : []))).toEqual(expected);
+        expect(JSON.stringify(cards)).not.toContain("runCompletedAt");
+        const messages = ctx.http.fcmRequests.map(
+          (request) =>
+            (
+              decodeJson(request.bodyText) as {
+                readonly message: { readonly data: Record<string, string> };
+              }
+            ).message.data,
+        );
+        expect(messages.length).toBeGreaterThan(0);
+        expect(messages.flatMap((data) => data.alert_title ?? [])).toEqual(expected);
+      });
+
+    return story(
+      Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+      Story.User.registerDevice(alice, phone),
+      Story.ok(),
+      Story.User.registerDevice(alice, pixel),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      ...["t1", "t2", "t3", "t4", "t5", "t6"].flatMap((id) => publish(id, "running")),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+
+      ...publish("t1", "completed", t1Result),
+      expectAlerts("the hidden result alerts", ["t1"]),
+
+      // Registering clears a phone's history. A later rename is not a new result.
+      Story.advance("3 minutes"),
+      Story.do("forget the Android history, as on a new device", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db
+            .delete(RelaySchema.relayLiveActivities)
+            .where(eq(RelaySchema.relayLiveActivities.deviceId, "android-full-card")),
+        ),
+      ),
+      Story.User.registerDevice(alice, pixel),
+      Story.ok(),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      Story.drainApns(),
+      Story.drainFcm(),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      // Past the iPhone's update throttle, so the rename itself reaches the card.
+      Story.advance("20 seconds"),
+      ...publish("t1", "completed", { threadTitle: "renamed", ...t1Result }),
+      ...publish("t2", "running"),
+      expectAlerts("the rename is silent", []),
+
+      // The same holds when the registration replay is lost.
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      Story.User.registerLiveActivity(alice, phone, "la-full-card"),
+      Story.ok(),
+      Story.do("lose the replay", (state) => {
+        expect(state.ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+        state.ctx.queues.apnsJobs.length = 0;
+      }),
+      ...publish("t1", "completed", { threadTitle: "renamed again", ...t1Result }),
+      expectAlerts("a rename after a lost replay is silent", []),
+
+      // A slot opens, so t1 now appears on the card beside the new result.
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      ...publish("t2", "completed"),
+      expectAlerts("only the new result alerts", ["t2"]),
+
+      // The environment keeps its card but turns alerts off.
+      ...["t7", "t8"].flatMap((id) => publish(id, "running")),
+      Story.do("mute the environment", ({ ctx }) =>
+        Effect.promise(() =>
+          ctx.db
+            .update(RelaySchema.relayEnvironmentLinks)
+            .set({ notificationsEnabled: false })
+            .where(eq(RelaySchema.relayEnvironmentLinks.environmentId, box.id)),
+        ),
+      ),
+      Story.External.clearRecorded("apns"),
+      Story.External.clearRecorded("fcm"),
+      ...publish("t7", "completed"),
+      expectAlerts("a muted environment updates the card silently", []),
+    );
+  });
+
   it.effect(
     "applies each publish proof once whatever the host clock does, still delivers retried states, and keeps guarding through window changes, removal, and pruning",
     () => {

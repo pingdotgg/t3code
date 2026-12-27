@@ -47,13 +47,15 @@ import * as ApnsDeliveryQueue from "./ApnsDeliveryQueue.ts";
 import { withSpanAttributes } from "../observability.ts";
 
 import {
-  alertForAttentionTransition,
+  activityAlertDelivery,
+  activityAlertHistory,
   alertForActivityRows,
   alertForFirstResult,
-  alertForNewlyTerminal,
   alertForTerminalAggregate,
+  environmentCanAlert,
   rowPhasesChanged,
   shouldAlertForActivity,
+  silentDeliveryBaseline,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
 const FRESHLY_ARMED_GRACE_MS = 2 * 60 * 1_000;
@@ -211,6 +213,7 @@ function notificationForState(input: {
 function chooseLiveActivityDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -247,8 +250,13 @@ function chooseLiveActivityDelivery(input: {
       alert: null,
     };
   }
-  const nextAggregate = input.aggregate;
   const previousAggregate = parseAggregate(input.target.last_aggregate_json);
+  const nextAggregate = activityAlertHistory(
+    input.aggregate,
+    input.states,
+    input.nowMs,
+    previousAggregate,
+  );
   const { state } = input;
   return shouldUpdateLiveActivity({
     previousAggregate,
@@ -259,24 +267,21 @@ function chooseLiveActivityDelivery(input: {
     ? {
         kind: "live_activity_update",
         token: input.target.activity_push_token,
-        aggregate: nextAggregate,
+        aggregate: input.aggregate,
         alert: input.replay
           ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate,
-              preferences,
-              nowMs: input.nowMs,
-              includeUnobserved: true,
-            }) ??
+          : (alertForActivityRows(
+              activityAlertDelivery({
+                previousAggregate,
+                nextAggregate,
+                preferences,
+                nowMs: input.nowMs,
+                canAlert: environmentCanAlert(input.states),
+              }).rows,
+            ) ??
             (previousAggregate === null && state
               ? alertForFirstResult({
-                  nextAggregate,
+                  nextAggregate: input.aggregate,
                   preferences,
                   nowMs: input.nowMs,
                   isPublished: (row) =>
@@ -290,6 +295,7 @@ function chooseLiveActivityDelivery(input: {
 function chooseDelivery(input: {
   readonly target: LiveActivities.TargetRow;
   readonly aggregate: RelayAgentActivityAggregateState | null;
+  readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
   readonly state?: RelayAgentActivityState | null;
   readonly nowMs: number;
   readonly replay?: boolean;
@@ -496,6 +502,8 @@ export class ApnsDeliveries extends Context.Service<
     readonly sendForTarget: (input: {
       readonly target: LiveActivities.TargetRow;
       readonly aggregate: RelayAgentActivityAggregateState | null;
+      /** Every current state, so a result the five-row card leaves out still alerts. */
+      readonly states: ReadonlyArray<AgentActivityRows.ListedAgentActivityState>;
       readonly state?: RelayAgentActivityState | null;
       readonly nowMs: number;
       readonly replay?: boolean;
@@ -579,7 +587,8 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  // The user's current states, or null when a row of the queued card is out of date.
+  const currentStatesForAggregate = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
   }) {
@@ -591,7 +600,7 @@ const make = Effect.gen(function* () {
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const isCurrent = input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -599,12 +608,13 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
+        return isCurrent ? currentStates : null;
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -701,52 +711,53 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
-    if (alert) {
+    let baseline = aggregate;
+    if (aggregate !== null) {
+      const states = yield* currentStatesForAggregate({
+        userId: input.target.user_id,
+        aggregate,
+      });
+      if (states === null) {
+        yield* attempts.completeSourceJob({
+          sourceJobId: input.sourceJobId,
+          apnsReason: "Stale agent activity state skipped.",
+        });
+        return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      }
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
-      alert =
-        !preferences?.notificationsEnabled || !aggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: aggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }) ??
-            (previousAggregate === null
-              ? alertForFirstResult({
-                  nextAggregate: aggregate,
-                  preferences,
-                  nowMs: now.epochMilliseconds,
-                  // The job names no thread, so its alert text identifies the published row.
-                  isPublished: (row) => {
-                    const rowAlert = alertForActivityRows([row]);
-                    return (
-                      rowAlert?.title === queuedAlert.title && rowAlert.body === queuedAlert.body
-                    );
-                  },
-                })
-              : null));
-    }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
-      yield* attempts.completeSourceJob({
-        sourceJobId: input.sourceJobId,
-        apnsReason: "Stale agent activity state skipped.",
-      });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+      const nowMs = now.epochMilliseconds;
+      const nextAggregate = activityAlertHistory(aggregate, states, nowMs, previousAggregate);
+      const canAlert = environmentCanAlert(states);
+      const transition = { previousAggregate, nextAggregate, preferences, nowMs, canAlert };
+      if (queuedAlert && preferences?.notificationsEnabled) {
+        const delivery = activityAlertDelivery(transition);
+        baseline = delivery.baseline;
+        alert =
+          alertForActivityRows(delivery.rows) ??
+          (previousAggregate === null
+            ? alertForFirstResult({
+                nextAggregate: aggregate,
+                preferences,
+                nowMs,
+                // The job names no thread, so its alert text identifies the published row.
+                isPublished: (row) => {
+                  const rowAlert = alertForActivityRows([row]);
+                  return (
+                    rowAlert?.title === queuedAlert.title &&
+                    rowAlert.body === queuedAlert.body &&
+                    canAlert(row.environmentId)
+                  );
+                },
+              })
+            : null);
+      } else {
+        alert = null;
+        baseline = silentDeliveryBaseline({ ...transition, card: aggregate });
+      }
+    } else {
+      alert = null;
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
@@ -785,7 +796,7 @@ const make = Effect.gen(function* () {
         userId: input.target.user_id,
         deviceId: input.target.device_id,
         kind: input.kind,
-        aggregate,
+        aggregate: baseline,
         deliveredAt: iso,
       });
     } else if (isPermanentApnsTokenFailure(result)) {
