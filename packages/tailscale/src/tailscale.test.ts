@@ -276,6 +276,18 @@ describe("tailscale", () => {
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });
 
+  it("does not claim a Serve root that goes to another machine's host name", () => {
+    const status = JSON.stringify({
+      Web: {
+        "box.tailnet.ts.net:443": { Handlers: { "/": { Proxy: "http://nas.example:3773" } } },
+      },
+    });
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 443, { host: "127.0.0.1", port: 3773 }),
+      [{ ours: false }],
+    );
+  });
+
   it.effect("parses status facts", () =>
     Effect.gen(function* () {
       const status = yield* parseTailscaleStatus(tailscaleStatusJson);
