@@ -204,7 +204,7 @@ it("replaces partial dictation in place without saving it over typed text or und
 
 it("keeps the dictation preview in place when the draft is redrawn from outside", async () => {
   const editorRef = createRef<ComposerPromptEditorHandle>();
-  const mounted = (value: string) => (
+  const mounted = (value: string, committed = "and", locale = "en") => (
     <ComposerPromptEditor
       editorRef={editorRef}
       value={value}
@@ -213,7 +213,7 @@ it("keeps the dictation preview in place when the draft is redrawn from outside"
       contextRecords={new Map()}
       skills={[]}
       disabled={false}
-      dictationPreview={{ committed: "and", tentative: "" }}
+      dictationPreview={{ committed, tentative: "", locale }}
       placeholder=""
       onChange={() => {}}
       onPaste={() => {}}
@@ -228,6 +228,9 @@ it("keeps the dictation preview in place when the draft is redrawn from outside"
   await screen.rerender(mounted("Now Alpha beta gamma"));
   await vi.waitFor(() => expect(text()).toBe("Now Alpha and beta gamma"));
   expect(editorRef.current!.readDictationPosition()).toBe("Now Alpha".length);
+  // Spaced as the final transcript will be.
+  await screen.rerender(mounted("Now Alpha beta gamma", "、世界", "zh"));
+  await vi.waitFor(() => expect(text()).toBe("Now Alpha、世界 beta gamma"));
 });
 
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {

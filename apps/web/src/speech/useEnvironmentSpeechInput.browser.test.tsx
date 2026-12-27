@@ -737,11 +737,10 @@ it("keeps the spoken words on screen until the cleaned ones are committed", asyn
   mocks.cleanupHold = cleanup.promise;
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
-  const spoken = { committed: "dictated", tentative: "" };
-  await act(async () => mocks.onText?.(spoken));
+  await act(async () => mocks.onText?.({ committed: "", tentative: "dic", locale: "en" }));
   await act(async () => void mocks.voice.stop());
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("post-processing"));
-  expect(mocks.voice.preview).toEqual(spoken);
+  expect(mocks.voice.preview).toMatchObject({ committed: "dictated", tentative: "" });
   expect(mocks.committed).not.toHaveBeenCalled();
   await act(async () => cleanup.resolve());
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("idle"));

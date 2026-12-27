@@ -1,14 +1,27 @@
-import type { SpeechStreamText } from "@t3tools/contracts/speech";
+import {
+  flatToMarkdown,
+  pmToFlat,
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { transcriptSpacing } from "@t3tools/client-runtime/voice-input";
 import { Extension, type Editor } from "@tiptap/core";
 import { type EditorState, Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { DictationPreview } from "../speech/voiceInputSession";
 
 // `replaces` is where the selection the transcript will replace starts, while the draft is unedited.
-type Preview = { anchor: number; replaces?: number | undefined; text: SpeechStreamText };
+type Preview = { anchor: number; replaces?: number | undefined; text: DictationPreview };
 const key = new PluginKey<Preview | null>("composer-dictation");
-const NOTHING: SpeechStreamText = { committed: "", tentative: "" };
+const NOTHING: DictationPreview = { committed: "", tentative: "" };
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// The draft as it is saved, and where the preview sits in it.
+function draftAt(doc: Node, anchor: number) {
+  const map = serializeEditorDoc(doc);
+  const at = Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, anchor)));
+  return { value: map.value, at };
+}
 
 // A draft redrawn from outside replaces the whole document. Only its text shows what changed.
 function keepPlace(before: Node, after: Node, at: number) {
@@ -32,7 +45,7 @@ export const ComposerDictation = Extension.create({
         state: {
           init: () => null,
           apply(tr, previous, before, state) {
-            const text: SpeechStreamText | null | undefined = tr.getMeta(key);
+            const text: DictationPreview | null | undefined = tr.getMeta(key);
             if (text === null || (!previous && text === undefined)) return null;
             if (previous && !tr.docChanged && text === undefined) return previous;
             const { doc, selection } = state;
@@ -62,13 +75,14 @@ export const ComposerDictation = Extension.create({
             const {
               anchor,
               replaces,
-              text: { committed, tentative },
+              text: { committed, tentative, locale = "auto" },
             } = preview;
-            const before = state.doc.textBetween(Math.max(anchor - 1, 0), anchor);
-            const after = state.doc.textBetween(
-              anchor,
-              Math.min(anchor + 1, state.doc.content.size),
-            );
+            const { value, at } = draftAt(state.doc, anchor);
+            // A selection is replaced as it is. The space only parts it from the new words.
+            const { before, after } =
+              replaces === undefined
+                ? transcriptSpacing(value, at, (committed + tentative).trim(), locale)
+                : { before: " ", after: "" };
             return DecorationSet.create(state.doc, [
               ...(replaces === undefined
                 ? []
@@ -84,11 +98,7 @@ export const ComposerDictation = Extension.create({
                   const moving = view.dom.ownerDocument.createElement("span");
                   moving.className = "opacity-50";
                   moving.textContent = tentative;
-                  span.append(
-                    (/\S/.test(before) ? " " : "") + committed,
-                    moving,
-                    /\S/.test(after) ? " " : "",
-                  );
+                  span.append(before + committed, moving, after);
                   return span;
                 },
                 // Put the native insertion caret after the preview, even across line wraps.
@@ -106,10 +116,13 @@ export const ComposerDictation = Extension.create({
   },
 });
 
-/** The document position the live text is shown at, while dictating. */
-export const dictationAnchor = (state: EditorState) => key.getState(state)?.anchor;
+/** Where the live text is shown in the saved draft, while dictating. */
+export function dictationPosition(state: EditorState) {
+  const preview = key.getState(state);
+  return preview ? draftAt(state.doc, preview.anchor).at : undefined;
+}
 
-export function syncDictation(editor: Editor | null, next: SpeechStreamText | null) {
+export function syncDictation(editor: Editor | null, next: DictationPreview | null) {
   if (!editor || editor.isDestroyed) return;
   const { state, view } = editor;
   const shown = key.getState(state)?.text ?? null;

@@ -1,5 +1,5 @@
 import "../composer-markdown-math";
-import { ComposerDictation, dictationAnchor, syncDictation } from "./composerDictation";
+import { ComposerDictation, dictationPosition, syncDictation } from "./composerDictation";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
@@ -49,7 +49,7 @@ import {
 } from "@t3tools/contracts/assistantCitations";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
-import type { SpeechStreamText } from "@t3tools/contracts/speech";
+import type { DictationPreview } from "../speech/voiceInputSession";
 import {
   serializeAssistantCitation,
   withAssistantCitationComment,
@@ -242,7 +242,7 @@ export interface ComposerPromptEditorProps {
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
-  dictationPreview?: SpeechStreamText | null;
+  dictationPreview?: DictationPreview | null;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
   ariaLabel?: string | undefined;
@@ -2688,12 +2688,7 @@ function ComposerPromptEditorTiptapInner(
         readSnapshot();
         return selectionRangeRef.current;
       },
-      readDictationPosition: () => {
-        const anchor = editor ? dictationAnchor(editor.state) : undefined;
-        if (!editor || anchor === undefined) return undefined;
-        const map = serializeEditorDoc(editor.state.doc);
-        return Math.min(map.value.length, flatToMarkdown(map, pmToFlat(map, anchor)));
-      },
+      readDictationPosition: () => (editor ? dictationPosition(editor.state) : undefined),
       captureAttachmentInsertion: () =>
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
