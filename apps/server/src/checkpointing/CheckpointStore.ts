@@ -1,6 +1,5 @@
 import type { CheckpointRef } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
-import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -44,8 +43,6 @@ export interface RestoreCheckpointInput {
   readonly currentCheckpointRef?: CheckpointRef;
   /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
   readonly prepared?: VcsPreparedRestore;
-  /** When the checkpoint was taken: a folder link made later is the work being undone. */
-  readonly capturedAt?: DateTime.Utc;
 }
 
 export interface DiffCheckpointsInput {

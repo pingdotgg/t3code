@@ -1,5 +1,4 @@
 import * as Context from "effect/Context";
-import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
@@ -80,8 +79,6 @@ export interface VcsRestoreCheckpointInput {
   readonly currentCheckpointRef?: CheckpointRef;
   /** Read-only workspace probe collected under the same lock by `prepareRestore`. */
   readonly prepared?: VcsPreparedRestore;
-  /** When the checkpoint was taken: a folder link made later is the work being undone. */
-  readonly capturedAt?: DateTime.Utc;
 }
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;

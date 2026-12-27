@@ -6,7 +6,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -3066,56 +3065,69 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("prepared targeted restore keeps the files behind a linked folder", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        // Git for Windows looks through a junction here. Git elsewhere refuses to look beyond a link.
-        run: (input) =>
-          liveProcess.run(
-            input.args.includes("check-ignore") ? { ...input, stdin: "./not-ignored\0" } : input,
-          ),
-      }),
-    );
-    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
-    const cwd = path.join(root, "repo");
-    const skills = path.join(cwd, "skills");
-    const shared = path.join(root, "shared");
-    yield* fileSystem.makeDirectory(skills, { recursive: true });
-    yield* driver.execute({ operation: "test", cwd, args: ["init"] });
+it.effect.each([
+  { link: "newer", checkpointDate: "@946684800 +0000" },
+  { link: "older", checkpointDate: "@4102444800 +0000" },
+])(
+  "prepared restore treats a folder link $link than the checkpoint by its age",
+  ({ link, checkpointDate }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+        Effect.provideService(VcsProcess.VcsProcess, {
+          run: (input) =>
+            liveProcess.run({
+              ...input,
+              // Git for Windows looks through a junction here. Git elsewhere refuses to.
+              ...(input.args.includes("check-ignore") ? { stdin: "./not-ignored\0" } : {}),
+              ...(input.args.includes("commit-tree")
+                ? { env: { ...input.env, GIT_COMMITTER_DATE: checkpointDate } }
+                : {}),
+            }),
+        }),
+      );
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
+      const cwd = path.join(root, "repo");
+      const skills = path.join(cwd, "skills");
+      const shared = path.join(root, "shared");
+      yield* fileSystem.makeDirectory(skills, { recursive: true });
+      yield* driver.execute({ operation: "test", cwd, args: ["init"] });
 
-    const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/link/ordinal/0");
-    const preRewindRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/link/pre-rewind");
-    yield* fileSystem.writeFileString(path.join(skills, "review.md"), "project");
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
-    const capturedAt = yield* DateTime.now;
-    yield* fileSystem.writeFileString(path.join(skills, "review.md"), "shared");
-    yield* fileSystem.writeFileString(path.join(skills, "deploy.md"), "shared");
-    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: preRewindRef });
-    const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef: targetRef });
-    assert.isDefined(prepared);
-    // Git for Windows lists the files behind a junction by these same paths. Git elsewhere lists
-    // the link instead, so the folder becomes one only now.
-    yield* fileSystem.rename(skills, shared);
-    yield* Effect.promise(() => NodeFSP.symlink(shared, skills, "junction"));
+      const targetRef = CheckpointRef.make("refs/t3/orchestration-v2/checkpoints/link/ordinal/0");
+      const preRewindRef = CheckpointRef.make(
+        "refs/t3/orchestration-v2/checkpoints/link/pre-rewind",
+      );
+      // Git outside Windows would replace an older link to write a file below it.
+      if (link === "newer") {
+        yield* fileSystem.writeFileString(path.join(skills, "review.md"), "project");
+      }
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+      yield* fileSystem.writeFileString(path.join(skills, "review.md"), "shared");
+      yield* fileSystem.writeFileString(path.join(skills, "deploy.md"), "shared");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: preRewindRef });
+      const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef: targetRef });
+      assert.isDefined(prepared);
+      // Git for Windows lists the files behind a junction by these same paths. Git elsewhere lists
+      // the link instead, so the folder becomes one only now, ignored so that its clean keeps it.
+      yield* fileSystem.rename(skills, shared);
+      yield* Effect.promise(() => NodeFSP.symlink(shared, skills, "junction"));
+      yield* fileSystem.writeFileString(path.join(cwd, ".git", "info", "exclude"), "/skills\n");
 
-    assert.isTrue(
-      yield* driver.checkpoints.restoreCheckpoint({
-        cwd,
-        checkpointRef: targetRef,
-        currentCheckpointRef: preRewindRef,
-        prepared,
-        capturedAt,
-      }),
-    );
-    const read = (...file: Array<string>) => fileSystem.readFileString(path.join(...file));
-    assert.strictEqual(yield* read(shared, "deploy.md"), "shared");
-    assert.strictEqual(yield* read(shared, "review.md"), "shared");
-    assert.strictEqual(yield* read(skills, "review.md"), "project");
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+      assert.isTrue(
+        yield* driver.checkpoints.restoreCheckpoint({
+          cwd,
+          checkpointRef: targetRef,
+          currentCheckpointRef: preRewindRef,
+          prepared,
+        }),
+      );
+      const read = (...file: Array<string>) => fileSystem.readFileString(path.join(...file));
+      assert.strictEqual(yield* read(shared, "deploy.md"), "shared");
+      assert.strictEqual(yield* read(shared, "review.md"), "shared");
+      assert.strictEqual(yield* read(skills, "review.md"), link === "newer" ? "project" : "shared");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect("GitVcsDriver meters each git command once under its operation", () =>

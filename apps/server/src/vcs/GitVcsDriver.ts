@@ -44,6 +44,7 @@ import type {
   ReviewDiffFileContentsResult,
 } from "@t3tools/contracts/review";
 import {
+  VcsCheckpointLinkRemovalError,
   VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
@@ -3129,8 +3130,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
    * since the checkpoint. True if there was any: only the full restore puts back what one replaced.
    */
   const removeNewLinks = Effect.fnUntraced(function* (
-    { cwd, capturedAt }: VcsDriver.VcsRestoreCheckpointInput,
-    topLevel: string,
+    operation: string,
+    cwd: string,
+    { topLevel, targetCommitOid }: { readonly topLevel: string; readonly targetCommitOid: string },
     folders: Iterable<string>,
   ) {
     const roots = yield* Effect.all([realPathOrSelf(cwd), realPathOrSelf(topLevel)]);
@@ -3145,15 +3147,29 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ),
       { concurrency: 32 },
     )).flat();
-    const since = capturedAt === undefined ? Infinity : DateTime.toEpochMillis(capturedAt);
+    if (links.length === 0) return false;
+    const { stdout: capturedAt } = yield* execute({
+      operation,
+      cwd,
+      args: ["-c", "log.showSignature=false", "log", "--no-walk", "--format=%ct", targetCommitOid],
+    });
+    // Whole seconds. A setup script can finish within the capture's; a turn cannot link that soon.
+    const since = (Number(capturedAt) + 1) * 1000;
     // Inside an older link too: the full restore goes through that one to undo the turn's edits.
     for (const { folder, birthtime } of links) {
       if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
         // Forced: a link inside one already removed is no longer there.
-        yield* fileSystem.remove(folder, { force: true });
+        yield* fileSystem
+          .remove(folder, { force: true })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new VcsCheckpointLinkRemovalError({ operation, cwd, linkPath: folder, cause }),
+            ),
+          );
       }
     }
-    return links.length > 0;
+    return true;
   });
 
   /** Deletes what the checkpoint lacks. False when a file could not be removed. */
@@ -3647,18 +3663,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             noteChange(fields[index]!, fields[index + 1]!);
           }
         }
-        const linked = yield* removeNewLinks(input, prepared.topLevel, changedFolders).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VcsProcessExitError({
-                operation,
-                command: "git restore",
-                cwd: input.cwd,
-                exitCode: 0,
-                detail: `Could not remove a folder link made since the checkpoint: ${cause.message}`,
-              }),
-          ),
-        );
+        const linked = yield* removeNewLinks(operation, input.cwd, prepared, changedFolders);
         const cleanDirs = prepared.cleanDryRunDirs ?? [];
         const plan =
           prepared.cleanDryRunDirs === undefined || linked || diff?.stdoutTruncated

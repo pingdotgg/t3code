@@ -275,10 +275,7 @@ export interface CheckpointServiceV2Shape {
   readonly restore: (input: {
     readonly targets: ReadonlyArray<{
       readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
-      readonly checkpoint: Pick<
-        OrchestrationV2Checkpoint,
-        "capturedAt" | "ordinalWithinScope" | "ref" | "status"
-      >;
+      readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
     }>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
@@ -1182,7 +1179,6 @@ export const layer: Layer.Layer<
                   ...folder,
                   checkpointRef: target.checkpoint.ref,
                   fallbackToHead: false,
-                  capturedAt: target.checkpoint.capturedAt,
                   ...(kept ? {} : { currentCheckpointRef: preRewindRef }),
                   ...(prepared === undefined ? {} : { prepared }),
                 });
