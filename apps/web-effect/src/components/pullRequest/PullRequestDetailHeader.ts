@@ -1542,20 +1542,24 @@ export function PullRequestDetailHeader(
         h.div
           .class("mt-2 flex min-h-5 min-w-0 items-center gap-2 text-xs text-muted-foreground")
           .children(
-            h.span.class("flex min-w-0 items-center gap-1.5 whitespace-nowrap").children(
-              ActorLabel(h, loaded.activity?.author ?? detail.author).class("text-foreground"),
-              h.span
-                .attr("aria-hidden", "true")
-                .class("shrink-0 text-muted-foreground/50")
-                .children("·"),
-              h.span.children(
-                m(
-                  msg({
-                    context: "followed by a relative time such as 5m ago or just now",
-                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, m, nowMs) }}`,
+            h.span
+              .class(
+                "flex max-w-[calc(100%-5rem)] shrink-0 items-center gap-1.5 whitespace-nowrap only:max-w-full",
+              )
+              .children(
+                ActorLabel(h, loaded.activity?.author ?? detail.author).class("text-foreground"),
+                h.span
+                  .attr("aria-hidden", "true")
+                  .class("shrink-0 text-muted-foreground/50")
+                  .children("·"),
+                h.span.children(
+                  m(
+                    msg({
+                      context: "followed by a relative time such as 5m ago or just now",
+                    })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, m, nowMs) }}`,
+                  ),
                 ),
               ),
-            ),
             checkoutCommand === null
               ? null
               : CopyableCode(h, {
