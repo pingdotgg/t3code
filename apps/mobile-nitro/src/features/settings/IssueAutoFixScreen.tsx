@@ -20,7 +20,7 @@ import { RuleEditor } from "../issueAutoFix/RuleEditor.tsx";
 import { FieldRow, Note, SettingsPage, TextBlock, ToggleRow, ValueRow } from "./controls.tsx";
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 
-const ui: Controls = {
+export const issueAutoFixControls: Controls = {
   Page: ({ children }) => <SettingsPage lazy>{children}</SettingsPage>,
   Section: GroupedSection,
   Card: ({ children }) => <View layout={{ padding: 16, gap: 12 }}>{children}</View>,
@@ -121,7 +121,7 @@ const ui: Controls = {
 function useScreenProps() {
   return {
     m: useMessages(),
-    ui,
+    ui: issueAutoFixControls,
     targets: useAtomValue(settingsTargetsAtom),
     projects: useAtomValue(environmentProjects.projectsAtom),
     registry: appAtomRegistry,

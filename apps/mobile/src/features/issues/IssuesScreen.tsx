@@ -1,3 +1,5 @@
+import { AutoFixSelected } from "../../../../mobile-nitro/src/features/issueAutoFix/AutoFixSelected";
+import { issueAutoFixControls } from "../settings/SettingsIssueAutoFixRouteScreen";
 import { autoFixSelection } from "../../../../mobile-nitro/src/features/issueAutoFix/selection";
 import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -270,7 +272,7 @@ export function IssuesScreen(
     });
   });
   const openThread = useOpenThread();
-  const enqueue = autoFixSelection({
+  const autoFix = autoFixSelection({
     entries,
     writable,
     selection,
@@ -472,23 +474,23 @@ export function IssuesScreen(
               onPress={fixes.clear}
             />
           </View>
-          {enqueue ? (
+          <AutoFixSelected
+            action={autoFix}
+            ui={issueAutoFixControls}
+            m={messages}
+            registry={appAtomRegistry}
+            commands={issueAutoFix}
+            alert={Alert.alert}
+          >
             <Button
+              size="compact"
               fullWidth
-              label={gt`Auto-Fix`}
-              onPress={() =>
-                void enqueue().then((message) => Alert.alert(gt`Issue Auto-Fix`, message))
-              }
+              tone="primary"
+              label={messages(fixes.label)}
+              loading={selection.pending}
+              onPress={() => void startFixes()}
             />
-          ) : null}
-          <Button
-            size="compact"
-            fullWidth
-            tone="primary"
-            label={messages(fixes.label)}
-            loading={selection.pending}
-            onPress={() => void startFixes()}
-          />
+          </AutoFixSelected>
         </View>
       ) : null}
       <LegendList
