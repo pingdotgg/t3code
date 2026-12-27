@@ -170,7 +170,7 @@ export function cloneUrlRepositoryPath(url: string): string | null {
     return null;
   }
   const segments = [parsed.host, ...repositoryPath.split("/").filter(Boolean)];
-  if (segments.at(-1) === ".git") segments.pop();
+  if (segments.length > 1 && segments.at(-1) === ".git") segments.pop();
   const last = segments.at(-1)!;
   if (last.endsWith(".git")) segments[segments.length - 1] = last.slice(0, -".git".length);
   if (
