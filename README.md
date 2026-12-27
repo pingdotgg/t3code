@@ -318,12 +318,31 @@ Every `personal-*` release tag also attaches the versioned `akcode-bin-*.pkg.tar
 | **Standalone CLI (`akcode`/`t3`)** | `t3-*-{darwin-arm64,darwin-x64,linux-x64,win32-x64}` | Bundled Node runtime, server, web UI, `akcode fallback`/`swarm` |
 | **Web Bundle**                     | `AK-Code-*-web.tar.gz`                               | Static web client bundle                                        |
 
-### Switching from T3 Code (and rolling back)
+### Switching from T3 Code (CachyOS / Arch Linux & Multi-Device)
+
+**On CachyOS / Arch Linux (recommended — 1 command):**
+
+```bash
+# 1. Quit T3 Code desktop (and stop any headless t3 user service if running)
+systemctl --user stop t3 2>/dev/null || true
+
+# 2. Register [akcode] Pacman repo and replace t3code-bin with akcode-bin + akcode-cli-bin
+curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash
+
+# 3. Launch AK Code Desktop (or enable headless service: systemctl --user enable --now akcode)
+akcode-desktop
+```
+
+**On macOS / Windows / non-Arch Linux:**
 
 1. Quit T3 Code completely (including its tray or menu bar process).
 2. Launch AK Code — it opens your existing `~/.t3/userdata` and `t3code-v2` Electron profile in place and checks for updates from `akshaynexus/akcode`.
-3. On Android, install `AK-Code-Preview` or `AK-Code-Nitro` alongside T3 Code, open **Settings → System → Migration Wizard** on desktop, and scan the single QR code to re-pair your direct/Tailscale hosts.
-4. To switch back at any time, quit AK Code and launch T3 Code normally. See [docs/operations/06_fork.md](./docs/operations/06_fork.md) for full switching, rollback, and isolated-install details.
+
+**Phone Pairing & Device Re-Linking (T3 Connect vs Tailscale):**
+
+- **T3 Connect hosts require NO re-pairing:** AK Code reuses `~/.t3/userdata` (including your existing T3 Connect connector identity and linked environments). Sign in to your account on `AK-Code-Preview` or `AK-Code-Nitro` and your T3 Connect hosts appear automatically.
+- **Tailscale & direct LAN hosts (one QR scan):** Because `AK-Code-Preview` (`com.akcode.preview`) and `AK-Code-Nitro` (`com.akcode.nitro`) install side-by-side with T3 Code, direct/Tailscale tokens are only re-linked once: open **Settings → System → Migration Wizard** on desktop and scan the single multi-host QR code (or run `akcode pair --tailscale` on a headless host).
+- **Rolling back:** Quit AK Code and launch T3 Code normally at any time. See [docs/operations/06_fork.md](./docs/operations/06_fork.md) for full switching, rollback, and isolated-install details.
 
 ## Building & Syncing Upstream
 
@@ -335,7 +354,7 @@ vp i
 vp run dev
 
 # Build all 11 release targets in parallel on Linux x86_64 (emits live akcode-progress lanes & ETAs)
-scripts/fork/release --build-version 0.1.18-fork.3
+scripts/fork/release --build-version 0.1.18-fork.4
 
 # Build Arch .pkg.tar.zst packages + akcode.db and publish to GitHub Releases (personal-* & pacman-repo)
 node scripts/fork/pacman-repo.ts --version 0.1.18-fork.3 --publish

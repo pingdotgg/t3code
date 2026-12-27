@@ -251,6 +251,8 @@ The importer was inspired by [Orca](https://github.com/stablyai/orca) (MIT).
 </p>
 
 - **Migrate to AK Code / Migrate back:** Guided desktop wizard that switches local and connected environments between T3 Code and AK Code, installs the Linux AppImage + GNOME desktop launcher, and deploys the headless `akcode` CLI runtime.
+- **CachyOS / Arch Linux one-command migration:** Run `curl -fsSL https://akshaynexus.github.io/akcode/install-arch.sh | bash` (or `akcode update --migrate-arch` from an existing CLI install) to lock-safely add `[akcode]` to `/etc/pacman.conf`, detect GUI vs headless sessions, replace `t3code-bin` with `akcode-bin` + `akcode-cli-bin`, and keep `~/.t3/userdata` intact. Future upgrades work via in-app Update, `akcode update`, or `sudo pacman -Syu`.
+- **T3 Connect vs Tailscale re-linking:** T3 Connect devices keep their existing `~/.t3/userdata` identity and reconnect automatically with **no re-pairing**. Only direct/LAN/Tailscale hosts need a single QR scan in **Settings → System → Migration Wizard** (or `akcode pair --tailscale` on headless hosts) because `AK Code Preview` and `AK Code Nitro` use separate Android app IDs for side-by-side installation.
 - **Opt-in `~/.t3` data directory mover:** Optional (unchecked by default) checkbox to relocate `~/.t3` to another drive or custom folder without duplicating data.
 - **One-scan multi-device mobile QR pairing:** Mints a single QR bundle for all configured direct, LAN, and Tailscale hosts outside T3 Connect so `AK Code Preview` and `AK Code Nitro` on Android re-pair every host in one scan.
 

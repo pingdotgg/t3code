@@ -1,6 +1,7 @@
 // Inspired by stablyai/orca (MIT) https://github.com/stablyai/orca
 // oxlint-disable effecttsgo/node-builtin-import -- SQLite immutable mode never creates a journal in the provider store.
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -168,42 +169,74 @@ function openCodeSession(
     truncated: truncated || messages.length >= 200,
   };
 }
+class OpenCodeSnapshotError extends Schema.TaggedError<OpenCodeSnapshotError>()(
+  "OpenCodeSnapshotError",
+  {
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+const isOpenCodeSnapshotError = Schema.is(OpenCodeSnapshotError);
+
 async function fileFingerprint(file: string): Promise<string | null> {
   try {
     const info = await NodeFSP.lstat(file, { bigint: true });
-    if (!info.isFile()) return null;
+    if (!info.isFile()) {
+      throw new OpenCodeSnapshotError({ message: `OpenCode file is not a regular file: ${file}` });
+    }
     return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
-  } catch {
-    return null;
+  } catch (error) {
+    if (isOpenCodeSnapshotError(error)) throw error;
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return null;
+    throw new OpenCodeSnapshotError({
+      message: `Could not inspect OpenCode file: ${file}`,
+      cause: error,
+    });
+  }
+}
+
+async function copyOptionalSidecar(source: string, dest: string, requiredIfPresent: boolean) {
+  try {
+    await regularFile(source);
+    await NodeFSP.copyFile(source, dest);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return false;
+    if (requiredIfPresent) {
+      throw new OpenCodeSnapshotError({
+        message: `Could not copy OpenCode sidecar: ${source}`,
+        cause: error,
+      });
+    }
+    return false;
   }
 }
 
 async function snapshotOpenCodeDatabase(root: string) {
   const file = NodePath.join(root, "opencode.db");
-  await regularFile(file);
+  try {
+    await regularFile(file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") return null;
+    throw new OpenCodeSnapshotError({ message: "Could not read OpenCode database.", cause: error });
+  }
   const wal = file + "-wal";
   const shm = file + "-shm";
   // Retry if OpenCode checkpoints or writes mid-copy so we never read a torn DB/WAL pair.
   for (let attempt = 0; attempt < 4; attempt++) {
     const beforeDb = await fileFingerprint(file);
     const beforeWal = await fileFingerprint(wal);
-    if (!beforeDb) throw new Error("OpenCode database unavailable.");
+    if (!beforeDb) return null;
     const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "akcode-opencode-db-"));
     try {
       await NodeFSP.chmod(dir, 0o700).catch(() => undefined);
       const snap = NodePath.join(dir, "opencode.db");
       await NodeFSP.copyFile(file, snap);
-      for (const [source, suffix] of [
-        [wal, "-wal"],
-        [shm, "-shm"],
-      ] as const) {
-        try {
-          await regularFile(source);
-          await NodeFSP.copyFile(source, snap + suffix);
-        } catch {
-          // Sidecar is optional when the database is not currently in WAL mode.
-        }
-      }
+      await copyOptionalSidecar(wal, snap + "-wal", true);
+      await copyOptionalSidecar(shm, snap + "-shm", false);
       const afterDb = await fileFingerprint(file);
       const afterWal = await fileFingerprint(wal);
       if (beforeDb === afterDb && beforeWal === afterWal) {
@@ -212,13 +245,18 @@ async function snapshotOpenCodeDatabase(root: string) {
       await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
     } catch (error) {
       await NodeFSP.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-      throw error;
+      if (isOpenCodeSnapshotError(error)) throw error;
+      throw new OpenCodeSnapshotError({
+        message: "Could not snapshot OpenCode database.",
+        cause: error,
+      });
     }
   }
-  throw new Error("OpenCode database changed during snapshot.");
+  throw new OpenCodeSnapshotError({ message: "OpenCode database changed during snapshot." });
 }
 async function openCodeDatabase(root: string, wanted?: string) {
   const snapshot = await snapshotOpenCodeDatabase(root);
+  if (!snapshot) return [];
   // Open the disposable temp snapshot without readOnly so SQLite can recover an active WAL cleanly;
   // query_only=ON keeps all subsequent statements strictly read-only.
   const db = new NodeSqlite.DatabaseSync(snapshot.file);
@@ -352,17 +390,24 @@ async function openCodeFiles(root: string, wanted?: string) {
   return results;
 }
 
+async function scanOpenCode(root: string, wanted?: string) {
+  // Propagate SQLite snapshot failures instead of falling back to stale legacy storage files.
+  const dbSessions = await openCodeDatabase(root, wanted);
+  const legacySessions = await openCodeFiles(NodePath.join(root, "storage"), wanted).catch(
+    () => [],
+  );
+  return [...dbSessions, ...legacySessions];
+}
+
 export async function scanSessions(home: string, provider?: ExternalCliProvider, wanted?: string) {
   const root = NodePath.join(home, ".local/share/opencode");
-  const scans = [
+  const scans: Array<Promise<Transcript[]>> = [
     ...(["claude", "codex"] as const)
       .filter((p) => !provider || provider === p)
-      .map((p) => jsonLines(home, p, wanted)),
-    ...(!provider || provider === "opencode"
-      ? [openCodeDatabase(root, wanted), openCodeFiles(NodePath.join(root, "storage"), wanted)]
-      : []),
+      .map((p) => jsonLines(home, p, wanted).catch(() => [])),
+    ...(!provider || provider === "opencode" ? [scanOpenCode(root, wanted)] : []),
   ];
-  const results = (await Promise.all(scans.map((scan) => scan.catch(() => []))))
+  const results = (await Promise.all(scans))
     .flat()
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const seen = new Set<string>();
