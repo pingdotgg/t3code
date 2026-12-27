@@ -405,6 +405,7 @@ function editSelectedLines(
   let endAtLineStart = false;
   let lastSelected = 0;
   let fence: string | undefined;
+  let tokenIndex = 0;
   const originalStarts: number[] = [];
   for (let lineStart = 0, index = 0; lineStart <= value.length; index += 1) {
     originalStarts.push(lineStart);
@@ -415,8 +416,11 @@ function editSelectedLines(
       endFromLineEnd = lineEnd - end;
       endAtLineStart = end === lineStart;
     }
+    // Newlines inside a chip cannot start a fence or list item.
+    while (tokens[tokenIndex] && tokens[tokenIndex]!.end <= lineStart) tokenIndex += 1;
+    const token = tokens[tokenIndex];
+    const line = token && token.start < lineStart ? "" : value.slice(lineStart, lineEnd);
     // The selection can start inside a block whose opening fence is above it.
-    const line = value.slice(lineStart, lineEnd);
     if (!fence) fence = parseOpeningFence(line)?.fence;
     else if (isClosingFence(line, fence)) fence = undefined;
     // A selection ending at the start of a line does not select that line.
@@ -424,7 +428,7 @@ function editSelectedLines(
       lastSelected = index;
       const parsed = fence ? null : parseListMarker(line);
       if (parsed && (parsed.marker.indent || parsed.marker.kind === "ordered")) flatBullets = false;
-      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+      if (!parsed) {
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
