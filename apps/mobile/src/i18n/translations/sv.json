@@ -378,7 +378,7 @@
     ]
   ],
   "46031a631d8ffd36": "Läser in agenter…",
-  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
+  "518ebf2dc02ae36b": "Be en agent i AK Code att skapa en widget",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": [
     "Öppna ",
@@ -803,7 +803,7 @@
   ],
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
-  "060315481699f838": "Allow AK Code to add photos in Settings.",
+  "060315481699f838": "Tillåt AK Code att lägga till bilder i Inställningar.",
   "02a856cd05be1a3a": "Dela",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
@@ -3975,7 +3975,7 @@
   "8a8ff278f0e01f14": "Uppdatera molnmiljöer",
   "27c4ea0622dd8d08": "Inga miljöer anslutna än.",
   "20fb17df3ae85930": "Tryck på + för att lägga till en.",
-  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
+  "7702e43cf8f6d5d5": "Be en agent om en widget, till exempel ”en widget med mina öppna PR:er”. Lägg sedan till AK Code-widgeten på hemskärmen och välj den.",
   "30744965b7824336": "Av",
   "a0027242afc82925": "Agenter skickar ingen återkoppling till T3-teamet.",
   "67b629d0f2dcabdb": "När jag ber om det",
@@ -6952,7 +6952,7 @@
   "6522a7e905640488": "Avbryt det agenten gör",
   "80169c716c793021": "Börja om omgången med det här meddelandet",
   "1c536540feb64924": "Uppdatera köat meddelande",
-  "e5a415ec6e6134ad": "Queued",
+  "e5a415ec6e6134ad": "I kö",
   "9ee59ea32d0005e8": "Arbetar",
   "f138564b2bda6c10": "Väntar",
   "63cba75f47f3e20a": "Inaktiv",
@@ -7822,7 +7822,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "Android-ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Cache för byggen och beroenden (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -14221,12 +14221,12 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "Pågår",
   "eea200a1bede92b3": [
     [
       "count"
     ],
-    " waiting"
+    " väntar"
   ],
   "654df89ca5d0cb31": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "cbf47c59b0ae22c4": "Inloggad",
@@ -19521,8 +19521,8 @@
   "06b52c7c27f85367": "Slack-mall",
   "d129dfc48b8d5045": "Paket som saknas hämtas igen vid nästa installation.",
   "163d778831999bac": "Xcode återställer felsökningssymbolerna när du ansluter en matchande enhet igen.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "Docker-kontexten har ändrats sedan den senaste skanningen. Skanna igen innan du rensar.",
+  "87209632267ceeb2": "Katalogen har ändrats sedan den senaste skanningen. Skanna igen innan du rensar.",
   "e59457b01db9a4eb": "Mappen DerivedData i Xcode",
   "2e37b5c637d1802e": "Stäng Xcode först. Projektindex och byggresultat återskapas vid behov.",
   "8f2133b6403b34d6": "Cache för Xcode",
@@ -19561,7 +19561,7 @@
   "b69500d68fb98426": "Paketlager för pnpm",
   "6ddb137f6b974348": "Flera projekt delar på lagret. Offlineinstallationer kan misslyckas och länkade filer kan fortfarande ta upp utrymme.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Kompilatorcache för C och C++ som används bland annat när du bygger Android-ROM:ar och kärnor. Nästa bygge kan ta längre tid.",
   "8c5e1bca48d918bf": "Cache för Cargo-registret",
   "6fb3dd776bdf0c15": "Byggcache för Go",
   "e70d5f24aa833b2b": "Vid nästa bygge kompilerar Go om de cachade paketen.",
@@ -24492,13 +24492,13 @@
   ],
   "1b6e1300ac4d6db6": "Dölj förlopp",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "Fäll ihop spåren för ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "Fäll ut spåren för ",
     [
       "build"
     ]
@@ -27731,14 +27731,14 @@
   "2c8c9a369371dbc7": "Hemskärmswidgetar stöds inte i den här appen.",
   "6759f4c70136add9": "Lägg till på hemskärmen",
   "83138a74f5125654": [
-    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från AK Code. Välj sedan ”",
     [
       "title"
     ],
     "”."
   ],
   "5b8523d117c4f03b": [
-    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter AK Code och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
     [
       "title"
     ],

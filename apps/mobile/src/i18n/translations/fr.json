@@ -378,7 +378,7 @@
     ]
   ],
   "46031a631d8ffd36": "Chargement des agents…",
-  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
+  "518ebf2dc02ae36b": "Demandez à un agent dans AK Code de créer un widget",
   "715f10c75e69c6df": "Compte",
   "018f9e5edf0f7b0a": [
     "Ouvrez ",
@@ -803,7 +803,7 @@
   ],
   "adf5b34fa8c2558e": "Impossible d’enregistrer la vidéo",
   "5d9ec13a4496fad2": "Impossible d’enregistrer l’image",
-  "060315481699f838": "Allow AK Code to add photos in Settings.",
+  "060315481699f838": "Autorisez AK Code à ajouter des photos dans Réglages.",
   "02a856cd05be1a3a": "Partager",
   "a2abf7c762846f68": "Image",
   "0b303b3ba7026e1f": "Fichiers",
@@ -3973,7 +3973,7 @@
   "8a8ff278f0e01f14": "Actualiser les environnements cloud",
   "27c4ea0622dd8d08": "Aucun environnement connecté pour l’instant.",
   "20fb17df3ae85930": "Touchez + pour en ajouter une.",
-  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
+  "7702e43cf8f6d5d5": "Demandez un widget à un agent, par exemple « un widget avec mes PR ouvertes ». Ajoutez ensuite le widget AK Code à votre écran d’accueil et sélectionnez-le.",
   "30744965b7824336": "Désactivé",
   "a0027242afc82925": "Les agents n'envoient aucun retour à l'équipe T3.",
   "67b629d0f2dcabdb": "À ma demande",
@@ -6942,7 +6942,7 @@
   "6522a7e905640488": "Interrompre ce que fait l’agent",
   "80169c716c793021": "Recommencer le tour avec ce message",
   "1c536540feb64924": "Mettre à jour le message en file d’attente",
-  "e5a415ec6e6134ad": "Queued",
+  "e5a415ec6e6134ad": "En file d’attente",
   "9ee59ea32d0005e8": "En cours",
   "f138564b2bda6c10": "En attente",
   "63cba75f47f3e20a": "Inactif",
@@ -7826,7 +7826,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "ROM Android · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Caches de compilation et de dépendances (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -14126,12 +14126,12 @@
   "b069ded57ef01684": "Relire les textes d’accueil",
   "01f591cca48d38b4": "Passer l’éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "En cours",
   "eea200a1bede92b3": [
     [
       "count"
     ],
-    " waiting"
+    " en attente"
   ],
   "654df89ca5d0cb31": "Les agents de T3 Code ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Trouvés dans vos agents ».",
   "cbf47c59b0ae22c4": "Connecté",
@@ -19421,8 +19421,8 @@
   "06b52c7c27f85367": "Modèle Slack",
   "d129dfc48b8d5045": "Les paquets manquants seront téléchargés à nouveau lors de la prochaine installation.",
   "163d778831999bac": "Xcode restaure les symboles de débogage lorsque vous reconnectez un appareil compatible.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "Le contexte Docker a changé depuis la dernière analyse. Relancez l’analyse avant le nettoyage.",
+  "87209632267ceeb2": "Le répertoire a changé depuis la dernière analyse. Relancez l’analyse avant le nettoyage.",
   "e59457b01db9a4eb": "Dossier DerivedData de Xcode",
   "2e37b5c637d1802e": "Fermez d’abord Xcode. Il recréera les index des projets et les produits de compilation à la demande.",
   "8f2133b6403b34d6": "Caches de Xcode",
@@ -19461,7 +19461,7 @@
   "b69500d68fb98426": "Espace de stockage de pnpm",
   "6ddb137f6b974348": "Les projets partagent cet espace de stockage. Les installations hors ligne peuvent échouer et les fichiers liés peuvent continuer à occuper de l’espace.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Cache de compilation C et C++ utilisé notamment pour les ROM et les noyaux Android. La prochaine compilation peut prendre plus de temps.",
   "8c5e1bca48d918bf": "Cache du registre de Cargo",
   "6fb3dd776bdf0c15": "Cache de compilation Go",
   "e70d5f24aa833b2b": "Go recompilera les paquets mis en cache lors de la prochaine compilation.",
@@ -24425,13 +24425,13 @@
   ],
   "1b6e1300ac4d6db6": "Masquer la progression",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "Replier les voies de ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "Développer les voies de ",
     [
       "build"
     ]
@@ -27652,18 +27652,18 @@
   "2c8c9a369371dbc7": "Les widgets de l’écran d’accueil ne sont pas pris en charge dans cette app.",
   "6759f4c70136add9": "Ajouter à l’écran d’accueil",
   "83138a74f5125654": [
-    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de AK Code. Choisissez ensuite « ",
     [
       "title"
     ],
-    "”."
+    " »."
   ],
   "5b8523d117c4f03b": [
-    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Modifier, puis Ajouter un widget. Recherchez AK Code et ajoutez Custom Widget. Maintenez ensuite le doigt dessus, touchez Modifier le widget et choisissez « ",
     [
       "title"
     ],
-    "”."
+    " »."
   ],
   "4db0f99622091c2c": "Impossible de charger ce widget. Vérifiez que son environnement est connecté.",
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",

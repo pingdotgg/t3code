@@ -5873,7 +5873,7 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "Pågår",
   "654df89ca5d0cb31": "Agenter i T3 Code slutar läsa in den här servern. Den ursprungliga konfigurationen finns kvar. Du kan aktivera servern igen under Hittade i dina agenter.",
   "b29ec552c308203a": "T3 Code loggar ut dig om ingen annan konfiguration använder inloggningen.",
   "2cc08647bf57a097": [
@@ -10865,8 +10865,8 @@
   "06b52c7c27f85367": "Slack-mall",
   "d129dfc48b8d5045": "Paket som saknas hämtas igen vid nästa installation.",
   "163d778831999bac": "Xcode återställer felsökningssymbolerna när du ansluter en matchande enhet igen.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "Docker-kontexten har ändrats sedan den senaste skanningen. Skanna igen innan du rensar.",
+  "87209632267ceeb2": "Katalogen har ändrats sedan den senaste skanningen. Skanna igen innan du rensar.",
   "e59457b01db9a4eb": "Mappen DerivedData i Xcode",
   "2e37b5c637d1802e": "Stäng Xcode först. Projektindex och byggresultat återskapas vid behov.",
   "8f2133b6403b34d6": "Cache för Xcode",
@@ -10905,7 +10905,7 @@
   "b69500d68fb98426": "Paketlager för pnpm",
   "6ddb137f6b974348": "Flera projekt delar på lagret. Offlineinstallationer kan misslyckas och länkade filer kan fortfarande ta upp utrymme.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Kompilatorcache för C och C++ som används bland annat när du bygger Android-ROM:ar och kärnor. Nästa bygge kan ta längre tid.",
   "8c5e1bca48d918bf": "Cache för Cargo-registret",
   "6fb3dd776bdf0c15": "Byggcache för Go",
   "e70d5f24aa833b2b": "Vid nästa bygge kompilerar Go om de cachade paketen.",
@@ -20198,13 +20198,13 @@
   "1d697363bcb20fdf": "Pågående arbete",
   "23199986c111d044": "Aktiva byggen och spår",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "Fäll ihop spåren för ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "Fäll ut spåren för ",
     [
       "build"
     ]
@@ -27876,7 +27876,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "Android-ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Cache för byggen och beroenden (npkill · flutterkill)",
   "f77ac1fe59643605": "Headers måste vara giltig JSON.",
