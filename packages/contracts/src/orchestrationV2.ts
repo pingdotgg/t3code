@@ -14,6 +14,7 @@ import {
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
 import {
+  AuthSessionId,
   GitRefName,
   CheckpointId,
   CheckpointRef,
@@ -167,6 +168,16 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
   title: Schema.String,
 });
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
+
+/**
+ * The client a person sent a message from: its name then, as Connections shows it, and its session,
+ * which tells that client the message is its own. It names a device, not a verified person.
+ */
+export const OrchestrationV2MessageSentFrom = Schema.Struct({
+  label: Schema.String,
+  sessionId: AuthSessionId,
+});
+export type OrchestrationV2MessageSentFrom = typeof OrchestrationV2MessageSentFrom.Type;
 
 /**
  * A thread that something came from or is about. `environmentId` is absent for a thread in this
@@ -1816,6 +1827,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -2301,6 +2313,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       scheduledTaskId: Schema.optional(ScheduledTaskId),
       senderThreadId: Schema.optional(ThreadId),
       linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+      sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
       idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
@@ -3744,6 +3757,7 @@ export const OrchestrationV2Command = Schema.Union([
         scheduledTaskId: Schema.optional(ScheduledTaskId),
         senderThreadId: Schema.optional(ThreadId),
         linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+        sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
         outputSchema: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
@@ -4021,6 +4035,8 @@ export const OrchestrationV2Command = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    /** Only the server sets this; one a client sends is dropped. */
+    sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),
@@ -4152,6 +4168,8 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    /** Only the server sets this; the message is then from the client that edited it. */
+    sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),

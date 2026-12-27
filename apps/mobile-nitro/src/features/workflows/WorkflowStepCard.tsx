@@ -39,7 +39,6 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
-import { environmentSession } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -159,14 +158,6 @@ export function Facts(props: {
         </View>
       ))}
     </View>
-  );
-}
-
-/** This device's session on `environmentId`: an answer it gave reads as yours. */
-export function useWorkflowSessionId(environmentId: EnvironmentId): string | null {
-  return useAtomValue(
-    environmentSession.sessionStateAtom(environmentId),
-    (result) => AsyncResult.getOrElse(result, () => null)?.sessionId ?? null,
   );
 }
 

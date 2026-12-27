@@ -63,7 +63,10 @@ import {
   type WorkRowCopyCoordinator,
   threadFeedRunIsUnsettled,
 } from "@t3tools/client-runtime/work-log/thread-feed";
-import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
+import {
+  isFromAnotherClient,
+  resolveUserMessageGrouping,
+} from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -121,6 +124,7 @@ import {
   readEnvironmentScope,
   serverEnvironment,
   useEnvironmentScope,
+  useEnvironmentSessionId,
 } from "../../state/server.ts";
 import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
@@ -1586,6 +1590,12 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const items = useAtomValue(
     environmentThreadDetails.isolatedTimelineVisibleTurnItemsAtom(threadRef),
   );
+  const sessionId = useEnvironmentSessionId(environmentId);
+  const namingSessionId = items.some(
+    ({ item }) => item.type === "user_message" && isFromAnotherClient(item, sessionId),
+  )
+    ? sessionId
+    : null;
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.environment.platform.os ===
     "windows";
@@ -2146,6 +2156,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      namingSessionId,
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
@@ -2188,7 +2199,17 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           input: { threadId },
         }),
     }),
-    [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      canQuoteBase,
+      cwd,
+      environmentId,
+      foldExpansion,
+      namingSessionId,
+      openAgents,
+      threadId,
+      threadRef,
+    ],
   );
 
   const timeline = useMemo(

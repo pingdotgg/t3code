@@ -13,14 +13,13 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentSessionId } from "../../state/server.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
   BeatCard,
   Card,
   Facts,
-  useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
   workflowRunFeedOf,
@@ -35,7 +34,7 @@ export function WorkflowStepScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["WorkflowStep"];
   const { environmentId, runId, step } = params;
-  const sessionId = useWorkflowSessionId(environmentId);
+  const sessionId = useEnvironmentSessionId(environmentId);
   const liveResult = useAtomValue(serverEnvironment.workflowsLive({ environmentId, input: {} }));
   const detailResult = useAtomValue(
     serverEnvironment.workflowRun({ environmentId, input: { runId } }),

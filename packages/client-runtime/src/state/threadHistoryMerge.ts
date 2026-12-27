@@ -384,6 +384,7 @@ function messageFromHistoryTurnItem(
       ...(item.scheduledTaskId === undefined ? {} : { scheduledTaskId: item.scheduledTaskId }),
       ...(item.senderThreadId === undefined ? {} : { senderThreadId: item.senderThreadId }),
       ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
+      ...(item.sentFrom === undefined ? {} : { sentFrom: item.sentFrom }),
       ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
       ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
     };

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
   EventId,
   MessageId,
@@ -204,6 +205,8 @@ it.effect("spends an invite once and ends the guest stream when the owner stops 
   }).pipe(Effect.provide(layerTest)),
 );
 
+const sentFrom = { label: "Owner's laptop", sessionId: AuthSessionId.make("session:owner") };
+
 it.effect("streams the owner's thread events after the share and a snapshot", () =>
   Effect.gen(function* () {
     const { orchestrator, guestShares, credential } = yield* shareThread;
@@ -214,6 +217,7 @@ it.effect("streams the owner's thread events after the share and a snapshot", ()
       commandId: CommandId.make("owner-message"),
       threadId,
       messageId: MessageId.make("message:owner"),
+      sentFrom,
       text: "Fix the login bug",
       attachments: [],
       dispatchMode: { type: "defer_start" },
@@ -238,6 +242,7 @@ it.effect("streams the owner's thread events after the share and a snapshot", ()
       turnItems.flatMap((item) => (item.type === "user_message" ? [item.text] : [])),
       ["Fix the login bug"],
     );
+    assert.notInclude(JSON.stringify(received), "sentFrom");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -250,6 +255,7 @@ it.effect("starts a stream with the runs and items already in the thread", () =>
       commandId: CommandId.make("owner-message-before"),
       threadId,
       messageId: MessageId.make("message:before"),
+      sentFrom,
       text: "Fix the login bug",
       attachments: [],
       dispatchMode: { type: "defer_start" },
@@ -268,6 +274,7 @@ it.effect("starts a stream with the runs and items already in the thread", () =>
       snapshot.item.projection.visibleTurnItems.map((row) => row.item.type),
       "user_message",
     );
+    assert.notInclude(JSON.stringify(snapshot), "sentFrom");
   }).pipe(Effect.provide(layerTest)),
 );
 

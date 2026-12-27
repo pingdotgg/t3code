@@ -31,6 +31,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2MessageSentFrom,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShellSnapshot,
@@ -144,6 +145,7 @@ export interface ThreadManagementProvenance {
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
+  sentFrom: OrchestrationV2MessageSentFrom,
 ): OrchestrationV2Command {
   switch (command.type) {
     case "thread.create": {
@@ -160,6 +162,9 @@ export function withCreationProvenance(
       return { ...rest, ...provenance };
     }
     case "message.dispatch":
+      return { ...command, ...provenance, sentFrom };
+    case "queued-run.edit":
+      return { ...command, sentFrom };
     case "runtime-request.respond":
     case "thread.fork":
     case "thread.merge_back":
