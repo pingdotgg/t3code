@@ -65,7 +65,7 @@ export function MarkdownCodeBlockFrame({
   return (
     <Wrapper
       dir="ltr"
-      className="chat-markdown-codeblock my-[0.65rem] text-start overflow-hidden rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
+      className="chat-markdown-codeblock my-[0.65rem] text-start overflow-clip rounded-lg border border-border/70 bg-secondary leading-snug dark:border-transparent dark:bg-input/32"
       data-language={language}
       data-wrap={wrapped ? "true" : "false"}
     >
@@ -106,7 +106,9 @@ function MarkdownCodeBlockTitleContent({
     return (
       <>
         <PierreEntryIcon pathValue={fenceTitle} kind="file" theme={theme} className="size-3.5" />
-        <span className="truncate">{fenceTitle}</span>
+        <span dir="ltr" className="truncate">
+          {fenceTitle}
+        </span>
       </>
     );
   }
@@ -220,7 +222,12 @@ export function MarkdownCodeBlock({
       fenceTitle={fenceTitle}
       theme={theme}
       wrapped={canWrap && wrapped}
-      headerProps={THREAD_FIND_IGNORE_PROPS}
+      headerProps={{
+        ...THREAD_FIND_IGNORE_PROPS,
+        className: canWrap
+          ? "sticky top-0 z-10 bg-code in-[.messages-timeline-scroll.topbar-scroll-fade]:top-(--workspace-titlebar-scroll-fade-height)"
+          : undefined,
+      }}
       actions={
         <span
           className="flex items-center gap-0.5"
@@ -336,6 +343,10 @@ function UncachedShikiCodeBlock({
     : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the tokenizer the last render used once the fence is closed; no dependencies, since a later code change creates another
+  useEffect(() => {
+    if (!isStreaming) incrementalHighlight?.dispose();
+  });
   const highlighted = (() => {
     const result = (() => {
       try {

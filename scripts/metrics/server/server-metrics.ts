@@ -27,26 +27,26 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2ThreadStreamItem,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-  ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
-import {
-  HttpClient,
-  HttpClientRequest,
-  HttpServer,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+} from "@t3tools/contracts/environment";
+import type { OrchestrationV2ThreadStreamItem } from "@t3tools/contracts/orchestrationV2";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 

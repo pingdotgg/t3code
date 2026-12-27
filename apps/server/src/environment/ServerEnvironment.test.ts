@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -350,9 +350,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         const encode = (value: string) => new TextEncoder().encode(value);
 
-        const changes = yield* Stream.toQueue(serverEnvironment.agentActivityPublishingChanges!, {
+        const subscribe = Stream.toQueue(serverEnvironment.agentActivityPublishingChanges!, {
           capacity: "unbounded",
         });
+        const changes = yield* subscribe;
         expect(yield* Queue.take(changes)).toBe(false);
         const unlinked = yield* serverEnvironment.getDescriptor;
         expect(unlinked.capabilities.agentActivityPublishing).toBe(false);
@@ -369,6 +370,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         yield* secrets.set(RELAY_URL_SECRET, encode("https://relay.example"));
         const linked = yield* serverEnvironment.getDescriptor;
         expect(linked.capabilities.agentActivityPublishing).toBe(true);
+        const lateSubscriber = yield* subscribe;
+        expect(yield* Queue.take(lateSubscriber)).toBe(true);
         expect(attempts).toBe(1);
         yield* TestClock.adjust("1 second");
         expect(attempts).toBe(2);
@@ -378,6 +381,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const disabled = yield* serverEnvironment.getDescriptor;
         expect(disabled.capabilities.agentActivityPublishing).toBe(false);
         expect(yield* Queue.take(changes)).toBe(false);
+        expect(yield* Queue.take(lateSubscriber)).toBe(false);
       }).pipe(
         Effect.provide(layerTest),
         Effect.provideService(FileSystem.FileSystem, {

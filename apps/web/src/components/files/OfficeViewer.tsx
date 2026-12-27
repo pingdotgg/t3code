@@ -5,9 +5,10 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import { useEffectEvent, useContext, useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { lazyPanel } from "~/lib/lazyPanel";
 
 import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
@@ -35,32 +36,19 @@ import { readBoundedDocument } from "./readBoundedDocument";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
-const EpubViewer = lazy(() => import("./EpubViewer"));
-const DocumentPages = lazy(() => import("./DocumentPages"));
-const NotebookPreview = lazy(() => import("./NotebookPreview"));
+const EpubViewer = lazyPanel(() => import("./EpubViewer"), <FileSurfaceLoading />);
+const DocumentPages = lazyPanel(() => import("./DocumentPages"), <FileSurfaceLoading />);
+const NotebookPreview = lazyPanel(() => import("./NotebookPreview"), <FileSurfaceLoading />);
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
-const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
-
 export default function OfficeViewer(
-  props: OfficeFileSource & {
-    readonly kind: OfficePreviewKind;
-  },
+  props: OfficeFileSource & { readonly kind: Exclude<OfficePreviewKind, "docx" | "xlsx" | "pptx"> },
 ) {
-  if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
-    return (
-      <Suspense fallback={<FileSurfaceLoading />}>
-        <OpenXmlOfficeViewer {...props} kind={props.kind} />
-      </Suspense>
-    );
-  return <ExtendedOfficeViewer {...props} />;
-}
-
-function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
   const gt = useGT();
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const locale = useFormattingLocale();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -125,6 +113,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
     worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
+      if (result.type !== "error") handleLoad();
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);
@@ -229,23 +218,16 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
         }}
       />
     );
-  if (notebook)
-    return (
-      <Suspense fallback={<FileSurfaceLoading />}>
-        <NotebookPreview notebook={notebook} sizeBytes={fileSize} />
-      </Suspense>
-    );
+  if (notebook) return <NotebookPreview notebook={notebook} sizeBytes={fileSize} />;
   if (epub)
     return (
-      <Suspense fallback={<FileSurfaceLoading />}>
-        <EpubViewer
-          name={props.name}
-          book={epub}
-          response={epubPage}
-          sizeBytes={fileSize}
-          loadPage={loadEpubPage}
-        />
-      </Suspense>
+      <EpubViewer
+        name={props.name}
+        book={epub}
+        response={epubPage}
+        sizeBytes={fileSize}
+        loadPage={loadEpubPage}
+      />
     );
   const sheet = workbook?.sheets[page];
   const copyText = sheetCopy?.sheet === page ? sheetCopy.text : undefined;
@@ -365,13 +347,11 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           <FileSurfaceNotice>
             <T>Text and images. Layout and embedded objects may differ from the original.</T>
           </FileSurfaceNotice>
-          <Suspense fallback={<FileSurfaceLoading />}>
-            <DocumentPages
-              html={documentPage.html}
-              name={`${props.name}: ${pageTitle(page)}`}
-              details={`${documentDetails}${sizeDetails}`}
-            />
-          </Suspense>
+          <DocumentPages
+            html={documentPage.html}
+            name={`${props.name}: ${pageTitle(page)}`}
+            details={`${documentDetails}${sizeDetails}`}
+          />
         </>
       ) : sheet ? (
         <>
@@ -401,6 +381,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
+                signedNumberColumns={sheet.signedNumberColumns}
                 {...(copyText === undefined
                   ? {}
                   : { onCopyAll: (clipboard) => clipboard.setData("text/plain", copyText) })}

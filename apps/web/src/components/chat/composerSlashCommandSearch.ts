@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -40,18 +41,17 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
 
-  const primaryValue =
-    item.type === "slash-command"
-      ? item.command.toLowerCase()
-      : item.command.name.normalize("NFC").toLowerCase();
-  const description = item.description.normalize("NFC").toLowerCase();
-  const commandQuery = query.normalize("NFC");
+  const name = item.type === "slash-command" ? item.command : item.command.name;
+  const isExactName = name.normalize("NFC").toLowerCase() === query.normalize("NFC");
+  const description = foldSearchText(item.description);
+  const commandQuery = foldSearchText(query);
 
   const scores = [
     scoreQueryMatch({
-      value: primaryValue,
+      value: foldSearchText(name),
       query: commandQuery,
-      exactBase: 0,
+      // "/résumé" typed in full must rank above "/resume".
+      exactBase: isExactName ? 0 : 1,
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,

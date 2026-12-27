@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts";
+import { VoiceTranscriptionDestination } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../../platform/native.ts";

@@ -6,15 +6,18 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  ScheduledTaskError,
   ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  reportedScheduledRunStatus,
+  ScheduledTaskError,
+  type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -236,6 +239,7 @@ it.effect(
         { id: "due-huge", next: now, status: "never", scheduleJson: hugeInterval },
         { id: "due-second", next: now, status: "never" },
         { id: "due-third", next: now, status: "never" },
+        { id: "on-without-next", next: null, status: "failed" },
       ]) {
         yield* insertRow(sql, { ...row, enabled: 1 }, now);
       }
@@ -285,7 +289,8 @@ it.effect(
       }>`SELECT task_id, last_run_status, last_run_error, next_run_at, run_count
        FROM scheduled_tasks ORDER BY task_id`;
       const byId = new Map(rows.map((row) => [row.task_id, row]));
-      assert.equal(rows.length, 9);
+      assert.equal(rows.length, 10);
+      assert.isNotNull(byId.get("on-without-next")?.next_run_at);
       assert.equal(byId.get("stuck-valid")?.last_run_status, "failed");
       assert.isNotNull(byId.get("stuck-valid")?.next_run_at);
       assert.equal(byId.get("stuck-corrupt")?.last_run_status, "failed");
@@ -463,6 +468,81 @@ it.effect("a server stop before a one-time run is dispatched still sends it afte
       }),
     );
     assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a server stop after a continue task's first launch was accepted keeps its thread", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      { id: "continue-stopped", next: runAt, enabled: 1, status: "never" },
+      runAt,
+    );
+    yield* sql`UPDATE scheduled_tasks SET thread_mode = 'continue' WHERE task_id = 'continue-stopped'`;
+    yield* TestClock.setTime(Date.parse(runAt));
+    const first = ThreadId.make("thread:continue-first");
+    const second = ThreadId.make("thread:continue-second");
+    const accepted = yield* Deferred.make<void>();
+    const launches = yield* Ref.make(0);
+    const sends = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        // The stop lands after thread.create committed and before the launch returned.
+        launch: (input) =>
+          Ref.updateAndGet(launches, (n) => n + 1).pipe(
+            Effect.andThen((n) =>
+              n > 1
+                ? Effect.succeed(makeStubLaunchResult(second, input))
+                : sql`
+                    INSERT INTO orchestration_command_receipts
+                      (command_id, aggregate_kind, aggregate_id, command_type, accepted_at,
+                        result_sequence, status, error)
+                    VALUES (${input.commandId}, 'thread', ${first}, 'thread.create', ${runAt},
+                      1, 'accepted', NULL)
+                  `.pipe(
+                    Effect.orDie,
+                    Effect.andThen(Deferred.succeed(accepted, undefined)),
+                    Effect.andThen(Effect.never),
+                  ),
+            ),
+          ),
+      }),
+      decorateThreadManagement: (real) => ({
+        ...real,
+        sendToThread: (input) =>
+          Ref.update(sends, (all) => [...all, input.threadId]).pipe(
+            Effect.andThen(real.sendToThread(input)),
+          ),
+      }),
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const context = yield* Layer.build(layer);
+        for (const threadId of [first, second]) {
+          yield* seedThread(threadId, ProjectId.make("project:test")).pipe(Effect.provide(context));
+        }
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(accepted);
+      }),
+    );
+
+    // After the restart, the next slot continues in the accepted thread.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(layer);
+        yield* TestClock.adjust("1 minute");
+      }),
+    );
+    const [row] = yield* sql<{
+      thread_id: string | null;
+    }>`SELECT thread_id FROM scheduled_tasks WHERE task_id = 'continue-stopped'`;
+    assert.equal(row?.thread_id, first);
+    assert.equal(yield* Ref.get(launches), 1);
+    assert.deepEqual(yield* Ref.get(sends), [first]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -689,6 +769,88 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(run);
       assert.lengthOf((yield* service.list()).tasks, 0);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("deleting the thread a run opened ends that run and keeps the task", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:opened-by-run");
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.4",
+    } as const;
+    const watchingRun = yield* Deferred.make<void>();
+    const sendFirstMessage = yield* Ref.make<(messageId: MessageId) => Effect.Effect<void>>(
+      () => Effect.void,
+    );
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Ref.get(sendFirstMessage).pipe(
+            Effect.flatMap((send) => send(input.initialMessage!.messageId!)),
+            Effect.as(makeStubLaunchResult(threadId, input)),
+          ),
+      }),
+      decorateThreadManagement: (real) => ({
+        ...real,
+        waitForThread: (input) =>
+          Deferred.succeed(watchingRun, undefined).pipe(Effect.andThen(real.waitForThread(input))),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      yield* Ref.set(sendFirstMessage, (messageId) =>
+        threadManagement
+          .sendToThread({
+            commandId: CommandId.make("command:opened-by-run:send"),
+            projectId,
+            threadId,
+            messageId,
+            text: "Triage new issues",
+            attachments: [],
+            modelSelection,
+            createdBy: "user",
+            creationSource: "web",
+            mode: "auto",
+          })
+          .pipe(Effect.asVoid, Effect.orDie),
+      );
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:opens-thread"),
+        title: "Triage",
+        prompt: "Triage new issues",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      yield* service.runNow({ id: task.id });
+      yield* Deferred.await(watchingRun);
+      assert.equal(reportedScheduledRunStatus((yield* service.list()).tasks[0]!), "running");
+
+      yield* threadManagement.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("command:opened-by-run:delete"),
+        threadId,
+      });
+      // The deletion's queued cleanup, which this harness does not wire to the service.
+      yield* service.deleteForThread(threadId);
+
+      const [kept] = (yield* service.list()).tasks;
+      assert.equal(kept?.id, task.id);
+      assert.equal(reportedScheduledRunStatus(kept!), "failed");
+      assert.equal(kept?.lastRunError, "The run was cancelled.");
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

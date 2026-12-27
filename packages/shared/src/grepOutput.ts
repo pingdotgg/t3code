@@ -11,7 +11,9 @@ export interface GrepOutputResult {
 const PREVIEW_BUDGET_CHARS = 8_000;
 const NOTE_MAX_CHARS = 500;
 
-const SUMMARY_LINE = /^(?:Found \d+ (?:match|file)|No (?:files|matches) found)/i;
+// The word must end the summary's first clause, so files such as `Found 2 files.txt` stay matches.
+const SUMMARY_LINE =
+  /^(?:Found \d+ (?:match(?:es)?|files?)|No (?:files|matches) found)(?=$|[\s:(]|[.!]+$)/i;
 const NOTE_LINE = /^\(.*\)$/;
 const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.

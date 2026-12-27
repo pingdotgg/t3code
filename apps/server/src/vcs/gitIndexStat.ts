@@ -51,16 +51,24 @@ const encoder = new TextEncoder();
  * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
  */
 export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
-  const scan = scanIndex(bytes, true);
+  const scan = scanIndex(bytes, true, UNSAFE_EXTENSIONS);
   return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
 }
 
+export interface IndexMetadata {
+  readonly flagged: boolean;
+  readonly hasGitlinks: boolean;
+}
+
 /**
- * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
- * `git ls-files -v`. Null for an index `parseIndex` would also refuse, so callers ask Git.
+ * Inspects a SHA-1 v2/v3 index without spawning Git, reporting assume-unchanged / skip-worktree
+ * flags and gitlink entries. Allows cache extensions such as `UNTR` and `FSMN` that never hold
+ * entry flags or omit entries; returns null for conflicts, v4, split, or sparse indexes so
+ * callers ask Git.
  */
-export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
-  return scanIndex(bytes, false)?.flagged ?? null;
+export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
+  const scan = scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS);
+  return scan === null ? null : { flagged: scan.flagged, hasGitlinks: scan.hasGitlinks };
 }
 
 /**
@@ -217,6 +225,7 @@ interface IndexCursor {
   nameStart: number;
   nameEnd: number;
   flagged: boolean;
+  hasGitlinks: boolean;
 }
 
 function openIndex(bytes: Uint8Array): IndexCursor | null {
@@ -242,15 +251,18 @@ function openIndex(bytes: Uint8Array): IndexCursor | null {
     nameStart: 0,
     nameEnd: 0,
     flagged: false,
+    hasGitlinks: false,
   };
 }
 
 function advanceIndexEntry(cursor: IndexCursor, rejectDirectory: boolean): boolean {
   const { bytes, view, version, bodyEnd, offset } = cursor;
   if (offset + ENTRY_FIXED_BYTES > bodyEnd) return false;
-  if (rejectDirectory && (view.getUint32(offset + 24) & MODE_TYPE_MASK) === MODE_DIRECTORY) {
+  const modeType = view.getUint32(offset + 24) & MODE_TYPE_MASK;
+  if (rejectDirectory && modeType === MODE_DIRECTORY) {
     return false;
   }
+  if (modeType === MODE_GITLINK) cursor.hasGitlinks = true;
   const flags = view.getUint16(offset + 60);
   if (flags & FLAG_STAGE) return false;
   if (flags & FLAG_ASSUME_VALID) cursor.flagged = true;
@@ -281,6 +293,9 @@ function validateIndexExtensions(
   let offset = cursor.offset;
   while (offset < bodyEnd) {
     if (offset + 8 > bodyEnd) return false;
+    const firstByte = bytes[offset];
+    // Git treats any extension not starting with ASCII 'A'-'Z' as required.
+    if (firstByte === undefined || firstByte < 0x41 || firstByte > 0x5a) return false;
     if (unsafeExtensions.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return false;
     offset += 8 + view.getUint32(offset + 4);
   }
@@ -321,7 +336,8 @@ function startsWithByteRange(
 function scanIndex(
   bytes: Uint8Array,
   withPaths: boolean,
-): (ParsedIndex & { readonly flagged: boolean }) | null {
+  unsafeExtensions: ReadonlySet<string>,
+): (ParsedIndex & IndexMetadata) | null {
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
   const entries: Array<{ offset: number; path: string }> = [];
@@ -334,8 +350,8 @@ function scanIndex(
       });
     }
   }
-  return validateIndexExtensions(cursor, UNSAFE_EXTENSIONS)
-    ? { bytes, entries, flagged: cursor.flagged }
+  return validateIndexExtensions(cursor, unsafeExtensions)
+    ? { bytes, entries, flagged: cursor.flagged, hasGitlinks: cursor.hasGitlinks }
     : null;
 }
 

@@ -5,17 +5,27 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   threadGroupEditTargets,
   threadGroupName,
+  type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
-import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
+import {
+  resolveThreadGroupHeadingAction,
+  type ThreadGroupHeadingAction,
+  type ThreadListGroupHeading,
+} from "@t3tools/client-runtime/state/thread-list";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import { msg, part, plural } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { beginNewChatInGroup } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
-import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
+import { alert, chooseOption, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
+import * as Actions from "./threadListActions.ts";
 
 // Native menus and prompts call these outside React, matching apps/mobile's threadGroupActions.ts.
 
@@ -150,4 +160,65 @@ export async function ungroupThreadGroup(group: ThreadGroup) {
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
   await setThreadGroups(targets.map((thread) => ({ thread, group: null })));
+}
+
+/** A group heading's Pin, Settle, Snooze and Wake run the bulk thread actions on its threads. */
+export async function runThreadGroupHeadingAction(
+  heading: ThreadListGroupHeading,
+  choice: Exclude<ThreadGroupHeadingAction, "snooze"> | { readonly snoozedUntil: string },
+) {
+  const plan = resolveThreadGroupHeadingAction({
+    heading,
+    action: typeof choice === "string" ? choice : "snooze",
+    threads: liveThreads(),
+    now: new Date().toISOString(),
+  });
+  switch (plan.kind) {
+    case "pin":
+      return void (await Actions.pinThreads(plan.threads));
+    case "unpin":
+      return void (await Actions.unpinThreads(plan.threads));
+    case "settle":
+      return void (await Actions.settleThreads(plan.threads));
+    case "unsettle":
+      return void (await Actions.unsettleThreads(plan.threads));
+    case "unsnooze":
+      return void (await Actions.unsnoozeThreads(plan.threads));
+    case "snooze":
+      if (typeof choice !== "string")
+        await Actions.snoozeThreads(plan.threads, choice.snoozedUntil);
+      return;
+    case "cannot-snooze":
+      alert(m(msg("Could not snooze group")), m(plan.reason));
+  }
+}
+
+function destinationTitle(destination: ThreadGroupDestination): string {
+  return destination.environmentLabel === null
+    ? destination.projectLabel
+    : `${destination.projectLabel} · ${destination.environmentLabel}`;
+}
+
+export function startNewThreadInGroup(group: ThreadGroup, destination: ThreadGroupDestination) {
+  beginNewChatInGroup(destination.projectRef, group);
+  openNewChatWithDraft();
+}
+
+/** The ⋯ menu has no submenus, so a group on several projects asks for one in a sheet. */
+export async function chooseNewThreadInGroup(
+  group: ThreadGroup,
+  destinations: ReadonlyArray<ThreadGroupDestination>,
+): Promise<void> {
+  const index =
+    destinations.length === 1
+      ? 0
+      : await chooseOption(
+          m(msg("New thread in group")),
+          destinations.map((destination) => ({
+            title: destinationTitle(destination),
+            selected: false,
+          })),
+        );
+  const destination = destinations[index];
+  if (destination) startNewThreadInGroup(group, destination);
 }

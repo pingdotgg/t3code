@@ -1,6 +1,12 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
+import {
+  deadlineStore,
+  durationClock,
+  recordServerClock,
+  secondTick,
+  toServerClock,
+} from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -51,6 +57,41 @@ describe("secondTick", () => {
 
 describe("server clock", () => {
   const HOUR = 3_600_000;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["ahead", HOUR],
+    ["behind", -HOUR],
+  ])("times a duration the host started while its clock runs %s", (name, skewMs) => {
+    const now = 10 * HOUR;
+    vi.useFakeTimers({ now });
+    const environmentId = EnvironmentId.make(`duration-${name}`);
+    const startedAtMs = now + skewMs;
+    recordServerClock(environmentId, {
+      serverTimeMs: startedAtMs,
+      requestedAtMs: now,
+      receivedAtMs: now,
+    });
+    const clock = durationClock(environmentId, startedAtMs);
+    const elapsedMs = () => clock.getSnapshot() - startedAtMs;
+    const listener = vi.fn();
+    const unsubscribe = clock.subscribe(listener);
+
+    vi.advanceTimersByTime(300);
+    expect(elapsedMs()).toBe(300);
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    vi.advanceTimersByTime(9_700);
+    expect(elapsedMs()).toBe(10_000);
+    listener.mockClear();
+    vi.advanceTimersByTime(2_500);
+    expect(elapsedMs()).toBe(12_000);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
 
   it("counts from a host clock running ahead, minus only the reply's latency", () => {
     const environmentId = EnvironmentId.make("ahead");
