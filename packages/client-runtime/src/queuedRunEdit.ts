@@ -7,10 +7,6 @@ import type { M } from "gt-i18n";
  */
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -88,36 +84,6 @@ export function queuedRunEditBlockedReason(
   return input.openQuestionCount > 0
     ? resolve(msg("Answer the question to edit queued messages"))
     : null;
-}
-
-/**
- * What an edit added after a message whose original text was already sent, so the composer does not
- * offer that text again. Null when it must stay whole: a fragment of a rewrite, or words put before
- * or inside the message, make no sense alone, and an addition can lean on a chip in the original.
- */
-export function queuedEditAddition(
-  originalText: string,
-  editedText: string,
-  /** Chips of attachments that went with the original; removing one changes the message. */
-  sentChipIds: ReadonlySet<string> = new Set(),
-): string | null {
-  const keptChipIds = new Set(
-    collectComposerContextReferences(editedText).map((reference) => reference.contextId as string),
-  );
-  const withoutSentChips = (text: string) =>
-    replaceComposerContextReferences(text, (reference) =>
-      sentChipIds.has(reference.contextId) ? "" : reference.source,
-    ).trim();
-  const removedChip = collectComposerContextReferences(originalText).some(
-    ({ contextId }) => sentChipIds.has(contextId) && !keptChipIds.has(contextId),
-  );
-  if (removedChip) return null;
-  const original = withoutSentChips(originalText);
-  const edited = withoutSentChips(editedText);
-  if (original.length === 0 || !edited.startsWith(original)) return null;
-  if (edited === original) return "";
-  if (collectComposerContextReferences(original).length > 0) return null;
-  return /^[,.;:!?]*\s+(\S[^]*)$/u.exec(edited.slice(original.length))?.[1] ?? null;
 }
 
 /** The records a save sends, where an annotation no longer names a screenshot the edit removed. */

@@ -435,7 +435,7 @@ it("attaches a document pasted on iOS under its original name, within the server
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({
-  globalVoiceSession: { cancel: vi.fn(), continueInDraft: () => {} },
+  globalVoiceSession: { cancel: vi.fn(), isActive: () => false, continueInDraft: () => {} },
 }));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {

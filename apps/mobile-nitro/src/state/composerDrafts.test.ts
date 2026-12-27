@@ -218,7 +218,7 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({
-  globalVoiceSession: { cancel: vi.fn(), continueInDraft: () => {} },
+  globalVoiceSession: { cancel: vi.fn(), isActive: () => false, continueInDraft: () => {} },
 }));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({

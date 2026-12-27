@@ -72,7 +72,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { randomUUID } from "../../lib/utils";
-import { moveVoiceInputToDraft } from "../../speech/voiceInputSession";
+import { hasActiveVoiceInput, moveVoiceInputToDraft } from "../../speech/voiceInputSession";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
@@ -482,7 +482,7 @@ export function useQueuedRunEdit(input: {
           const recovery = recoverQueuedMessageEdit({
             editTarget,
             threadTarget: threadDraftTarget,
-            originalSent,
+            dictating: hasActiveVoiceInput(composerTargetKey(editTarget)),
             originalText: edit.originalText,
             ...(edit.originalModelSelection
               ? { originalModelSelection: edit.originalModelSelection }
@@ -497,13 +497,13 @@ export function useQueuedRunEdit(input: {
                 : [],
             ),
           });
-          const stillSpeaking = moveVoiceInputToDraft(composerTargetKey(editTarget), {
+          moveVoiceInputToDraft(composerTargetKey(editTarget), {
             ownerKey: composerTargetKey(threadDraftTarget),
             readStoredText: () => readComposerDraftPrompt(threadDraftTarget),
             commitStoredText: (text) =>
               useComposerDraftStore.getState().setPrompt(threadDraftTarget, text),
           });
-          if (recovery === "clean" && !stillSpeaking) return;
+          if (recovery === "clean") return;
           const title = appAtomRegistry.get(
             environmentThreadShells.threadShellAtom(threadRef),
           )?.title;
@@ -516,23 +516,19 @@ export function useQueuedRunEdit(input: {
                   ? m(msg("The original message was already sent"))
                   : m(msg`The original message in “${{ title }}” was already sent`),
               description:
-                recovery === "clean"
-                  ? m(msg("Your recording continues in the composer."))
-                  : recovery === "added"
-                    ? m(msg("Only what you added is in the composer."))
-                    : recovery === "kept" && originalSent
-                      ? m(
-                          msg(
-                            "Your full edited version is in the composer. Sending it repeats the message.",
-                          ),
-                        )
-                      : title === undefined
-                        ? recovery === "kept"
-                          ? m(msg("Your unsaved edit was kept in the composer."))
-                          : m(msg("Your unsaved edit was discarded."))
-                        : recovery === "kept"
-                          ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                          : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                recovery === "kept" && originalSent
+                  ? m(
+                      msg(
+                        "Your full edit is in the composer. Check it before you send, so the agent doesn't get the same text twice.",
+                      ),
+                    )
+                  : title === undefined
+                    ? recovery === "kept"
+                      ? m(msg("Your unsaved edit was kept in the composer."))
+                      : m(msg("Your unsaved edit was discarded."))
+                    : recovery === "kept"
+                      ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                      : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },

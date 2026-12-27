@@ -803,15 +803,13 @@ it("finishes a recording in the thread's draft, unsent, when the queued edit it 
   await act(async () => {
     mocks.voice.submitAfterDictation(submit);
     mocks.storedDraft = null;
-    expect(
-      moveVoiceInputToDraft("edit", {
-        ownerKey: "thread",
-        readStoredText: () => mocks.storedDraft ?? "",
-        commitStoredText: (text) => {
-          mocks.storedDraft = text;
-        },
-      }),
-    ).toBe(true);
+    moveVoiceInputToDraft("edit", {
+      ownerKey: "thread",
+      readStoredText: () => mocks.storedDraft ?? "",
+      commitStoredText: (text) => {
+        mocks.storedDraft = text;
+      },
+    });
     await screen.rerender(<Probe ownerKey="other-thread" persistent />);
   });
   await vi.waitFor(() => expect(mocks.storedDraft).toBe("dictated"));

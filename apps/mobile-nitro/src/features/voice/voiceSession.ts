@@ -267,6 +267,10 @@ class GlobalVoiceSession {
     this.controller?.cancel();
   }
 
+  isActive(ownerKey: string): boolean {
+    return this.target?.ownerKey === ownerKey && voiceInputBlocksSubmission(this.snapshot.state);
+  }
+
   /**
    * The queued edit being dictated into closed, and the thread's own draft, holding `text`, takes
    * the rest. A queued send was for the edit, so it is dropped.

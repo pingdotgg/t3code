@@ -22,7 +22,6 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   makeQueuedRunEditStore,
-  queuedEditAddition,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
   type QueuedRunsAtom,
@@ -32,6 +31,7 @@ import {
 import { referencedComposerContext, uploadedComposerContext } from "../lib/composerContext";
 import {
   createVoiceInputTarget,
+  hasActiveVoiceInput,
   moveVoiceInputToDraft,
 } from "../features/voice-input/voiceInputSession";
 import { uuidv4 } from "../lib/uuid";
@@ -126,27 +126,17 @@ export function useQueuedRunEditSaving(threadKey: string | null): boolean {
  * on in the thread's composer, after anything already there, and the thread
  * says so, wherever the user is when it happens.
  */
-function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent: boolean): void {
+function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit): void {
   const editDraftKey = queuedEditDraftKey(threadKey, edit.runId);
   const editDraft = getComposerDraftSnapshot(editDraftKey);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
   const startedIds = new Set(
     edit.context?.records.flatMap((record) => ("attachmentId" in record ? [record.contextId] : [])),
   );
-  const withoutStarted = (text: string) =>
-    replaceComposerContextReferences(text, (ref) =>
-      startedIds.has(ref.contextId) ? "" : ref.source,
-    );
-  const editedText = withoutStarted(editDraft.text);
-  const addition =
-    originalSent && edit.removedExistingAttachment !== true
-      ? queuedEditAddition(edit.originalText, editDraft.text, startedIds)
-      : null;
+  const recoveredText = replaceComposerContextReferences(editDraft.text, (ref) =>
+    startedIds.has(ref.contextId) ? "" : ref.source,
+  );
   const importing = hasComposerAttachmentImports(editDraftKey);
-  const addsNothing = addition === "" && editDraft.attachments.length === 0 && !importing;
-  // The agent has the original text, so only what the edit added to it goes back.
-  const keepsAddition = addition !== null && !addsNothing;
-  const recoveredText = keepsAddition ? addition : editedText;
   const editRestorable =
     recoveredText.trim().length > 0 || editDraft.attachments.length > 0 || importing;
   const modelChanged =
@@ -154,8 +144,10 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent:
     !Equal.equals(editDraft.modelSelection, edit.modelSelection);
   const recovery = resolveQueuedEditExit({
     editChanged:
+      // Speech becomes text only once it stops, so until then the edit looks unchanged.
+      hasActiveVoiceInput(editDraftKey) ||
       modelChanged ||
-      (editDraft.text !== edit.originalText && !addsNothing) ||
+      editDraft.text !== edit.originalText ||
       editDraft.attachments.length > 0 ||
       importing ||
       edit.removedExistingAttachment === true,
@@ -179,7 +171,7 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent:
     moveComposerAttachmentImports(editDraftKey, threadKey);
   }
   clearComposerDraft(editDraftKey, { deferAttachmentCleanup: recovery === "kept" });
-  const stillSpeaking = moveVoiceInputToDraft(editDraftKey, {
+  moveVoiceInputToDraft(editDraftKey, {
     ...createVoiceInputTarget(
       threadKey,
       () => getComposerDraftSnapshot(threadKey).text,
@@ -194,16 +186,12 @@ function exitQueuedRunEdit(threadKey: string, edit: QueuedRunEdit, originalSent:
     ),
     readResetGeneration: () => readComposerDraftResetGeneration(threadKey),
   });
-  if (recovery === "clean" && !stillSpeaking) return;
+  if (recovery === "clean") return;
   setThreadComposerError(
     threadKey,
-    recovery === "clean"
-      ? msg("That message already started. Your recording continues in the composer.")
-      : recovery === "kept" && keepsAddition
-        ? msg("That message already started. Only what you added is in the composer.")
-        : recovery === "kept"
-          ? msg("That message already started. Your edit is back in the composer.")
-          : msg("That message already started, so the edit was discarded."),
+    recovery === "kept"
+      ? msg("That message already started. Your edit is back in the composer.")
+      : msg("That message already started, so the edit was discarded."),
   );
 }
 

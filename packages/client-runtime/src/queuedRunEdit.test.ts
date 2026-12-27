@@ -1,5 +1,3 @@
-import { ComposerContextId } from "@t3tools/contracts/composerContext";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { RunId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -8,7 +6,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
-  queuedEditAddition,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
@@ -55,30 +52,6 @@ describe("resolveQueuedEditExit", () => {
     expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: true })).toBe("kept");
     expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: false })).toBe("discarded");
   });
-});
-
-describe("queuedEditAddition", () => {
-  it.each([
-    ["Fix the bug", "Fix the bug and add a test", "and add a test"],
-    ["Fix the bug", "Fix the bug.\n\nThen bump the version ", "Then bump the version"],
-    ["Fix the bug", "Fix the bug ", ""],
-    ["Fix the bug", "Fix the bugs", null],
-    ["Deploy", "Do not deploy", null],
-    ["Deploy", "Only then Deploy", null],
-    ["", "New text", null],
-  ])("of %j edited to %j is %j", (original, edited, addition) => {
-    expect(queuedEditAddition(original, edited)).toBe(addition);
-  });
-});
-
-it("keeps an edit whole when it removed an attachment that was sent", () => {
-  const contextId = ComposerContextId.make("image-shot");
-  const chip = formatComposerContextReference({ contextId, kind: "image", label: "shot.png" });
-  const sent = new Set([contextId]);
-  expect(queuedEditAddition(`Fix ${chip} this`, "Fix this", sent)).toBeNull();
-  expect(queuedEditAddition(`Fix this ${chip}`, `Fix this ${chip} and that`, sent)).toBe(
-    "and that",
-  );
 });
 
 describe("makeQueuedRunEditStore", () => {

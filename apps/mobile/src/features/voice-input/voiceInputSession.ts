@@ -89,9 +89,16 @@ export function createVoiceInputTarget(
 
 let activeVoiceSession: VoiceInputSession | null = null;
 
-/** Moves voice input out of a closing draft; true while it is still recording or transcribing. */
-export function moveVoiceInputToDraft(ownerKey: string, draft: VoiceInputTarget): boolean {
-  return activeVoiceSession?.moveToDraft(ownerKey, draft) ?? false;
+export function hasActiveVoiceInput(ownerKey: string): boolean {
+  return (
+    activeVoiceSession?.ownerKey === ownerKey &&
+    voiceInputBlocksSubmission(activeVoiceSession.controller.currentState)
+  );
+}
+
+/** Moves voice input out of a closing draft. */
+export function moveVoiceInputToDraft(ownerKey: string, draft: VoiceInputTarget): void {
+  activeVoiceSession?.moveToDraft(ownerKey, draft);
 }
 
 /**
@@ -234,11 +241,11 @@ export class VoiceInputSession {
   }
 
   /** The draft for `ownerKey` is closing, but what is being said goes on into `draft`. */
-  moveToDraft(ownerKey: string, draft: VoiceInputTarget): boolean {
+  moveToDraft(ownerKey: string, draft: VoiceInputTarget): void {
     const phase = this.controller.currentState.phase;
-    if (this.target === null || this.ownerKey !== ownerKey || phase === "idle") return false;
+    if (this.target === null || this.ownerKey !== ownerKey || phase === "idle") return;
     const captured = draft.readDraft();
-    if (captured === null) return false;
+    if (captured === null) return;
     // A queued send was for the closed draft; the transcript waits for the user in this one.
     this.pendingSend = null;
     this.transcript = null;
@@ -251,7 +258,6 @@ export class VoiceInputSession {
     this.startRevision = draft.readResetGeneration?.() ?? captured.text;
     this.controller.moveToDraft(captured);
     this.publish({ ...this.snapshot, ownerKey: draft.ownerKey, pendingSendOwnerKey: null });
-    return voiceInputBlocksSubmission(this.controller.currentState);
   }
 
   // The first visible note starts the deadline. Moving between the composer and pill

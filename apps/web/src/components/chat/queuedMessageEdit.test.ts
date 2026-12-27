@@ -256,34 +256,11 @@ describe("queued message file edits", () => {
     },
   );
 
-  it.each([
-    {
-      edit: "added text",
-      sent: true,
-      text: "Original message and more",
-      result: "added",
-      kept: "and more",
-    },
-    {
-      edit: "added text to a removed message",
-      sent: false,
-      text: "Original message and more",
-      result: "kept",
-      kept: "Original message and more",
-    },
-  ])("does not offer a sent original again after $edit", ({ sent, text, result, kept }) => {
+  it("keeps the whole message when the edit was only being dictated", () => {
     const store = useComposerDraftStore.getState();
-    store.setPrompt(editTarget, text);
-    expect(
-      recoverQueuedMessageEdit({
-        editTarget,
-        threadTarget,
-        originalText: "Original message",
-        originalReplyTo: null,
-        originalSent: sent,
-      }),
-    ).toBe(result);
-    expect(store.getComposerDraft(threadTarget)?.prompt).toBe(kept);
+    store.setPrompt(editTarget, originalMessage.originalText);
+    expect(recoverQueuedMessageEdit({ ...originalMessage, dictating: true })).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe(originalMessage.originalText);
   });
 
   it("adds an edit that is only text after a separate draft", () => {

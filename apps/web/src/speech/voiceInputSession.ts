@@ -435,9 +435,8 @@ export class VoiceInputSession {
   }
 
   /** The draft for `ownerKey` is closing, but what is being said goes on into `draft`. */
-  moveToDraft(ownerKey: string, draft: StoredVoiceDraft): boolean {
-    if (this.disposed || this.target?.ownerKey !== ownerKey || this.state.phase === "idle")
-      return false;
+  moveToDraft(ownerKey: string, draft: StoredVoiceDraft): void {
+    if (this.disposed || this.target?.ownerKey !== ownerKey || this.state.phase === "idle") return;
     // A queued send was for the closed draft; the transcript waits for the user in this one.
     this.pendingSubmission = null;
     const readDraft = () => {
@@ -454,7 +453,6 @@ export class VoiceInputSession {
     };
     this.controller.moveToDraft({ ownerKey: draft.ownerKey, ...readDraft() });
     this.publish({ ...this.snapshot, target: this.target, sendPending: false });
-    return voiceInputBlocksSubmission(this.state);
   }
 
   dispose(): void {
@@ -492,13 +490,9 @@ export function hasActiveVoiceInput(ownerKey: string): boolean {
   return false;
 }
 
-/** Moves voice input out of a closing draft; true while it is still recording or transcribing. */
-export function moveVoiceInputToDraft(ownerKey: string, draft: StoredVoiceDraft): boolean {
-  let active = false;
-  for (const session of sessions.keys()) {
-    if (session.moveToDraft(ownerKey, draft)) active = true;
-  }
-  return active;
+/** Moves voice input out of a closing draft. */
+export function moveVoiceInputToDraft(ownerKey: string, draft: StoredVoiceDraft): void {
+  for (const session of sessions.keys()) session.moveToDraft(ownerKey, draft);
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
