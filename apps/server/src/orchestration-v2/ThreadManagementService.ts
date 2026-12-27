@@ -74,6 +74,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -454,6 +455,7 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
     unmatchedKind: Schema.optional(
       Schema.Literals(["finished", "never_listed", "foreground_subagent"]),
     ),
+    awaited: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -466,7 +468,10 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
       case "unavailable":
         return "This thread has no live provider session.";
       case "failed":
-        return "Failed to update the awaited background work.";
+        if (this.awaited === false) {
+          return "T3 did not record this change: the session was too busy to answer. Call `t3_background_wait` again with the same input.";
+        }
+        return "T3 did not record this change: the session was too busy to answer. Until a wait is recorded, this thread shows as done while the work still runs. Call `t3_background_wait` again with the same IDs before you end your turn, more than once if needed.";
       case "unmatched":
         if (this.unmatchedKind === "foreground_subagent") {
           return "T3 recorded this wait, but it cannot wake you: Claude Code stops these tasks as soon as the subagent that started them ends its turn. If you are that subagent, do not end your turn yet. Wait for them within this turn, read their output, then report.";
@@ -1344,6 +1349,53 @@ const make = Effect.gen(function* () {
     return { runId: run.id };
   });
 
+  const readDelegatedWorkRecords = (
+    input: Pick<ThreadManagementWaitInput, "projectId" | "threadId">,
+  ) =>
+    getProjectThreadRecords(
+      input,
+      ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
+      {
+        messageRoles: ["user"],
+        monitorNotificationsOnly: true,
+        runtimeRequestStatuses: ["pending"],
+      },
+    );
+  // Remote follow-ups can wait on different runs of one thread, and an update rechecks them all.
+  // Checks that queue behind a read share the next one. It starts after each of them asked, so it
+  // is as fresh as a read of their own.
+  const delegatedWorkReads = yield* RcMap.make({
+    lookup: (_thread: Pick<ThreadManagementWaitInput, "projectId" | "threadId">) =>
+      Effect.sync(() => ({
+        lock: Semaphore.makeUnsafe(1),
+        started: 0,
+        latest: undefined as
+          | {
+              readonly read: number;
+              readonly records: Effect.Success<ReturnType<typeof readDelegatedWorkRecords>>;
+            }
+          | undefined,
+      })),
+  });
+  const readDelegatedWork = Effect.fnUntraced(function* (input: ThreadManagementWaitInput) {
+    const shared = yield* RcMap.get(delegatedWorkReads, {
+      projectId: input.projectId,
+      threadId: input.threadId,
+    });
+    const startedBefore = shared.started;
+    return yield* shared.lock.withPermit(
+      Effect.gen(function* () {
+        if (shared.latest === undefined || shared.latest.read <= startedBefore) {
+          // Lets the other checks that the same update woke queue behind this one.
+          yield* Effect.yieldNow;
+          const read = ++shared.started;
+          shared.latest = { read, records: yield* readDelegatedWorkRecords(input) };
+        }
+        return shared.latest.records;
+      }),
+    );
+  }, Effect.scoped);
+
   const waitForThread: ThreadManagementServiceShape["waitForThread"] = Effect.fn(
     "ThreadManagementService.waitForThread",
   )(function* (input) {
@@ -1503,15 +1555,7 @@ const make = Effect.gen(function* () {
     const delegatedWorkResult = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
       // A named run removed before it started has no work; another run's reply is not its answer.
       if (input.runId !== undefined && neverStarted(run)) return { resultRun: run, runs: [] };
-      const all = yield* getProjectThreadRecords(
-        input,
-        ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
-        {
-          messageRoles: ["user"],
-          monitorNotificationsOnly: true,
-          runtimeRequestStatuses: ["pending"],
-        },
-      );
+      const all = yield* readDelegatedWork(input);
       // A run's work is its own tasks and the wakes they lead to, not what a message sent to the
       // thread after it started: that would hold it until the whole queue drains. A later run
       // counts when it continues a counted run or wakes for one. Notifications without a source
@@ -2478,6 +2522,7 @@ const make = Effect.gen(function* () {
             new ThreadManagementBackgroundWaitError({
               threadId: input.threadId,
               reason: "failed",
+              awaited: input.awaited,
               cause,
             }),
         ),
