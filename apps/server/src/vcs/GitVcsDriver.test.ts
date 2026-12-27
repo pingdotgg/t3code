@@ -2007,18 +2007,27 @@ it.effect.each(["full", "targeted"] as const)(
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
       const nested = path.join(cwd, "nested");
       yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
-      // Tracked but already deleted before the turn, which then writes it again.
       const deleted = path.join(cwd, "deleted.log");
-      yield* fs.writeFileString(deleted, "committed\n");
-      yield* git(["add", "-f", "deleted.log"]);
-      yield* git(["commit", "-qm", "log"]);
-      yield* fs.remove(deleted);
+      if (restore === "full") {
+        // An older commit that untracked the file says nothing about the checkpoint.
+        yield* fs.writeFileString(path.join(cwd, ".env"), "OLD\n");
+        yield* git(["add", "-f", ".env"]);
+        yield* git(["commit", "-qm", "track"]);
+        yield* git(["rm", "-q", ".env"]);
+        yield* git(["commit", "-qm", "untrack"]);
+      } else {
+        // Tracked but already deleted before the turn, which then writes it again.
+        yield* fs.writeFileString(deleted, "committed\n");
+        yield* git(["add", "-f", "deleted.log"]);
+        yield* git(["commit", "-qm", "log"]);
+        yield* fs.remove(deleted);
+      }
       yield* fs.makeDirectory(nested);
       yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
       yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
-      yield* fs.writeFileString(deleted, "turn\n");
+      if (restore === "targeted") yield* fs.writeFileString(deleted, "turn\n");
       yield* git(["add", "-f", ".env", "added.txt"]);
       if (restore === "full") {
         // Left in place, the turn's own rules would expose the nested file to clean.

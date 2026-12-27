@@ -3678,7 +3678,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-c",
             "log.showSignature=false",
             "log",
-            "-1",
+            "--no-walk",
             "--format=",
             "--first-parent",
             "-m",
