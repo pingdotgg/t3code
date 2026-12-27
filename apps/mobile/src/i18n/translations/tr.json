@@ -2002,7 +2002,7 @@
   "cfd279766f78330b": ["Oturum açıldı. Uygulamanın yüklü olduğu depolarda ", ["host"], " istekleri uygulamanın daha yüksek hız sınırını kullanır."],
   "052f42fe57914893": "Bir organizasyona yükle",
   "e3a01750ea5d09a5": [["code"], " kodunu girin"],
-  "f3cd1ab45268f350": "çekme istekleri ve içerikler için okuma ve yazma erişimi",
+  "f3cd1ab45268f350": "pull request'ler ve içerikler için okuma ve yazma erişimi",
   "ec874032cb3e8997": ["Buraya kaydedilen token, ", ["envVar"], " ve ", ["cliName"], " oturum açma bilgisinden önce kullanılır; böylece ", ["provider"], ", ", ["cliLabel"], " olmadan da çalışır. Buna ", ["access"], " verin."],
   "bded2f25f574dd1f": "Ana makine",
   "6371c4980ed6d89a": [["provider"], " token'ı"],
@@ -3226,7 +3226,7 @@
     ]
   ],
   "0cf800d9fc9b0151": [["runtime", "select", { "codex": [["names"], " kullanmak için Codex CLI'ı ", ["version"], " veya daha yeni bir sürüme güncelleyin."], "other": [["names"], " kullanmak için ", ["providerName"], " sürümünü ", ["version"], " veya daha yeni bir sürüme güncelleyin."] }]],
-  "304d81d7536cfb68": "Karma",
+  "304d81d7536cfb68": "Karışık",
   "1e827ff95187f71f": "Hazır",
   "8eacea665a81477b": "Kurulmamış",
   "c48010c7d9c100a0": [["count", "plural", { "one": [["count"], " oturum açma gerektiriyor"], "other": [["count"], " oturum açma gerektiriyor"] }]],
@@ -3621,8 +3621,8 @@
   "5862b59a59f2ffb3": "Taslağınız burada kalır. Vazgeçip yeniden gönderirseniz ayrı bir yan sohbet başlar.",
   "a7176246592abe76": "Yalnızca görüntüleme",
   "12be08143e973c23": "Kapalı",
-  "e057f123111a678b": [["count", "plural", { "one": ["Her ", ["count"], " dakikada bir"], "other": ["Her ", ["count"], " dakikada bir"] }]],
-  "f0dc72d44eabad5a": [["count", "plural", { "one": ["Her ", ["count"], " saniyede bir"], "other": ["Her ", ["count"], " saniyede bir"] }]],
+  "e057f123111a678b": [["count", "plural", { "one": [["count"], " dakikada bir"], "other": [["count"], " dakikada bir"] }]],
+  "f0dc72d44eabad5a": [["count", "plural", { "one": [["count"], " saniyede bir"], "other": [["count"], " saniyede bir"] }]],
   "bed764f3d7060bcc": "Önbellek süresi dolmadan önce",
   "f20ee2c76af24213": "Adresi girin.",
   "c020430e7b7833a0": "Kullanıcı adı veya parola içermeyen bir http:// veya https:// URL'si girin.",
@@ -4344,7 +4344,7 @@
   "be81ceabbb653b72": [["label"], " düzenleniyor"],
   "0f8f5455c3cd666f": [["label"], " oluşturuldu"],
   "e33b2780c2056117": [["label"], " düzenlendi"],
-  "c86bded629290a45": [["count", "plural", { "=1": "Bağlı çekme istekleri kontrol edildi", "other": ["Bağlı çekme istekleri ", ["count"], " kez kontrol edildi"] }]],
+  "c86bded629290a45": [["count", "plural", { "=1": "Bağlı pull request'ler kontrol edildi", "other": ["Bağlı pull request'ler ", ["count"], " kez kontrol edildi"] }]],
   "79d29ded1c1edcd8": [["count", "plural", { "one": [["count"], " dosya okundu"], "other": [["count"], " dosya okundu"] }]],
   "edfda0363ba491fd": [["count", "plural", { "one": [["count"], " dosya değiştirildi"], "other": [["count"], " dosya değiştirildi"] }]],
   "cb21c831f0c34e8f": [["count", "plural", { "one": [["count"], " komut çalıştırıldı"], "other": [["count"], " komut çalıştırıldı"] }]],
@@ -4374,7 +4374,9 @@
       }
     ]
   ],
-  "a4b5b7841fdcc45a": [["status", "select", { "completed": "Çekme istekleri bağlandı", "declined": "Çekme isteklerini bağlama reddedildi", "failed": "Çekme istekleri bağlanamadı", "inProgress": "Çekme istekleri bağlanıyor", "other": "Çekme istekleri bağlanıyor", "stopped": "Çekme isteklerini bağlama durduruldu" }]],
+  "a4b5b7841fdcc45a": [
+    ["status", "select", { "completed": "Pull request'ler bağlandı", "declined": "Pull request'leri bağlama reddedildi", "failed": "Pull request'ler bağlanamadı", "inProgress": "Pull request'ler bağlanıyor", "other": "Pull request'ler bağlanıyor", "stopped": "Pull request'leri bağlama durduruldu" }]
+  ],
   "f1a91fd5242051eb": [
     [
       "status",
@@ -4408,12 +4410,12 @@
       "status",
       "select",
       {
-        "completed": "Duruma göre çekme isteklerinin bağlantısı kaldırıldı",
-        "declined": "Duruma göre çekme isteklerinin bağlantısını kaldırma reddedildi",
-        "failed": "Duruma göre çekme isteklerinin bağlantısı kaldırılamadı",
-        "inProgress": "Duruma göre çekme isteklerinin bağlantısı kaldırılıyor",
-        "other": "Duruma göre çekme isteklerinin bağlantısı kaldırılıyor",
-        "stopped": "Duruma göre çekme isteklerinin bağlantısını kaldırma durduruldu"
+        "completed": "Duruma göre pull request'lerin bağlantısı kaldırıldı",
+        "declined": "Duruma göre pull request'lerin bağlantısını kaldırma reddedildi",
+        "failed": "Duruma göre pull request'lerin bağlantısı kaldırılamadı",
+        "inProgress": "Duruma göre pull request'lerin bağlantısı kaldırılıyor",
+        "other": "Duruma göre pull request'lerin bağlantısı kaldırılıyor",
+        "stopped": "Duruma göre pull request'lerin bağlantısını kaldırma durduruldu"
       }
     ]
   ],
@@ -4422,12 +4424,12 @@
       "status",
       "select",
       {
-        "completed": "Bağlı çekme istekleri kontrol edildi",
-        "declined": "Bağlı çekme isteklerini kontrol etme reddedildi",
-        "failed": "Bağlı çekme istekleri kontrol edilemedi",
-        "inProgress": "Bağlı çekme istekleri kontrol ediliyor",
-        "other": "Bağlı çekme istekleri kontrol ediliyor",
-        "stopped": "Bağlı çekme isteklerini kontrol etme durduruldu"
+        "completed": "Bağlı pull request'ler kontrol edildi",
+        "declined": "Bağlı pull request'leri kontrol etme reddedildi",
+        "failed": "Bağlı pull request'ler kontrol edilemedi",
+        "inProgress": "Bağlı pull request'ler kontrol ediliyor",
+        "other": "Bağlı pull request'ler kontrol ediliyor",
+        "stopped": "Bağlı pull request'leri kontrol etme durduruldu"
       }
     ]
   ],
@@ -4480,7 +4482,7 @@
   "8fa9e0fcb3e18af0": [
     ["status", "select", { "completed": "Bir inceleme rehberi okundu", "declined": "Bir inceleme rehberi okuma reddedildi", "failed": "Bir inceleme rehberi okunamadı", "inProgress": "Bir inceleme rehberi okunuyor", "other": "Bir inceleme rehberi okunuyor", "stopped": "Bir inceleme rehberi okuma durduruldu" }]
   ],
-  "8cd610fb84e1ef86": [["status", "select", { "completed": "Çekme istekleri arandı", "declined": "Çekme isteklerini arama reddedildi", "failed": "Çekme istekleri aranamadı", "inProgress": "Çekme istekleri aranıyor", "other": "Çekme istekleri aranıyor", "stopped": "Çekme isteklerini arama durduruldu" }]],
+  "8cd610fb84e1ef86": [["status", "select", { "completed": "Pull request'ler arandı", "declined": "Pull request'leri arama reddedildi", "failed": "Pull request'ler aranamadı", "inProgress": "Pull request'ler aranıyor", "other": "Pull request'ler aranıyor", "stopped": "Pull request'leri arama durduruldu" }]],
   "4a5012f148aa9326": [["status", "select", { "completed": "Sorunlar listelendi", "declined": "Sorunları listeleme reddedildi", "failed": "Sorunlar listelenemedi", "inProgress": "Sorunlar listeleniyor", "other": "Sorunlar listeleniyor", "stopped": "Sorunları listeleme durduruldu" }]],
   "0a1ce7036b8ea149": [["status", "select", { "completed": "Bir sorun okundu", "declined": "Bir sorunu okuma reddedildi", "failed": "Bir sorun okunamadı", "inProgress": "Bir sorun okunuyor", "other": "Bir sorun okunuyor", "stopped": "Bir sorunu okuma durduruldu" }]],
   "9d414f1923a9d925": [["status", "select", { "completed": "Bir sorun kaydı açıldı", "declined": "Sorun kaydı açma reddedildi", "failed": "Sorun kaydı açılamadı", "inProgress": "Sorun kaydı açılıyor", "other": "Sorun kaydı açılıyor", "stopped": "Sorun kaydı açma durduruldu" }]],
@@ -5188,7 +5190,7 @@
   "de704e778acd2c95": "Terminalleri kullan",
   "ee4e0ab2332a0cc5": "Terminaller oluştur ve çalışan kabuklara girdi gönder.",
   "54c8274338c255ec": "Kaynak denetimini değiştir",
-  "f66e29b8b0fff02b": "Commit ve push yap, dalları ve depoları yönet, çekme isteklerini değiştir.",
+  "f66e29b8b0fff02b": "Commit ve push yap, dalları ve depoları yönet, pull request'leri değiştir.",
   "1d97fd51ea7cfe62": "Dosyaları oku",
   "58d242340f308726": "Ana makine dosyalarına göz at, çalışma alanlarında arama yap ve yerel değişiklikleri incele.",
   "96abb2b9f5588524": "Dosyalara yaz",
@@ -5277,9 +5279,9 @@
   "f6dd82054d2c8b75": ["Durdurduğunuzda, ", ["environment"], " kaydı OpenRouter'a gönderir. Modelinizi kimin çalıştıracağını OpenRouter seçer. T3 sıfır veri saklama talep eder; OpenRouter hesabınız güvenlik amaçlı saklamaya izin veriyor olabilir."],
   "3dddfb8a85fbfab9": ["Durdurduğunuzda, ", ["environment"], " kaydınızı ve proje adları dahil sözcük ipuçlarınızı ", ["provider"], " sağlayıcısına gönderir."],
   "dd12e4956281f080": "Pull request bağla",
-  "ed7f90b692b42cde": "Çekme isteklerini bağla",
+  "ed7f90b692b42cde": "Pull request'leri bağla",
   "766eecc1c2a407e8": "Pull request bağlantısını kaldır",
-  "9b207e808b17bba9": "Çekme isteklerinin bağlantısını duruma göre kaldır",
+  "9b207e808b17bba9": "Pull request'lerin bağlantısını duruma göre kaldır",
   "390ef0d79b238cff": "Bağlı pull request'leri kontrol et",
   "29489e2aaa5dfbda": "Bir pull request'i izle",
   "3d0a4088eec48975": "Pull request izlemeyi durdur",
@@ -6038,7 +6040,7 @@
   "ccb1bd8c7385aa66": "Sorun yükleniyor",
   "115e0df4e8da2704": "Atananlar",
   "7dd58ad67a6de5ba": "yok",
-  "325276a3fe4e9d12": "Bağlı çekme istekleri",
+  "325276a3fe4e9d12": "Bağlı pull request'ler",
   "f7068768fdf3e96b": "Bağlı konuşmalar",
   "0cfebee8b40cdf6e": "Arşivlenmiş konuşma",
   "ab8222ce9132da09": "Açıklama",
@@ -7115,7 +7117,7 @@
   "15cf3d003cde7ed7": [{ "i": 1, "v": "v" }, " için bir neden gerekiyor."],
   "9de4e24c9273b496": "Bu bağlantı çalıştırmaları okuyabilir ancak yanıtlayamaz.",
   "f86e230035fbc5eb": "Sorunları filtrele",
-  "34bb3200495d37ad": "Çekme isteklerini filtrele",
+  "34bb3200495d37ad": "Pull request'leri filtrele",
   "51e4c77f8ed218f0": [["list", "select", { "other": "Sorun görünümü uygulanamadı", "pullRequest": "PR görünümü uygulanamadı" }]],
   "5e04eca857412078": "Cihaz filtrelerinizi kaydedemedi. Tekrar deneyin.",
   "faa750474945192c": [["list", "select", { "other": "Sorun görünümleri kaydedilemedi", "pullRequest": "PR görünümleri kaydedilemedi" }]],
@@ -7270,7 +7272,7 @@
   "9f93cd2411723c4a": "Bir konuşmaya uzun basın. Daha fazla → Gruba ekle'yi veya zaten gruplanmışsa Daha fazla → Grup'u seçin. Çatallar ve ajanların başlattığı konuşmalar otomatik olarak katılır. Alt ajanlar ayrı kalır.",
   "3842b7c563d94e76": "Bir konuşmaya uzun basın. Daha fazla (ve görünüyorsa Düzenle) altından Gruba ekle'yi veya Gruba taşı'yı seçin. Çatallar ve ajanların başlattığı konuşmalar otomatik olarak katılır. Alt ajanlar ayrı kalır.",
   "47cd1f3aafc890ef": [["count", "plural", { "one": [["shown"], " konuşma"], "other": [["shown"], " konuşma"] }]],
-  "5ca008b1629ffacb": ["Çekme istekleri: ", ["count"]],
+  "5ca008b1629ffacb": ["Pull request'ler: ", ["count"]],
   "3e9a8eef15d24479": "Grubun konuşmalarını gösterir.",
   "5de57696f3ecc2e5": "Grubun konuşmalarını gizler.",
   "f2ed9b1dffc8ebe7": "Taslağı yeni görev mesaj alanında açar.",
@@ -8044,9 +8046,9 @@
   "71f3883411c73c52": "Gereken bileşenleri kurabilmesi için tüneli o bilgisayarda bir kez açın.",
   "9015fb7c3fbd1578": [["environment"], " değiştirilemiyor"],
   "940ee98ee3c7a51e": [["count"], " ortam değiştirilemiyor"],
-  "4412335bf4a482f1": ["Karma · ", ["environment"], " ortamında kapalı"],
-  "eccdc8dd7a6b0ddd": ["Karma · ", ["environment"], " ortamında açık"],
-  "2218eeffd86ecfd6": ["Karma · ", ["total"], " ortamdan ", ["count"], " tanesinde açık"],
+  "4412335bf4a482f1": ["Karışık · ", ["environment"], " ortamında kapalı"],
+  "eccdc8dd7a6b0ddd": ["Karışık · ", ["environment"], " ortamında açık"],
+  "2218eeffd86ecfd6": ["Karışık · ", ["total"], " ortamdan ", ["count"], " tanesinde açık"],
   "e8ff40bafb2c5f3f": "T3 Connect zaman aşımına uğradı. Tekrar deneyin.",
   "a5caf3bdb8b7f889": "T3 Connect'e ulaşılamadı. Ağınızı kontrol edin.",
   "f8dffda1d3226be0": "T3 Connect kullanılamıyor. Tekrar deneyin.",
