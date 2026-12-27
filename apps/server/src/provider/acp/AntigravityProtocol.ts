@@ -952,6 +952,21 @@ const SYSTEM_MESSAGE_OPENERS = [
   `user\n${INTRODUCED_SYSTEM_MESSAGE_OPEN}`,
 ];
 const SYSTEM_MESSAGE_CLOSE = "</SYSTEM_MESSAGE>";
+const TASK_MESSAGE_HEADER_LIMIT = 512;
+const TASK_MESSAGE_HEADER = /^(?:timestamp=\d\S* )?sender=\S*\/task-\d+ (?:priority=\S+ )?content=/;
+
+/** Whether `text` starts with a task's system message; `undefined` until more of it arrives. */
+function startsTaskSystemMessage(text: string): boolean | undefined {
+  const opener = SYSTEM_MESSAGE_OPENERS.find((candidate) => text.startsWith(candidate));
+  if (opener === undefined) {
+    return SYSTEM_MESSAGE_OPENERS.some((candidate) => candidate.startsWith(text))
+      ? undefined
+      : false;
+  }
+  const header = text.slice(opener.length, opener.length + TASK_MESSAGE_HEADER_LIMIT);
+  if (TASK_MESSAGE_HEADER.test(header)) return true;
+  return header.length === TASK_MESSAGE_HEADER_LIMIT || header.includes("\n") ? false : undefined;
+}
 
 interface MarkdownFence {
   readonly indent: number;
@@ -1001,12 +1016,12 @@ function makeModelWrittenSystemMessageFilter() {
           continue;
         }
         if (line === "" && fence === undefined) {
-          const candidate = rest;
-          if (SYSTEM_MESSAGE_OPENERS.some((opener) => candidate.startsWith(opener))) {
+          const starts = startsTaskSystemMessage(rest);
+          if (starts === true) {
             inBlock = true;
             continue;
           }
-          if (SYSTEM_MESSAGE_OPENERS.some((opener) => opener.startsWith(candidate))) {
+          if (starts === undefined) {
             held = rest;
             break;
           }

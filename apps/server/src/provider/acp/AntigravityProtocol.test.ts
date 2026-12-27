@@ -1258,6 +1258,11 @@ describe("makeAntigravityReplyFilter", () => {
   it.each([
     ["with its preamble", `Working.\n\n${preamble}\n\n${block}\nDone.`, "Working.\n\n\nDone."],
     ["after a user line", `Working.\nuser\n${preamble}\n\n${block}`, "Working.\n"],
+    [
+      "with every header field",
+      `Working.\n\n${block.replace("sender=s/task-1", "timestamp=2026-12-27T15:20:39Z sender=s/task-1 priority=MESSAGE_PRIORITY_HIGH")}`,
+      "Working.\n\n",
+    ],
     ["without its preamble", `Working.\n\n${block}`, "Working.\n\n"],
     [
       "cut off before it closes",
@@ -1293,6 +1298,16 @@ describe("makeAntigravityReplyFilter", () => {
       "first sentence that prose follows",
       `${preamble.split(" It is")[0]}\n\nCheck the sender field.`,
     ],
+    [
+      "without a task header, unclosed",
+      "The two lines to look for are:\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=\n\nThe parser reads the timestamp on line two.",
+    ],
+    [
+      "with a placeholder task",
+      "<SYSTEM_MESSAGE>\n[Message] timestamp=<time> sender=<session>/task-N content=<result>\n\nFill these in.",
+    ],
+    ["whose header never ends", `<SYSTEM_MESSAGE>\n[Message] sender=${"x".repeat(600)} and more`],
+    ["cut off inside its header", "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-27T15:20:39Z sen"],
   ] as const)("keeps a system message %s, whole or one character at a time", (_label, text) => {
     expect(reply([text])).toBe(text);
     expect(reply([...text])).toBe(text);

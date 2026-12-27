@@ -3513,7 +3513,10 @@ describe("AntigravityAdapter model-written system messages", () => {
 
   it.effect("shows the next reply after a prompt ended inside a system message", () =>
     Effect.gen(function* () {
-      const chunks = ["First.\n\n<SYSTEM_MESSAGE>\n[Message] cut off", "Second, by the user"];
+      const chunks = [
+        "First.\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=cut off",
+        "Second, by the user",
+      ];
       const agy = yield* openAgyHarness({
         runtime: {
           onPrompt: Effect.fn("cutOff.onPrompt")(function* (_p, _o, ctrl) {
@@ -3556,7 +3559,7 @@ describe("AntigravityAdapter model-written system messages", () => {
               ),
             );
             yield* ctrl.emitSessionUpdate(
-              u.msg("Working.\n\n<SYSTEM_MESSAGE>\n[Message] Duration:"),
+              u.msg("Working.\n\n<SYSTEM_MESSAGE>\n[Message] sender=s/task-1 content=Duration:"),
               "worker-1",
             );
             return END_TURN;
