@@ -5,6 +5,7 @@ import {
   type SourceControlAppSignIn,
   type SourceControlDefinition,
 } from "@t3tools/source-control-core/shared/definition";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import { PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
@@ -36,6 +37,61 @@ export {
 } from "@t3tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+
+export interface ProjectRepositoryTarget {
+  readonly host: string;
+  readonly owner: string;
+  readonly name: string;
+  /** The project's `owner/name` with the identity's capitalization. */
+  readonly repository: string;
+  /** The lower-case rule key for the repository. */
+  readonly key: string;
+}
+
+/** A project's `owner/name` on its forge host, for a project on that forge. */
+export function projectRepositoryOn(
+  kind: SourceControlProviderKind,
+  identity: RepositoryIdentity | null | undefined,
+): ProjectRepositoryTarget | null {
+  const owner = identity?.owner?.trim();
+  const name = identity?.name?.trim();
+  if (!identity || identity.provider !== kind || !owner || !name) return null;
+  const repository = `${owner}/${name}`;
+  return {
+    host: sourceControlClients.changeRequestHost(identity, kind),
+    owner,
+    name,
+    repository,
+    key: repository.toLowerCase(),
+  };
+}
+
+export interface AccountRuleLabels {
+  readonly owners: Readonly<Record<string, string>>;
+  readonly repositories: Readonly<Record<string, string>>;
+}
+
+/** Display spellings for the lower-case owner and repository rule keys on `host`. */
+export function accountRuleLabels(
+  kind: SourceControlProviderKind,
+  host: string,
+  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
+): AccountRuleLabels {
+  const owners = new Map<string, string>();
+  const repositories = new Map<string, string>();
+  for (const identity of identities) {
+    const project = projectRepositoryOn(kind, identity);
+    if (project?.host !== host) continue;
+    const ownerKey = project.owner.toLowerCase();
+    const owner = owners.get(ownerKey);
+    if (owner === undefined || project.owner < owner) owners.set(ownerKey, project.owner);
+    const repository = repositories.get(project.key);
+    if (repository === undefined || project.repository < repository) {
+      repositories.set(project.key, project.repository);
+    }
+  }
+  return { owners: Object.fromEntries(owners), repositories: Object.fromEntries(repositories) };
+}
 
 const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
 

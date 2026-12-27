@@ -25,11 +25,12 @@ import {
   emptyHostAccountGroup,
   newOverrideAccount,
   nextHostAccountChoices,
-  projectRepositoryOn,
   withSavedRuleHosts,
 } from "./SourceControlAccountSettings.logic";
 import { SettingsInertControl, SettingsRow } from "./settingsLayout";
 import {
+  accountRuleLabels,
+  projectRepositoryOn,
   readHostCredentialSettings,
   sourceControlClients,
   type SourceControlDefinition,
@@ -337,7 +338,11 @@ export function SourceControlAccountSettings({
           choice?.account !== undefined && !group.selectable.includes(choice.account);
         const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
         const disabled = saving || !enabled || !writable;
-        const overrides = accountOverrides(choice);
+        const labels =
+          credentials.accountRules === true
+            ? accountRuleLabels(definition.kind, group.host, identities)
+            : undefined;
+        const overrides = accountOverrides(choice, labels);
         // Overrides only matter where there is more than one login; saved ones stay visible.
         const showOverrides =
           credentials.accountRules === true &&
@@ -583,6 +588,7 @@ export function ProjectSourceControlAccountRow({
   readonly environmentLabel: string | null;
 }) {
   const gt = useGT();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
   const project = useAtomValue(
     environmentProjects.projectAtom(scopeProjectRef(environmentId, projectId)),
   );
@@ -605,6 +611,16 @@ export function ProjectSourceControlAccountRow({
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const target =
     ruled === undefined ? null : projectRepositoryOn(ruled.kind, project?.repositoryIdentity);
+  const labels =
+    ruled === undefined || target === null
+      ? undefined
+      : accountRuleLabels(
+          ruled.kind,
+          target.host,
+          projects
+            .filter((project) => project.environmentId === environmentId)
+            .map((project) => project.repositoryIdentity),
+        );
   const auth = discovery.data?.sourceControlProviders.find(
     (provider) => provider.kind === ruled?.kind,
   )?.auth;
@@ -619,10 +635,18 @@ export function ProjectSourceControlAccountRow({
     return null;
   }
   const choice = settings.hosts[target.host];
-  const rule = choice?.repositories?.[target.repository];
+  const rule = choice?.repositories?.[target.key];
   if (group.selectable.length < 2 && rule === undefined) return null;
   const stale = rule !== undefined && !group.selectable.includes(rule);
-  const owner = target.repository.split("/")[0]!;
+  const ownerKey = target.owner.toLowerCase();
+  const owner =
+    labels !== undefined && Object.hasOwn(labels.owners, ownerKey)
+      ? (labels.owners[ownerKey] ?? target.owner)
+      : target.owner;
+  const repository =
+    labels !== undefined && Object.hasOwn(labels.repositories, target.key)
+      ? (labels.repositories[target.key] ?? target.repository)
+      : target.repository;
   const save = async (account: string | null) => {
     setSaving(true);
     await updateSettings({
@@ -632,7 +656,7 @@ export function ProjectSourceControlAccountRow({
           sourceControlHosts: {
             [ruled.kind]: {
               hosts: nextHostAccountChoices(settings.hosts, target.host, {
-                repositories: nextAccountRules(choice?.repositories, target.repository, account),
+                repositories: nextAccountRules(choice?.repositories, target.key, account),
               }),
             },
           },
@@ -668,13 +692,13 @@ export function ProjectSourceControlAccountRow({
         accounts={group.selectable}
         defaultLabel={
           <DefaultAccountLabel
-            account={effectiveHostAccount(group, choice, owner)}
+            account={effectiveHostAccount(group, choice, ownerKey)}
             revealed={revealed}
           />
         }
         revealed={revealed}
         disabled={saving || !writable || choice?.enabled === false}
-        ariaLabel={gt`${{ label }} account for ${{ repository: target.repository }}`}
+        ariaLabel={gt`${{ label }} account for ${{ repository }}`}
         onChange={(account) => void save(account)}
       />
     </div>
@@ -692,7 +716,7 @@ export function ProjectSourceControlAccountRow({
           ? gt`${{ variable: group.environmentVariable }} is set on the server, so it overrides this choice until it is unset.`
           : stale
             ? gt`The chosen login is no longer signed in, so the default account is used.`
-            : gt`The login pull requests in ${{ repository: target.repository }} are read and written as. Default follows the ${{ owner }} owner in Source control settings.`
+            : gt`The login pull requests in ${{ repository }} are read and written as. Default follows the ${{ owner }} owner in Source control settings.`
       }
       control={
         writable ? (
