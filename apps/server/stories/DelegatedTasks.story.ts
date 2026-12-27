@@ -52,6 +52,45 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
+  it.effect("a peer's follow-up to a finished child leaves the settled parent settled", () => {
+    const parent = Thread.ref("settled-followup-parent");
+    const child = Thread.ref("settled-followup-child");
+    const peer = Thread.ref("settled-followup-peer");
+    return story(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "BUILT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.settle(parent)),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(
+        Thread.send(child, "clear the old copies", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: peer,
+        }),
+      ),
+      Story.turnStarts(child, /clear the old copies/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.thread.settledOverride, "settled");
+        assert.equal(p.subagents[1]?.status, "running");
+      }),
+      Story.emit(Provider.assistantMessage(child, "CLEARED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[1]?.result, "CLEARED");
+        assert.equal(p.thread.settledOverride, "settled");
+        assert.isNotNull(p.thread.settledAt);
+        assert.lengthOf(p.runs, 2);
+      }),
+    );
+  });
+
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {
@@ -354,6 +393,62 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     name: "delegated-restart-regressions-off",
     continueThreadsAfterServerUpdate: false,
   });
+
+  const receiptStory = Story.make({
+    name: "delegated-restart-receipts",
+    continueThreadsAfterServerUpdate: false,
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
+  it.effect.each([
+    { before: "nothing else" },
+    { before: "the provider dropping it" },
+    { before: "Stop" },
+  ])(
+    "resends an accepted result unread at a restart once, unless stopped ($before)",
+    ({ before }) => {
+      const parent = Thread.ref("unread-parent");
+      const child = Thread.ref("unread-child");
+      const stopped = before === "Stop";
+      return receiptStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /REVIEW_RESULT/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+        ...(before === "the provider dropping it"
+          ? [Story.emit(Provider.noWait(Provider.steerUpdated(parent, { status: "cancelled" })))]
+          : []),
+        ...(stopped
+          ? [
+              Story.when(Thread.stop(parent)),
+              Story.call(Provider.interruptTurn, { threadId: parent }),
+            ]
+          : []),
+        Story.reconcile("startup", { abortInFlightCalls: true }),
+        ...(stopped
+          ? []
+          : [
+              Story.turnStarts(parent, /REVIEW_RESULT/),
+              Story.emit(Provider.turnCompleted(parent)),
+            ]),
+        Story.reconcile("startup"),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.runs, stopped ? 1 : 2);
+          // Nothing stays pending for a later restart to find.
+          assert.deepEqual(
+            p.turnItems.flatMap((item) => (item.type === "notification" ? [item.status] : [])),
+            stopped ? ["cancelled"] : ["interrupted", "completed"],
+          );
+        }),
+      );
+    },
+  );
 
   it.effect(
     "[PR #15323] holds a restart-cancelled child for its continuation's result before waking the parent",
