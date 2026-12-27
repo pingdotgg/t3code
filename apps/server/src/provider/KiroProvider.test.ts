@@ -322,6 +322,7 @@ describe("KiroProvider", () => {
         },
       );
       const copied = snapshot.models.find((model) => model.slug === "copied-model");
+      assert.isDefined(copied?.capabilities?.optionDescriptors);
       // A draft on `reviewer` picking this model keeps `reviewer`.
       assert.deepEqual(
         normalizeSelectionOptions(
