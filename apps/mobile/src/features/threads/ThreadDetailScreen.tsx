@@ -412,8 +412,10 @@ function ThreadViewEffects(props: {
   const config = useEnvironmentServerConfig(threadRef?.environmentId ?? null);
   const theme = useHtmlRenderTheme();
   useAtomMount(threadStreamHaptics(threadRef));
-  // The tracker follows the app state itself, so returning to the app is not a new open.
-  useAtomMount(threadVisitTracker(screenIsFocused ? props.visitRef : null));
+  // The tracker follows focus and the app state itself, so returning is not a new open.
+  const navigation = useNavigation();
+  const [threadVisitTracker] = useState(() => createScreenVisitTracker(navigation));
+  useAtomMount(threadVisitTracker(props.visitRef));
   useAtomMount(
     previewEnvironment.htmlPreviewTheme(
       config?.environment.capabilities.htmlPreviewTheme === true ? threadRef : null,
@@ -444,17 +446,28 @@ const USER_INPUT_TOGGLE_TIMING = {
   easing: Easing.out(Easing.cubic),
 };
 
-const threadVisitTracker = createThreadVisitTracker({
-  threadOpens,
-  threadShellAtom: createWakeAwareShellAtom(environmentThreadShells.threadShellAtom),
-  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
-  visit: threadEnvironment.visit,
-  // A result that lands while the app is in the background is still unread.
-  viewingAtom: Atom.make((get) => {
-    get.addFinalizer(subscribeAppState(() => get.setSelf(isAppActive())));
-    return isAppActive();
-  }).pipe(Atom.withLabel("mobile:app-viewed")),
-});
+const wakeAwareShellAtom = createWakeAwareShellAtom(environmentThreadShells.threadShellAtom);
+
+// A result that lands in the background or under another screen is still unread.
+function createScreenVisitTracker(screen: {
+  readonly isFocused: () => boolean;
+  readonly addListener: (type: "focus" | "blur", listener: () => void) => () => void;
+}) {
+  return createThreadVisitTracker({
+    threadOpens,
+    threadShellAtom: wakeAwareShellAtom,
+    sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+    visit: threadEnvironment.visit,
+    viewingAtom: Atom.make((get) => {
+      const isViewed = () => screen.isFocused() && isAppActive();
+      const update = () => get.setSelf(isViewed());
+      get.addFinalizer(subscribeAppState(update));
+      get.addFinalizer(screen.addListener("focus", update));
+      get.addFinalizer(screen.addListener("blur", update));
+      return isViewed();
+    }).pipe(Atom.withLabel("mobile:thread-viewed")),
+  });
+}
 
 // Past the composer's 180 ms height animation.
 const COMPOSER_HEIGHT_SETTLE_MS = 220;

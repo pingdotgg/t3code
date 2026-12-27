@@ -52,7 +52,11 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
+function setup(
+  threadName: string,
+  initial: Omit<Shell, "environmentId" | "id"> | null,
+  options?: { readonly visitWhileStreaming: boolean },
+) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
   const ref = { environmentId, threadId };
@@ -67,7 +71,10 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const attempts: Array<VisitThreadInput> = [];
   const sessionGenerationAtom = Atom.make(1);
   const threadOpens = makeThreadOpenLedger();
+  const viewingAtom = Atom.make(true);
   const tracker = createThreadVisitTracker({
+    ...options,
+    viewingAtom,
     threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
@@ -100,6 +107,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
     },
     reconnect: () => registry.set(sessionGenerationAtom, registry.get(sessionGenerationAtom) + 1),
     mount: () => registry.mount(tracker(ref)),
+    setViewing: (value: boolean) => registry.set(viewingAtom, value),
     setOnline: (value: boolean) => {
       online = value;
     },
@@ -144,6 +152,26 @@ it("sends an unseen completion without waiting for the throttle", () => {
   });
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("sends no streaming visits when asked not to, and leaves a covered result unread until return", () => {
+  using t = setup(
+    "thread-covered",
+    { updatedAt: at(10), lastVisitedAt: at(0), latestRun: { completedAt: null } },
+    { visitWhileStreaming: false },
+  );
+  t.mount();
+  t.update({ updatedAt: at(11), lastVisitedAt: at(10) });
+  vi.advanceTimersByTime(2 * VISIT_DISPATCH_THROTTLE_MS);
+  t.update({ updatedAt: at(12) });
+  expect(t.visits).toHaveLength(1);
+
+  t.setViewing(false);
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits).toHaveLength(1);
+
+  t.setViewing(true);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 

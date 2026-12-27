@@ -135,7 +135,7 @@ import {
   threadStateAtom,
   unconfirmedEnvironmentAtom,
 } from "../../state/threads.ts";
-import { threadVisitTracker } from "../../state/threadVisits.ts";
+import { createScreenVisitTracker } from "../../state/threadVisits.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
@@ -566,9 +566,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
   const focused = useIsFocused();
-  // Showing the thread counts as viewing it, before its live shell arrives too. Under another
-  // screen it stays mounted, but a result that lands there has not been seen.
-  useAtomMount(threadVisitTracker(focused ? threadRef : null));
+  // Showing the thread counts as viewing it, before its live shell arrives too.
+  const [threadVisitTracker] = useState(() => createScreenVisitTracker(navigation));
+  useAtomMount(threadVisitTracker(threadRef));
 
   const shellRun = shell?.latestRun ?? null;
   useEffect(() => {

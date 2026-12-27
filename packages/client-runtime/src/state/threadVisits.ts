@@ -102,6 +102,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * False sends only opens, results and wakes, and leaves out the throttled visits in between,
+   * which no unread marker needs.
+   */
+  readonly visitWhileStreaming?: boolean;
 }
 
 interface ThreadVisitTrackerHooks {
@@ -121,6 +126,7 @@ interface ThreadVisitTrackerHooks {
     onCancelled?: () => void,
   ) => void;
   readonly markLocalVisit?: ((ref: ScopedThreadRef, visitedAt: string) => void) | undefined;
+  readonly visitWhileStreaming?: boolean | undefined;
 }
 
 /**
@@ -352,12 +358,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
     );
     const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
-    if (
-      retryPending ||
-      hasUnseenCompletion ||
-      hasUnseenWake ||
-      elapsed >= VISIT_DISPATCH_THROTTLE_MS
-    ) {
+    const sendNow = retryPending || hasUnseenCompletion || hasUnseenWake;
+    if (!sendNow && hooks.visitWhileStreaming === false) return;
+    if (sendNow || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
       dispatch(shell, visitedAt, false);
       return;
     }
@@ -409,6 +412,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           );
         },
         markLocalVisit: options.markLocalVisit,
+        visitWhileStreaming: options.visitWhileStreaming,
       });
       get.addFinalizer(tracker.stop);
       // `subscribe`, not `get`: a rebuild would reset the open and throttle
