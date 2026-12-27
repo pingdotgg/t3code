@@ -6,8 +6,11 @@ import * as Html from "effect/ui/html/Html";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { expect as expectBrowser } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
@@ -568,6 +571,171 @@ it.live(
         yield* Effect.promise(() => expectBrowser.poll(revealing).toBe(null));
       }).pipe(Effect.provide(layer));
     }),
+);
+
+const longThread = (() => {
+  const turns = Array.from({ length: 80 }, (_, index) => index);
+  return {
+    ...clampTurn,
+    runs: turns.map((index) => Turns.run(`run-${index}`, index + 1, "completed", `msg-${index}`)),
+    messages: turns.map((index) =>
+      Turns.message(`msg-${index}`, `run-${index}`, `Question ${index}`),
+    ),
+    visibleTurnItems: turns.flatMap((index) => [
+      Turns.item(index * 2, {
+        id: `user-${index}`,
+        runId: `run-${index}`,
+        type: "user_message",
+        messageId: `msg-${index}`,
+        inputIntent: "turn_start",
+        text: `Question ${index}`,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      Turns.item(index * 2 + 1, {
+        id: `answer-${index}`,
+        runId: `run-${index}`,
+        type: "assistant_message",
+        messageId: `msg-answer-${index}`,
+        // A thread link draws as one once the server's origin is known.
+        text: `Marker[${index}] reply\n\nSee [the thread](http://local.test/local/thread-1).`,
+        streaming: false,
+      }),
+    ]),
+  };
+})();
+
+it.live(
+  "a selection keeps its start when Shift-click extends it across rows scrolled out of view, as apps/web (#66290)",
+  () =>
+    Effect.gen(function* () {
+      const layer = makeBrowserApp({
+        url: "/local/thread-1",
+        primary: {
+          shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Long" })] },
+          threads: {
+            timelines: {
+              "thread-1": {
+                projection: {
+                  ...longThread,
+                  turnItems: longThread.visibleTurnItems.map((row) => row.item),
+                },
+              },
+            },
+          },
+        },
+      }).pipe(Layer.merge(appHostLayer));
+      yield* Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const element = document.body.appendChild(document.createElement("div"));
+            element.style.height = "600px";
+            return element;
+          }),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(AppNoDeps, Router.props(AppRoute), container));
+        const reply = (index: number) =>
+          [...container.querySelectorAll("p")].find(
+            (paragraph) => paragraph.textContent === `Marker[${index}] reply`,
+          ) ?? null;
+        // The reader selects once the timeline shows its rows, and the replies have drawn again for
+        // the server's origin, which replaces their text.
+        yield* Effect.promise(async () => {
+          await expectBrowser.poll(() => reply(79), { timeout: 20_000 }).not.toBe(null);
+          await expectBrowser.element(reply(79)!, { timeout: 20_000 }).toBeVisible();
+          await expectBrowser
+            .poll(() => reply(79)!.parentElement!.querySelector("a")?.getAttribute("href")?.[0])
+            .toBe("/");
+        });
+        const start = reply(79)!.firstChild!;
+        const selection = getSelection()!;
+        // As the press that starts a selection does, focus the conversation, which also keeps
+        // entering the thread from focusing the composer, and the selection with it, later.
+        container.querySelector<HTMLElement>('[data-workspace-area="conversation"]')!.focus();
+        // The timeline learns of a selection from `selectionchange`, which the browser queues, and
+        // keeps its rows by the next frame; a reader selects before scrolling away.
+        yield* Effect.promise(() => {
+          const changed = new Promise((resolve) =>
+            document.addEventListener("selectionchange", resolve, { once: true }),
+          );
+          selection.setBaseAndExtent(start, 12, start, 4);
+          return changed;
+        });
+        yield* nextFrame;
+
+        const scroller = container.querySelector<HTMLElement>("[data-thread-timeline]")!;
+        yield* Effect.promise(async () => {
+          // Each scroll renders the rows around its new offset, so step up until the top is drawn.
+          await expectBrowser
+            .poll(
+              () => {
+                scroller.scrollTop = 0;
+                return reply(1) !== null && reply(40) === null;
+              },
+              { timeout: 20_000 },
+            )
+            .toBe(true);
+          await userEvent.click(reply(1)!, { modifiers: ["Shift"], position: { x: 20, y: 8 } });
+          await expectBrowser.poll(() => reply(40)).not.toBe(null);
+        });
+        expect(selection.anchorNode).toBe(start);
+        expect(selection.anchorOffset).toBe(12);
+        expect(reply(1)!.contains(selection.focusNode)).toBe(true);
+        for (const index of [2, 40, 78]) expect(String(selection)).toContain(`Marker[${index}]`);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+const SwapMessage = UiSchema.TaggedEnum({ Swapped: {} });
+
+const SwapOnEvent = Mount.makeStream("SwapOnEvent", { args: {} }, (node: HTMLElement) =>
+  Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const swap = () => Queue.offerUnsafe(queue, undefined);
+        node.addEventListener("swap", swap);
+        return swap;
+      }),
+      (swap) => Effect.sync(() => node.removeEventListener("swap", swap)),
+    ),
+  ),
+);
+
+const SwapHost = Html.component({
+  name: "SelectionMoveHost",
+  model: Schema.Struct({ swapped: Schema.Boolean }),
+  message: SwapMessage,
+}).make({
+  init: () => ({ swapped: false }),
+  update: { Swapped: ($) => $.evolve({ swapped: !$.model.swapped }) },
+  view: (h, model) =>
+    h.div
+      .onMount(SwapOnEvent({}).pipe(Mount.map(() => SwapMessage.Swapped())))
+      .children(
+        (model.swapped ? ["b", "a"] : ["a", "b"]).map((key) => h.p.key(key).children(`Row ${key}`)),
+      ),
+});
+
+it.live("a selection keeps its ends when the rows holding them move, as apps/web (#66290)", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(SwapHost, {}, container));
+    const rows = () => [...container.querySelectorAll("p")];
+    yield* Effect.promise(() => expectBrowser.poll(() => rows().length).toBe(2));
+    const [a, b] = rows().map((row) => row.firstChild!);
+    const selection = getSelection()!;
+    // Whichever row the swap moves holds an end.
+    selection.setBaseAndExtent(a!, 1, b!, 3);
+    container.firstElementChild!.dispatchEvent(new Event("swap"));
+    yield* Effect.promise(() => expectBrowser.poll(() => rows()[0]?.textContent).toBe("Row b"));
+    expect([selection.anchorNode, selection.anchorOffset]).toEqual([a, 1]);
+    expect([selection.focusNode, selection.focusOffset]).toEqual([b, 3]);
+  }),
 );
 
 const EnterHost = Html.component({
