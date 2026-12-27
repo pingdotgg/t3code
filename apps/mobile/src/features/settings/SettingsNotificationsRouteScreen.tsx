@@ -471,7 +471,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
 
     Dialog.alert(
       gt`Disable notifications`,
-      gt`Open system Settings to disable notifications for ${{ product: "T3 Code" }}.`,
+      gt`Open system Settings to disable notifications for ${{ product: "AK Code" }}.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
@@ -662,7 +662,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
                 void openAndroidLiveUpdateSettings().catch(() => {
                   Dialog.alert(
                     gt`Couldn't open Settings`,
-                    gt`Open Android Settings, select ${{ product: "T3 Code" }}, then enable Live Updates in Notifications.`,
+                    gt`Open Android Settings, select ${{ product: "AK Code" }}, then enable Live Updates in Notifications.`,
                   );
                 });
               }}

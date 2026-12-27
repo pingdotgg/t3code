@@ -181,7 +181,11 @@ import { threadLinkStep } from "./messageLinks.ts";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
-import { ThreadAgentsScreen, useThreadHasSubagents } from "./ThreadAgentsScreen.tsx";
+import {
+  threadAgentLabel,
+  threadAgentStatus,
+} from "@t3tools/client-runtime/thread-subagents-summary";
+import { ThreadAgentsScreen, useThreadAgentCounts } from "./ThreadAgentsScreen.tsx";
 import {
   ThreadInspectorPreviewContext,
   type ThreadInspectorPreviewTarget,
@@ -710,7 +714,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShareWithGuest = useCanShareWithGuest(environmentId);
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
-  const hasSubagents = useThreadHasSubagents(threadRef);
+  const agentCounts = useThreadAgentCounts(threadRef);
+  const hasSubagents = agentCounts !== null;
+  const agentsLabel = agentCounts
+    ? `${threadAgentLabel(agentCounts, m)} · ${threadAgentStatus(agentCounts, m)}`
+    : null;
   const openAgents = useCallback(() => {
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
@@ -1154,8 +1162,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "arrow.up.left.and.arrow.down.right",
           },
         ]),
-    ...(hasSubagents
-      ? [{ id: "thread-agents", title: m(msg("Agents")), systemImage: "person.2" }]
+    ...(agentsLabel
+      ? [
+          {
+            id: "thread-agents",
+            title: agentsLabel,
+            systemImage: "person.2",
+          },
+        ]
       : []),
     ...(hostPressure === null
       ? []
@@ -1257,9 +1271,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     gitMenu.busy ??
     (syncingMessages
       ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+      : agentsLabel
+        ? agentsLabel
+        : environmentLabel !== undefined
+          ? `${projectTitle} · ${environmentLabel}`
+          : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(

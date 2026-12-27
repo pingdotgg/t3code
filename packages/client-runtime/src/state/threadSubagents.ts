@@ -3,6 +3,7 @@ import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSch
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
+  orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -20,6 +21,7 @@ import {
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
+import { subagentRequest } from "./threadShell.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -442,6 +444,7 @@ export interface ThreadSubagentOverviewRow {
   readonly stopTarget: OverviewSubagentStopTarget | null;
   readonly status: OrchestrationV2TurnItemStatus;
   readonly active: boolean;
+  readonly displayStatus: OrchestrationV2TurnItemStatus;
   readonly subtreeActive: boolean;
   readonly childCount: number;
   readonly startedAt: DateTime.Utc | null;
@@ -819,6 +822,22 @@ export function deriveThreadSubagentsOverview(input: {
   }
   const placedEntries = new Set<LocalEntry>();
 
+  const activeWorkflowMemberStatus = (
+    group: SubagentWorkflowGroup,
+  ): OrchestrationV2TurnItemStatus | null => {
+    let best: OrchestrationV2TurnItemStatus | null = null;
+    for (const member of workflowMembers(group)) {
+      if (member.childThreadId === null) continue;
+      const shell = shellsById.get(member.childThreadId as ThreadId);
+      if (shell === undefined || !isSubagentShellActive(shell)) continue;
+      const status = shellSubagentStatus(shell);
+      if (best === null || remoteSubagentRank(status) > remoteSubagentRank(best)) {
+        best = status;
+      }
+    }
+    return best;
+  };
+
   const buildNode = (params: {
     readonly key: string;
     readonly depth: number;
@@ -907,6 +926,14 @@ export function deriveThreadSubagentsOverview(input: {
         }),
         status,
         active,
+        displayStatus:
+          childShell !== null &&
+          (childShell.pendingRuntimeRequest || childShell.pendingBackgroundTasks?.length) &&
+          subagentRequest(childShell) !== null
+            ? "waiting"
+            : workflowGroup !== null && !active
+              ? (activeWorkflowMemberStatus(workflowGroup) ?? status)
+              : orchestrationV2SubagentDisplayStatus({ status, parked: reconciled?.parked }),
         subtreeActive: active || childNodes.some((child) => child.row.subtreeActive),
         childCount: childNodes.length,
         startedAt,
@@ -930,22 +957,6 @@ export function deriveThreadSubagentsOverview(input: {
     if (entry.childThreadId !== null && visited.has(entry.childThreadId)) return null;
     placedEntries.add(entry);
     return buildNode({ ...entry, depth, parentThreadId: input.currentThreadId });
-  };
-
-  const activeWorkflowMemberStatus = (
-    group: SubagentWorkflowGroup,
-  ): OrchestrationV2TurnItemStatus | null => {
-    let best: OrchestrationV2TurnItemStatus | null = null;
-    for (const member of workflowMembers(group)) {
-      if (member.childThreadId === null) continue;
-      const shell = shellsById.get(member.childThreadId as ThreadId);
-      if (shell === undefined || !isSubagentShellActive(shell)) continue;
-      const status = shellSubagentStatus(shell);
-      if (best === null || remoteSubagentRank(status) > remoteSubagentRank(best)) {
-        best = status;
-      }
-    }
-    return best;
   };
 
   const hasActiveNativeDescendant = (

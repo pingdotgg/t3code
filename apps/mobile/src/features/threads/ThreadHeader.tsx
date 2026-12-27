@@ -10,7 +10,14 @@ import { useGT, useMessages } from "gt-react-native";
 import { useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
+import { AppText } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import {
+  threadAgentLabel,
+  threadAgentStatus,
+  type ThreadAgentCounts,
+} from "@t3tools/client-runtime/thread-subagents-summary";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -63,6 +70,7 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenAgents?: () => void;
+  readonly agentCounts?: ThreadAgentCounts | null;
   readonly onOpenFilesInspector: () => void;
 }) {
   const gt = useGT();
@@ -190,16 +198,7 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
-  if (props.onOpenAgents) {
-    const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
-    actions.push({
-      accessibilityLabel: gt`Agents`,
-      icon: "person.2",
-      selected: agentsVisible,
-      separateBackground: false,
-      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgents,
-    });
-  }
+  const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
@@ -253,6 +252,15 @@ export function ThreadHeader(props: {
           : undefined
       }
       actions={actions}
+      pinnedAction={
+        props.agentCounts && props.onOpenAgents ? (
+          <ThreadAgentsButton
+            counts={props.agentCounts}
+            selected={agentsVisible}
+            onPress={agentsVisible ? toggleAuxiliaryPane : props.onOpenAgents}
+          />
+        ) : null
+      }
       menus={menus}
       hideBottomBorder
     />
@@ -268,5 +276,48 @@ export function ThreadHeader(props: {
         />
       </View>
     </>
+  );
+}
+
+export function ThreadAgentsButton({
+  counts,
+  selected = false,
+  onPress,
+}: {
+  readonly counts: ThreadAgentCounts;
+  readonly selected?: boolean;
+  readonly onPress: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={threadAgentLabel(counts, m)}
+      accessibilityHint={threadAgentStatus(counts, m)}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      className="h-11 min-w-11 flex-row items-center justify-center gap-1 px-1"
+    >
+      <SymbolView
+        name="person.2"
+        size={18}
+        tintColorClassName={selected ? "accent-primary" : "accent-header-foreground"}
+      />
+      <AppText
+        maxFontSizeMultiplier={1.2}
+        className="font-t3-medium text-xs tabular-nums text-header-foreground"
+      >
+        {counts.totalCount}
+      </AppText>
+      <View
+        className={
+          counts.waitingCount
+            ? "size-1.5 rounded-full bg-adaptive-amber-700-300"
+            : counts.runningCount
+              ? "size-1.5 rounded-full bg-adaptive-sky-600-400"
+              : "size-1.5 rounded-full bg-foreground-muted"
+        }
+      />
+    </Pressable>
   );
 }

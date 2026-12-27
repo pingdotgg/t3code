@@ -111,7 +111,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsScreen, useThreadHasSubagents } from "./ThreadAgentsScreen";
+import { ThreadAgentsScreen, useThreadAgentCounts } from "./ThreadAgentsScreen";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -161,7 +161,7 @@ import {
   threadUnavailableReason,
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
-import { ThreadHeader } from "./ThreadHeader";
+import { ThreadAgentsButton, ThreadHeader } from "./ThreadHeader";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -1602,16 +1602,9 @@ function ThreadRouteContent(
     setActivity((current) =>
       current?.kind === kind ? null : { thread: routeThreadIdentity, kind },
     );
-  const hasSubagents = useThreadHasSubagents(selectedThreadDetailRef);
+  const agentCounts = useThreadAgentCounts(selectedThreadDetailRef);
+  const hasSubagents = agentCounts !== null;
   const activityItems: AppBarMenuItem[] = [];
-  if (hasSubagents && props.inspectorPresentation) {
-    activityItems.push({
-      id: "thread-agents",
-      title: gt`Agents`,
-      icon: "person.2",
-      onPress: handleOpenAgents,
-    });
-  }
   if (canShowSideChats) {
     activityItems.push({
       id: "thread-side-chats",
@@ -1638,6 +1631,9 @@ function ThreadRouteContent(
       title={selectedThread?.title ?? gt`Thread`}
       subtitle={threadStatusLabel ?? undefined}
       activityMenu={activityMenu}
+      agentsButton={
+        agentCounts ? <ThreadAgentsButton counts={agentCounts} onPress={handleOpenAgents} /> : null
+      }
       {...props.inspectorPresentation}
     />
   ) : null;
@@ -1691,6 +1687,7 @@ function ThreadRouteContent(
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
+              agentCounts={agentCounts}
               onOpenAgents={hasSubagents ? handleOpenAgents : undefined}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}

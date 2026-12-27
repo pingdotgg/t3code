@@ -1,3 +1,4 @@
+import type { ReactElement } from "react";
 import { useGT } from "gt-react-native";
 
 import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
@@ -12,6 +13,7 @@ export function ThreadInspectorHeader(
   props: ThreadInspectorPresentation & {
     readonly title: string;
     readonly subtitle?: string;
+    readonly agentsButton?: ReactElement | null;
     readonly activityMenu?: AppBarMenu | null;
   },
 ) {
@@ -23,6 +25,7 @@ export function ThreadInspectorHeader(
         title={props.title}
         subtitle={props.subtitle}
         onBack={props.onBack}
+        pinnedAction={props.agentsButton}
         menus={menus}
         actions={[
           {
@@ -38,6 +41,7 @@ export function ThreadInspectorHeader(
     <SheetHeader
       title={props.title}
       subtitle={props.subtitle}
+      trailing={props.agentsButton}
       onClose={props.onClose}
       menus={menus}
       accessibilityLabel={gt`Close thread`}

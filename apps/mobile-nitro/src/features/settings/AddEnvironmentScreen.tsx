@@ -710,7 +710,7 @@ function TailscaleActions(props: {
           layout={{ paddingLeft: 16, paddingRight: 16 }}
         >
           {check === "reachable"
-            ? m(msg`${{ product: "T3 Code" }} answered at this address.`)
+            ? m(msg`${{ product: "AK Code" }} answered at this address.`)
             : m(
                 msg`Couldn’t verify this computer. Check the address and ${{ product: "Tailscale" }} on both devices.`,
               )}

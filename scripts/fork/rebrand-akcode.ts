@@ -62,18 +62,28 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
         [T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH],
       ]),
   },
-  {
-    file: "apps/mobile/assets/widget/T3Mark.svg",
-    apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
-  },
+  ...[
+    "apps/mobile/assets/widget/T3Mark.svg",
+    "apps/mobile-nitro/ios/ReactNitroWidgets/Assets.xcassets/T3Mark.imageset/T3Mark.svg",
+  ].map((file) => ({
+    file,
+    apply: (c: string) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
+  })),
   {
     file: "apps/mobile-nitro/android/app/src/main/res/drawable/ic_t3_wordmark.xml",
     apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, ANDROID_AK_WORDMARK_PATH]]),
   },
-  {
-    file: "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
-    apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, ANDROID_AK_WORDMARK_PATH]]),
-  },
+  ...[
+    "apps/mobile/modules/t3-agent-notifications/android/src/main/res/drawable/agent_activity_mark.xml",
+    "apps/mobile-nitro/android/app/src/main/res/drawable/agent_activity_mark.xml",
+  ].map((file) => ({
+    file,
+    apply: (c: string) =>
+      replaceAllExact(c, [
+        ["The T3 mark", "The AK mark"],
+        [T3_WORDMARK_PATH_REGEX, ANDROID_AK_WORDMARK_PATH],
+      ]),
+  })),
   {
     file: "apps/mobile-nitro/ios/ReactNitro/Assets.xcassets/T3Wordmark.imageset/wordmark.svg",
     apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
@@ -199,25 +209,88 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
         ],
       ]),
   },
+  ...[
+    "apps/mobile/src/features/connection/WelcomeRouteScreen.tsx",
+    "apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx",
+    "apps/mobile/src/features/agent-awareness/remoteRegistration.ts",
+    "apps/mobile/src/features/agent-awareness/remoteRegistration.test.ts",
+    "apps/mobile/src/features/settings/SettingsNotificationsRouteScreen.tsx",
+    "apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx",
+    "apps/mobile/src/widgets/AgentActivityWidget.tsx",
+    "apps/mobile/src/widgets/agentActivityWidgetTimeline.ts",
+    "apps/mobile/src/widgets/agentActivityWidgetTimeline.test.ts",
+    "apps/mobile/src/widgets/SubscriptionUsage.tsx",
+    "apps/mobile/src/widgets/SubscriptionUsage.android.tsx",
+    "apps/mobile/src/widgets/subscriptionUsageSnapshot.ts",
+    "apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift",
+    "apps/mobile/modules/t3-native-controls/ios/T3NativeImageViewer.swift",
+    "apps/mobile-nitro/src/features/connection/WelcomeScreen.tsx",
+    "apps/mobile-nitro/src/features/home/HomeScreen.tsx",
+    "apps/mobile-nitro/src/features/settings/SettingsScreen.tsx",
+    "apps/mobile-nitro/src/features/settings/AddEnvironmentScreen.tsx",
+    "apps/mobile-nitro/src/features/settings/HomeWidgetsScreen.tsx",
+    "apps/mobile-nitro/src/features/settings/NotificationsScreen.tsx",
+    "apps/mobile-nitro/src/features/settings/VoiceScreens.tsx",
+    "apps/mobile-nitro/src/features/notifications/pushRegistration.ts",
+    "apps/mobile-nitro/src/widgets/addHomeWidget.ts",
+    "apps/mobile-nitro/src/widgets/homeWidgets.ts",
+    "apps/mobile-nitro/src/widgets/agentActivityWidgetTimeline.ts",
+    "apps/mobile-nitro/src/widgets/agentActivityWidget.test.ts",
+    "apps/mobile-nitro/src/widgets/subscriptionUsageSnapshot.ts",
+    "apps/mobile-nitro/android/app/src/main/res/values/strings.xml",
+    "apps/mobile-nitro/android/app/src/main/res/layout/widget_agent_activity.xml",
+    "apps/mobile-nitro/android/app/src/main/res/layout/widget_subscription_usage.xml",
+    "apps/mobile-nitro/android/app/src/main/java/com/t3tools/nitrotrial/AgentActivityWidgetProvider.kt",
+    "apps/mobile-nitro/android/app/src/main/java/com/t3tools/nitrotrial/SubscriptionUsageWidgetProvider.kt",
+    "apps/mobile-nitro/Modules/T3Platform/android/src/main/java/com/margelo/nitro/app/t3platform/T3FirebaseMessagingService.kt",
+    "apps/mobile-nitro/Modules/T3UIKit/android/src/main/java/com/margelo/nitro/app/t3uikit/HybridNavigationBarItems.kt",
+    "apps/mobile-nitro/ios/ReactNitro/Info.plist",
+    "apps/mobile-nitro/ios/ReactNitroWidgets/AgentActivityWidget.swift",
+    "apps/mobile-nitro/ios/ReactNitroWidgets/HomeWidget.swift",
+    "apps/mobile-nitro/ios/ReactNitroWidgets/SubscriptionUsageWidget.swift",
+  ].map((file) => ({
+    file,
+    apply: (c: string) =>
+      c
+        .replaceAll("T3 Code", "AK Code")
+        .replaceAll('app: "T3"', 'app: "AK Code"')
+        .replace(/\b(Open|in) T3(?= to |["`])/g, "$1 AK Code"),
+  })),
+  ...[
+    "apps/mobile-nitro/Modules/T3UIKit/ios/ImageViewer.swift",
+    "apps/mobile-nitro/src/ui/uikit.ts",
+  ].map((file) => ({
+    file,
+    apply: (c: string) => c.replaceAll("Allow T3 Code", "Allow AK Code"),
+  })),
+  {
+    file: "apps/mobile-nitro/ios/ReactNitro.xcodeproj/project.pbxproj",
+    apply: (c) =>
+      c
+        .replaceAll('APP_DISPLAY_NAME = "T3Nitro', 'APP_DISPLAY_NAME = "AK Code')
+        .replaceAll("APP_DISPLAY_NAME = T3Nitro;", 'APP_DISPLAY_NAME = "AK Code";'),
+  },
+  {
+    file: "apps/mobile-nitro/ios/ReactNitro/AppIcon.icon/Assets/text.svg",
+    apply: (c) => replaceAllExact(c, [[T3_WORDMARK_PATH_REGEX, AK_WORDMARK_PATH]]),
+  },
   {
     file: "apps/mobile/app.config.ts",
     apply: (c) =>
       replaceAllExact(c, [
-        ['appName: "T3 Code Dev",', 'appName: "AK Code Dev",'],
+        ["T3 Code", "AK Code"],
         ['scheme: "t3code-dev",', 'scheme: "akcode-dev",'],
         [
           'iosBundleIdentifier: "com.t3tools.t3code.dev",',
           'iosBundleIdentifier: "com.akcode.dev",',
         ],
         ['androidPackage: "com.t3tools.t3code.dev",', 'androidPackage: "com.akcode.dev",'],
-        ['appName: "T3 Code Preview",', 'appName: "AK Code Preview",'],
         ['scheme: "t3code-preview",', 'scheme: "akcode-preview",'],
         [
           'iosBundleIdentifier: "com.t3tools.t3code.preview",',
           'iosBundleIdentifier: "com.akcode.preview",',
         ],
         ['androidPackage: "com.t3tools.t3code.preview",', 'androidPackage: "com.akcode.preview",'],
-        ['appName: "T3 Code",', 'appName: "AK Code",'],
         ['scheme: "t3code",', 'scheme: "akcode",'],
         ['iosBundleIdentifier: "com.t3tools.t3code",', 'iosBundleIdentifier: "com.akcode",'],
         ['androidPackage: "com.t3tools.t3code",', 'androidPackage: "com.akcode",'],
@@ -241,14 +314,6 @@ const TEXT_RULES: ReadonlyArray<TextReplacementRule> = [
         ['applicationId = "com.t3tools.nitrotrial"', 'applicationId = "com.akcode.nitro"'],
       ]),
   },
-  {
-    file: "apps/mobile-nitro/android/app/src/main/res/values/strings.xml",
-    apply: (c) =>
-      replaceAllExact(c, [
-        ['<string name="app_name">T3 Code</string>', '<string name="app_name">AK Code</string>'],
-      ]),
-  },
-
   // 5. Fork release scripts (AK-Code-* artifacts & com.akcode.* badging checks)
   {
     file: "scripts/fork/dmg.ts",
@@ -425,6 +490,20 @@ function androidForegroundSvg(size: number, fraction = 0.48): string {
 </svg>`;
 }
 
+// The welcome animation starts at (320, 168) on a 640 × 380 canvas. Both assets are 3×.
+function welcomeArtwork(dark: boolean, layer: boolean) {
+  const width = layer ? 420 : 1920;
+  const height = layer ? 324 : 1140;
+  const background = layer
+    ? ""
+    : `<rect width="100%" height="100%" fill="${dark ? "#000" : "#fff"}"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+    ${background}
+    <path transform="translate(${width / 2} ${layer ? height / 2 : 504}) scale(3.75) translate(-62.725 -65)" d="${AK_WORDMARK_PATH}" fill="${dark ? "#fff" : "#000"}"/>
+  </svg>`;
+  return sharp(Buffer.from(svg));
+}
+
 async function renderPng(svg: string, size: number): Promise<Buffer> {
   return sharp(Buffer.from(svg), { density: 300 }).resize(size, size).png().toBuffer();
 }
@@ -555,6 +634,23 @@ function buildIconTargets(): ReadonlyArray<BinaryTarget> {
       render: () => renderIco((s) => prodIconSvg(s, true), [16, 32, 48]),
     },
   );
+
+  for (const dark of [true, false]) {
+    targets.push(
+      {
+        file: `apps/mobile/assets/splash/welcome-${dark ? "dark" : "light"}.png`,
+        render: () => welcomeArtwork(dark, false).removeAlpha().png().toBuffer(),
+      },
+      {
+        file: `apps/mobile/assets/welcome-motion/${dark ? "" : "light/"}mark.png`,
+        render: () => welcomeArtwork(dark, true).png().toBuffer(),
+      },
+    );
+  }
+  targets.push({
+    file: "apps/mobile/assets/welcome.jpg",
+    render: () => welcomeArtwork(true, false).jpeg({ quality: 95 }).toBuffer(),
+  });
 
   // Android adaptive & notification icons (mobile + mobile-nitro)
   targets.push(
