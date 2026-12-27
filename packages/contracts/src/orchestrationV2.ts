@@ -1018,6 +1018,8 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /** The run ended on tool calls the provider blocked without asking the user. */
+  permissionDenied: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1487,6 +1489,11 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /**
+   * The last rollback left this work running, and no turn has started since. Without it, a
+   * rollback's leftover roster is dead.
+   */
+  rollbackKeptBackgroundWork: Schema.optionalKey(Schema.Literal(true)),
   contextUsage: Schema.optional(Schema.NullOr(ThreadTokenUsageSnapshot)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -1600,6 +1607,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   model: Schema.optional(TrimmedNonEmptyString),
   /** True when the provider dropped this turn's request before persisting it to native history. */
   promptDropped: Schema.optional(Schema.Literal(true)),
+  /** True when the provider ran a command in place of the prompt, so pending history and files are still owed. */
+  contextDeferred: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestrationV2ProviderTurn = typeof OrchestrationV2ProviderTurn.Type;
 
@@ -2848,6 +2857,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   /** The latest run is a completed scheduled task run with no reply. Absent from older servers. */
   latestRunQuiet: Schema.optional(Schema.Boolean),
+  /** The latest run ended on tool calls the provider blocked itself. Absent from older servers. */
+  latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
@@ -2957,6 +2968,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
   latestRunQuiet: OrchestrationV2ThreadShell.fields.latestRunQuiet,
+  latestRunPermissionDenied: OrchestrationV2ThreadShell.fields.latestRunPermissionDenied,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
