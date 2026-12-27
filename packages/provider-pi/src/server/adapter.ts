@@ -109,7 +109,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
-  PI_T3_USER_MESSAGE_MARK,
+  piUserMessageMark,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -4399,7 +4399,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   : yield* resolvePromptPayload(
                       /\p{Sc}/u.test(history)
                         ? history +
-                            PI_T3_USER_MESSAGE_MARK +
+                            piUserMessageMark(history.length) +
                             turnInput.message.text.slice(history.length)
                         : turnInput.message.text,
                       turnInput.message.attachments,

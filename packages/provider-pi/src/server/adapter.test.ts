@@ -75,7 +75,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
-  PI_T3_USER_MESSAGE_MARK,
+  piUserMessageMark,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
@@ -2121,7 +2121,9 @@ describe("PiAdapter", () => {
         const prompt = yield* fake.takeRequest("prompt");
         assert.equal(
           prompt["message"],
-          listed ? "/git/hello WORLD" : `${history}${PI_T3_USER_MESSAGE_MARK}/git/hello WORLD`,
+          listed
+            ? "/git/hello WORLD"
+            : `${history}${piUserMessageMark(history.length)}/git/hello WORLD`,
         );
         assert.deepEqual(steps, [listed ? "bare" : "context"]);
         assert.equal(

@@ -17,6 +17,7 @@ import { piMcpConfig } from "./mcpExtensionSource.ts";
 const ANTHROPIC_FAST_MODE_MODELS = new Set<string>(piMcpConfig.ANTHROPIC_FAST_MODE_MODELS);
 const PI_SKILL_MENTION_PATTERN = new RegExp(piMcpConfig.SKILL_MENTION_PATTERN, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(piMcpConfig.SKILL_TRAILING_PUNCTUATION);
+const PI_USER_MESSAGE_MARK_PATTERN = new RegExp(piMcpConfig.USER_MESSAGE_MARK_PATTERN, "g");
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
@@ -356,10 +357,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("input", async (event, ctx) => {
     if (!/\p{Sc}/u.test(event.text)) return;
     // Skills named in handed-off history are history, not a request.
-    const mark = event.text.lastIndexOf(piMcpConfig.USER_MESSAGE_MARK);
-    const ownText =
-      mark === -1 ? event.text : event.text.slice(mark + piMcpConfig.USER_MESSAGE_MARK.length);
-    const text = mark === -1 ? event.text : event.text.slice(0, mark) + ownText;
+    const mark = Array.from(event.text.matchAll(PI_USER_MESSAGE_MARK_PATTERN)).find(
+      (match) => match.index === Number(match[1]),
+    );
+    const ownText = mark === undefined ? event.text : event.text.slice(mark.index + mark[0].length);
+    const text = mark === undefined ? event.text : event.text.slice(0, mark.index) + ownText;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
@@ -384,7 +386,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
       }
     }
-    if (blocks.length === 0 && mark === -1) return;
+    if (blocks.length === 0 && mark === undefined) return;
     return {
       action: "transform",
       text: [text, ...blocks].join("\n\n"),

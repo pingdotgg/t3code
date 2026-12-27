@@ -14,7 +14,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
-  PI_T3_USER_MESSAGE_MARK,
+  piUserMessageMark,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge, mcpExtensionScript } from "./mcpBridge.testkit.ts";
 
@@ -1014,14 +1014,14 @@ describe("Pi skill references", () => {
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
       const history = "User: $alpha\n\nUser message:\n";
       const handedOff = await hook(
-        { text: `${history}${PI_T3_USER_MESSAGE_MARK}Use $beta` },
+        { text: `${history}${piUserMessageMark(history.length)}Use $beta ${piUserMessageMark(0)}` },
         { ui: { notify: assert.fail } },
       );
-      assert.isTrue(handedOff?.text.startsWith(`${history}Use $beta\n\n`));
+      assert.isTrue(handedOff?.text.startsWith(`${history}Use $beta ${piUserMessageMark(0)}\n\n`));
       assert.include(handedOff?.text ?? "", "BETA_INSTRUCTIONS");
       assert.notInclude(handedOff?.text ?? "", "ALPHA_INSTRUCTIONS");
       const unmentioned = await hook(
-        { text: `${history}${PI_T3_USER_MESSAGE_MARK}Hello` },
+        { text: `${history}${piUserMessageMark(history.length)}Hello` },
         { ui: { notify: assert.fail } },
       );
       assert.equal(unmentioned?.text, `${history}Hello`);
