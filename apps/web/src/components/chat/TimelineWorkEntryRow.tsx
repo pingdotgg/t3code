@@ -33,15 +33,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import {
-  memo,
-  startTransition,
-  use,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -477,15 +469,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   useLayoutEffect(() => {
     const label = labelRef.current;
     if (!label || !shouldMeasureLabel || !previewText) return;
-    return observeResize(label, () => {
+    let active = true;
+    const stop = observeResize(label, () => {
       const cutOff = label.scrollWidth > label.clientWidth;
       if (opensFileName) {
         setLabelCutOff(cutOff);
       } else {
-        // Adding the disclosure chevron resizes the label. Don't change it mid-delivery.
-        startTransition(() => setLabelCutOff(cutOff));
+        // The chevron resizes the label. Leave the observer flush without joining a pending transition.
+        queueMicrotask(() => {
+          if (active) setLabelCutOff(cutOff);
+        });
       }
     });
+    return () => {
+      active = false;
+      stop();
+    };
   }, [shouldMeasureLabel, opensFileName, previewText]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
