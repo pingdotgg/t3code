@@ -169,36 +169,40 @@ describe("terminalUiStateStore actions", () => {
     }
   });
 
-  it("drops a closed terminal that a tab with an older server listing saved again", async () => {
-    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
-    const openTab = async () => {
-      vi.resetModules();
-      return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
-    };
-    try {
-      const seed = (await openTab()).getState();
-      seed.setTerminalOpen(THREAD_REF, true);
-      seed.splitTerminal(THREAD_REF, "terminal-2");
-      seed.reconcileTerminalIds(
-        THREAD_REF,
-        [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
-        "snapshot-1",
-      );
-      const first = await openTab();
-      const second = await openTab();
-      first.getState().reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
-      second.getState().setTerminalHeight(THREAD_REF, 510);
+  it.each(["the closing tab", "the tab with the older listing"])(
+    "drops a closed terminal after a reload when %s saved last",
+    async (last) => {
+      vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+      const openTab = async () => {
+        vi.resetModules();
+        return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
+      };
+      const both = [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"];
+      try {
+        const seed = (await openTab()).getState();
+        seed.setTerminalOpen(THREAD_REF, true);
+        seed.splitTerminal(THREAD_REF, "terminal-2");
+        seed.reconcileTerminalIds(THREAD_REF, both, "snapshot-1");
+        const closing = (await openTab()).getState();
+        const stale = (await openTab()).getState();
 
-      const reloaded = await openTab();
-      reloaded
-        .getState()
-        .reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
-      expect(
-        reloaded.getState().terminalUiStateByThreadKey[scopedThreadKey(THREAD_REF)],
-      ).toMatchObject({ terminalHeight: 510, terminalIds: [DEFAULT_THREAD_TERMINAL_ID] });
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
+        closing.closeTerminal(THREAD_REF, "terminal-2");
+        if (last === "the closing tab") stale.setTerminalHeight(THREAD_REF, 510);
+        // The server confirms the close. The drawer already matches, so only the listing changes.
+        closing.reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+        if (last !== "the closing tab") stale.setTerminalHeight(THREAD_REF, 510);
+
+        const reloaded = await openTab();
+        reloaded
+          .getState()
+          .reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+        expect(
+          reloaded.getState().terminalUiStateByThreadKey[scopedThreadKey(THREAD_REF)],
+        ).toMatchObject({ terminalHeight: 510, terminalIds: [DEFAULT_THREAD_TERMINAL_ID] });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    },
+  );
 });
