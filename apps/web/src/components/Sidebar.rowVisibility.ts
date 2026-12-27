@@ -2,16 +2,20 @@
 export const SKIPS_OFFSCREEN = { "data-skips-offscreen": "" } as const;
 
 /**
- * `content-visibility: auto` finds out that a row scrolled into view one frame late, so a jump
- * paints a frame of empty rows. Scroll events run before that frame's layout, so this shows the
- * rows in view that are still skipped, and hands them back once they leave. The list must be
- * positioned, with its children in order.
+ * `content-visibility: auto` renders rows well ahead of ordinary scrolling, but finds out one frame
+ * late that a jump landed on others, and paints that frame empty. Scroll events run before the
+ * frame's layout, so after a jump this shows the rows in view that are still skipped, and hands
+ * them back at the next jump. The list must be positioned, with its children in order.
  */
 export function createSidebarRowVisibility(list: HTMLElement) {
   const scroller = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
   const shown = new Map<HTMLElement, HTMLElement>();
-  const showRowsInView = () => {
+  let scrollTop = scroller?.scrollTop ?? 0;
+  const showRowsAfterJump = () => {
     if (!scroller) return;
+    const distance = Math.abs(scroller.scrollTop - scrollTop);
+    scrollTop = scroller.scrollTop;
+    if (distance <= scroller.clientHeight) return;
     const rows = list.children as HTMLCollectionOf<HTMLElement>;
     const top = scroller.getBoundingClientRect().top - list.getBoundingClientRect().top;
     const bottom = top + scroller.clientHeight;
@@ -44,10 +48,10 @@ export function createSidebarRowVisibility(list: HTMLElement) {
       shown.set(row, box);
     }
   };
-  scroller?.addEventListener("scroll", showRowsInView, { passive: true });
+  scroller?.addEventListener("scroll", showRowsAfterJump, { passive: true });
   return {
     dispose() {
-      scroller?.removeEventListener("scroll", showRowsInView);
+      scroller?.removeEventListener("scroll", showRowsAfterJump);
       for (const box of shown.values()) box.style.contentVisibility = "";
     },
   };

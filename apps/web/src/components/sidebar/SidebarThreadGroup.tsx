@@ -236,6 +236,8 @@ export function useSidebarOutlines(input: {
       [...outlines.values()].map((outline) => [outline.group.id, outline]),
     ),
     toggleGroup,
+    /** Changes only when a group is expanded or collapsed. */
+    collapsedGroups: stored,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
       (key) => key === routeKey || !outlines.get(key)?.collapsed,
