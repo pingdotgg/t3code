@@ -60,7 +60,7 @@ export function useDeviceState(environmentId: EnvironmentId | null): {
   };
 }
 
-const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+const createDeviceHubAccessAtom = (environmentId: EnvironmentId) =>
   connectionAtomRuntime
     .atom((get) => {
       const prepared = Option.getOrNull(
@@ -69,7 +69,10 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       if (prepared === null) return Effect.never;
       return resolveDeviceHubAccess({ prepared, hubBasePath: EMPTY_DEVICE_STATE.hubBasePath });
     })
-    .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`device-hub-access:${environmentId}`)),
+    .pipe(Atom.withLabel(`device-hub-access:${environmentId}`));
+
+const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+  createDeviceHubAccessAtom(environmentId).pipe(Atom.setIdleTTL(60_000)),
 );
 
 export function useDeviceHubAccess(
@@ -99,6 +102,21 @@ export function renewDeviceHubAccess(
 ): Promise<DeviceHubAccess | null> {
   const atom = deviceHubAccessAtom(environmentId);
   appAtomRegistry.refresh(atom);
+  return readDeviceHubAccess(atom, hostId);
+}
+
+/** Like `renewDeviceHubAccess`, but streams that use the shared access keep running. */
+export function mintDeviceHubAccess(
+  environmentId: EnvironmentId,
+  hostId: string,
+): Promise<DeviceHubAccess | null> {
+  return readDeviceHubAccess(createDeviceHubAccessAtom(environmentId), hostId);
+}
+
+function readDeviceHubAccess(
+  atom: ReturnType<typeof createDeviceHubAccessAtom>,
+  hostId: string,
+): Promise<DeviceHubAccess | null> {
   return Effect.runPromise(
     AtomRegistry.getResult(appAtomRegistry, atom, { suspendOnWaiting: true }).pipe(
       Effect.map((access) => ({ ...access, query: { ...access.query, hostId } })),

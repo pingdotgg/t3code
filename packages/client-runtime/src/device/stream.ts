@@ -108,6 +108,8 @@ export interface DeviceStreamEvents {
   readonly onStatus: (status: DeviceStreamStatus, detail?: string) => void;
   readonly onScreen: (screen: DeviceScreenSize) => void;
   readonly onUnauthorized: () => void;
+  /** Gets new access without restarting the stream, whose sockets outlive the ticket they opened with. */
+  readonly renewAccess?: () => Promise<DeviceHubAccess | null>;
   /**
    * H.264 cannot be decoded here (no WebCodecs, or the simulator's profile is
    * unsupported); the owner should show an `<img>` instead of the canvas
@@ -435,7 +437,8 @@ export function createDeviceStreamClient(
   events: DeviceStreamEvents,
   resolve: M = mSource,
 ): DeviceStreamClient {
-  const { access, platform, deviceId } = target;
+  const { platform, deviceId } = target;
+  let { access } = target;
   const sink = "present" in output ? output : createCanvasFrameSink(output);
   // Android normally streams over serve-emu's socket; a serve-sim-only host serves it like iOS.
   const serveSimOnly = target.serveSimOnly === true;
@@ -1192,7 +1195,7 @@ export function createDeviceStreamClient(
     panelClients = ids.map((id) => {
       const output = id === 1 ? panels.cover : panels.inner;
       return createDeviceStreamClient(
-        { ...target, ...(id === null ? {} : { panelId: id }), videoOnly: true },
+        { ...target, access, ...(id === null ? {} : { panelId: id }), videoOnly: true },
         {
           present(source, width, height) {
             if (id === null) {
@@ -1220,12 +1223,22 @@ export function createDeviceStreamClient(
     for (const panel of panelClients) panel.start();
   };
 
-  const fetchJson = async (url: string, signal: AbortSignal): Promise<unknown> => {
+  const fetchJson = async (getUrl: () => string, signal: AbortSignal): Promise<unknown> => {
+    const read = () =>
+      fetch(getUrl(), { credentials: access.credentials ? "include" : "same-origin", signal });
+    const isRefused = ({ status }: Response) => status === 401 || status === 403;
     try {
-      const response = await fetch(url, {
-        credentials: access.credentials ? "include" : "same-origin",
-        signal,
-      });
+      let response = await read();
+      const renewed = isRefused(response) ? await events.renewAccess?.() : null;
+      if (renewed) {
+        access = renewed;
+        response = await read();
+      }
+      if (signal.aborted) return undefined;
+      if (isRefused(response)) {
+        handleUnauthorized();
+        return undefined;
+      }
       return await response.json();
     } catch {
       return undefined;
@@ -1233,11 +1246,12 @@ export function createDeviceStreamClient(
   };
 
   const readIosKeyboardLayout = async (cancel?: AbortSignal) => {
-    const url = withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access);
+    const getUrl = () =>
+      withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access);
     // Typing waits for this, so a stuck host must not hold it back for long.
     const timeout = AbortSignal.timeout(10_000);
     const read = decodeKeyboardLayout(
-      await fetchJson(url, cancel ? AbortSignal.any([cancel, timeout]) : timeout),
+      await fetchJson(getUrl, cancel ? AbortSignal.any([cancel, timeout]) : timeout),
     );
     return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
   };
@@ -1248,7 +1262,7 @@ export function createDeviceStreamClient(
     iosAppMayHaveChanged = false;
     const foreground = decodeForegroundApp(
       await fetchJson(
-        httpUrl(`/helper/${device}/foreground`),
+        () => httpUrl(`/helper/${device}/foreground`),
         AbortSignal.any([request.signal, AbortSignal.timeout(2_000)]),
       ),
     );
@@ -1262,11 +1276,7 @@ export function createDeviceStreamClient(
     if (layout === undefined) {
       layout = await readIosKeyboardLayout(request.signal);
       if (request.signal.aborted) return;
-      // With input closed, the key that asked for this does not reach the app.
-      if (iosApp !== null && layout !== undefined && inputOpen()) {
-        iosAppLayouts.set(iosApp, layout);
-        unconfirmedIosApp = iosApp;
-      }
+      if (layout !== undefined) unconfirmedIosApp = iosApp;
     }
     // Apps share a layout unless the user switched keyboards, so after a failed lookup the last one
     // is a better guess than key positions.
@@ -1279,7 +1289,7 @@ export function createDeviceStreamClient(
   // setting read before an app's first key can be old, and is right after its first character.
   const confirmIosKeyboardLayout = async () => {
     const app = unconfirmedIosApp;
-    if (app === null) return;
+    if (app === null || !iosAppLayouts.has(app)) return;
     unconfirmedIosApp = null;
     const confirmation = new AbortController();
     iosConfirmation = confirmation;
@@ -1599,10 +1609,12 @@ export function createDeviceStreamClient(
       sendNow(payload);
     }, kind);
 
-  const iosKeyboard = createIosKeyboard(
-    (type, usage) => sendNow(taggedJson(IOS_MSG_KEY, { type, usage })),
-    inputOpen,
-  );
+  const iosKeyboard = createIosKeyboard((type, usage) => {
+    // The app gets its layout with its first key, not when a key that sends nothing asks for it.
+    if (type === "down" && unconfirmedIosApp !== null && iosKeyboardLayout !== undefined)
+      iosAppLayouts.set(unconfirmedIosApp, iosKeyboardLayout);
+    sendNow(taggedJson(IOS_MSG_KEY, { type, usage }));
+  }, inputOpen);
 
   // After a dead key, `keydown` can still name the bare letter. Only the typed text has the accent.
   const waitsForAccent = (event: KeyboardEvent, usage: number | null) => {

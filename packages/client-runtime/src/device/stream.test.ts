@@ -7,6 +7,7 @@ import {
   avcCodecString,
   parseSemuPacket,
   scanAccessUnit,
+  type DeviceStreamEvents,
 } from "./stream.ts";
 
 const envelope = (tag: number, payload: number[]) => {
@@ -200,11 +201,25 @@ describe("iOS key protocol", () => {
     const layoutAsked = new Promise<void>((resolve) => {
       answerLayout = resolve;
     });
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url.endsWith("/helper/keypad-device/foreground"))
-        return Response.json({ pid: foregroundPid });
-      if (!url.startsWith("https://device.test/keyboard-layout?device=keypad-device"))
-        return new Response("frame");
+    let ticket = "first";
+    const createAccess = () => ({
+      httpBase: "https://device.test",
+      wsBase: "wss://device.test",
+      credentials: false,
+      query: { wsTicket: ticket },
+    });
+    const onUnauthorized = vi.fn();
+    const renewAccess = vi.fn<NonNullable<DeviceStreamEvents["renewAccess"]>>(async () =>
+      createAccess(),
+    );
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input);
+      const isForeground = url.pathname.endsWith("/helper/keypad-device/foreground");
+      const isLayout =
+        url.pathname === "/keyboard-layout" && url.searchParams.get("device") === "keypad-device";
+      if (!isForeground && !isLayout) return new Response("frame");
+      if (url.searchParams.get("wsTicket") !== ticket) return new Response(null, { status: 401 });
+      if (isForeground) return Response.json({ pid: foregroundPid });
       await layoutAsked;
       return Response.json(keys);
     });
@@ -213,18 +228,14 @@ describe("iOS key protocol", () => {
         platform: "ios",
         deviceId: "keypad-device",
         preferMjpeg: true,
-        access: {
-          httpBase: "https://device.test",
-          wsBase: "wss://device.test",
-          credentials: false,
-          query: {},
-        },
+        access: createAccess(),
       },
       { getContext: () => null } as unknown as HTMLCanvasElement,
       {
         onStatus() {},
         onScreen() {},
-        onUnauthorized() {},
+        onUnauthorized,
+        renewAccess,
         onMjpegFallback() {},
         onInputConnected() {},
       },
@@ -297,7 +308,22 @@ describe("iOS key protocol", () => {
     const setKeys = (changed: DeviceKeyboardKeys | null) => {
       keys = changed;
     };
-    return { client, key, tap, readPackets, setInputAvailable, openApp, setKeys, pid };
+    const expireTicket = () => {
+      ticket = `${ticket}-renewed`;
+    };
+    return {
+      client,
+      key,
+      tap,
+      readPackets,
+      setInputAvailable,
+      openApp,
+      setKeys,
+      pid,
+      expireTicket,
+      onUnauthorized,
+      renewAccess,
+    };
   };
 
   it("sends the keypad and named keys by position", async () => {
@@ -467,6 +493,12 @@ describe("iOS key protocol", () => {
       // iOS saves a keyboard picked just before the first key only once it gets a character.
       setKeys(US_KEYS);
       openApp(newerApp);
+      // CapsLock is not sent, so the app has no layout yet when the user picks another keyboard.
+      setKeys(FRENCH_KEYS);
+      tap("CapsLock", "CapsLock");
+      await vi.advanceTimersByTimeAsync(0);
+      setKeys(US_KEYS);
+      openApp(newerApp);
       key("down", "ShiftLeft", "Shift", ["Shift"]);
       await expectTyped(["+e1"]);
       setKeys(FRENCH_KEYS);
@@ -478,6 +510,27 @@ describe("iOS key protocol", () => {
       openApp(newerApp);
       tap("KeyA", "a");
       await expectTyped(["+14", "-14"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads a new app's layout after the stream's ticket expired", async () => {
+    const { client, tap, readPackets, openApp, expireTicket, onUnauthorized, renewAccess } =
+      await connectKeyboard(US_KEYS);
+    try {
+      expireTicket();
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      await vi.waitFor(() => expect(readPackets()).toEqual(["+14", "-14"]));
+      expect(renewAccess).toHaveBeenCalledOnce();
+      expect(onUnauthorized).not.toHaveBeenCalled();
+
+      expireTicket();
+      renewAccess.mockResolvedValueOnce(null);
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      await vi.waitFor(() => expect(onUnauthorized).toHaveBeenCalledOnce());
     } finally {
       client.stop();
     }

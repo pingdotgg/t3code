@@ -12,7 +12,7 @@ import type { DevicePlatform } from "@t3tools/contracts/device";
 import type { M } from "gt-react";
 import * as Atom from "effect/reactivity/Atom";
 
-import { refreshDeviceHubAccess } from "~/state/device";
+import { mintDeviceHubAccess, refreshDeviceHubAccess } from "~/state/device";
 import { deviceStreamScreenAtom } from "./deviceStreamScreen";
 
 export interface DeviceStreamState {
@@ -104,6 +104,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
           update({ screen });
         },
         onUnauthorized: () => refreshDeviceHubAccess(key.environmentId),
+        renewAccess: () => mintDeviceHubAccess(key.environmentId, key.hostId),
         onMjpegFallback: (mjpegUrl) =>
           update({ mjpegUrl, mjpegGeneration: state.mjpegGeneration + 1 }),
         onCanvasVideo: () => update({ mjpegUrl: null }),
