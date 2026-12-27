@@ -1,5 +1,8 @@
 import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
-import { plaintextStorageQuestion } from "@t3tools/client-runtime/provider-sign-in";
+import {
+  plaintextStorageQuestion,
+  providerUsesCredentials,
+} from "@t3tools/client-runtime/provider-sign-in";
 import { signInKeyText } from "@t3tools/client-runtime/provider-instance-settings";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { bidiTitle } from "../../lib/bidi.ts";
@@ -18,7 +21,7 @@ import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { type SecretReference } from "@t3tools/contracts/secretReference";
 
 import { Icons } from "../Icons.ts";
-import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
+import type { AgentsEnvironment, AgentsLiveProvider } from "../../domain/settings/AgentsModel.ts";
 import { MountProviderAuthTerminal } from "./AgentsProviderAuthTerminal.ts";
 import {
   commandArguments,
@@ -1053,6 +1056,20 @@ const AuthFlow = (
   return null;
 };
 
+/** The facts client-runtime's account wording reads, from the server's last report. */
+const accountFactsOf = (live: AgentsLiveProvider) => ({
+  driver: live.driver,
+  displayName: live.displayName ?? undefined,
+  enabled: live.enabled,
+  installed: live.installed,
+  status: live.status,
+  auth: { status: live.authStatus, ...(live.authType === null ? {} : { type: live.authType }) },
+  // The projection keeps only a yes; the row shows only where sign-in is offered or an ACP agent.
+  ...(live.canAuthenticate
+    ? { setup: { canAuthenticate: true, canInstall: live.canInstall === true } }
+    : {}),
+});
+
 export const AccountRow = (
   h: H,
   m: M,
@@ -1063,6 +1080,8 @@ export const AccountRow = (
   const live = row.live!;
   const instanceId = row.instanceId;
   const state = model.auth[instanceId];
+  const provider = accountFactsOf(live);
+  const usesCredentials = providerUsesCredentials(provider);
   const active =
     state !== undefined &&
     (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
@@ -1071,10 +1090,12 @@ export const AccountRow = (
   const methods = state?.methods ?? [];
   const description = active
     ? state.phase === "starting"
-      ? (state.message ?? m(msg("Starting sign-in…")))
+      ? (state.message ?? (usesCredentials ? m(msg("Connecting…")) : m(msg("Starting sign-in…"))))
       : ((state.interactionType ? null : state.message) ??
         (state.phase === "verifying"
-          ? m(msg("Checking your account…"))
+          ? usesCredentials
+            ? m(msg("Checking credentials and loading models…"))
+            : m(msg("Checking your account…"))
           : state.interactionType === "terminal"
             ? m(msg("Complete sign-in in the terminal below."))
             : state.interactionType === "credentials"
@@ -1200,7 +1221,11 @@ const AccountMenu = (
   const instanceId = row.instanceId;
   const pending = model.authPending === instanceId;
   const switchLabel =
-    live.canAuthenticate && live.enabled && live.installed ? m(msg("Switch account")) : null;
+    live.canAuthenticate && live.enabled && live.installed
+      ? providerUsesCredentials(accountFactsOf(live))
+        ? m(msg("Reconnect"))
+        : m(msg("Switch account"))
+      : null;
   const canSignOut = live.canLogout;
   const blocked = canSignOut ? null : live.signOutBlocked;
   if (switchLabel === null && !canSignOut) return null;

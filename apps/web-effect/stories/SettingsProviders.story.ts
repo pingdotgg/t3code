@@ -945,3 +945,30 @@ it.effect(
       ),
     ),
 );
+
+it.effect("an Antigravity on an API key offers Reconnect, not Switch account, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Switch account" })).toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      providersApp(
+        `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=antigravity`,
+        {
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "antigravity",
+                displayName: "Antigravity",
+                auth: { status: "authenticated", type: "gemini-api-key" },
+                setup: { canInstall: true, canAuthenticate: true },
+              }),
+            ],
+          },
+        },
+      ),
+    ),
+  ),
+);
