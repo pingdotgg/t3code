@@ -134,12 +134,12 @@ it("lets a running read end while the workspace keeps changing, then reads once 
       await change(revisionedQuery(diff.query, "mutation-3", { detail }));
     }
   };
-  const end = async (read: number) => {
+  const end = async ({ reads, query }: ReturnType<typeof setup>, read: number) => {
     const settled = Promise.withResolvers<void>();
-    const stop = registry.subscribe(diff.query, (result) => {
+    const stop = registry.subscribe(query, (result) => {
       if (!result.waiting) settled.resolve();
     });
-    Deferred.doneUnsafe(diff.reads[read]!, Effect.succeed("diff"));
+    Deferred.doneUnsafe(reads[read]!, Effect.succeed("read"));
     await settled.promise;
     await Promise.resolve();
     stop();
@@ -149,14 +149,23 @@ it("lets a running read end while the workspace keeps changing, then reads once 
   await change(revisionedQuery(diff.query, "mutation-2"));
   await changeStatus(1, 2);
   expect(diff.reads).toHaveLength(1);
-  await end(0);
+  await end(diff, 0);
   expect(diff.reads).toHaveLength(2);
 
   // Status goes back during a read that may have seen the change.
   await changeStatus(1, 2);
   expect(diff.reads).toHaveLength(2);
-  await end(1);
+  await end(diff, 1);
   expect(diff.reads).toHaveLength(3);
+
+  // So does the revision, as when switching to another thread of the project and back.
+  const files = setup();
+  for (const revision of ["thread-1", "thread-2", "thread-1"]) {
+    await change(revisionedQuery(files.query, revision));
+  }
+  expect(files.reads).toHaveLength(1);
+  await end(files, 0);
+  expect(files.reads).toHaveLength(2);
 
   // A subscription is always waiting, so it restarts at once.
   const live = setup();

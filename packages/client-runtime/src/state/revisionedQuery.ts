@@ -70,8 +70,8 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
             const running = get(query);
             if (isWaiting(running)) {
               behind.add(get.registry);
-              // It may have read what changed since, so status going back does not match it either.
-              if (detail !== undefined) details.set(query, "behind");
+              // Matches no reader, so coming back to what this read started under reads again too.
+              revisions.set(query, "behind");
               return running;
             }
           }
