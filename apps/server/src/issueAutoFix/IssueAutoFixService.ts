@@ -175,7 +175,9 @@ const make = Effect.gen(function* () {
       { concurrency: 4 },
     );
     if (decisions.includes("blocked")) return "blocked";
-    return decisions.includes("claim") ? "claim" : "local";
+    // Multi-host rules always acquire a shared issue claim so a later link drop cannot let
+    // a fallback host launch a second run after the preferred host started.
+    return issue ? "claim" : decisions.includes("claim") ? "claim" : "local";
   });
   const issues = yield* Issues.IssueService;
   const links = yield* Links.ThreadIssueService;
@@ -534,12 +536,8 @@ const make = Effect.gen(function* () {
     const recovering =
       run.status === "launching" && run.threadId && (yield* workflow.getThreadShell(run.threadId));
     const decision = recovering ? "local" : yield* preferred(rule, run.issue);
-    if (
-      decision === "blocked" ||
-      (decision === "claim" &&
-        (current.branch !== buildAutoFixBranchName(issue, rule.workflow.branchPrefix) ||
-          !(yield* workflow.claimBranch(current, rule))))
-    ) {
+    const claim = decision === "claim" ? yield* workflow.claimIssue(current, rule) : null;
+    if (decision === "blocked" || (decision === "claim" && claim === null)) {
       return yield* save(
         {
           ...current,
@@ -547,13 +545,23 @@ const make = Effect.gen(function* () {
           status: "duplicate",
           error:
             decision === "claim"
-              ? "Could not verify cross-host ownership. The fix branch already exists or could not be created on origin."
+              ? "Could not verify cross-host ownership. The issue claim already exists or could not be created on origin."
               : "Another device has priority or may already be working on this issue.",
         },
         rule,
       );
     }
-    const launched = yield* workflow.launch(current, rule, issue);
+    const launched = yield* workflow.launch(current, rule, issue).pipe(
+      Effect.tapError(() =>
+        claim === null
+          ? Effect.void
+          : Effect.gen(function* () {
+              const created =
+                current.threadId !== null && (yield* workflow.getThreadShell(current.threadId));
+              if (!created) yield* workflow.releaseClaim(current, claim);
+            }),
+      ),
+    );
     return yield* save(launched, rule);
   });
   const dispatch = Effect.fn("IssueAutoFixService.dispatch")(function* (

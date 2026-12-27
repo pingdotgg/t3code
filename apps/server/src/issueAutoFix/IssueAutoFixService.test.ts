@@ -818,7 +818,7 @@ it.effect.each(["missing", "shared", "existing", "offline"] as const)(
         yield* runGit("init", "--bare", origin);
         for (const id of ["A", "B"]) yield* runGit("-C", id, "remote", "add", "origin", origin);
         if (scenario === "existing")
-          yield* runGit("-C", "A", "push", "origin", "HEAD:refs/heads/" + a.pr.headBranch);
+          yield* runGit("-C", "A", "push", "origin", "HEAD:refs/heads/autofix/claims/7");
       }
       const start = Effect.fnUntraced(function* (id: string) {
         const service = yield* Automation.IssueAutoFixService;
@@ -920,6 +920,37 @@ it.effect(
 it.effect("yields to the default host and rechecks a busy peer's claims at dispatch", () => {
   const f = fixture({ realWorkspace: true });
   return Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "autofix-yield-" }),
+    );
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const runGit = (...args: string[]) =>
+      git.execute({ operation: "autofix-yield", cwd: root, args });
+    yield* runGit("init", "-b", "main", "repo");
+    yield* runGit(
+      "-C",
+      "repo",
+      "-c",
+      "user.email=test@example.org",
+      "-c",
+      "user.name=Test",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    const origin = path.join(root, "origin.git");
+    yield* runGit("init", "--bare", origin);
+    yield* runGit("-C", "repo", "remote", "add", "origin", origin);
+    const projects = yield* Projects.ProjectService;
+    yield* projects.create({
+      projectId,
+      commandId: CommandId.make("create-project"),
+      title: "App",
+      workspaceRoot: path.join(root, "repo"),
+    });
     const service = yield* Automation.IssueAutoFixService;
     const { id: ruleId } = yield* service.upsertRule({
       ...rule,
@@ -947,3 +978,135 @@ it.effect("yields to the default host and rechecks a busy peer's claims at dispa
     expect(f.launches).toHaveLength(1);
   }).pipe(Effect.provide(f.layer));
 });
+
+it.effect(
+  "prevents late-partition duplicate launches, title-drift duplicate claims, and orphaned pre-launch claims",
+  () => {
+    const a = fixture({ realWorkspace: true, local: "A", remote: "B" });
+    const b = fixture({ realWorkspace: true, local: "B", remote: "A" });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "autofix-claims-" }),
+      );
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const runGit = (...args: string[]) =>
+        git.execute({ operation: "autofix-claims", cwd: root, args });
+      yield* runGit("init", "-b", "main", "A");
+      yield* runGit(
+        "-C",
+        "A",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      );
+      yield* runGit("clone", "A", "B");
+      yield* runGit("-C", "B", "remote", "remove", "origin");
+      const origin = path.join(root, "origin.git");
+      yield* runGit("init", "--bare", origin);
+      for (const id of ["A", "B"]) yield* runGit("-C", id, "remote", "add", "origin", origin);
+
+      const projectsA = yield* Projects.ProjectService;
+      yield* projectsA.create({
+        projectId,
+        commandId: CommandId.make("create-project-a"),
+        title: "App",
+        workspaceRoot: path.join(root, "A"),
+      });
+      const serviceA = yield* Automation.IssueAutoFixService;
+
+      // 1. Default host A launches while B is reachable; B later loses connectivity & sees a
+      // different cached title for issue #7. B must still hit the same stable claim ref.
+      a.peer.reachable = true;
+      const { id: ruleA } = yield* serviceA.upsertRule({
+        ...rule,
+        defaultEnvironmentId: "A",
+        fallbackEnvironmentIds: ["B"],
+        workflow: { yoloMode: true },
+      });
+      const firstA = (yield* serviceA.enqueueIssues({
+        ruleId: ruleA,
+        issueKeys: [7],
+        skipDebounce: true,
+      })).runs[0]!;
+      expect(firstA.status).toBe("running");
+      expect(a.launches).toHaveLength(1);
+
+      // Now simulate partition + title drift on B for issue #7.
+      b.peer.reachable = false;
+      b.entries[0] = issue("7", "[BUG] Completely renamed title");
+      const second = yield* Layer.build(Layer.fresh(b.layer));
+      const firstB = yield* Effect.gen(function* () {
+        const projectsB = yield* Projects.ProjectService;
+        yield* projectsB.create({
+          projectId,
+          commandId: CommandId.make("create-project-b"),
+          title: "App",
+          workspaceRoot: path.join(root, "B"),
+        });
+        const serviceB = yield* Automation.IssueAutoFixService;
+        const { id: ruleB } = yield* serviceB.upsertRule({
+          ...rule,
+          defaultEnvironmentId: "A",
+          fallbackEnvironmentIds: ["B"],
+          workflow: { yoloMode: true },
+        });
+        return (yield* serviceB.enqueueIssues({
+          ruleId: ruleB,
+          issueKeys: [7],
+          skipDebounce: true,
+        })).runs[0]!;
+      }).pipe(Effect.provide(second));
+      expect(firstB.status).toBe("duplicate");
+      expect(b.launches).toHaveLength(0);
+
+      // 2. If launch fails before creating a thread (goal exceeds 4,000 chars), release claim
+      // so the next retry for issue #8 succeeds instead of being stuck as duplicate.
+      a.entries.push(issue("8", "[BUG] Goal retry"));
+      const { id: goalRule } = yield* serviceA.upsertRule({
+        ...rule,
+        name: "GoalRule",
+        defaultEnvironmentId: "A",
+        fallbackEnvironmentIds: ["B"],
+        workflow: { goalMode: true, extraInstructions: "x".repeat(3900) },
+      });
+      const failedRun = (yield* serviceA.enqueueIssues({
+        ruleId: goalRule,
+        issueKeys: [8],
+        skipDebounce: true,
+      })).runs[0]!;
+      expect(failedRun.status).toBe("failed");
+      // Remote claim ref for issue #8 must have been released.
+      const remainingClaim = yield* runGit(
+        "-C",
+        "A",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/autofix/claims/8",
+      );
+      expect(remainingClaim.stdout.trim()).toBe("");
+      // Fixing the rule (disable goalMode) and retrying succeeds cleanly!
+      yield* serviceA.upsertRule({
+        ...rule,
+        id: goalRule,
+        name: "GoalRule",
+        defaultEnvironmentId: "A",
+        fallbackEnvironmentIds: ["B"],
+        workflow: { goalMode: false },
+      });
+      const retriedRun = (yield* serviceA.enqueueIssues({
+        ruleId: goalRule,
+        issueKeys: [8],
+        skipDebounce: true,
+      })).runs[0]!;
+      expect(retriedRun.status).toBe("running");
+    }).pipe(Effect.provide(a.layer));
+  },
+);

@@ -444,4 +444,83 @@ describe("GitHubCredentials", () => {
       expect(calls).toEqual([]);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("fails closed to gh on ambiguous hosts.yml comments or malformed quotes", () => {
+    vi.stubEnv("GH_CONFIG_DIR", "/mock-gh-config");
+    const ambiguous = [
+      "github.com:",
+      "    users: # multiple accounts",
+      "        work:",
+      "            oauth_token: gho_wrong_work_token",
+      "    user: personal",
+      "",
+    ].join("\n");
+    const { layer, calls } = harness({}, [], {}, "personal", undefined, "personal", {
+      "/mock-gh-config/hosts.yml": ambiguous,
+    });
+    expect(GitHubCredentials.parseGhHostsYaml(ambiguous).size).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        "github.com:\n    user: personal\n    oauth_token: gho_tok # trailing\n",
+      ).size,
+    ).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        'github.com:\n    user: personal\n    oauth_token: "gho_unclosed\n',
+      ).size,
+    ).toBe(0);
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const active = yield* credentials.get("github.com");
+      expect(Redacted.value(active.token)).toBe("active-token");
+      expect(active.account).toBe("personal");
+      expect(calls.some((args) => args[0] === "auth")).toBe(true);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "drops account attribution if hosts.yml switches active user during keychain lookup",
+    () => {
+      vi.stubEnv("GH_CONFIG_DIR", "/mock-gh-config");
+      let activeUser = "personal";
+      const switchingLayer = GitHubCredentials.layer.pipe(
+        Layer.provideMerge(
+          TestSourceControlHost.layer({
+            settings: DEFAULT_SERVER_SETTINGS,
+            process: {
+              run: () =>
+                Effect.sync(() => {
+                  activeUser = "work";
+                  return {
+                    exitCode: ChildProcessSpawner.ExitCode(0),
+                    stdout: "keychain-token\n",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  };
+                }),
+            },
+          }),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          FileSystem.layerNoop({
+            readFileString: () => Effect.sync(() => `github.com:\n    user: ${activeUser}\n`),
+          }),
+        ),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => Effect.die(`Unexpected request to ${request.url}`)),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const credentials = yield* GitHubCredentials.GitHubCredentials;
+        const active = yield* credentials.get("github.com");
+        expect(Redacted.value(active.token)).toBe("keychain-token");
+        expect(active.account).toBeUndefined();
+      }).pipe(Effect.provide(switchingLayer));
+    },
+  );
 });

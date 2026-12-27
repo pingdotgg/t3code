@@ -177,19 +177,30 @@ export const makeWorkflow = Effect.gen(function* () {
       );
   });
 
-  const claimBranch = Effect.fn("IssueAutoFixService.claimBranch")(
+  const claimRefForIssue = (issue: IssueAutoFixRun["issue"]) => {
+    const rawKey = issue.key.trim();
+    const suffix = /^[a-z0-9._-]+$/i.test(rawKey)
+      ? rawKey.toLowerCase()
+      : "hex-" +
+        Array.from(new TextEncoder().encode(rawKey), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+    return `refs/heads/autofix/claims/${suffix}`;
+  };
+
+  const claimIssue = Effect.fn("IssueAutoFixService.claimIssue")(
     function* (run: IssueAutoFixRun, rule: IssueAutoFixRule) {
       const project = yield* projects.getShell(run.projectId);
-      if (Option.isNone(project)) return false;
+      if (Option.isNone(project)) return null;
       const cwd = project.value.workspaceRoot;
       const { commitSha } = yield* git.resolveCommit({ cwd, revision: rule.workflow.baseBranch });
-      const ref = "refs/heads/" + run.branch;
+      const ref = claimRefForIssue(run.issue);
       // The empty lease forbids even a fast-forward. Git also exits zero for an
       // identical ref, so only the porcelain '*' (new ref) grants ownership.
       const refspec = commitSha + ":" + ref;
       const result = yield* git.execute({
         cwd,
-        operation: "IssueAutoFixService.claimBranch",
+        operation: "IssueAutoFixService.claimIssue",
         args: [
           "push",
           "--porcelain",
@@ -201,12 +212,34 @@ export const makeWorkflow = Effect.gen(function* () {
         timeoutMs: 15000,
         maxOutputBytes: 4096,
       });
-      return (
-        !result.stdoutTruncated &&
+      return !result.stdoutTruncated &&
         result.stdout.split("\n").some((line) => line.startsWith("*\t" + refspec + "\t"))
-      );
+        ? { ref, commitSha }
+        : null;
     },
-    Effect.orElseSucceed(() => false),
+    Effect.orElseSucceed(() => null),
+  );
+
+  const releaseClaim = Effect.fn("IssueAutoFixService.releaseClaim")(
+    function* (run: IssueAutoFixRun, claim: { readonly ref: string; readonly commitSha: string }) {
+      const project = yield* projects.getShell(run.projectId);
+      if (Option.isNone(project)) return;
+      const cwd = project.value.workspaceRoot;
+      yield* git.execute({
+        cwd,
+        operation: "IssueAutoFixService.releaseClaim",
+        args: [
+          "push",
+          "--no-follow-tags",
+          "--force-with-lease=" + claim.ref + ":" + claim.commitSha,
+          "origin",
+          ":" + claim.ref,
+        ],
+        timeoutMs: 15000,
+        maxOutputBytes: 4096,
+      });
+    },
+    Effect.orElseSucceed(() => undefined),
   );
 
   const launch = Effect.fn("IssueAutoFixService.launch")(function* (
@@ -732,7 +765,8 @@ export const makeWorkflow = Effect.gen(function* () {
     stopRepair,
     observe,
     availableBranch,
-    claimBranch,
+    claimIssue,
+    releaseClaim,
     getThreadShell: orchestrator.getThreadShell,
   };
 });

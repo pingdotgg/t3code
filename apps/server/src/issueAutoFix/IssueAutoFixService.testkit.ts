@@ -26,6 +26,7 @@ import * as Instances from "../provider/ProviderInstanceRegistry.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as PullRequests from "../pullRequest/PullRequestService.ts";
 import * as Watches from "../pullRequest/PullRequestWatchService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as Automation from "./IssueAutoFixService.ts";
 
@@ -286,6 +287,48 @@ export function fixture({
           };
         }),
     }),
+    realWorkspace
+      ? Layer.empty
+      : Layer.effect(
+          GitVcsDriver.GitVcsDriver,
+          Effect.map(GitVcsDriver.GitVcsDriver, (real) => {
+            const remoteRefs = new Map<string, string>();
+            return GitVcsDriver.GitVcsDriver.of({
+              ...real,
+              resolveCommit: () =>
+                Effect.succeed({ commitSha: "1111111111111111111111111111111111111111" }),
+              execute: (input) => {
+                if (input.operation === "IssueAutoFixService.claimIssue") {
+                  const refspec = input.args.at(-1) ?? "";
+                  const [sha = "", ref = ""] = refspec.split(":");
+                  const created = !remoteRefs.has(ref);
+                  if (created) remoteRefs.set(ref, sha);
+                  return Effect.succeed({
+                    exitCode: 0 as never,
+                    stdout: created
+                      ? `*\t${refspec}\t[new branch]\n`
+                      : `=\t${refspec}\t[up to date]\n`,
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
+                if (input.operation === "IssueAutoFixService.releaseClaim") {
+                  const ref = (input.args.at(-1) ?? "").replace(/^:/, "");
+                  remoteRefs.delete(ref);
+                  return Effect.succeed({
+                    exitCode: 0 as never,
+                    stdout: "",
+                    stderr: "",
+                    stdoutTruncated: false,
+                    stderrTruncated: false,
+                  });
+                }
+                return real.execute(input);
+              },
+            });
+          }),
+        ).pipe(Layer.provide(base)),
     realWorkspace
       ? Layer.empty
       : Layer.succeed(ProjectStore.ProjectStoreV2, {

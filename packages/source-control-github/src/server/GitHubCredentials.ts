@@ -44,21 +44,34 @@ interface GhHostsYamlEntry {
   readonly users: Readonly<Record<string, string>>;
 }
 
-function unquoteYamlScalar(raw: string): string {
+function parseStrictYamlScalar(raw: string): string | null {
   const trimmed = raw.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1).trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith('"')) {
+    const match = /^"([^"\\#\r\n]+)"$/u.exec(trimmed);
+    return match ? match[1]!.trim() : null;
   }
+  if (trimmed.startsWith("'")) {
+    const match = /^'([^'#\r\n]+)'$/u.exec(trimmed);
+    return match ? match[1]!.trim() : null;
+  }
+  // Reject inline comments, quotes, flow syntax, multiline blocks, and anchors.
+  if (/[#"'{},[\]&*|>!%@`]/u.test(trimmed)) return null;
   return trimmed;
 }
 
+function parseStrictYamlKey(trimmed: string): string | null {
+  if (!trimmed.endsWith(":")) return null;
+  const rawKey = trimmed.slice(0, -1).trim();
+  if (!rawKey) return null;
+  const parsed = parseStrictYamlScalar(rawKey);
+  return parsed && !/\s/u.test(parsed) ? parsed : null;
+}
+
 /**
- * Minimal parser for `gh`'s `hosts.yml` (`<host>:` → `user:`, `oauth_token:`, `users: <login>: oauth_token:`).
- * Only extracts exact scalar values; anything complex or absent falls through to `gh auth token`.
+ * Strict fail-closed parser for `gh`'s `hosts.yml` (`<host>:` → `user:`, `oauth_token:`,
+ * `users: <login>: oauth_token:`). Any ambiguous or complex YAML returns an empty map so the
+ * caller falls through to `gh auth token`.
  */
 export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlEntry> {
   const result = new Map<
@@ -66,6 +79,7 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
     { user?: string; oauthToken?: string; users: Record<string, string> }
   >();
   let currentHost: string | null = null;
+  let hostFieldIndent: number | null = null;
   let inUsers = false;
   let usersIndent = 0;
   let currentUser: string | null = null;
@@ -73,25 +87,24 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
 
   for (const rawLine of text.split(/\r?\n/u)) {
     if (!rawLine.trim() || rawLine.trimStart().startsWith("#")) continue;
-    const indent = rawLine.length - rawLine.trimStart().length;
+    const leading = rawLine.slice(0, rawLine.length - rawLine.trimStart().length);
+    if (leading.includes("\t")) return new Map();
+    const indent = leading.length;
     const trimmed = rawLine.trim();
 
     if (indent === 0) {
       inUsers = false;
       currentUser = null;
-      if (trimmed.endsWith(":")) {
-        const host = unquoteYamlScalar(trimmed.slice(0, -1)).toLowerCase();
-        currentHost = host || null;
-        if (currentHost && !result.has(currentHost)) {
-          result.set(currentHost, { users: {} });
-        }
-      } else {
-        currentHost = null;
-      }
+      hostFieldIndent = null;
+      const hostKey = parseStrictYamlKey(trimmed);
+      if (hostKey === null) return new Map();
+      const host = hostKey.toLowerCase();
+      currentHost = host;
+      if (!result.has(host)) result.set(host, { users: {} });
       continue;
     }
 
-    if (!currentHost) continue;
+    if (!currentHost) return new Map();
     const entry = result.get(currentHost)!;
 
     if (inUsers && indent <= usersIndent) {
@@ -104,29 +117,44 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
         currentUser = null;
       }
       if (currentUser === null) {
-        if (trimmed.endsWith(":")) {
-          const login = unquoteYamlScalar(trimmed.slice(0, -1));
-          currentUser = login || null;
-          currentUserIndent = indent;
-        }
-      } else if (trimmed.startsWith("oauth_token:")) {
-        const token = unquoteYamlScalar(trimmed.slice("oauth_token:".length));
-        if (token) entry.users[currentUser] = token;
+        const login = parseStrictYamlKey(trimmed);
+        if (login === null) return new Map();
+        currentUser = login;
+        currentUserIndent = indent;
+        continue;
       }
+      const colon = trimmed.indexOf(":");
+      if (colon <= 0) return new Map();
+      const field = trimmed.slice(0, colon).trim();
+      const value = parseStrictYamlScalar(trimmed.slice(colon + 1));
+      if (value === null) return new Map();
+      if (field === "oauth_token" && value) entry.users[currentUser] = value;
       continue;
+    }
+
+    if (hostFieldIndent === null) {
+      hostFieldIndent = indent;
+    } else if (indent !== hostFieldIndent) {
+      return new Map();
     }
 
     if (trimmed === "users:") {
       inUsers = true;
       usersIndent = indent;
       currentUser = null;
-    } else if (trimmed.startsWith("user:")) {
-      const user = unquoteYamlScalar(trimmed.slice("user:".length));
-      if (user) entry.user = user;
-    } else if (trimmed.startsWith("oauth_token:")) {
-      const token = unquoteYamlScalar(trimmed.slice("oauth_token:".length));
-      if (token) entry.oauthToken = token;
+      continue;
     }
+    if (trimmed.startsWith("users:")) {
+      // Inline comment or value after `users:` (e.g. `users: # comment` or `users: {}`) is ambiguous.
+      return new Map();
+    }
+    const colon = trimmed.indexOf(":");
+    if (colon <= 0) return new Map();
+    const field = trimmed.slice(0, colon).trim();
+    const value = parseStrictYamlScalar(trimmed.slice(colon + 1));
+    if (value === null) return new Map();
+    if (field === "user" && value) entry.user = value;
+    else if (field === "oauth_token" && value) entry.oauthToken = value;
   }
 
   return result;
@@ -460,19 +488,25 @@ export const make = Effect.gen(function* () {
   // A named lookup can stall on a locked keyring. Check hosts.yml first so plaintext gh tokens
   // resolve in <1ms without spawning gh or touching D-Bus; otherwise let gh check its config first
   // and drop the account label if the active login changes during the lookup.
-  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
-    const hostsEntry = yield* readHostsYamlEntry(host);
+  const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (
+    host: string,
+    preloadedEntry?: GhHostsYamlEntry | null,
+  ) {
+    const hostsEntry =
+      preloadedEntry !== undefined ? preloadedEntry : yield* readHostsYamlEntry(host);
     const direct = tokenFromHostsYaml(hostsEntry, undefined);
     if (direct !== null) return direct;
     const yamlUser = hostsEntry?.user && LOGIN.test(hostsEntry.user) ? hostsEntry.user : undefined;
     const login = yamlUser ?? (yield* activeAccount(host));
     const token = yield* fromGh(host, undefined);
+    // Always re-verify the active login after gh returns so an account switch during a
+    // keychain lookup never attributes the new token to the previous login.
+    const confirmedLogin =
+      yamlUser !== undefined
+        ? ((yield* readHostsYamlEntry(host))?.user ?? "")
+        : yield* activeAccount(host);
     const account =
-      LOGIN.test(login) &&
-      login !== token &&
-      (yamlUser !== undefined || (yield* activeAccount(host)) === login)
-        ? login
-        : undefined;
+      LOGIN.test(login) && login !== token && confirmedLogin === login ? login : undefined;
     return { token, account };
   });
 
@@ -522,11 +556,11 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({
           GitHubNotSignedInError: () => Effect.succeed(null),
           // Older versions of gh can read the active login but cannot select one with --user.
-          GitHubCliOutdatedError: () => fromActive(host),
+          GitHubCliOutdatedError: () => fromActive(host, hostsEntry),
         }),
       );
     }
-    const { token, account } = selected ?? (yield* fromActive(host));
+    const { token, account } = selected ?? (yield* fromActive(host, hostsEntry));
     return {
       host,
       token: Redacted.make(token),
