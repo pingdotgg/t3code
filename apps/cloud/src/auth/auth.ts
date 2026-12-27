@@ -10,7 +10,7 @@ import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, jwt, organization } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import * as Redacted from "effect/Redacted";
 
 import type * as CloudConfig from "../config.ts";
@@ -19,7 +19,12 @@ import * as authSchema from "../persistence/auth-schema.ts";
 import { type AuditEvent, CLIENT_IP_HEADER, recordAudit } from "./audit.ts";
 import { electron } from "./electron.ts";
 import { expo } from "./expo.ts";
-import { createDefaultScope, ensureDefaultOrg, parseRoles } from "./organizations.ts";
+import {
+  createDefaultScope,
+  ensureDefaultOrg,
+  findDefaultOrg,
+  parseRoles,
+} from "./organizations.ts";
 
 /**
  * Audience of the JWTs `/api/auth/token` issues. The OAuth provider signs access tokens with the
@@ -211,8 +216,19 @@ export const makeAuth = (
       },
       session: {
         create: {
-          after: (session, ctx) =>
-            audit(
+          after: async (session, ctx) => {
+            // Not in `before`: a sign-up opens its session before the user's own org exists.
+            const activeOrganizationId = await findDefaultOrg(db, session.userId);
+            await db
+              .update(authSchema.session)
+              .set({ activeOrganizationId: activeOrganizationId ?? null })
+              .where(
+                and(
+                  eq(authSchema.session.id, session.id),
+                  isNull(authSchema.session.activeOrganizationId),
+                ),
+              );
+            await audit(
               {
                 action: "session.created",
                 actorUserId: session.userId,
@@ -220,7 +236,8 @@ export const makeAuth = (
                 targetId: session.id,
               },
               ctx,
-            ),
+            );
+          },
         },
         delete: {
           after: (session, ctx) =>

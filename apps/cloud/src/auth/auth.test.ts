@@ -77,6 +77,9 @@ describe("a new instance", () => {
       email,
     );
     expect((await root.auth("GET", "/api/auth/admin/list-users?limit=1")).json.total).toBe(1);
+    // Without an active org, clients cannot offer to invite anyone.
+    const session = (await root.auth("GET", "/api/auth/get-session")).json.session;
+    expect(session.activeOrganizationId).toBe(root.orgId);
   });
 
   it("refuses sign-up without a pending invitation for that very address", async () => {
@@ -105,6 +108,7 @@ describe("a new instance", () => {
     // The admin vouched for the address, so machines may be offered to it.
     const session = await grace.auth("GET", "/api/auth/get-session");
     expect(session.json.user).toMatchObject({ emailVerified: true, role: "user" });
+    expect(session.json.session.activeOrganizationId).toBe(grace.orgId);
     const scopes = (await grace.api("GET", "/v1/issue-scopes")).json.scopes;
     expect(scopes).toHaveLength(1);
     expect(scopes[0].orgId).toBe(grace.orgId);

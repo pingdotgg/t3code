@@ -68,7 +68,10 @@ export async function createOrganization(
 }
 
 /** The oldest org the user owns: where their machines are linked. */
-const findDefaultOrg = async (db: CloudDatabase, userId: string): Promise<string | undefined> => {
+export const findDefaultOrg = async (
+  db: CloudDatabase,
+  userId: string,
+): Promise<string | undefined> => {
   const [row] = await db
     .select({ orgId: member.organizationId })
     .from(member)
