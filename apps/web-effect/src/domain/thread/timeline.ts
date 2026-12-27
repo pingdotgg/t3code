@@ -783,6 +783,10 @@ export const ThreadRow = UiSchema.TaggedEnum({
     threadId: ThreadId,
     reason: Schema.String,
     url: Schema.String,
+    /** The machine the agent named, when it named one. */
+    targetEnvironmentId: Schema.NullOr(EnvironmentId),
+    /** The agent's words for the machine it means, which rank the user's machines. */
+    hint: Schema.NullOr(Schema.String),
     requestedAccess: Schema.String,
     /** The item's own answer fields; its label resolves where it renders. */
     linkStatus: Schema.String,
@@ -3590,6 +3594,8 @@ export function projectThreadSnapshot(
             threadId: item.threadId,
             reason: item.reason,
             url: item.url ?? "",
+            targetEnvironmentId: item.environmentId ?? null,
+            hint: item.hint ?? null,
             requestedAccess: item.requestedAccess ?? "approval-required",
             linkStatus: item.linkStatus,
             linkedLabel: item.linkedLabel ?? null,

@@ -5197,7 +5197,14 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "FeedbackRequest":
       return FeedbackRequestCard(h, { props: { ...row, canAnswer: !props.readOnly } });
     case "LinkRequest":
-      return LinkRequestCard(h, { props: readOnlyRequest(row, props) });
+      return LinkRequestCard(h, {
+        props: {
+          ...readOnlyRequest(row, props),
+          ...(props.environmentId === undefined || props.guestShareId !== null
+            ? {}
+            : { environmentId: props.environmentId }),
+        },
+      });
     case "Working":
       // apps/web WorkingTimelineRow: a ruled row heading the running turn.
       return h.div

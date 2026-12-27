@@ -308,3 +308,106 @@ it.effect("a secret request in Hebrew reads right to left, its fields too (#6485
     ),
   ),
 );
+
+it.effect(
+  "a link request is reviewed in a dialog, whose code field names the Clients section, and links with it, as apps/web (#66493)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Link https://build.example:3773 to this environment"))
+        .toExist();
+      yield* play.expect(Locator.text("To run the tests there")).toExist();
+      yield* play.click(button("Review link…"));
+      const dialog = HtmlLocator.role("dialog", { name: "Link https://build.example:3773" });
+      yield* play
+        .expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "Create a link on https://build.example:3773: Settings → Sharing & access → Clients → Create link, then paste its code here.",
+            ),
+          ),
+        )
+        .toExist();
+      const link = Locator.inside(dialog, button("Link"));
+      yield* play.expect(link).toBeDisabled();
+      yield* play.type(HtmlLocator.label("Pairing code"), "pair-code-1234");
+      yield* play.click(link);
+      yield* play.expect(dialog).toBeAbsent();
+      yield* play.expect(Locator.text("Linked build.example:3773 · Supervised")).toExist();
+      assert.deepStrictEqual(
+        server.feedback.linkAnswers.map(({ turnItemId, answer }) => ({ turnItemId, answer })),
+        [
+          {
+            turnItemId: TurnItemId.make("link-1"),
+            answer: {
+              type: "link",
+              urls: ["https://build.example:3773"],
+              access: "approval-required",
+              pairingCode: "pair-code-1234",
+            },
+          },
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        appWith([
+          Turns.item(4, {
+            id: "link-1",
+            type: "link_request",
+            reason: "To run the tests there",
+            url: "https://build.example:3773",
+            linkStatus: "pending",
+          }),
+        ]),
+      ),
+    ),
+);
+
+it.effect(
+  "a link request without a machine asks for one, then for its address, or is declined, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Link a machine to this environment")).toExist();
+      yield* play.click(button("Choose machine…"));
+      const dialog = HtmlLocator.role("dialog", { name: "Link a machine" });
+      yield* play.click(HtmlLocator.role("radio", { name: "Another address…" }));
+      yield* play.type(HtmlLocator.label("Address"), "https://gpu.example");
+      yield* play.click(Locator.inside(dialog, button("Continue")));
+      yield* play
+        .expect(
+          Locator.inside(
+            dialog,
+            Locator.text(
+              "Create a link on a machine: Settings → Sharing & access → Clients → Create link, then paste its code here.",
+            ),
+          ),
+        )
+        .toExist();
+      yield* play.click(Locator.inside(dialog, button("Back")));
+      yield* play.expect(HtmlLocator.label("Address")).toHaveValue("https://gpu.example");
+      yield* play.click(Locator.inside(dialog, button("Cancel")));
+      yield* play.expect(dialog).toBeAbsent();
+      yield* play.click(button("Decline"));
+      yield* play.expect(Locator.text("Declined")).toExist();
+      assert.deepStrictEqual(
+        server.feedback.linkAnswers.map(({ answer }) => answer),
+        [{ type: "decline" }],
+      );
+    }).pipe(
+      Effect.provide(
+        appWith([
+          Turns.item(4, {
+            id: "link-1",
+            type: "link_request",
+            reason: "",
+            linkStatus: "pending",
+          }),
+        ]),
+      ),
+    ),
+);

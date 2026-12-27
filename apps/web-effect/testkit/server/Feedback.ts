@@ -35,7 +35,43 @@ export const install = (ctx: ServerContext, threads: FakeThreads) => {
       ]);
     }),
   );
-  return { answered };
+  // A link request's answer: the server links (or declines) and settles the card.
+  const linkAnswers = answer(ctx.host, WS_METHODS.peerLinksAnswerRequest, (input) =>
+    Effect.gen(function* () {
+      const item = threads
+        .projection(input.threadId)
+        ?.turnItems.find((candidate) => candidate.id === input.turnItemId);
+      if (item?.type !== "link_request") {
+        ctx.miss(`an answer to unknown link request ${input.turnItemId}`);
+        return;
+      }
+      const now = yield* DateTime.now;
+      const { answer: reply } = input;
+      threads.emit(input.threadId, [
+        {
+          type: "turn-item.updated",
+          threadId: input.threadId,
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          occurredAt: now,
+          payload: {
+            ...item,
+            status: "completed",
+            ...(reply.type === "link"
+              ? {
+                  linkStatus: "linked",
+                  linkedLabel: reply.label ?? new URL(reply.urls[0]).host,
+                  linkedAccess: reply.access,
+                }
+              : reply.type === "use-existing"
+                ? { linkStatus: "linked" }
+                : { linkStatus: "declined" }),
+            updatedAt: now,
+          },
+        },
+      ]);
+    }),
+  );
+  return { answered, linkAnswers };
 };
 
 export type FakeFeedback = ReturnType<typeof install>;
