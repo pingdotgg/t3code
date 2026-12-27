@@ -32,7 +32,8 @@ const REPOSITORY_PAGE_PATH = /^\/([^/]+(?:\/[^/]+)+?)\/src\/(?:branch|tag|commit
 const CODEBERG_PAGE_PATH =
   /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/(?:src|raw|blame|commits?|issues|pulls|compare|releases|tags|branches|labels|milestones|activity|actions|wiki)(?:\/|$)/u;
 // The repository's own page, which a README heading's link opens with a fragment.
-const REPOSITORY_HOME_PATH = /^\/(?!(?:org|user|-)\/)([^/]+\/[^/]+)\/?$/u;
+const REPOSITORY_HOME_PATH =
+  /^\/(?!(?:explore|notifications|org|repo|user|-)\/)([^/]+\/[^/]+)\/?$/u;
 
 const KIND = SourceControlProviderKind.make("forgejo");
 
