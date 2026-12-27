@@ -125,11 +125,13 @@ jobs:
 
             // Git treats a shallow boundary as a root. If one is reachable from
             // only one tip, an unseen parent could change the merge base, even
-            // when git merge-base already finds a common ancestor.
+            // when git merge-base already finds a common ancestor. Two shared
+            // roots can also hide that one merge base is an ancestor of another.
             const range = `${baseSha}...${resolvedHeadSha}`;
             if (
-              readGit("rev-list", "--max-parents=0", "-1", range) &&
-              readGit("rev-parse", "--is-shallow-repository") === "true"
+              readGit("rev-parse", "--is-shallow-repository") === "true" &&
+              (readGit("rev-list", "--max-parents=0", "-1", range) ||
+                readGit("merge-base", "--all", baseSha, resolvedHeadSha).includes("\n"))
             ) {
               fetchHistory("--unshallow", resolvedHeadSha);
             }
