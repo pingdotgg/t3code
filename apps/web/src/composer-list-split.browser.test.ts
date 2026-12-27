@@ -95,7 +95,31 @@ describe("blocks that a list item or quote cannot hold", () => {
   });
 });
 
+describe("editing a pasted diff", () => {
+  it("keeps a line inside the hunk literal and turns one after it into a list", () => {
+    using editor = makeEditor("@@ -1,2 +1,2 @@\n fn\n-before\n+after\nitem\nprose");
+    placeCaret(editor, "-before", 1);
+    editor.view.dispatch(editor.state.tr.insertText("  "));
+    placeCaret(editor, "item");
+    editor.view.dispatch(editor.state.tr.insertText("- "));
+    expect(storedDraft(editor)).toBe("@@ -1,2 +1,2 @@\n fn\n-  before\n+after\n- item\n\nprose");
+  });
+});
+
 describe("Enter in a list item", () => {
+  it.each([
+    [
+      "- first\n- [x] middle\n  - child\n- last",
+      "- first\n- [ ] \n- [x] middle\n  - child\n- last",
+    ],
+    ["+ [X]\tab", "+ [ ]\t\n+ [X]\tab"],
+  ])("keeps the checked item on the original line for %j", (value, expected) => {
+    using editor = makeEditor(value);
+    placeCaret(editor, value.includes("middle") ? "middle" : "ab", 0);
+    expect(splitOrLiftListItem(editor, () => true)).toBe(true);
+    expect(storedDraft(editor)).toBe(expected);
+  });
+
   it.each([
     [
       "8. Plan\n9. Build\n   - Test\n     - Deep",
@@ -126,6 +150,7 @@ describe("Enter in a list item", () => {
 
   it.each([
     ["* [x] done", "* [x] done\n* [ ] "],
+    ["* [x] parent\n  * [x] ", "* [x] parent\n* "],
     ["* [ ] ", ""],
   ])("continues or leaves the task list from %j", (value, expected) => {
     using editor = makeEditor(value);
