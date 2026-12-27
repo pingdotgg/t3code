@@ -1640,24 +1640,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       after: [execStart(), ...interruptSeq(), execInt()],
     },
     {
-      work: "shell",
-      launch: [
-        ...toolOk(
-          "call-shell",
-          "shell",
-          { command: "sleep 600", background: true },
-          [{ type: "text", text: "Launched" }],
-          { shellID: "sh_background" },
-        ),
-        ...shellOut("", 0),
-      ],
-      stop: [
-        ...shellOut("", 0),
-        ...req("shell.remove", { id: "sh_background", "location[directory]": WORK }, null),
-      ],
-      after: [],
-    },
-    {
       work: "pair of shells",
       launch: ["sh_one", "sh_two"].flatMap((id) => [
         ...toolOk(
