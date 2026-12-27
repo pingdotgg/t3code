@@ -1,3 +1,5 @@
+import { listenForShortcuts } from "./shortcuts.js";
+import { listenForRegionCapture } from "./regionCapture.js";
 import {
   FILE_PREVIEW_RESTORE_SCROLL_METHOD,
   FILE_PREVIEW_SCROLL_METHOD,
@@ -6,6 +8,8 @@ import {
 
 const host = window.parent;
 if (host !== window) {
+  listenForRegionCapture();
+  listenForShortcuts();
   let frame = 0;
   window.addEventListener(
     "scroll",

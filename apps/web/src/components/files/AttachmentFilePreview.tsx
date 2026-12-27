@@ -139,6 +139,7 @@ export function AttachmentFilePreview(props: {
         resource: Extract<AssetResource, { _tag: "media-file" | "draft-workspace-file" }>;
       };
   htmlRender?: boolean;
+  annotatable?: boolean;
   /** Shows the source only, for a host that owns the rendered view and its toggle. */
   sourceOnly?: boolean;
   threadRef?: ScopedThreadRef;
@@ -521,6 +522,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       title={props.name}
       pdf={kind === "pdf"}
+      annotatable={props.annotatable === true}
       isLocalFile={isLocalFile}
       htmlRender={props.htmlRender === true}
       threadRef={props.threadRef}
@@ -546,6 +548,7 @@ export function AttachmentFilePreview(props: {
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
         ref={cancelDetachedVideo}
+        crossOrigin="anonymous"
         controls
         playsInline
         src={url}

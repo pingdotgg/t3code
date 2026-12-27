@@ -94,7 +94,11 @@ import {
   filterCommandPaletteItems,
   nextPaletteIndex,
 } from "./commandPaletteItems.ts";
-import { type HardwareKeyboardCommand, threadJumpIndex } from "./hardwareKeyboardCommands.ts";
+import {
+  getRegisteredHardwareKeyboardCommands,
+  type HardwareKeyboardCommand,
+  threadJumpIndex,
+} from "./hardwareKeyboardCommands.ts";
 
 export const PALETTE_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -133,6 +137,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   terminal: "terminal",
   review: "doc.plaintext",
   "git.commitAndPush": "arrow.up.circle",
+  "preview.commentRegion": "text.bubble",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
   moveWorkspace: "folder",
@@ -593,6 +598,15 @@ function OpenCommandPaletteContent() {
       });
     }
 
+    if (getRegisteredHardwareKeyboardCommands().has("preview.commentRegion")) {
+      actions.push({
+        key: "preview.commentRegion",
+        kind: "action",
+        title: m(msg("Point & comment")),
+        searchTerms: ["file", "region", "annotate", "preview"],
+        run: () => runCommand("preview.commentRegion"),
+      });
+    }
     if (activeThreadRef) {
       const threadActions = [
         ["agents", m(msg("Agents")), ["agents", "subagents", "workers"]],

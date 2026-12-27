@@ -9,6 +9,7 @@ import { T } from "gt-react";
 import { PanelRightIcon } from "lucide-react";
 import { type KeyboardEvent as ReactKeyboardEvent, Suspense, useState } from "react";
 
+import type { SendAnnotation } from "./RegionComment";
 import type { DraftId } from "../../composerDraftStore";
 import { readLocalStorageValue, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -125,6 +126,7 @@ export function FilePreviewDialogHost(props: {
   readonly workspaceRoot: string | undefined;
   readonly projectName: string | null;
   readonly projectId: ProjectId | undefined;
+  readonly onSendAnnotation?: SendAnnotation;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly availableEditors: ReadonlyArray<EditorId>;
@@ -207,6 +209,7 @@ export function FilePreviewDialogHost(props: {
                 projectId={props.projectId}
                 threadRef={threadRef}
                 composerDraftTarget={props.composerDraftTarget}
+                onSendAnnotation={props.onSendAnnotation}
                 keybindings={props.keybindings}
                 availableEditors={props.availableEditors}
                 openInShortcutEnabled

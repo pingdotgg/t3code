@@ -59,7 +59,12 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
-import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
+import { visibleRegionCommand } from "./regionShortcut";
+import {
+  effectiveShortcutsForCommand,
+  resolveShortcutCommand,
+  shortcutConflictKey,
+} from "~/keybindings";
 import { normalizeModifierKey } from "~/shortcutModifierState";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
@@ -93,6 +98,17 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 ]);
 
+function frameShortcut(shortcut: KeybindingShortcut): HtmlRenderShortcut {
+  const mac = isMacPlatform(navigator.platform);
+  return {
+    key: shortcut.key,
+    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
+    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
+    shiftKey: shortcut.shiftKey,
+    altKey: shortcut.altKey,
+  };
+}
+
 export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
 
 const PdfViewer = lazy(() => import("./PdfViewer"));
@@ -103,6 +119,7 @@ function PdfDocument(props: {
   title: string;
   documentKey: string;
   isLocalFile: boolean;
+  annotatable: boolean;
   threadRef: ScopedThreadRef | undefined;
   reconnects: number;
   actions?: ReactNode;
@@ -114,6 +131,7 @@ function PdfDocument(props: {
       src={props.src}
       title={props.title}
       isLocalFile={props.isLocalFile}
+      annotatable={props.annotatable}
       positionKey={props.documentKey}
       initialView={view}
       onViewChange={setView}
@@ -129,6 +147,7 @@ function PdfDocumentRevision(props: {
   src: string;
   title: string;
   isLocalFile: boolean;
+  annotatable: boolean;
   positionKey: string;
   initialView: PdfViewState;
   onViewChange: (view: PdfViewState) => void;
@@ -141,6 +160,7 @@ function PdfDocumentRevision(props: {
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
   const native =
+    !props.annotatable &&
     props.isLocalFile &&
     !isElectron &&
     navigator.pdfViewerEnabled &&
@@ -180,6 +200,8 @@ export function BrowserDocumentFrame(props: {
   readonly src: string;
   readonly title: string;
   readonly pdf: boolean;
+  /** Region comments need PDF.js page canvases, which the native viewer hides. */
+  readonly annotatable?: boolean;
   readonly isLocalFile?: boolean;
   readonly htmlRender?: boolean;
   readonly threadRef?: ScopedThreadRef | undefined;
@@ -199,6 +221,7 @@ export function BrowserDocumentFrame(props: {
     <PdfDocument
       key={props.documentId ?? key}
       documentKey={key}
+      annotatable={props.annotatable === true}
       isLocalFile={props.isLocalFile === true || props.src.startsWith("blob:")}
       src={props.src}
       title={props.title}
@@ -208,6 +231,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : props.htmlRender ? (
     <HtmlRenderDocument
+      annotatable={props.annotatable === true}
       key={key}
       src={props.src}
       title={props.title}
@@ -217,6 +241,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : (
     <FileDocument
+      annotatable={props.annotatable === true}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
@@ -246,7 +271,10 @@ const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
 
 const savedScrolls = createPositionMemory<FilePreviewScroll>();
 
-const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
+const popoutPosters = new WeakMap<
+  Window,
+  (target: Window, message: unknown, transfer: Transferable[]) => void
+>();
 
 /**
  * Preview pages take scroll restores and HTML render shortcuts only from their parent (see
@@ -254,27 +282,33 @@ const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => 
  * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets a
  * one-line script that posts for this page.
  */
-function postMessageFrom(view: Window, target: Window, message: unknown) {
+export function postMessageFrom(
+  view: Window,
+  target: Window,
+  message: unknown,
+  transfer: Transferable[] = [],
+) {
   let post = view === window ? undefined : popoutPosters.get(view);
   if (view !== window && post === undefined) {
     const script = view.document.createElement("script");
-    script.textContent = "window.t3PostMessage=function(t,m){t.postMessage(m,'*')}";
+    script.textContent = "window.t3PostMessage=function(t,m,p){t.postMessage(m,'*',p)}";
     view.document.head.append(script);
     script.remove();
     const posted: unknown = Reflect.get(view, "t3PostMessage");
     if (typeof posted === "function") {
-      post = (to, data) => Reflect.apply(posted, undefined, [to, data]);
+      post = (to, data, ports) => Reflect.apply(posted, undefined, [to, data, ports]);
       popoutPosters.set(view, post);
     }
   }
-  if (post === undefined) target.postMessage(message, "*");
-  else post(target, message);
+  if (post === undefined) target.postMessage(message, "*", transfer);
+  else post(target, message, transfer);
 }
 
 // URL renewals keep a revision's first URL, so they do not discard form input or scroll. A new
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
+  readonly annotatable: boolean;
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
@@ -294,6 +328,18 @@ function FileDocument(props: {
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
   const nextFrame = useRef<HTMLIFrameElement>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const regionKeys = props.annotatable
+    ? effectiveShortcutsForCommand(keybindings, "preview.commentRegion")
+        .map(frameShortcut)
+        .filter((key) => key.metaKey || key.ctrlKey)
+    : [];
+  const sendRegionKeys = (page: Window | null | undefined) => {
+    if (props.annotatable && page)
+      postMessageFrom(view, page, htmlRenderShortcutsMessage(regionKeys, []));
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the focused sandboxed page's shortcut in sync with Settings.
+  useEffect(() => sendRegionKeys(shownFrame.current?.contentWindow), [sendRegionKeys]);
   const positionKey = useContext(PreviewPositionKey);
   // The page reports its scroll position (see FILE_PREVIEW_SCROLL_SCRIPT); the next revision
   // scrolls there before it is uncovered, and a remount scrolls there once its page loads.
@@ -306,9 +352,31 @@ function FileDocument(props: {
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
+    // A page can claim any key. Only let it enter selection, never submit or discard a comment.
+    const frame = shownFrame.current;
+    if (
+      frame &&
+      event.source === frame.contentWindow &&
+      view.document.activeElement === frame &&
+      view.navigator.userActivation.isActive
+    ) {
+      const key = readHtmlRenderKeyDown(event.data);
+      if (
+        key &&
+        !key.repeat &&
+        regionKeys.some((binding) =>
+          matchesKeybindingShortcut(key, { ...binding, modKey: false }, navigator.platform),
+        )
+      ) {
+        visibleRegionCommand(view, frame)?.();
+        return;
+      }
+    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
+        shownFrame.current.dataset.scrollX = String(position.x);
+        shownFrame.current.dataset.scrollY = String(position.y);
         scroll.current = position;
         restoreOnLoad.current = null;
         savedScrolls.set(positionKey, position);
@@ -349,6 +417,7 @@ function FileDocument(props: {
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
+              sendRegionKeys(event.currentTarget.contentWindow);
               const restore = revision === next ? scroll.current : restoreOnLoad.current;
               restoreOnLoad.current = null;
               if (restore === null) {
@@ -369,6 +438,7 @@ function FileDocument(props: {
 
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
+  readonly annotatable?: boolean;
   readonly onSelectionHandled?: () => void;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
@@ -435,24 +505,17 @@ export function HtmlRenderDocument(props: {
   );
   // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
   // otherwise type in the composer.
-  const mac = isMacPlatform(navigator.platform);
-  const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
-    key: shortcut.key,
-    metaKey: shortcut.metaKey || (shortcut.modKey && mac),
-    ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
-    shiftKey: shortcut.shiftKey,
-    altKey: shortcut.altKey,
-  });
   const canForward = (command: KeybindingCommand) =>
     HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
+    (command === "preview.commentRegion" && props.annotatable === true) ||
     (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
     .filter((binding) => !canForward(binding.command))
-    .map((binding) => resolve(binding.shortcut));
+    .map((binding) => frameShortcut(binding.shortcut));
   const shortcutsByKey = new Map<string, HtmlRenderShortcut>();
   for (const { command, shortcut } of keybindings) {
     if (canForward(command) && (shortcut.metaKey || shortcut.ctrlKey || shortcut.modKey)) {
-      shortcutsByKey.set(shortcutConflictKey(shortcut), resolve(shortcut));
+      shortcutsByKey.set(shortcutConflictKey(shortcut), frameShortcut(shortcut));
     }
   }
   const shortcuts = [...shortcutsByKey.values()];

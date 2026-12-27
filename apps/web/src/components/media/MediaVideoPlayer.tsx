@@ -20,6 +20,7 @@ interface MediaVideoPlayerProps {
   readonly revision?: string | null | undefined;
   readonly preload?: "visible" | "metadata" | undefined;
   readonly autoPlay?: boolean | undefined;
+  readonly crossOrigin?: "anonymous";
   readonly onOpen?: (() => void) | undefined;
   readonly className?: string | undefined;
   readonly videoClassName?: string | undefined;
@@ -42,6 +43,7 @@ export function MediaVideoPlayer({
   revision = null,
   preload = "visible",
   autoPlay = false,
+  crossOrigin,
   onOpen,
   className,
   videoClassName,
@@ -173,6 +175,7 @@ export function MediaVideoPlayer({
         <video
           key={loadAttempt}
           ref={attachVideo}
+          crossOrigin={crossOrigin}
           src={src}
           aria-label={label || gt`Video preview`}
           aria-hidden={onOpen ? true : undefined}

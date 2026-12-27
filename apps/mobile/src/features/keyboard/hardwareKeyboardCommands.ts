@@ -17,6 +17,7 @@ export type HardwareKeyboardCommand =
   | "agents"
   | "terminal"
   | "review"
+  | "preview.commentRegion"
   | "copyThreadReference"
   | "toggleSidebar"
   | "git.commitAndPush"

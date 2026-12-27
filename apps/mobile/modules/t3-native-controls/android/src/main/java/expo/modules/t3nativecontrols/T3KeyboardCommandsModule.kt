@@ -89,6 +89,7 @@ class T3KeyboardCommandsView(
       }
     }
     if (event.isCtrlPressed && !event.isMetaPressed && event.isAltPressed && !event.isShiftPressed) {
+      if (event.keyCode == KeyEvent.KEYCODE_C) return "preview.commentRegion"
       if (event.keyCode == KeyEvent.KEYCODE_P) return "git.commitAndPush"
       if (event.keyCode == KeyEvent.KEYCODE_A) return "chat.attention.next"
     }

@@ -1,3 +1,5 @@
+import { visibleRegionCommand } from "./files/regionShortcut";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestCommitAndPush } from "./chat/commitAndPush";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -89,6 +91,7 @@ import {
   PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
+  ScanIcon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -1667,6 +1670,20 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         openThreadFind(activeThreadKey);
       },
+    });
+  }
+
+  const ownerWindow = useOwnerWindow();
+  const [toggleRegion] = useState(() => visibleRegionCommand(ownerWindow));
+  if (toggleRegion) {
+    actionItems.push({
+      kind: "action",
+      value: "point-and-comment",
+      title: gt`Point & comment`,
+      searchTerms: ["file", "preview", "region", "annotate"],
+      icon: <ScanIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "preview.commentRegion",
+      run: async () => toggleRegion(),
     });
   }
 

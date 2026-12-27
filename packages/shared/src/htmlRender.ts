@@ -1,3 +1,4 @@
+export { FILE_PREVIEW_CAPTURE_METHOD } from "./htmlRender/protocol.ts";
 import {
   T3_CODE_DARK_THEME_COLORS,
   T3_CODE_LIGHT_THEME_COLORS,

@@ -58,6 +58,7 @@ public final class T3KeyboardCommandsView: ExpoView {
         title: "Copy PR Link or Thread"
       ),
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
+      enabledCommand("preview.commentRegion", input: "c", modifiers: [.command, .alternate], action: #selector(commentRegion), title: String(localized: "Point & comment")),
       enabledCommand("git.commitAndPush", input: "p", modifiers: [.command, .control], action: #selector(commitAndPush), title: "Commit and Push"),
       enabledCommand("chat.attention.next", input: "a", modifiers: [.command, .alternate], action: #selector(nextAttention), title: "Next Thread Needing Attention"),
       enabledCommand("model.next", input: "]", modifiers: .alternate, action: #selector(nextModel), title: "Next Model"),
@@ -169,6 +170,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openReview() { emit("review") }
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
+  @objc private func commentRegion() { emit("preview.commentRegion") }
   @objc private func commitAndPush() { emit("git.commitAndPush") }
   @objc private func nextAttention() { emit("chat.attention.next") }
   @objc private func nextModel() { emit("model.next") }

@@ -1,4 +1,5 @@
 import { insertMessageReference } from "../thread/Composer.tsx";
+import { RegionComment, useFileActions } from "./RegionComment.tsx";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -290,18 +291,15 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
+  const region = useFileActions(
+    url !== null && (props.view === "image" || props.view === "pdf" || props.view === "video"),
+    props.onToggleFilesInspector,
+  );
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
-        {...(props.onToggleFilesInspector === undefined
-          ? {}
-          : {
-              actions: {
-                items: [{ id: "files", title: m(msg("Files")), systemImage: "sidebar.right" }],
-                onSelect: props.onToggleFilesInspector,
-              },
-            })}
+        actions={region.actions}
         menu={{
           title: m(msg("File actions")),
           items: [
@@ -333,6 +331,13 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : (
         <ZipArchiveView name={props.title} url={url} />
       )}
+      {region.selecting ? (
+        <RegionComment
+          threadRef={props.threadRef}
+          path={resolveWorkspaceFilePath(props.path, props.cwd)}
+          onClose={region.close}
+        />
+      ) : null}
     </View>
   );
 }
@@ -460,6 +465,10 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     navigation.push("ThreadReviewComment", { ...threadRef });
   };
   const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
+  const region = useFileActions(
+    (previewsHtml && htmlUrl !== null) || (props.kind === "svg" && rendered && file !== null),
+    props.onToggleFilesInspector,
+  );
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
   const slash = absolutePath.lastIndexOf("/");
   const separator = isWindowsAbsolutePath(absolutePath)
@@ -588,17 +597,13 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     >
       <NavigationBar
         title={{ text: props.title, subtitle: props.subtitle }}
-        {...(props.onToggleFilesInspector === undefined
-          ? {}
-          : {
-              actions: {
-                items: [{ id: "files", title: m(msg("Files")), systemImage: "sidebar.right" }],
-                onSelect: props.onToggleFilesInspector,
-              },
-            })}
+        actions={region.actions}
         menu={{ title: m(msg("File actions")), items: menu }}
       />
       {body}
+      {region.selecting ? (
+        <RegionComment threadRef={threadRef} path={absolutePath} onClose={region.close} />
+      ) : null}
       {showsSource && activeTarget !== null ? (
         <View
           layout={{

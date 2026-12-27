@@ -7,6 +7,7 @@ import {
   Code2Icon,
   EyeIcon,
   QuoteIcon,
+  ScanIcon,
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -17,7 +18,11 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import type { AssetResource } from "@t3tools/contracts/assets";
-import { AuthPreviewOperateScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
+  AuthFilesystemWriteScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -31,6 +36,7 @@ import {
   isWorkspaceVideoPreviewPath,
   officePreviewKind,
   binaryPreviewKind,
+  filePreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
@@ -125,6 +131,8 @@ import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { RegionComment, type SendAnnotation } from "./RegionComment";
+import { useRegionShortcut } from "./regionShortcut";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -210,6 +218,7 @@ interface FilePreviewPanelProps {
    */
   keptDocumentPaths?: ReadonlyArray<string> | undefined;
   onAttachFile?: AttachPreviewFile | undefined;
+  onSendAnnotation?: SendAnnotation | undefined;
   threadRef: ScopedThreadRef;
   /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
   dialog?: boolean;
@@ -356,6 +365,7 @@ function withRefreshRevision(
 }
 
 export function WorkspaceBrowserPreview(props: {
+  readonly annotatable?: boolean;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -455,6 +465,7 @@ export function WorkspaceBrowserPreview(props: {
       reconnects={reconnects}
       title={props.title}
       pdf={pdf}
+      annotatable={props.annotatable === true}
       isLocalFile={isLocalFile}
       threadRef={props.threadRef}
       pdfActions={
@@ -551,6 +562,7 @@ function WorkspaceVideoPreview(props: {
     <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
       <MediaVideoPlayer
         src={latestUrl}
+        crossOrigin="anonymous"
         sourceFailed={assetUrl._tag === "Failure"}
         label={props.name}
         revision={revision}
@@ -1611,6 +1623,7 @@ function FilePreviewPanelContent({
   attachment,
   keptDocumentPaths,
   onAttachFile,
+  onSendAnnotation,
   threadRef,
   dialog = false,
   composerDraftTarget,
@@ -2024,6 +2037,17 @@ function FilePreviewPanelContent({
     })();
   };
 
+  const canSendAnnotation = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canComment =
+    previewPath !== null &&
+    (attachment !== undefined
+      ? ["image", "video", "pdf", "html"].includes(filePreviewKind(attachment))
+      : canReadFiles && (isImage || isVideo || renderBrowserFile));
+  const [commentPath, setCommentPath] = useState<string | null>(null);
+  if (commentPath !== null && (!canComment || commentPath !== previewPath)) setCommentPath(null);
+  const toggleComment = () => setCommentPath(commentPath === null ? previewPath : null);
+  const { panel, shortcut } = useRegionShortcut(canComment, keybindings, toggleComment);
+
   if (attachment === undefined && !canReadFiles) {
     if (fileAccess.isPending) {
       return (
@@ -2085,6 +2109,15 @@ function FilePreviewPanelContent({
               compact
               fileManagerAction={fileManagerAction}
             />
+          ) : null}
+          {canComment ? (
+            <FileSurfaceAction
+              label={shortcut ? gt`Point & comment (${{ shortcut }})` : gt`Point & comment`}
+              pressed={commentPath !== null}
+              onPress={toggleComment}
+            >
+              <ScanIcon className="size-3.5" />
+            </FileSurfaceAction>
           ) : null}
           {showsRawText ? (
             <FileSurfaceAction
@@ -2247,6 +2280,7 @@ function FilePreviewPanelContent({
         )}
       >
         <div
+          ref={panel}
           className={cn(
             "min-w-0 flex-1 flex-col overflow-hidden",
             previewPath
@@ -2255,9 +2289,20 @@ function FilePreviewPanelContent({
                 ? // Kept documents need a laid-out box while the explorer has the panel.
                   "pointer-events-none invisible absolute inset-0 flex"
                 : "hidden",
-            keptDocuments.length > 0 && previewPath && "relative",
+            previewPath && "relative",
           )}
         >
+          {canComment && commentPath === previewPath ? (
+            <RegionComment
+              key={previewPath}
+              path={attachment?.name ?? absolutePath ?? previewPath}
+              environmentId={environmentId}
+              projectId={projectId}
+              target={composerDraftTarget}
+              onSend={canSendAnnotation ? onSendAnnotation : undefined}
+              close={() => setCommentPath(null)}
+            />
+          ) : null}
           {keptDocuments.map((path) => {
             const shown = path === previewPath;
             return (
@@ -2304,6 +2349,7 @@ function FilePreviewPanelContent({
           ) : null}
           {isFolder || showsKeptDocument ? null : relativePath && attachment ? (
             <AttachmentFilePreview
+              annotatable
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}
               mimeType={attachment.mimeType}
@@ -2349,6 +2395,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
+              annotatable
               key={absolutePath}
               environmentId={environmentId}
               threadRef={threadRef}

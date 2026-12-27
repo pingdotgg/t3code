@@ -235,6 +235,7 @@ function FilePanel(
       revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
       onOpenFile={files.onOpenFile}
       onAttachFile={files.onAttachFile}
+      onSendAnnotation={props.onSendAnnotation}
       onNavigateFolder={(relativePath, folderTrail, keepSource) =>
         useRightPanelStore
           .getState()

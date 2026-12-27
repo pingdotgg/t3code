@@ -11,6 +11,8 @@
     "./worktreeManagement": "./src/worktreeManagement.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
+    "./region-comment": "./src/regionComment.ts",
+    "./mobile-region-selection": "./src/mobileRegionSelection.ts",
     "./access-matrix": "./src/accessMatrix.ts",
     "./access-settings": "./src/accessSettings.ts",
     "./scoped-switch": "./src/scopedSwitch.ts",

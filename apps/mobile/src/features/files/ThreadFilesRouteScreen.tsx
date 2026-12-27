@@ -1,4 +1,6 @@
 import { insertMessageReference } from "../../state/use-thread-composer-state";
+import { RegionComment } from "./RegionComment";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -7,6 +9,7 @@ import { environmentSession } from "../../state/session";
 import {
   StackActions,
   useNavigation,
+  useIsFocused,
   usePreventRemove,
   type StaticScreenProps,
 } from "@react-navigation/native";
@@ -74,7 +77,7 @@ import { SourceFileSurface } from "./SourceFileSurface";
 import { ReviewSelectionActionBar } from "../review/ReviewSheet";
 import { useReviewCommentSelectionController } from "../review/useReviewCommentSelectionController";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
-import { AppBar } from "../../components/ui/AppBar";
+import { AppBar, type AppBarAction } from "../../components/ui/AppBar";
 import {
   type MarkdownDocument,
   type MarkdownPresentation,
@@ -133,6 +136,8 @@ function FileHeader(props: {
   readonly subtitle: string;
   readonly activeMode: string;
   readonly fileInspectorSupported: boolean;
+  readonly onToggleRegion?: (() => void) | undefined;
+  readonly selectingRegion: boolean;
   readonly markdown?: MarkdownPresentation | undefined;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
@@ -148,6 +153,23 @@ function FileHeader(props: {
   const gt = useGT();
   const { panes } = useWorkspacePaneState();
   const modes = props.actions.filter(({ inline }) => inline);
+  const actions: AppBarAction[] = [];
+  if (props.onToggleRegion)
+    actions.push({
+      accessibilityLabel: props.selectingRegion ? gt`Cancel` : gt`Point & comment`,
+      icon: props.selectingRegion ? "xmark" : "text.bubble",
+      selected: props.selectingRegion,
+      onPress: props.onToggleRegion,
+    });
+  if (props.fileInspectorSupported)
+    actions.push({
+      accessibilityLabel: panes.auxiliaryPaneVisible
+        ? gt`Hide file navigator`
+        : gt`Show file navigator`,
+      icon: "sidebar.right",
+      selected: panes.auxiliaryPaneVisible,
+      onPress: toggleAuxiliaryPane,
+    });
   return (
     <AppBar
       title={props.title}
@@ -163,20 +185,7 @@ function FileHeader(props: {
             }
           : undefined
       }
-      actions={
-        props.fileInspectorSupported
-          ? [
-              {
-                accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt`Hide file navigator`
-                  : gt`Show file navigator`,
-                icon: "sidebar.right",
-                selected: panes.auxiliaryPaneVisible,
-                onPress: toggleAuxiliaryPane,
-              },
-            ]
-          : undefined
-      }
+      actions={actions}
       menus={[
         {
           title: gt`File actions`,
@@ -941,6 +950,18 @@ export function ThreadFileScreen(
         : null,
     [canQuoteLines, fileContents, relativePath],
   );
+  const canComment =
+    threadId !== null &&
+    targetPath !== null &&
+    previewUri !== null &&
+    resolvedActiveMode === "preview" &&
+    (isImageFile || isVideoFile || isBrowserFile);
+  const [regionPath, setRegionPath] = useState<string | null>(null);
+  if (regionPath !== null && (!canComment || targetPath !== regionPath)) setRegionPath(null);
+  const selectingRegion = canComment && regionPath === targetPath;
+  const toggleRegion = () => setRegionPath(selectingRegion ? null : targetPath);
+  const focused = useIsFocused();
+  useHardwareKeyboardCommand(canComment && focused ? "preview.commentRegion" : [], toggleRegion);
   const [quotedToastCount, setQuotedToastCount] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- auto-dismisses the quote confirmation toast after a short delay
   useEffect(() => {
@@ -1267,6 +1288,8 @@ export function ThreadFileScreen(
         subtitle={headerSubtitle}
         activeMode={resolvedActiveMode}
         fileInspectorSupported={showFileNavigator}
+        onToggleRegion={canComment ? toggleRegion : undefined}
+        selectingRegion={selectingRegion}
         markdown={props.markdown}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
@@ -1302,6 +1325,14 @@ export function ThreadFileScreen(
             return fileQuery.refresh();
           }}
         />
+        {selectingRegion ? (
+          <RegionComment
+            threadRef={{ environmentId, threadId }}
+            path={targetPath}
+            onClose={() => setRegionPath(null)}
+            onAttached={() => setQuotedToastCount((count) => count + 1)}
+          />
+        ) : null}
         {canQuoteLines ? (
           <ReviewSelectionActionBar
             bottomInset={insets.bottom}

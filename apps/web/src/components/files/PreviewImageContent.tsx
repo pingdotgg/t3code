@@ -169,6 +169,7 @@ export default function PreviewImageContent(props: {
           >
             <AttachmentImage
               ref={cancelDetachedImage}
+              crossOrigin="anonymous"
               name={props.name}
               mimeType={props.mimeType}
               // A discarded render never mounts, so it cannot cancel a download it started.

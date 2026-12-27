@@ -83,7 +83,11 @@ import {
   type CommandPaletteItem,
   type CommandPaletteResult,
 } from "./commandPaletteItems";
-import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+import {
+  getRegisteredHardwareKeyboardCommands,
+  parseActiveThreadPath,
+  type HardwareKeyboardCommand,
+} from "./hardwareKeyboardCommands";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
@@ -117,6 +121,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   "git.commitAndPush": "arrow.up.circle",
+  "preview.commentRegion": "text.bubble",
   copyThreadReference: "link",
 };
 
@@ -506,6 +511,15 @@ export function CommandPalette(props: {
             },
           });
         },
+      });
+    }
+    if (getRegisteredHardwareKeyboardCommands().has("preview.commentRegion")) {
+      actions.push({
+        key: "preview.commentRegion",
+        kind: "action",
+        title: gt`Point & comment`,
+        searchTerms: ["file", "region", "annotate", "preview"],
+        run: () => runCommand("preview.commentRegion"),
       });
     }
     if (activeThreadRef) {

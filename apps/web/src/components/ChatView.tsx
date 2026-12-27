@@ -5168,6 +5168,7 @@ export default function ChatView(props: ChatViewProps) {
       {!activeThreadRef ||
       (parentPanel && scopedThreadKey(parentPanel.hostRef) !== activeThreadKey) ? null : (
         <ThreadFilePreviewDialogHost
+          onSendAnnotation={sendPreviewAnnotationStable}
           threadRef={activeThreadRef}
           workspaceRoot={activeWorkspaceRoot}
           projectName={activeProject?.title ?? null}

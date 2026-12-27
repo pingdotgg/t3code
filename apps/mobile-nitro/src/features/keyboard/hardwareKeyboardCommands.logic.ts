@@ -18,6 +18,7 @@ export type HardwareKeyboardCommand =
   | "files"
   | "terminal"
   | "review"
+  | "preview.commentRegion"
   | "copyThreadReference"
   | "toggleSidebar"
   | "toggleInspector"
