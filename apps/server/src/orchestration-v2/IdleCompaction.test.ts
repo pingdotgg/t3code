@@ -599,9 +599,13 @@ describe("IdleCompactionService", () => {
       yield* TestClock.setTime(NOW_MS);
       const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
       const dispatched: Array<string> = [];
+      const dispatchedSignal = yield* Deferred.make<void>();
       const runtimeLayer = makeIdleCompactionRuntime({
         settings: { idleCompaction: "beforeCacheExpires" },
-        onDispatch: (commandId) => dispatched.push(commandId),
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+          Deferred.doneUnsafe(dispatchedSignal, Effect.void);
+        },
       });
       const clock = yield* Clock.Clock;
       const waiting = yield* Deferred.make<void>();
@@ -619,7 +623,6 @@ describe("IdleCompactionService", () => {
           }),
         );
         yield* Effect.yieldNow;
-        const run = data.runs[0]!;
         yield* sink.write({
           events: [
             {
@@ -628,12 +631,13 @@ describe("IdleCompactionService", () => {
               threadId,
               runId,
               occurredAt: at(),
-              payload: run,
+              payload: data.runs[0]!,
             },
           ],
         });
         yield* Deferred.await(waiting);
         yield* TestClock.adjust(59 * MINUTE_MS);
+        yield* Deferred.await(dispatchedSignal);
       }).pipe(Effect.provide(runtimeLayer));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
     }),
