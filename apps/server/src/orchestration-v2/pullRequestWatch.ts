@@ -368,7 +368,7 @@ export function evaluatePullRequestWatch(
         });
       }
     }
-    if (watch.until === "merged" && settled && owedBefore.length > 0 && owedChecks.length === 0) {
+    if (watch.until === "merged" && owedBefore.length > 0 && owedChecks.length === 0) {
       checkCompletions = (checkCompletions ?? 0) + 1;
     }
     passed = passedNow;
