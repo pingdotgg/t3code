@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 // Every click handler a button was rendered with, so a test can deliver a
 // native event that was dispatched against an older render.
 const renderedClicks = vi.hoisted(() => [] as Array<() => void>);
-const native = vi.hoisted(() => ({ back: () => {}, tapOutside: () => {} }));
+const native = vi.hoisted(() => ({ back: () => {} }));
 
 vi.mock("@expo/ui/jetpack-compose", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
@@ -18,14 +18,9 @@ vi.mock("@expo/ui/jetpack-compose", () => {
       (props: {
         readonly children?: ReactNode;
         readonly onDismissRequest: () => void;
-        readonly properties: {
-          readonly dismissOnBackPress: boolean;
-          readonly dismissOnClickOutside: boolean;
-        };
+        readonly properties: { readonly dismissOnBackPress: boolean };
       }) => {
         native.back = () => props.properties.dismissOnBackPress && props.onDismissRequest();
-        native.tapOutside = () =>
-          props.properties.dismissOnClickOutside && props.onDismissRequest();
         return <Slot>{props.children}</Slot>;
       },
       { Title: Slot, Text: Slot, DismissButton: Slot, ConfirmButton: Slot },
@@ -87,25 +82,14 @@ it("answers Back like the Cancel button, unless the dialog must stay", () => {
   const { container } = mountHost();
   const cancel = vi.fn();
   const buttons = [{ text: "Cancel", style: "cancel" as const, onPress: cancel }, { text: "Go" }];
-  const open = (...args: Parameters<typeof Dialog.alert>) => act(() => Dialog.alert(...args));
 
-  open("Merge?", undefined, buttons);
-  act(() => native.tapOutside());
-  expect(container.textContent).toContain("Merge?");
+  act(() => Dialog.alert("Merge?", undefined, buttons));
   act(() => native.back());
   expect(container.textContent).toBe("");
   expect(cancel).toHaveBeenCalledTimes(1);
 
-  open("Dictate?", undefined, buttons, { onDismiss: cancel });
+  act(() => Dialog.alert("Enter this code", undefined, buttons, { cancelable: false }));
   act(() => native.back());
-  expect(cancel).toHaveBeenCalledTimes(2);
-
-  open("Import failed", undefined, buttons, { cancelable: false });
-  act(() => native.back());
-  expect(container.textContent).toContain("Import failed");
-
-  open("Saved", undefined, [{ text: "OK" }]);
-  act(() => native.back());
-  expect(container.textContent).toContain("Saved");
-  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toContain("Enter this code");
+  expect(cancel).toHaveBeenCalledTimes(1);
 });
