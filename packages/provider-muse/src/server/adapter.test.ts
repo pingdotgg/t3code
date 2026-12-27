@@ -686,6 +686,41 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect("keeps the reset of a held turn's limit that passed before its replay", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const offered = yield* Deferred.make<void>();
+      const failureHeld = yield* Deferred.make<void>();
+      const { thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: {
+            offer: () => Deferred.succeed(offered, undefined).pipe(Effect.asVoid),
+          },
+          onUsageLimits: () => Deferred.succeed(failureHeld, undefined).pipe(Effect.asVoid),
+        },
+      });
+      yield* fake.emit("turn/started", { turnId: "report-1" });
+      yield* Deferred.await(offered);
+      yield* fake.emit("turn/completed", {
+        turnId: "report-1",
+        terminal: "failed",
+        error: { message: "Model request refused.", quota: { resetsAtMs: 1_000 } },
+      });
+      // Muse events are handled in order, so the failure is held once this one is.
+      yield* fake.emitHostWide("usage/changed", SUBSCRIPTION_USAGE);
+      yield* Deferred.await(failureHeld);
+      yield* TestClock.adjust("2 seconds");
+      const turn = yield* thread.startTurn("", {
+        createdBy: "agent",
+        creationSource: "provider",
+      });
+      const terminal = yield* turn.awaitTerminal();
+      if (terminal.status !== "failed") return assert.fail(terminal.status);
+      assert.strictEqual(terminal.failure.resetAt, "1970-01-01T00:00:01.000Z");
+      assert.strictEqual(terminal.failedAt?.epochMilliseconds, 0);
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("lets a user turn take a held Muse report turn, approvals included", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();

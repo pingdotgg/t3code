@@ -398,7 +398,11 @@ type AskedRequest =
 
 type TurnTerminal =
   | { readonly status: "completed" | "interrupted" }
-  | { readonly status: "failed"; readonly failure: ReturnType<typeof makeProviderFailure> };
+  | {
+      readonly status: "failed";
+      readonly failure: ReturnType<typeof makeProviderFailure>;
+      readonly failedAt?: DateTime.Utc | undefined;
+    };
 
 interface ExecutionMarker {
   readonly idleID: SessionMessage.ID;
@@ -1091,6 +1095,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
+    // A wake replays when its run starts, which can be after the limit it hit has reset.
+    const heldFailureArrivals = new WeakMap<OpenCode2Client.OpenCode2StreamEvent, DateTime.Utc>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
     const clearing = new Map<string, Deferred.Deferred<void>>();
@@ -3104,6 +3110,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ...base,
               status: "failed",
               failure: terminal.failure,
+              ...(terminal.failedAt && { failedAt: terminal.failedAt }),
               failureItemOrdinal: ordinalOf(turn, `terminal-failure:${turn.providerTurn.id}`),
               ...(turn.retry === undefined
                 ? {}
@@ -3831,6 +3838,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               class: isUsageLimit(event.data.error) ? "usage_limit" : "provider_error",
               resetAt: claudeUsageLimit(message)?.resetAt ?? usageLimitResetAt(response?.body),
             }),
+            failedAt: heldFailureArrivals.get(event),
           });
         }
         default:
@@ -4465,6 +4473,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const held = holder?.wakes.at(-1);
       if (holder !== undefined && held !== undefined) {
         held.events.push(event);
+        if (event.type === "session.execution.failed") {
+          heldFailureArrivals.set(event, yield* DateTime.now);
+        }
         if (
           sessionId === holder.sessionId &&
           (event.type === "unreadable.execution.ended" || executionEnd(event.type))

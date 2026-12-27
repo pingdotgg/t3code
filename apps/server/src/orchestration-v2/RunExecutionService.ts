@@ -106,6 +106,33 @@ type ProviderTerminalEvent = Extract<
   { readonly type: "turn.terminal" }
 >;
 
+/**
+ * Recovery needs a reset after the run ends, so a limit that reset while its failure waited to be
+ * handled is due now. One already past when the provider failed is stale and must not start a
+ * retry loop.
+ */
+function withDueReset(terminal: ProviderTerminalEvent, completedAt: DateTime.Utc) {
+  if (
+    terminal.status !== "failed" ||
+    terminal.failedAt === undefined ||
+    terminal.failure.class !== "usage_limit" ||
+    terminal.failure.resetAt == null
+  ) {
+    return terminal;
+  }
+  const resetMs = Date.parse(terminal.failure.resetAt);
+  return resetMs > DateTime.toEpochMillis(terminal.failedAt) &&
+    resetMs <= DateTime.toEpochMillis(completedAt)
+    ? {
+        ...terminal,
+        failure: {
+          ...terminal.failure,
+          resetAt: DateTime.formatIso(DateTime.add(completedAt, { seconds: 1 })),
+        },
+      }
+    : terminal;
+}
+
 function isTerminalProviderTurnStatus(status: OrchestrationV2ProviderTurn["status"]): boolean {
   return (
     status === "completed" ||
@@ -1072,16 +1099,6 @@ export const layer: Layer.Layer<
             payload: { ...item, status: "completed", completedAt, updatedAt: completedAt },
           });
         }
-        // Recovery needs a reset after the run ends, so a limit that reset before this write is due
-        // now. One already past when the provider failed is stale and must not start a retry loop.
-        const limitReset =
-          input.terminal.status === "failed" &&
-          input.terminal.failure.class === "usage_limit" &&
-          input.terminal.failure.resetAt != null &&
-          input.terminal.failedAt !== undefined &&
-          Date.parse(input.terminal.failure.resetAt) >
-            DateTime.toEpochMillis(input.terminal.failedAt) &&
-          Date.parse(input.terminal.failure.resetAt) <= DateTime.toEpochMillis(completedAt);
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1195,7 +1212,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            ...(input.terminal.status === "failed" && (!input.failureItemPersisted || limitReset)
+            ...(input.terminal.status === "failed" && !input.failureItemPersisted
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1216,16 +1233,7 @@ export const layer: Layer.Layer<
                       providerThreadId: input.terminal.providerThreadId,
                       providerTurnId: input.terminal.providerTurnId,
                       itemOrdinal: input.terminal.failureItemOrdinal,
-                      failure: limitReset
-                        ? {
-                            ...input.terminal.failure,
-                            resetAt: DateTime.formatIso(DateTime.add(completedAt, { seconds: 1 })),
-                          }
-                        : input.terminal.failure,
-                      ...(input.terminal.retry && { retry: input.terminal.retry }),
-                      ...(input.terminal.retryStartedAt && {
-                        retryStartedAt: input.terminal.retryStartedAt,
-                      }),
+                      failure: input.terminal.failure,
                       occurredAt: completedAt,
                     }),
                   },
@@ -2381,7 +2389,7 @@ export const layer: Layer.Layer<
           yield* scheduleIdleFlush;
         });
         const ingestEvent = Effect.fnUntraced(function* ({
-          event,
+          event: received,
           accepted,
         }: {
           event: ProviderAdapter.ProviderAdapterEvent;
@@ -2389,15 +2397,18 @@ export const layer: Layer.Layer<
         }) {
           if (!accepted) return;
           const now = DateTime.toEpochMillis(yield* DateTime.now);
+          let event = received;
           if (event.type === "turn.terminal") {
-            yield* Ref.set(terminalEvent, event);
             const endedTurn = yield* Ref.get(latestRootProviderTurn);
             // This event may have waited behind the held write of the ended turn.
             const heldSince =
               writesDelayed && endedTurn?.id === event.providerTurnId
                 ? endedTurn.completedAt
                 : null;
-            yield* Ref.set(terminalObservedAt, heldSince ?? DateTime.makeUnsafe(now));
+            const observedAt = heldSince ?? DateTime.makeUnsafe(now);
+            event = withDueReset(event, observedAt);
+            yield* Ref.set(terminalEvent, event);
+            yield* Ref.set(terminalObservedAt, observedAt);
             const pending = usage.finish();
             if (pending) yield* flushUsage(pending);
           }
