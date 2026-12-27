@@ -18,6 +18,7 @@ describe("classifyChangedFile", () => {
     ["api/user.pb.gw.go", "generated"],
     ["api/v1/zz_generated.deepcopy.go", "generated"],
     ["Forms/MainForm.Designer.cs", "generated"],
+    ["Forms/MainForm.Designer.vb", "generated"],
     ["Models/User.g.cs", "generated"],
     ["obj/MainWindow.g.i.cs", "generated"],
     ["Program.cs", "code"],
