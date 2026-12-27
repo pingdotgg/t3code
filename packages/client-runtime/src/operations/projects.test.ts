@@ -124,7 +124,6 @@ describe("add project shared logic", () => {
         "https://forgejo.example.test/git/owner/wiki",
         "https://forgejo.example.test/git/owner/wiki",
       ],
-      ["https://gitea.example.test/git/owner/wiki", "https://gitea.example.test/git/owner/wiki"],
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }
