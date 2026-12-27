@@ -63,6 +63,17 @@ describe("subagent card text", () => {
       expect(subagentCardDetail(literal)).toBe(literal);
       expect(subagentCardPreview({ status: "completed", result: literal })).toBe(literal);
     }
+    for (const [code, text] of [
+      ["Example:\n`# comment`", "Example: # comment"],
+      ["`* text`", "* text"],
+      ["- `# noqa` removed\n- `* text` kept", "# noqa removed * text kept"],
+      [
+        `\`## Setup\` heading added\n${"x".repeat(300)}`,
+        `## Setup heading added ${"x".repeat(257)}…`,
+      ],
+    ] as const) {
+      expect(subagentCardPreview({ status: "completed", result: code })).toBe(text);
+    }
     expect(subagentCardDetail("**Added** `__init__.py` under `src/**/*.ts`")).toBe(
       "Added __init__.py under src/**/*.ts",
     );
@@ -85,6 +96,14 @@ describe("subagent card text", () => {
     expect(panel("* **One**: a\n* **Two**: b")).toBe("One: a Two: b");
     expect(panel("Done.\n\n# Summary\n\nAll good")).toBe("Done. Summary All good");
     expect(joined(`**${"word ".repeat(4)}…`)).toBe("word word word word …");
+    for (const [bold, text] of [
+      ["**Lint**/**typecheck** pass", "Lint/typecheck pass"],
+      ["**2**x faster", "2x faster"],
+      ["Updated the **Button**s", "Updated the Buttons"],
+      ["Example: `# comment` and 2**10 in *args", "Example: # comment and 2**10 in *args"],
+    ] as const) {
+      expect(joined(bold)).toBe(text);
+    }
     expect(joined("Matched src/**/*.ts, then *.ts,*.js")).toBe(
       "Matched src/**/*.ts, then *.ts,*.js",
     );
