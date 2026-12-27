@@ -724,10 +724,11 @@ export const layer: Layer.Layer<
           ordinalWithinScope: input.ordinalWithinScope,
         });
         // Usually the last turn's checkpoint, with nothing to wait for but a rewind of the folder.
+        // Checked last, as one can start during the lookup.
         if (
-          !rewinding.has(cwd) &&
           (yield* isFolderBusy(cwd)) &&
-          (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))
+          (yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef })) &&
+          !rewinding.has(cwd)
         ) {
           return;
         }
