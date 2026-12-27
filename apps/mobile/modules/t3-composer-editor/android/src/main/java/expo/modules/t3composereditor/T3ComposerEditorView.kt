@@ -998,7 +998,10 @@ internal class SelectionAwareEditText(
     return when {
       !payload["fragment"].isNullOrEmpty() ||
         payload["html"]?.contains("data-t3-context-fragment=") == true -> pasteContext(payload)
-      pasteImagesOrInterceptedText() -> true
+      pasteImages() -> true
+      isSingleItemClip() && !payload["text"].isNullOrEmpty() &&
+        T3ComposerClipboard.hasFormatting(payload["html"].orEmpty()) -> pasteContext(payload)
+      pasteInterceptedText(primaryClip()) -> true
       isSingleItemClip() && T3ComposerClipboard.hasThreadLink(payload["text"].orEmpty()) ->
         pasteContext(payload)
       else -> false
@@ -1006,19 +1009,18 @@ internal class SelectionAwareEditText(
   }
 
   // read() sees only the first item; native paste keeps every item of a longer clip.
-  private fun isSingleItemClip(): Boolean {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    return clipboard?.primaryClip?.itemCount == 1
-  }
+  private fun isSingleItemClip(): Boolean = primaryClip()?.itemCount == 1
+
+  private fun primaryClip(): ClipData? =
+    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip
 
   private fun pasteContext(payload: Map<String, String>): Boolean {
     pasteContextListener?.invoke(payload)
     return true
   }
 
-  private fun pasteImagesOrInterceptedText(): Boolean {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-    val clip = clipboard?.primaryClip
+  private fun pasteImages(): Boolean {
+    val clip = primaryClip()
     val imageUris = buildList {
       if (clip != null) {
         for (index in 0 until clip.itemCount) {
@@ -1029,13 +1031,9 @@ internal class SelectionAwareEditText(
         }
       }
     }
-    return when {
-      imageUris.isNotEmpty() -> {
-        pasteImagesListener?.invoke(imageUris)
-        true
-      }
-      else -> pasteInterceptedText(clip)
-    }
+    if (imageUris.isEmpty()) return false
+    pasteImagesListener?.invoke(imageUris)
+    return true
   }
 
   private fun pasteInterceptedText(clip: ClipData?, foldLargeText: Boolean = true): Boolean {

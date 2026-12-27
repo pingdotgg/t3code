@@ -1961,6 +1961,9 @@ importers:
       lucide:
         specifier: 0.564.0
         version: 0.564.0
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       three:
         specifier: 0.180.0
         version: 0.180.0

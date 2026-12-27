@@ -13,6 +13,16 @@ internal object T3ComposerClipboard {
   fun hasThreadLink(text: String): Boolean =
     text.contains("t3-thread://v2/") || text.contains("https://app.t3.codes/threads/")
 
+  private val formattingRegex =
+    Regex(
+      """<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|""" +
+        """font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through""",
+      RegexOption.IGNORE_CASE
+    )
+
+  // JS turns this formatting into Markdown; packages/client-runtime/src/richTextPaste.ts reads it.
+  fun hasFormatting(html: String): Boolean = formattingRegex.containsMatchIn(html)
+
   // Clipboard bridges can echo our text back without its HTML context metadata.
   private var copiedContext: Pair<String, String>? = null
 

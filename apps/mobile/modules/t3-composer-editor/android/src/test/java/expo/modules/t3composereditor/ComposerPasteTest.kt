@@ -132,6 +132,24 @@ class ComposerPasteTest {
     assertEquals(120_000, editor.length())
   }
 
+  // regression: #67114 EditText showed the formatting but the draft lost it
+  @Test
+  fun formattedPasteReachesJsWithItsHtmlAndPasteAsTextStaysPlain() {
+    val html = "Some <strong>bold</strong> text"
+    clipboard.setPrimaryClip(ClipData.newHtmlText("page", "Some bold text", html))
+    var pasted: Map<String, String>? = null
+    editor.pasteContextListener = { pasted = it }
+
+    assertTrue(editor.onTextContextMenuItem(android.R.id.paste))
+    assertEquals(html, pasted?.get("html"))
+    assertEquals("Some bold text", pasted?.get("text"))
+    assertEquals("", editor.text.toString())
+
+    editor.pasteContextListener = { error("Paste as Text must stay plain") }
+    assertTrue(pasteAsText())
+    assertEquals("Some bold text", editor.text.toString())
+  }
+
   @Test
   fun regularPasteStillFoldsAtTheUtf8Threshold() {
     val pasted = "é".repeat(16 * 1024)

@@ -40,7 +40,8 @@ export interface ComposerEditorState {
 /**
  * apps/mobile's T3ComposerEditor: owns its text and draws `ComposerChip`s as atomic attachments.
  * Pasted images and files go to `onPasteImages`; text of `textPasteThresholdBytes` or more (or past
- * `maxInputChars` with the draft) goes to `onPasteText`, unless pasted with Cmd-Shift-V.
+ * `maxInputChars` with the draft) and formatted text go to `onPasteText`, unless pasted as plain
+ * text.
  */
 @iOS({ language: "swift", implementation: { className: "HybridComposerEditorView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridComposerEditorView" } })
@@ -97,8 +98,13 @@ export declare class ComposerEditorView extends View {
   setOnPasteImages(
     listener: ((urls: string[], loading: boolean, providerFailed: boolean) => void) | undefined,
   ): void;
-  /** A long paste that was kept out of the draft, with the draft and selection it would replace. */
-  setOnPasteText(listener: ((text: string, state: ComposerEditorState) => void) | undefined): void;
+  /**
+   * A long or formatted paste that was kept out of the draft, with the clipboard's HTML (empty for
+   * none) and the draft and selection it would replace.
+   */
+  setOnPasteText(
+    listener: ((text: string, html: string, state: ComposerEditorState) => void) | undefined,
+  ): void;
   setOnChipPress(
     listener: ((source: string, start: number, end: number) => void) | undefined,
   ): void;

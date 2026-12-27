@@ -90,7 +90,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onPasteImages = listener
   }
 
-  func setOnPasteText(listener: (any Callback<(String, ComposerEditorState), Void>)?) throws {
+  func setOnPasteText(listener: (any Callback<(String, String, ComposerEditorState), Void>)?) throws {
     view.onPasteText = listener
   }
 
@@ -205,7 +205,7 @@ final class ComposerTextView: UITextView {
 
   var onPasteImages: (([String], Bool, Bool) -> Void)?
   private var pendingImageLoads = 0
-  var onPasteText: ((String) -> Void)?
+  var onPasteText: ((_ text: String, _ html: String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.max
@@ -329,13 +329,29 @@ final class ComposerTextView: UITextView {
       return
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
-    if !bypassTextPasteInterception, let text = pasteboard.strings?.joined(),
-      shouldInterceptTextPaste(text)
-    {
-      onPasteText?(text)
-      return
+    if !bypassTextPasteInterception, let text = pasteboard.strings?.joined(), !text.isEmpty {
+      let html = Self.formattedHtml(on: pasteboard)
+      if !html.isEmpty || shouldInterceptTextPaste(text) {
+        onPasteText?(text, html)
+        return
+      }
     }
     super.paste(sender)
+  }
+
+  /// The pasteboard's HTML when it carries formatting, which JS turns into Markdown
+  /// (packages/client-runtime/src/richTextPaste.ts). Several items keep their plain text.
+  private static func formattedHtml(on pasteboard: UIPasteboard) -> String {
+    guard pasteboard.numberOfItems == 1,
+      let html = pasteboard.data(forPasteboardType: UTType.html.identifier)
+        .flatMap({ String(data: $0, encoding: .utf8) }),
+      html.range(
+        of:
+          #"<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through"#,
+        options: [.regularExpression, .caseInsensitive]
+      ) != nil
+    else { return "" }
+    return html
   }
 
   private func shouldInterceptTextPaste(_ text: String) -> Bool {
@@ -644,7 +660,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onFocusChange: (any Callback<(Bool), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
   var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
-  var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
+  var onPasteText: (any Callback<(String, String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
 
@@ -675,9 +691,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     textView.onPasteImages = { [weak self] urls, loading, providerFailed in
       self?.onPasteImages?.callAndForget(urls, loading, providerFailed)
     }
-    textView.onPasteText = { [weak self] text in
+    textView.onPasteText = { [weak self] text, html in
       guard let self else { return }
-      self.onPasteText?.callAndForget(text, self.currentState())
+      self.onPasteText?.callAndForget(text, html, self.currentState())
     }
     textView.onSubmit = { [weak self] alternate in self?.onSubmit?.callAndForget(alternate) }
     let chipTap = UITapGestureRecognizer(target: self, action: #selector(openChip(_:)))

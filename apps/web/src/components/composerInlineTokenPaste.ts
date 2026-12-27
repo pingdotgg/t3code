@@ -14,9 +14,11 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 
 import {
+  MAX_PASTED_HTML_DEPTH,
   pastedHtmlToMarkdown,
-  restorePastedMarkdownLinks,
-} from "@t3tools/shared/markdownClipboard";
+  type PastedHtmlNode,
+} from "@t3tools/client-runtime/rich-text-paste";
+import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
@@ -28,6 +30,25 @@ export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">
     .getData("text/plain")
     .replace(/^\uFEFF/, "")
     .replace(/\r\n?/g, "\n");
+}
+
+function parsePastedHtml(html: string): PastedHtmlNode | null {
+  let tooDeep = false;
+  const read = (node: Node, depth: number): PastedHtmlNode => {
+    if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+    if (depth > MAX_PASTED_HTML_DEPTH) tooDeep = true;
+    if (tooDeep || node.nodeType === Node.COMMENT_NODE) return "";
+    return {
+      tag: node.nodeType === Node.ELEMENT_NODE ? (node as Element).localName : "",
+      attribute: (name) => (node as Partial<Element>).getAttribute?.(name),
+      children: Array.from(node.childNodes, (child) => read(child, depth + 1)),
+    };
+  };
+  // Template contents stay inert, including resources and custom elements.
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const root = read(template.content, 0);
+  return tooDeep ? null : root;
 }
 
 export function readPastedComposerClipboard(
@@ -42,7 +63,10 @@ export function readPastedComposerClipboard(
     decodeComposerContextClipboardHtml(html);
   // Text copied with context is already Markdown.
   const text =
-    (copied ? null : pastedHtmlToMarkdown(plain, html)) ?? restorePastedMarkdownLinks(plain, html);
+    (copied
+      ? null
+      : pastedHtmlToMarkdown({ plain, html, parse: parsePastedHtml, linksAlone: false })) ??
+    restorePastedMarkdownLinks(plain, html);
   const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
   const source =
     copied?.source ??

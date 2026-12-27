@@ -182,7 +182,7 @@ private constructor(
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
   private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
-  private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
+  private var onPasteText: Callback<(text: String, html: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
   private var lastHeight = -1.0
@@ -199,8 +199,8 @@ private constructor(
     editor.onChipTapped = { chip ->
       onChipPress?.callAndForget(chip.source, chip.start.toDouble(), chip.end.toDouble())
     }
-    editor.onLargeTextPaste = { pastedText ->
-      onPasteText?.callAndForget(pastedText, readDocument())
+    editor.onTextPaste = { pastedText, html ->
+      onPasteText?.callAndForget(pastedText, html, readDocument())
     }
     editor.onImagePaste = { urls, providerFailed ->
       onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
@@ -349,7 +349,7 @@ private constructor(
   }
 
   override fun setOnPasteText(
-    listener: Callback<(text: String, state: ComposerEditorState) -> Unit>?,
+    listener: Callback<(text: String, html: String, state: ComposerEditorState) -> Unit>?,
   ) {
     onPasteText = listener
     editor.hasTextPasteHandler = listener != null
@@ -470,6 +470,13 @@ internal class ComposerChipSpan(
   }
 }
 
+private val PASTED_FORMATTING =
+  Regex(
+    """<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|""" +
+      """font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through""",
+    RegexOption.IGNORE_CASE,
+  )
+
 class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
   var textPasteThresholdBytes = 0
@@ -479,7 +486,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   var onTextChanged: (() -> Unit)? = null
   var onSelection: (() -> Unit)? = null
   var onChipTapped: ((ComposerChip) -> Unit)? = null
-  var onLargeTextPaste: ((String) -> Unit)? = null
+  var onTextPaste: ((text: String, html: String) -> Unit)? = null
   var onImagePaste: ((List<String>, Boolean) -> Unit)? = null
 
   private var activeChips: Array<ComposerChip> = emptyArray()
@@ -507,7 +514,7 @@ class ComposerEditText(context: Context) : EditText(context) {
           .mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }
           .joinToString("\n")
         if (shouldInterceptLargeTextPaste(text)) {
-          onLargeTextPaste?.invoke(text)
+          onTextPaste?.invoke(text, "")
           return@setOnReceiveContentListener null
         }
       }
@@ -666,14 +673,22 @@ class ComposerEditText(context: Context) : EditText(context) {
         if (pasteImages(clip)) return true
         if (hasTextPasteHandler) {
           val pasted = clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-          if (shouldInterceptLargeTextPaste(pasted)) {
-            onLargeTextPaste?.invoke(pasted)
+          val html = if (id == android.R.id.paste) formattedHtml(clip) else ""
+          if ((pasted.isNotEmpty() && html.isNotEmpty()) || shouldInterceptLargeTextPaste(pasted)) {
+            onTextPaste?.invoke(pasted, html)
             return true
           }
         }
       }
     }
     return super.onTextContextMenuItem(id)
+  }
+
+  // JS turns this formatting into Markdown (packages/client-runtime/src/richTextPaste.ts).
+  // Several items keep their plain text.
+  private fun formattedHtml(clip: ClipData): String {
+    val html = if (clip.itemCount == 1) clip.getItemAt(0).htmlText.orEmpty() else ""
+    return if (PASTED_FORMATTING.containsMatchIn(html)) html else ""
   }
 
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {

@@ -1,3 +1,4 @@
+import { richPasteText } from "@t3tools/client-runtime/rich-text-paste/native";
 import {
   type ComposerChip,
   type ComposerEditorState,
@@ -124,7 +125,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly enterBehavior: "send" | "newline";
   readonly submitTitle: string;
   readonly alternateSubmitTitle: string;
-  /** Pastes at least this long go to `onPasteText`; 0 keeps them inline. */
+  /** Pastes at least this long go to `onPasteText`, as formatted ones do; 0 keeps them inline. */
   readonly textPasteThresholdBytes: number;
   readonly maxInputChars: number;
   readonly onChange: (state: ComposerEditorState) => void;
@@ -169,7 +170,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
     view.setOnPasteImages((urls, loading, providerFailed) =>
       handlers.current.onPasteImages?.(urls, loading, providerFailed),
     );
-    view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
+    view.setOnPasteText((text, html, state) => {
+      const selection = { start: state.selectionStart, end: state.selectionEnd };
+      const pasted = richPasteText({ text, html, value: state.text, selection });
+      handlers.current.onPasteText?.(pasted, state);
+    });
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
       handlers.current.onContentSizeChange?.(width, height, viewWidth),

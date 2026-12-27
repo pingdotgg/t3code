@@ -142,6 +142,8 @@
     "./state/attachments": "./src/state/attachments.ts",
     "./state/attachment-uploads": "./src/state/attachmentUploads.ts",
     "./text-paste": "./src/textPaste.ts",
+    "./rich-text-paste": "./src/richTextPaste.ts",
+    "./rich-text-paste/native": "./src/nativeRichTextPaste.ts",
     "./webhook-address": "./src/webhookAddress.ts",
     "./queued-run-edit": "./src/queuedRunEdit.ts",
     "./clock": "./src/clock.ts",
@@ -348,6 +350,7 @@
     "gt-i18n": "12.0.0",
     "jszip": "3.10.1",
     "lucide": "0.564.0",
+    "parse5": "8.0.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"
   },

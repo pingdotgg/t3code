@@ -19,7 +19,6 @@ const SANITIZED_HTML_SELECTOR = [
   MARKDOWN_CHROME_SELECTOR,
 ].join(", ");
 
-const FENCED_ATTRIBUTE = "data-markdown-fenced";
 const ALERT_ATTRIBUTE = "data-markdown-alert";
 const ALERT_LABEL = "data-markdown-alert-label";
 const LIST_ITEM_CHECKBOX = ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]';
@@ -139,7 +138,7 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
 }
 
 function serializeCodeBlock(pre: Element): string {
-  if (pre.hasAttribute(FENCED_ATTRIBUTE) || pre.closest("[data-footnotes]")) {
+  if (pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
     return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
   }
@@ -370,12 +369,18 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
-/** Clipboard HTML without the parts that do not show. */
-function parsePastedHtml(html: string, dropUsuallyHidden: boolean): DocumentFragment {
+/** Restores link destinations only when the HTML and plain clipboard describe the same text. */
+export function restorePastedMarkdownLinks(
+  plain: string,
+  html: string,
+  dropUsuallyHidden = false,
+): string {
+  if (!plain || !/<a[\s>]/i.test(html)) return plain;
   // Template contents stay inert, including resources and custom elements.
   const template = document.createElement("template");
   template.innerHTML = html;
   const fragment = template.content;
+  const destinations = new Map<Node, string>();
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
   if (dropUsuallyHidden) {
     const usuallyHidden = 'title:not([style*="display"]), noscript, desc, metadata';
@@ -406,55 +411,6 @@ function parsePastedHtml(html: string, dropUsuallyHidden: boolean): DocumentFrag
       }
     }
   }
-  return fragment;
-}
-
-// Whether a page showed these is not in the HTML, so drop them only once their text fails to match.
-const mayShowHiddenText = (html: string) => /<(?:title|noscript|desc|metadata)[\s>]/i.test(html);
-
-/** Pairs each text node with its range in the plain text; false when the two texts differ. */
-function matchPastedText(
-  fragment: DocumentFragment,
-  plain: string,
-  onMatch?: (node: Node, start: number, end: number) => void,
-): boolean {
-  // Match visible characters in order. The plain rendition owns line breaks and spacing.
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-  const characters = /\S/g;
-  const markedItems = new Set<Element>();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let start: number | undefined;
-    let end = 0;
-    const item = node.parentElement?.closest("li");
-    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
-      let match = characters.exec(plain);
-      // List markers are not HTML text, but some apps write them into the plain text.
-      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
-        LIST_MARKER.lastIndex = match.index;
-        if (LIST_MARKER.test(plain)) {
-          characters.lastIndex = LIST_MARKER.lastIndex;
-          match = characters.exec(plain);
-        }
-      }
-      if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) return false;
-      start ??= match.index;
-      end = match.index + 1;
-    }
-    if (start !== undefined) onMatch?.(node, start, end);
-  }
-  return !characters.exec(plain);
-}
-
-/** Restores link destinations only when the HTML and plain clipboard describe the same text. */
-export function restorePastedMarkdownLinks(
-  plain: string,
-  html: string,
-  dropUsuallyHidden = false,
-): string {
-  if (!plain || !/<a[\s>]/i.test(html)) return plain;
-  const fragment = parsePastedHtml(html, dropUsuallyHidden);
-  const destinations = new Map<Node, string>();
   for (const anchor of fragment.querySelectorAll("a[href]")) {
     // Linked identifiers in API docs code samples must stay literal code.
     if (anchor.closest("pre, code")) continue;
@@ -472,223 +428,49 @@ export function restorePastedMarkdownLinks(
   }
   if (destinations.size === 0) return plain;
 
+  // Match visible characters in order. The plain rendition owns line breaks and spacing.
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const characters = /\S/g;
+  const markedItems = new Set<Element>();
   const parts: string[] = [];
   let resultEnd = 0;
-  const matches = matchPastedText(fragment, plain, (node, start, end) => {
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let start: number | undefined;
+    let end = 0;
+    const item = node.parentElement?.closest("li");
+    for (const character of (node.textContent ?? "").matchAll(/\S/g)) {
+      let match = characters.exec(plain);
+      // List markers are not HTML text, but some apps write them into the plain text.
+      if (match && match[0] !== character[0] && item && !markedItems.has(item)) {
+        LIST_MARKER.lastIndex = match.index;
+        if (LIST_MARKER.test(plain)) {
+          characters.lastIndex = LIST_MARKER.lastIndex;
+          match = characters.exec(plain);
+        }
+      }
+      if (item) markedItems.add(item);
+      if (match?.[0] !== character[0]) {
+        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+          ? restorePastedMarkdownLinks(plain, html, true)
+          : plain;
+      }
+      start ??= match.index;
+      end = match.index + 1;
+    }
     const href = destinations.get(node);
-    if (href === undefined) return;
+    if (href === undefined || start === undefined) continue;
     const label = plain.slice(start, end);
-    if (autolinksBare(label, href, () => plain.slice(end))) return;
+    if (autolinksBare(label, href, () => plain.slice(end))) continue;
     const prefix = plain.slice(resultEnd, start).replace(/(?<!\\)((?:\\\\)*)([!\\])$/, "$1\\$2");
     parts.push(
       prefix,
       label.replace(/\S(?:[^\n]*\S)?/g, (line) => markdownAnchor(escapeProse(line), href, false)),
     );
     resultEnd = end;
-  });
-  if (!matches) {
-    return !dropUsuallyHidden && mayShowHiddenText(html)
-      ? restorePastedMarkdownLinks(plain, html, true)
-      : plain;
   }
-  if (parts.length === 0) return plain;
+  if (characters.exec(plain) || parts.length === 0) return plain;
   return parts.join("") + plain.slice(resultEnd);
-}
-
-const PASTED_FORMAT_TAG =
-  /<(?:b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]/i;
-const PASTED_FORMAT_SELECTOR =
-  "b, strong, em, i, del, s, code, pre, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, table";
-const INLINE_FORMAT_SELECTOR = "a, b, strong, em, i, del, s";
-const PASTED_BLOCK_SELECTOR =
-  "p, div, section, article, h1, h2, h3, h4, h5, h6, ul, ol, li, blockquote, pre, table, hr, dl, dt, dd";
-// Blocks the serializer has no case for, so their text would run into its neighbors.
-const PLAIN_BLOCK_SELECTOR =
-  "address, aside, center, details, fieldset, figcaption, figure, footer, form, header, main, nav, summary";
-const PASTED_ATTRIBUTES = new Set(["href", "start", "value", "type", "checked", "align"]);
-
-function moveChildren(from: Node, to: Node): void {
-  while (from.firstChild) to.appendChild(from.firstChild);
-}
-
-function unwrapElement(element: Element): void {
-  while (element.firstChild) element.before(element.firstChild);
-  element.remove();
-}
-
-function renameElement(element: Element, tag: string): void {
-  const renamed = document.createElement(tag);
-  moveChildren(element, renamed);
-  element.replaceWith(renamed);
-}
-
-function wrapNode(node: ChildNode, wrapper: Element): void {
-  node.replaceWith(wrapper);
-  wrapper.append(node);
-}
-
-/** Google Docs writes bold, italics and strikethrough only as styles, inside one normal-weight <b>. */
-function readInlineStyles(fragment: DocumentFragment): void {
-  const wholeLength = (fragment.textContent ?? "").trim().length;
-  for (const element of fragment.querySelectorAll<HTMLElement>("b[style], strong[style]")) {
-    if (/^(?:normal|[1-4]00)$/.test(element.style.fontWeight)) unwrapElement(element);
-  }
-  for (const span of fragment.querySelectorAll<HTMLElement>("span[style]")) {
-    const { fontWeight, fontStyle, textDecorationLine } = span.style;
-    const tags = [
-      /^(?:bold|[6-9]00)$/.test(fontWeight) && !span.closest("b, strong, th") ? "strong" : "",
-      fontStyle === "italic" && !span.closest("em, i") ? "em" : "",
-      textDecorationLine.includes("line-through") && !span.closest("s, del") ? "s" : "",
-    ].filter(Boolean);
-    if (tags.length === 0 || span.closest("pre, code, h1, h2, h3, h4, h5, h6")) continue;
-    // Browsers put the page's own styles on a span around the whole copy.
-    if ((span.textContent ?? "").trim().length === wholeLength) continue;
-    for (const tag of tags) {
-      const wrapper = document.createElement(tag);
-      moveChildren(span, wrapper);
-      span.append(wrapper);
-    }
-  }
-}
-
-/** Collapses source whitespace the way a browser shows it; the serializer reads it literally. */
-function collapsePastedWhitespace(fragment: DocumentFragment): void {
-  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
-  const texts: Text[] = [];
-  while (walker.nextNode()) texts.push(walker.currentNode as Text);
-  const isBlock = (node: Node | null) =>
-    node instanceof Element && (node.tagName === "BR" || node.matches(PASTED_BLOCK_SELECTOR));
-  for (const text of texts) {
-    const parent = text.parentElement;
-    if (parent?.closest("pre")) continue;
-    const styled = parent?.closest<HTMLElement>('[style*="white-space"]');
-    if (styled && /^(?:pre|break-spaces)/.test(styled.style.whiteSpace)) {
-      text.data = text.data.replaceAll("\u00a0", " ");
-      continue;
-    }
-    const inBlock = parent === null || isBlock(parent) || parent.matches("td, th");
-    const { previousSibling: before, nextSibling: after } = text;
-    let data = text.data.replace(/[ \t\r\n\f\u00a0]+/g, " ");
-    if (before ? isBlock(before) : inBlock) data = data.replace(/^ /, "");
-    if (after ? isBlock(after) : inBlock) data = data.replace(/ $/, "");
-    if (data) text.data = data;
-    else text.remove();
-  }
-}
-
-/** Reshapes another app's HTML into the elements the copy serializer reads. */
-function normalizePastedHtml(fragment: DocumentFragment): void {
-  readInlineStyles(fragment);
-  for (const element of fragment.querySelectorAll("img, picture, input:not([type=checkbox])")) {
-    element.remove();
-  }
-  for (const element of fragment.querySelectorAll("button, svg")) unwrapElement(element);
-  for (const element of fragment.querySelectorAll("strike")) renameElement(element, "s");
-  for (const element of fragment.querySelectorAll(PLAIN_BLOCK_SELECTOR)) {
-    renameElement(element, "div");
-  }
-  for (const item of fragment.querySelectorAll("li")) {
-    const paragraphs = item.querySelectorAll(":scope > p");
-    // One paragraph per item is how Google Docs and Word write a tight list.
-    if (paragraphs.length === 1) unwrapElement(paragraphs[0]!);
-    if (!item.parentElement?.matches("ul, ol")) renameElement(item, "div");
-  }
-  for (const list of fragment.querySelectorAll("ul, ol")) {
-    // Google Docs nests a list beside its item instead of inside it.
-    for (const child of Array.from(list.childNodes)) {
-      if (child.nodeName === "LI") continue;
-      if (!child.textContent?.trim()) {
-        child.remove();
-        continue;
-      }
-      const item = child.previousSibling;
-      if (item?.nodeName === "LI") item.appendChild(child);
-      else wrapNode(child, document.createElement("li"));
-    }
-  }
-  for (const table of fragment.querySelectorAll("table")) {
-    const caption = table.caption;
-    if (caption) {
-      table.before(caption);
-      renameElement(caption, "div");
-    }
-    const rows = [...table.rows].map((row) => [...row.cells]);
-    // Layout tables, single cells and code views with a gutter are lines of text, not data.
-    const isData =
-      !table.querySelector("table") &&
-      rows.some((cells) => cells.filter((cell) => cell.textContent?.trim()).length > 1);
-    if (isData) continue;
-    for (const cell of rows.flat()) {
-      const line = document.createElement("div");
-      moveChildren(cell, line);
-      if (line.textContent?.trim()) table.before(line);
-    }
-    table.remove();
-  }
-  collapsePastedWhitespace(fragment);
-  for (const pre of fragment.querySelectorAll("pre")) {
-    for (const lineBreak of pre.querySelectorAll("br")) lineBreak.replaceWith("\n");
-    for (const line of pre.querySelectorAll("div, p")) {
-      if (line.nextSibling && !line.textContent?.endsWith("\n")) line.append("\n");
-    }
-  }
-  for (const element of fragment.querySelectorAll("*")) {
-    for (const name of element.getAttributeNames()) {
-      if (!PASTED_ATTRIBUTES.has(name)) element.removeAttribute(name);
-    }
-    // A fence cannot go inside a table cell.
-    if (element.tagName === "PRE" && !element.closest("td, th")) {
-      element.setAttribute(FENCED_ATTRIBUTE, "");
-    }
-  }
-  for (const anchor of fragment.querySelectorAll("a")) {
-    const href = anchor.getAttribute("href")?.trim() ?? "";
-    const url = /^(?:https?:\/\/|mailto:)/i.test(href) ? parseUrl(href) : null;
-    if (url) anchor.setAttribute("href", url.href);
-    else unwrapElement(anchor);
-  }
-  // Repeated nesting adds nothing, and moving each level onto the text below would be cubic.
-  for (const element of fragment.querySelectorAll(INLINE_FORMAT_SELECTOR)) {
-    if (element.parentElement?.closest(element.tagName)) unwrapElement(element);
-  }
-  // Markdown emphasis and links cannot span blocks or composer lines, so move them onto the text.
-  for (const element of fragment.querySelectorAll(INLINE_FORMAT_SELECTOR)) {
-    if (!element.textContent?.trim()) {
-      unwrapElement(element);
-      continue;
-    }
-    if (!element.querySelector(`br, ${PASTED_BLOCK_SELECTOR}`)) continue;
-    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-    const targets = new Set<ChildNode>();
-    while (walker.nextNode()) {
-      const text = walker.currentNode as Text;
-      if (text.data.trim() && !text.parentElement?.closest("pre")) {
-        targets.add(text.parentElement?.closest("code") ?? text);
-      }
-    }
-    for (const target of targets) wrapNode(target, element.cloneNode(false) as Element);
-    unwrapElement(element);
-  }
-}
-
-/**
- * Clipboard HTML as Markdown, or null when it has no formatting to keep. Plain text that already
- * carries markup, such as a copied Markdown message, differs from the HTML's text and is left alone.
- */
-export function pastedHtmlToMarkdown(plain: string, html: string): string | null {
-  if (!plain || !PASTED_FORMAT_TAG.test(html)) return null;
-  let fragment = parsePastedHtml(html, false);
-  if (!matchPastedText(fragment, plain)) {
-    if (!mayShowHiddenText(html)) return null;
-    fragment = parsePastedHtml(html, true);
-    if (!matchPastedText(fragment, plain)) return null;
-  }
-  // Editors copy a single identifier or command as a <pre>; a fence around it would be noise.
-  const pre = fragment.querySelector("pre");
-  if (pre && !plain.trim().includes("\n") && pre.textContent?.trim() === plain.trim()) return null;
-  normalizePastedHtml(fragment);
-  if (!fragment.querySelector(PASTED_FORMAT_SELECTOR)) return null;
-  return tidyMarkdown(serializeChildren(fragment));
 }
 
 function encodeBareDestination(href: string): string {

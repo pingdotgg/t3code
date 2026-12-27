@@ -1635,13 +1635,14 @@ export const Composer = memo(function Composer(props: {
   );
   const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
-  // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
+  // A formatted paste arrives here as Markdown; one too long for the draft becomes a text attachment.
   const pasteText = async (text: string, state: ComposerEditorState) => {
     if (!editable) return;
     const range = { start: state.selectionStart, end: state.selectionEnd };
     const insert = () => {
       const insertion = replaceTextSelection({ value: state.text, selection: range, text });
       replaceDraft(insertion.value, insertion.cursor);
+      offerToSecurePastedKeys(state.text, insertion.value);
     };
     const wouldExceedInputLimit = wouldTextPasteExceedLimit({
       valueLength: state.text.length,

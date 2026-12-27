@@ -105,7 +105,6 @@ import {
 } from "./folderDrop";
 import { wslImagePasteReader } from "./composerFocusRedirect";
 import { splitTransferredFiles } from "./workspaceFileDrop";
-import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
@@ -4098,15 +4097,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     data: DataTransfer,
     selection: { readonly start: number; readonly end: number } | null,
   ): boolean => {
-    const plain = readPastedPlainText(data);
-    if (!detectPastedSecrets(plain)) return false;
-    // Keys are cut out line by line, so the text beside them must keep the plain text's lines.
-    const paste = detectPastedSecrets(
-      plain,
-      clipboard.text === plain
-        ? plain
-        : restorePastedMarkdownLinks(plain, data.getData("text/html")),
-    );
+    const paste = detectPastedSecrets(readPastedPlainText(data), clipboard.text);
     if (!paste) return false;
     const [first] = paste.secrets;
     if (

@@ -295,13 +295,19 @@ private final class ComposerTextView: UITextView {
         return
       }
     }
+    // read() sees only the first item; native paste keeps every item of a longer pasteboard.
+    if !bypassTextPasteInterception, pasteboard.numberOfItems == 1,
+       !context["text", default: ""].isEmpty,
+       T3ComposerClipboard.hasFormatting(context["html", default: ""]) {
+      onPasteContext?(context)
+      return
+    }
     // pasteboard.string is only the first item; super.paste inserts every text item.
     if !bypassTextPasteInterception,
        let text = pasteboard.strings?.joined(), shouldInterceptTextPaste(text) {
       onPasteText?(text, selectedRange)
       return
     }
-    // read() sees only the first item; native paste keeps every item of a longer pasteboard.
     if !bypassTextPasteInterception, pasteboard.numberOfItems == 1,
        T3ComposerClipboard.hasThreadLink(context["text", default: ""]) {
       onPasteContext?(context)

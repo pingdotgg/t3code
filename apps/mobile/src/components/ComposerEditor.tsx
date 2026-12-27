@@ -1,3 +1,6 @@
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { richPasteText } from "@t3tools/client-runtime/rich-text-paste/native";
+import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
 import {
@@ -13,7 +16,10 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  threadLinkContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 import { resolveComposerChipRange } from "@t3tools/shared/composerInlineTokens";
 import {
   collectAssistantCitations,
@@ -114,9 +120,30 @@ export function ComposerEditor({
   const models = useModelMentions(environmentId ?? draft.project?.environmentId, props.value);
   const contextImports = useAtomValue(composerContextImportsAtom);
   const importing = draftKey ? contextImports[draftKey] === true : false;
-  const pasteContext = async (
-    clipboard: Parameters<NonNullable<NativeComposerEditorProps["onPasteContext"]>>[0],
-  ) => {
+  type ContextPaste = Parameters<NonNullable<NativeComposerEditorProps["onPasteContext"]>>[0];
+  const pasteFormatted = (clipboard: ContextPaste) => {
+    if (importing || props.readOnly || props.editable === false) return;
+    const paste = { ...clipboard, text: richPasteText(clipboard) };
+    if (threadLinkContextReferences(paste.text, [], () => undefined).records.length > 0) {
+      void pasteContext(paste);
+      return;
+    }
+    const insertion = replaceTextSelection(paste);
+    const disposition = pastedTextDisposition({
+      text: paste.text,
+      canAttach: props.onPasteText !== undefined,
+      wouldExceedInputLimit: insertion.value.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+    });
+    if (disposition === "attachment") {
+      props.onPasteText?.(paste);
+      return;
+    }
+    const caret = { start: insertion.cursor, end: insertion.cursor };
+    if (draftKey) rememberComposerDraftSelection(draftKey, insertion.value, caret);
+    changeText(insertion.value);
+    props.onSelectionChange?.(caret);
+  };
+  const pasteContext = async (clipboard: ContextPaste) => {
     if (
       !draftKey ||
       appAtomRegistry.get(composerContextImportsAtom)[draftKey] ||
@@ -294,7 +321,12 @@ export function ComposerEditor({
         readOnly={props.readOnly || importing}
         onSubmit={importing ? undefined : props.onSubmit}
         clipboardFragment={clipboardFragment ?? undefined}
-        onPasteContext={(clipboard) => void pasteContext(clipboard)}
+        onPasteContext={(clipboard) => {
+          const hasContext =
+            clipboard.fragment !== "" || clipboard.html.includes("data-t3-context-fragment=");
+          if (hasContext) void pasteContext(clipboard);
+          else pasteFormatted(clipboard);
+        }}
         context={draft.context}
         onContextPress={(selection) => {
           if (chipsInert) {
