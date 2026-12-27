@@ -1038,10 +1038,15 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("snooze", key);
         const claim = ThreadUndo.begin("settle", key);
-        const result = await settleMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
-        });
+        const result = await withThreadDismissal(
+          key,
+          () =>
+            settleMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id },
+            }),
+          (result) => result._tag === "Success",
+        );
         if (result._tag === "Failure") {
           claim.finish();
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.settle), m));
@@ -1099,10 +1104,15 @@ export function useThreadListActions(): {
       eligible.map(async (thread) => {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         ThreadUndo.invalidate("settle", key);
-        const result = await unsettleMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, reason: "user" },
-        });
+        const result = await withThreadDismissal(
+          key,
+          () =>
+            unsettleMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, reason: "user" },
+            }),
+          (result) => result._tag === "Success",
+        );
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.unsettle), m));
           return;
@@ -1368,10 +1378,15 @@ export function useThreadListActions(): {
         ThreadUndo.invalidate("pin", key);
         ThreadUndo.invalidate("settle", key);
         ThreadUndo.invalidate("snooze", key);
-        const result = await pinMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, ...(orderKey !== undefined ? { orderKey } : {}) },
-        });
+        const result = await withThreadDismissal(
+          key,
+          () =>
+            pinMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, ...(orderKey !== undefined ? { orderKey } : {}) },
+            }),
+          (result) => result._tag === "Success",
+        );
         if (result._tag === "Failure") {
           failures.push(causeErrorText(result.cause, m(msg("The thread could not be pinned.")), m));
           return;
@@ -1434,10 +1449,15 @@ export function useThreadListActions(): {
         const key = scopedThreadKey(thread.environmentId, thread.id);
         const plan = ThreadUndo.planThreadUndo("unpin", thread);
         const claim = ThreadUndo.begin("pin", key);
-        const result = await unpinMutation({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id },
-        });
+        const result = await withThreadDismissal(
+          key,
+          () =>
+            unpinMutation({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id },
+            }),
+          (result) => result._tag === "Success",
+        );
         if (result._tag === "Failure") {
           claim.finish();
           failures.push(

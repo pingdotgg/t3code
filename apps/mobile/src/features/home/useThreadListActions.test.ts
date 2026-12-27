@@ -910,6 +910,24 @@ describe("bulk thread actions", () => {
       dormantDismissal.unregister();
     }
 
+    for (const [label, runBulk] of [
+      ["settle", () => actions.settleThreads([thread])],
+      ["pin", () => actions.pinThreads([thread])],
+    ] as const) {
+      state.requests = [];
+      const dismissal = registerHeldDismissal();
+      try {
+        const bulkSnooze = actions.snoozeThreads([thread], "2099-01-01T09:00:00.000Z");
+        const laterBulk = runBulk();
+        expect(state.requests).toEqual([]);
+        dismissal.release();
+        expect(await Promise.all([bulkSnooze, laterBulk])).toEqual([1, 1]);
+        expect(state.requests.map(({ action }) => action)).toEqual(["snooze", label]);
+      } finally {
+        dismissal.unregister();
+      }
+    }
+
     state.requests = [];
     let releaseA: (() => void) | undefined;
     let releaseB: (() => void) | undefined;
