@@ -31,7 +31,7 @@ export function navigateHistory(direction: HistoryDirection) {
   else window.history.forward();
 }
 
-/** Only for Electron: the Navigation API is Chromium-only. */
+/** Only for Electron: older browsers lack the Navigation API. */
 export function useCanNavigateHistory(direction: HistoryDirection): boolean {
   return useSyncExternalStore(subscribeToNavigationHistory, () => canNavigateHistory(direction));
 }
