@@ -135,6 +135,7 @@ const STOPPED_CASES: ReadonlyArray<StoppedCase> = [
 /** A detached child launched by ROOT as `call_child`, with the given transcript tail and inboxes. */
 const detachedChildProfile = (input: {
   readonly swarm?: boolean;
+  readonly swarmMember?: Readonly<Record<string, unknown>>;
   readonly lastStep: Readonly<Record<string, unknown>>;
   readonly childMessages?: ReadonlyArray<Readonly<Record<string, unknown>>>;
   readonly unread?: ReadonlyArray<string>;
@@ -162,7 +163,14 @@ const detachedChildProfile = (input: {
       yield* write(
         [ROOT, ".system_generated", "swarm", "members.json"],
         JSON.stringify({
-          members: { monitor: { conversation_id: CHILD, phase: "RUNNING", wake_mode: "working" } },
+          members: {
+            monitor: {
+              conversation_id: CHILD,
+              phase: "RUNNING",
+              wake_mode: "working",
+              ...input.swarmMember,
+            },
+          },
         }),
       );
     }
@@ -1424,6 +1432,43 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         childMessages: [{ ...taskWake, timestamp: "2026-12-06T23:15:02Z" }],
       });
       expect(yield* childAtWork(woken)).toEqual(AT_WORK);
+    }),
+  );
+
+  // regression: #66830. Members as agy 1.6.4 writes them after `swarm(action="model")` and `kill`.
+  it.effect("names the model a swarm worker was switched to before it replies again", () =>
+    Effect.gen(function* () {
+      const switched = {
+        desired_model: "gemini-3.8-flash-medium",
+        applied_model: "gemini-3.8-flash-medium",
+        model: "gemini-3.8-flash-medium",
+      };
+      for (const swarmMember of [
+        { ...switched, desired_state: "RUNNING", wake_mode: "mentions" },
+        { ...switched, desired_state: "KILLED", phase: "KILLED", killed: true },
+      ]) {
+        const profile = yield* detachedChildProfile({
+          swarm: true,
+          swarmMember,
+          lastStep: {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: BEFORE_STOP,
+            content: "done",
+            model: "gemini-4-neon-high",
+          },
+        });
+        const transcript = yield* readAntigravitySubagentTranscript({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          nativeTaskId: "call_child",
+          childSessionId: CHILD,
+          launch: { title: "@monitor", prompt: launchStep.content },
+          siblings: [],
+        });
+        expect(transcript.model).toBe("gemini-3.8-flash-medium");
+      }
     }),
   );
 
