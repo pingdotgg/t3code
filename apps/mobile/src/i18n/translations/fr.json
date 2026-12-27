@@ -256,6 +256,13 @@
   "54dc64ded641cab5": "Utilisez des versions compatibles de l’app et du serveur pour vous connecter.",
   "1ae1c265cf9f96a7": "ID de trace :",
   "231ebd12f91c2ba1": "Réessayer maintenant",
+  "8031a9e050267216": [
+    "Discussions (",
+    [
+      "count"
+    ],
+    ")"
+  ],
   "10da7d087cc8511f": "Fermer",
   "90affb45e8855742": [
     "Ouvrir sur ",
@@ -1006,6 +1013,13 @@
     ]
   ],
   "1c4e9b198e796a3b": "Liste",
+  "a14713a02dac7220": [
+    "Builds et voies actifs, ",
+    [
+      "summary"
+    ]
+  ],
+  "a4f49e0da1e41683": "Aucun build actif",
   "ec7b0cdfbad3781b": "Recherches récentes",
   "864ca44018ff0359": "Effacer l'historique de recherche",
   "9b5fb6b0463a9e37": "Environnement",
@@ -21310,6 +21324,18 @@
   "aa0df4eab06f5182": "Lettres",
   "c2d5baa7f1db1236": "Agrandir le contenu",
   "01b207e2441ffb52": "Afficher la barre latérale",
+  "c6c69fdd75f7a540": [
+    "En attente de votre attention : ",
+    [
+      "count"
+    ]
+  ],
+  "82c284fcc8b3ffcb": [
+    [
+      "count"
+    ],
+    " terminé(s)"
+  ],
   "12019a2608ba018f": "Redimensionner le volet de détails",
   "94085cbbb38a0351": "Élargir le volet",
   "d80ba0b64baf79e6": "Rétrécir le volet",

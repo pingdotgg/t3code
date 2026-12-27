@@ -257,6 +257,13 @@
   "54dc64ded641cab5": "Use versões compatíveis do app e do servidor para conectar.",
   "1ae1c265cf9f96a7": "ID do trace:",
   "231ebd12f91c2ba1": "Tentar agora",
+  "8031a9e050267216": [
+    "Conversas (",
+    [
+      "count"
+    ],
+    ")"
+  ],
   "10da7d087cc8511f": "Fechar",
   "90affb45e8855742": [
     "Abrir em ",
@@ -1010,6 +1017,13 @@
     ]
   ],
   "1c4e9b198e796a3b": "Lista",
+  "a14713a02dac7220": [
+    "Builds e faixas ativos, ",
+    [
+      "summary"
+    ]
+  ],
+  "a4f49e0da1e41683": "Nenhum build ativo",
   "ec7b0cdfbad3781b": "Pesquisas recentes",
   "864ca44018ff0359": "Limpar histórico de pesquisa",
   "9b5fb6b0463a9e37": "Ambiente",
@@ -21430,6 +21444,18 @@
   "aa0df4eab06f5182": "Letras",
   "c2d5baa7f1db1236": "Maximizar conteúdo",
   "01b207e2441ffb52": "Mostrar barra lateral",
+  "c6c69fdd75f7a540": [
+    "Aguardando sua atenção: ",
+    [
+      "count"
+    ]
+  ],
+  "82c284fcc8b3ffcb": [
+    [
+      "count"
+    ],
+    " concluído(s)"
+  ],
   "12019a2608ba018f": "Redimensionar painel de detalhes",
   "94085cbbb38a0351": "Alargar painel",
   "d80ba0b64baf79e6": "Estreitar painel",

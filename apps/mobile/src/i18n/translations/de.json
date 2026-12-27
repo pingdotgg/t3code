@@ -257,6 +257,13 @@
   "54dc64ded641cab5": "Verwende kompatible Versionen von App und Server, um dich zu verbinden.",
   "1ae1c265cf9f96a7": "Trace-ID:",
   "231ebd12f91c2ba1": "Jetzt erneut versuchen",
+  "8031a9e050267216": [
+    "Chats (",
+    [
+      "count"
+    ],
+    ")"
+  ],
   "10da7d087cc8511f": "Schließen",
   "90affb45e8855742": [
     "Auf ",
@@ -1012,6 +1019,13 @@
     ]
   ],
   "1c4e9b198e796a3b": "Liste",
+  "a14713a02dac7220": [
+    "Aktive Builds & Lanes, ",
+    [
+      "summary"
+    ]
+  ],
+  "a4f49e0da1e41683": "Keine aktiven Builds",
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
   "864ca44018ff0359": "Suchverlauf löschen",
   "9b5fb6b0463a9e37": "Umgebung",
@@ -21291,6 +21305,18 @@
   "aa0df4eab06f5182": "Buchstaben",
   "c2d5baa7f1db1236": "Inhalt maximieren",
   "01b207e2441ffb52": "Seitenleiste anzeigen",
+  "c6c69fdd75f7a540": [
+    "Wartet auf dich: ",
+    [
+      "count"
+    ]
+  ],
+  "82c284fcc8b3ffcb": [
+    [
+      "count"
+    ],
+    " abgeschlossen"
+  ],
   "12019a2608ba018f": "Detailbereich skalieren",
   "94085cbbb38a0351": "Bereich verbreitern",
   "d80ba0b64baf79e6": "Bereich verschmälern",

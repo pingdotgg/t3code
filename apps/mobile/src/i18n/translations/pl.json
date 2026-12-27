@@ -257,6 +257,13 @@
   "54dc64ded641cab5": "Użyj zgodnych wersji aplikacji i serwera, aby się połączyć.",
   "1ae1c265cf9f96a7": "Identyfikator trace'a:",
   "231ebd12f91c2ba1": "Ponów teraz",
+  "8031a9e050267216": [
+    "Czaty (",
+    [
+      "count"
+    ],
+    ")"
+  ],
   "10da7d087cc8511f": "Zamknij",
   "90affb45e8855742": [
     "Otwórz na ",
@@ -1168,6 +1175,13 @@
     ]
   ],
   "1c4e9b198e796a3b": "Lista",
+  "a14713a02dac7220": [
+    "Aktywne kompilacje i ścieżki, ",
+    [
+      "summary"
+    ]
+  ],
+  "a4f49e0da1e41683": "Brak aktywnych kompilacji",
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
   "864ca44018ff0359": "Wyczyść historię wyszukiwania",
   "9b5fb6b0463a9e37": "Środowisko",
@@ -26367,6 +26381,18 @@
   "aa0df4eab06f5182": "Litery",
   "c2d5baa7f1db1236": "Zmaksymalizuj zawartość",
   "01b207e2441ffb52": "Pokaż pasek boczny",
+  "c6c69fdd75f7a540": [
+    "Wymaga uwagi: ",
+    [
+      "count"
+    ]
+  ],
+  "82c284fcc8b3ffcb": [
+    "Ukończono: ",
+    [
+      "count"
+    ]
+  ],
   "12019a2608ba018f": "Zmień rozmiar panelu szczegółów",
   "94085cbbb38a0351": "Poszerz panel",
   "d80ba0b64baf79e6": "Zwęż panel",
