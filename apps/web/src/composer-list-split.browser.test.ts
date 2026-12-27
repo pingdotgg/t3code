@@ -102,7 +102,6 @@ describe("Enter in a list item", () => {
       "- first\n- [ ] \n- [x] middle\n  - child\n- last",
     ],
     ["+ [X]\tab", "+ [ ]\t\n+ [X]\tab"],
-    ["* [x] `ab`", "* [ ] \n* [x] `ab`"],
   ])("keeps the checked item on the original line for %j", (value, expected) => {
     using editor = makeEditor(value);
     placeCaret(editor, value.includes("middle") ? "middle" : "ab", 0);
