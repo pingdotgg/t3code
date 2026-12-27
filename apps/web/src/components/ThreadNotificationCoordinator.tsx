@@ -398,7 +398,10 @@ export function startThreadNotifications(
         continue;
       }
       const thread = presentThreadShell(environmentId, rawThread, subagentRequest);
-      let status = resolveThreadListStatus(thread);
+      // A guest waiting on a side chat notifies through its parent and must not hide the result.
+      let status = resolveThreadListStatus(
+        sideChat ? { ...thread, pendingGuestMessageCount: 0 } : thread,
+      );
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
       // A side chat's requests notify through its parent.
       const needsAttention =

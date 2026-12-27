@@ -667,6 +667,34 @@ it("notifies a side chat follow-up that ran entirely while disconnected", async 
   expect(TestNotification.sent).toHaveLength(2);
 });
 
+it.each(["completed", "error"] as const)(
+  "keeps an old %s side chat result quiet when its guest message clears",
+  async (outcome) => {
+    await using app = setup();
+    const result = (guests: number) => {
+      const next = sideChat({
+        turnId: "turn",
+        state: outcome,
+        completedAt: "2026-09-13T07:00:01.000Z",
+      });
+      const threads = Option.getOrThrow(next.snapshot).threads.map((shell) =>
+        "sideChat" in shell.lineage ? { ...shell, pendingGuestMessageCount: guests } : shell,
+      );
+      return { ...next, snapshot: Option.some({ threads }) };
+    };
+    state.shells.set("one", result(1));
+    app.start();
+    state.shells.set("one", result(0));
+    // A later result is delivered after anything the cleared guest message would have sent.
+    state.shells.set(
+      "one",
+      sideChat({ turnId: "next", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" }),
+    );
+    await vi.waitFor(() => expect(TestNotification.sent.length).toBeGreaterThan(0));
+    expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  },
+);
+
 it.each(["macOS notification", "toast"])(
   "closes a side chat's %s when its parent opens with it in the panel",
   async (surface) => {
