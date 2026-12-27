@@ -34,16 +34,15 @@ const saveSessionStorage = () => {
 /** Reports whether unloading a page someone used would lose what its saved history cannot bring back. */
 export function installUnloadGuard(): void {
   const edited = new Set<HTMLElement>();
-  window.addEventListener(
-    "input",
-    (event) => {
-      const field = event.composedPath()[0];
-      if (!event.isTrusted || !(field instanceof HTMLElement)) return;
-      for (const other of edited) if (!holdsText(other)) edited.delete(other);
-      if (field.isContentEditable || field.matches(TEXT_FIELD_SELECTOR)) edited.add(field);
-    },
-    true,
-  );
+  const onInput = (event: Event) => {
+    const field = event.composedPath()[0];
+    if (!event.isTrusted || !(field instanceof HTMLElement)) return;
+    for (const other of edited) if (!holdsText(other)) edited.delete(other);
+    if (field.isContentEditable || field.matches(TEXT_FIELD_SELECTOR)) edited.add(field);
+  };
+  window.addEventListener("input", onInput, true);
+  // An editor that applies each edit itself cancels this one, and then no `input` follows.
+  window.addEventListener("beforeinput", onInput, true);
   Object.assign(globalThis, {
     [KEEPS_PAGE_LOADED_GLOBAL]: () => [...edited].some(holdsText) || guardsUnload(),
     // Added this late, even again, it runs after the page's own handlers, where sites save drafts.

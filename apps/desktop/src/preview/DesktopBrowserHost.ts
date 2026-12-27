@@ -502,7 +502,7 @@ export const make = Effect.gen(function* () {
             syncPainting(tab);
           }
           if ((nativeCaptures.get(webContents) ?? 0) < PAINT_NUDGE_IN_FLIGHT)
-            capturePage(webContents).catch(() => undefined);
+            void capturePage(webContents);
           return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
         }),
       ),
