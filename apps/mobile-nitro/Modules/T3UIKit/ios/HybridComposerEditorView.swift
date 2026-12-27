@@ -27,7 +27,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var contentInsetVertical: Double = 0 {
     didSet { view.setContentInsetVertical(CGFloat(contentInsetVertical)) }
   }
-  var editable = true { didSet { view.textView.isEditable = editable } }
+  var editable = true { didSet { view.textView.setAcceptsEdits(editable) } }
   var scrollEnabled = false { didSet { view.setScrollEnabled(scrollEnabled) } }
   var enterBehavior = "newline" {
     didSet { view.textView.submitsOnReturn = enterBehavior == "send" }
@@ -215,10 +215,22 @@ final class ComposerTextView: UITextView {
   var alternateSubmitTitle = "Send Message"
   private var bypassTextPasteInterception = false
   private var isShowingInlinePrediction = false
+  private static let editingActions: Set = [
+    "cut:", "delete:", "paste:", "redo:", "toggleBoldface:", "toggleItalics:", "toggleUnderline:", "undo:",
+  ]
+  var submittedFromHardware = false
+  private(set) var isReadOnly = false
+  var acceptsEdits: Bool { isEditable && !isReadOnly }
+
+  /// Clearing `isEditable` resigns focus, which a hardware keyboard send keeps while it waits.
+  func setAcceptsEdits(_ accepts: Bool) {
+    isReadOnly = !accepts && submittedFromHardware && isFirstResponder
+    isEditable = accepts || isReadOnly
+  }
 
   override var keyCommands: [UIKeyCommand]? {
     var commands = super.keyCommands ?? []
-    guard isEditable, markedTextRange == nil else { return commands }
+    guard acceptsEdits, markedTextRange == nil else { return commands }
     func command(_ modifiers: UIKeyModifierFlags, _ action: Selector, _ title: String) {
       let command = UIKeyCommand(input: "\r", modifierFlags: modifiers, action: action)
       command.discoverabilityTitle = title
@@ -244,17 +256,19 @@ final class ComposerTextView: UITextView {
   }
 
   @objc private func submitMessage(_ sender: UIKeyCommand) {
-    guard isEditable, markedTextRange == nil else { return }
+    guard acceptsEdits, markedTextRange == nil else { return }
+    submittedFromHardware = true
     onSubmit?(false)
   }
 
   @objc private func submitMessageAlternate(_ sender: UIKeyCommand) {
-    guard isEditable, markedTextRange == nil else { return }
+    guard acceptsEdits, markedTextRange == nil else { return }
+    submittedFromHardware = true
     onSubmit?(true)
   }
 
   @objc private func insertNewline(_ sender: UIKeyCommand) {
-    guard isEditable, markedTextRange == nil else { return }
+    guard acceptsEdits, markedTextRange == nil else { return }
     insertText("\n")
   }
 
@@ -268,8 +282,9 @@ final class ComposerTextView: UITextView {
     if action == #selector(submitMessage(_:)) || action == #selector(submitMessageAlternate(_:))
       || action == #selector(insertNewline(_:))
     {
-      return isEditable && markedTextRange == nil
+      return acceptsEdits && markedTextRange == nil
     }
+    if isReadOnly && Self.editingActions.contains(NSStringFromSelector(action)) { return false }
     if action == #selector(paste(_:)), isEditable {
       let pasteboard = UIPasteboard.general
       if pasteboard.hasImages
@@ -284,7 +299,7 @@ final class ComposerTextView: UITextView {
   }
 
   override func canPaste(_ itemProviders: [NSItemProvider]) -> Bool {
-    guard isEditable else { return false }
+    guard acceptsEdits else { return false }
     // UIKit checks canPaste before forwarding a drag to UITextDropDelegate.
     if !itemProviders.isEmpty,
       itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
@@ -295,7 +310,7 @@ final class ComposerTextView: UITextView {
   }
 
   override func paste(itemProviders: [NSItemProvider]) {
-    guard isEditable else { return }
+    guard acceptsEdits else { return }
     if !itemProviders.isEmpty,
       itemProviders.allSatisfy({ $0.canLoadObject(ofClass: UIImage.self) })
     {
@@ -306,7 +321,7 @@ final class ComposerTextView: UITextView {
   }
 
   override func paste(_ sender: Any?) {
-    guard isEditable else { return }
+    guard acceptsEdits else { return }
     let pasteboard = UIPasteboard.general
     let providers = pasteboard.itemProviders
     // A file copied beside separate text items pastes the text, so the text is never dropped.
@@ -383,6 +398,7 @@ final class ComposerTextView: UITextView {
   }
 
   override func cut(_ sender: Any?) {
+    guard !isReadOnly else { return }
     guard isEditable, selectedRange.length > 0 else { return super.cut(sender) }
     copy(sender)
     replaceDisplayRange(selectedRange)
@@ -1050,7 +1066,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
   ) -> Bool {
     if self.textView.markedTextRange == nil { self.textView.typingAttributes = baseAttributes() }
-    return true
+    return !self.textView.isReadOnly
   }
 
   func textViewDidBeginEditing(_ textView: UITextView) {
@@ -1059,6 +1075,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   }
 
   func textViewDidEndEditing(_ textView: UITextView) {
+    self.textView.submittedFromHardware = false
     onFocusChange?.callAndForget(false)
   }
 
@@ -1101,7 +1118,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textDroppableView(
     _ textDroppableView: UIView & UITextDroppable, proposalForDrop drop: UITextDropRequest
   ) -> UITextDropProposal {
-    guard textView.isEditable else { return UITextDropProposal(operation: .cancel) }
+    guard textView.acceptsEdits else { return UITextDropProposal(operation: .cancel) }
     guard droppedImageProviders(in: drop) != nil else { return drop.suggestedProposal }
     // The composer owns image drops so UIKit does not insert attachments the text can't carry.
     let proposal = UITextDropProposal(operation: .copy)
@@ -1113,7 +1130,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   func textDroppableView(
     _ textDroppableView: UIView & UITextDroppable, willPerformDrop drop: UITextDropRequest
   ) {
-    guard textView.isEditable, let providers = droppedImageProviders(in: drop) else { return }
+    guard textView.acceptsEdits, let providers = droppedImageProviders(in: drop) else { return }
     textView.loadAttachments(from: providers)
   }
 
