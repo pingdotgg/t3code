@@ -224,15 +224,17 @@ export const readOpenCodeGoUsageLimits = Effect.fn("readOpenCodeGoUsageLimits")(
               Effect.timeout(Math.min(1500, 4800 - elapsed)),
               Effect.orElseSucceed(() => undefined),
             );
-    const credentialFingerprint = identity
-      ? `go:${yield* fingerprint(identity.workspace.id)}` +
-        (identity.credential.kind === "personal_key"
-          ? `:${yield* fingerprint(identity.credential.user.id)}`
-          : "")
-      : yield* fingerprint(apiKey);
     return {
       ...makeUsageLimits({ checkedAt, windows }),
-      credentialFingerprint,
+      credentialFingerprint: yield* fingerprint(apiKey),
+      ...(identity && {
+        openCodeGo: {
+          workspaceId: identity.workspace.id,
+          ...(identity.credential.kind === "personal_key" && {
+            memberFingerprint: yield* fingerprint(identity.credential.user.id),
+          }),
+        },
+      }),
     };
   }).pipe(
     Effect.timeout("5 seconds"),

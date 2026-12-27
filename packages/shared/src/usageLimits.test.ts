@@ -373,22 +373,55 @@ describe("pools", () => {
       serverConfig: { providers: [differentKey] },
     });
     expect(collectLimitAccounts(input)).toHaveLength(2);
-    const accountsFor = (...fingerprints: string[]) =>
+    const accountsFor = (...reports: Partial<NonNullable<ServerProvider["usageLimits"]>>[]) =>
       collectLimitAccounts(
         new Map(
-          fingerprints.map((credentialFingerprint, index) => [
+          reports.map((report, index) => [
             EnvironmentId.make(`env-${index}`),
             {
               ...laptop,
               serverConfig: {
-                providers: [{ ...go, usageLimits: { ...go.usageLimits!, credentialFingerprint } }],
+                providers: [{ ...go, usageLimits: { ...go.usageLimits!, ...report } }],
               },
             },
           ]),
         ),
       );
-    expect(accountsFor("go:one:alice", "go:one", "go:one")[0]?.environments).toHaveLength(3);
-    expect(accountsFor("go:one:alice", "go:one:bob", "go:two:alice")).toHaveLength(3);
+    const alice = {
+      credentialFingerprint: "personal",
+      openCodeGo: { workspaceId: "one", memberFingerprint: "alice" },
+    };
+    const service = { credentialFingerprint: "service", openCodeGo: { workspaceId: "one" } };
+    const consoleGo = {
+      credentialFingerprint: "workspace:one",
+      checkedAt: "2026-09-01T00:00:00.000Z",
+      windows: [...go.usageLimits!.windows, { ...window, id: "budget_one" }],
+    };
+    const fallback = { credentialFingerprint: "personal" };
+    expect(accountsFor(fallback, alice)).toHaveLength(1);
+    expect(accountsFor(alice, consoleGo)).toHaveLength(2);
+    for (const reports of [
+      [fallback, alice, service, consoleGo],
+      [consoleGo, service, alice, fallback],
+    ]) {
+      const merged = accountsFor(...reports);
+      expect(merged[0]?.environments).toHaveLength(4);
+      expect(merged[0]?.limits.windows.map((w) => w.id)).toEqual(["go_rolling", "budget_one"]);
+    }
+    expect(
+      accountsFor(
+        alice,
+        consoleGo,
+        {
+          credentialFingerprint: "bob",
+          openCodeGo: { workspaceId: "one", memberFingerprint: "bob" },
+        },
+        {
+          credentialFingerprint: "other",
+          openCodeGo: { workspaceId: "two", memberFingerprint: "alice" },
+        },
+      ),
+    ).toHaveLength(4);
 
     input.set(EnvironmentId.make("env-a"), {
       ...laptop,

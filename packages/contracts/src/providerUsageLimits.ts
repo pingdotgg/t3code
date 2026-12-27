@@ -52,6 +52,13 @@ export const ServerProviderUsageLimits = Schema.Struct({
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
+  /** Go service keys cover an individual workspace plan. Personal keys identify a member. */
+  openCodeGo: Schema.optional(
+    Schema.Struct({
+      workspaceId: TrimmedNonEmptyString,
+      memberFingerprint: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
     Schema.Struct({

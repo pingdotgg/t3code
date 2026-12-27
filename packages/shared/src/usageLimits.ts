@@ -307,13 +307,17 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
   usageLimits: provider.usageLimits,
 });
 
-function accountIdentity({ driver, email, workspaceId, usageLimits }: AccountReport) {
+type GoIdentity = NonNullable<ServerProviderUsageLimits["openCodeGo"]>;
+
+function accountIdentity(
+  { driver, email, workspaceId, usageLimits }: AccountReport,
+  goKeys: ReadonlyMap<string, GoIdentity>,
+) {
   const fingerprint = usageLimits?.credentialFingerprint;
-  // Go Teams limits are per member. Service keys only work on individual plans,
-  // so they can share the sole known member's allowance in the same workspace.
-  if (driver === "opencode" && fingerprint?.startsWith("go:")) {
-    const [, workspace, member] = fingerprint.split(":");
-    return { key: `opencode:credential:go:${workspace}`, scope: member };
+  if (driver === "opencode" && fingerprint) {
+    const go = goKeys.get(fingerprint);
+    if (go && usageLimits?.windows.some((window) => window.id.startsWith("go_")))
+      return { key: `opencode:go:${go.workspaceId}`, scope: go.memberFingerprint };
   }
   const normalizedEmail = email?.trim().toLowerCase();
   const key = normalizedEmail
@@ -327,12 +331,21 @@ function accountIdentity({ driver, email, workspaceId, usageLimits }: AccountRep
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const scopes = new Map<string, Set<string>>();
+  const goKeys = new Map<string, GoIdentity>();
   for (const report of reports) {
-    const { key, scope } = accountIdentity(report);
+    const limits = report.usageLimits;
+    const go = limits?.openCodeGo;
+    if (report.driver === "opencode" && go && limits.credentialFingerprint) {
+      goKeys.set(limits.credentialFingerprint, go);
+      // Console v2 has no member id. Only a service key proves this isn't Go Teams.
+      if (!go.memberFingerprint) goKeys.set(`workspace:${go.workspaceId}`, go);
+    }
+    const { key, scope } = accountIdentity(report, goKeys);
     if (key && scope) scopes.set(key, (scopes.get(key) ?? new Set()).add(scope));
   }
   return (report: AccountReport): string | null => {
-    const { key, scope } = accountIdentity(report);
+    // Resolve failed lookups and older servers through a successful read of the same key.
+    const { key, scope } = accountIdentity(report, goKeys);
     if (!key) return null;
     if (scope) return `${key}:${scope}`;
     const known = scopes.get(key);
@@ -435,12 +448,42 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
+// Track Console reads separately: a fresher direct Go read has no budgets or workspace link.
+function recordConsoleRead(
+  reads: Map<string, ServerProviderUsageLimits>,
+  key: string,
+  limits: ServerProviderUsageLimits,
+) {
+  if (!key.startsWith("opencode:go:") || !limits.credentialFingerprint?.startsWith("workspace:"))
+    return;
+  const previous = reads.get(key);
+  if (!previous || Date.parse(limits.checkedAt) > Date.parse(previous.checkedAt))
+    reads.set(key, limits);
+}
+
+function withConsoleBudgets(
+  latest: ServerProviderUsageLimits,
+  consoleRead?: ServerProviderUsageLimits,
+) {
+  if (!consoleRead || latest.credentialFingerprint?.startsWith("workspace:")) return latest;
+  return {
+    ...latest,
+    externalUsage: consoleRead.externalUsage,
+    windows: [
+      ...latest.windows,
+      ...consoleRead.windows.filter((window) => window.id.startsWith("budget_")),
+    ],
+  };
+}
+
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
+  const consoleReads = new Map<string, ServerProviderUsageLimits>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
   const merge = (key: string, next: LimitAccount) => {
+    recordConsoleRead(consoleReads, key, next.limits);
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -565,6 +608,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         });
       }
     }
+  }
+  for (const [key, read] of consoleReads) {
+    const account = accounts.get(key);
+    if (account)
+      accounts.set(key, { ...account, limits: withConsoleBudgets(account.limits, read) });
   }
   return [...accounts.values()];
 }
@@ -1229,6 +1277,7 @@ export function collectProviderUsageLimits(
       ? new Set(hubs.flatMap((source) => source.accounts.filter(routes).map(resolveKey)))
       : null;
   type NativeSnapshot = { provider: ServerProvider; limits: ServerProviderUsageLimits };
+  const consoleReads = new Map<string, ServerProviderUsageLimits>();
   const nativeByAccount = new Map<
     string,
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
@@ -1254,6 +1303,7 @@ export function collectProviderUsageLimits(
         Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
         ? snapshot
         : (previousCredit ?? null);
+    if (usable) recordConsoleRead(consoleReads, key, snapshot.limits);
     nativeByAccount.set(key, {
       usage: providerWins ? snapshot : previous.usage,
       credits,
@@ -1296,7 +1346,10 @@ export function collectProviderUsageLimits(
     const shownCredits = showHubCredits
       ? hubCredits.account.usageLimits.resetCredits
       : credits?.limits.resetCredits;
-    const orderedLimits = withOrderedWindows(provider.driver, limits);
+    const orderedLimits = withOrderedWindows(
+      provider.driver,
+      withConsoleBudgets(limits, key ? consoleReads.get(key) : undefined),
+    );
     accounts.push({
       id: provider.instanceId,
       driver: provider.driver,
