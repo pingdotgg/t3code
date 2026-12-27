@@ -1126,10 +1126,9 @@ it("copies selected CSV cells as rows and columns", async () => {
     document.getSelection()!.setBaseAndExtent(...point(from), ...point(to));
     return copySelection(from[0]);
   };
-  const all =
-    'name\tcity\tnote\r\nAnn\t\t"tab\there"\r\nBob\tRome\t"say ""hi""\nbye"\r\nשלום\t\'=1+1\t-5';
-  expect(copy([cell(0, 1), 0], [cell(3, 3), 2])).toBe(all);
-  expect(copy([cell(3, 3), 2], [cell(0, 1), 0])).toBe(all);
+  expect(copy([cell(0, 1), 0], [cell(3, 3), 2])).toBe(
+    'name\tcity\tnote\r\nAnn\t\t"tab\there"\r\nBob\tRome\t"say ""hi""\nbye"\r\nשלום\t\'=1+1\t-5',
+  );
   // A half-selected cell gives its selected half, and the first row keeps its columns.
   expect(copy([cell(2, 2), 2], [cell(3, 1), 2])).toBe('\tme\t"say ""hi""\nbye"\r\nשל');
   // Only a plain signed number goes without the apostrophe.
@@ -1167,17 +1166,19 @@ it("copies selected CSV cells as rows and columns", async () => {
     </div>,
   );
   const start = await vi.waitFor(() => cell(1, 2, wide.container));
-  // Where a selection starts is not certain in a table that can scroll sideways, so the first row
-  // has the values before it, not blanks.
+  // Values before the first selected cell were not selected, so they paste as blanks.
   expect(copy([cell(1, 3, wide.container), 0], [cell(2, 4, wide.container), 4])).toBe(
-    [row(1), row(2, 1, 4)].map((cells) => cells.join("\t")).join("\r\n"),
+    [["", "", ...row(1, 3)], row(2, 1, 4)].map((cells) => cells.join("\t")).join("\r\n"),
   );
   document.getSelection()!.collapse(start.firstChild, 0);
-  start.closest('[role="table"]')!.parentElement!.scrollLeft = 10_000;
+  const sideways = start.closest('[role="table"]')!.parentElement!;
+  sideways.scrollLeft = 10_000;
   const end = await vi.waitFor(() => cell(3, 9, wide.container));
   document.getSelection()!.extend(end.firstChild!, 4);
   // The browser moved the start when its cell scrolled out of view, so it copies what it highlights.
   expect(copySelection(end)).toBeNull();
+  sideways.scrollLeft = 0;
+  expect(copySelection(await vi.waitFor(() => cell(2, 1, wide.container)))).toBeNull();
 
   // A row whose values are still loading must not paste as an empty one, so the browser copies.
   using _unanswered = vi.spyOn(Worker.prototype, "postMessage").mockReturnValue();

@@ -44,15 +44,13 @@ function selectedCellsAsTsv(
   props: Pick<Parameters<typeof VirtualTablePreview>[0], "columns" | "getRows" | "header">,
 ): string | undefined {
   if (selectsTextBehind(table, range)) return undefined;
-  // While a wide table scrolls, the browser can move the selection's start to a later cell. Blanks
-  // before that cell could then stand for selected values.
-  const { scrollWidth, clientWidth } = table.parentElement!;
-  const wide = scrollWidth > clientWidth;
   let rows: { from: number; cells: string[] }[] = [];
   let lastIndex = -1;
   let selected = 0;
   for (const row of table.querySelectorAll<HTMLElement>('[role="row"]')) {
     if (!range.intersectsNode(row)) continue;
+    // The cell an end was in left the page, so which cells were selected is no longer known.
+    if (range.startContainer === row || range.endContainer === row) return undefined;
     const index = Number(row.dataset.previewRow ?? 0);
     // Without a header row, the top row only shows column letters.
     const data =
@@ -104,7 +102,7 @@ function selectedCellsAsTsv(
     rows.push({
       from,
       cells: Array.from({ length: to + 1 }, (_, i) =>
-        i < from && !wide ? "" : (partial.get(i) ?? data[i] ?? ""),
+        i < from ? "" : (partial.get(i) ?? data[i] ?? ""),
       ),
     });
   }
