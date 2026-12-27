@@ -30,7 +30,7 @@ export const isServerFault = (body: string | undefined) =>
 const OVERLOADED = "The model service is temporarily busy. Try again shortly.";
 
 /** What to tell the user when text generation fails with this HTTP status. */
-export const httpFailureDetail = (status: number, body: string | undefined) => {
+export const httpFailureDetail = (status: number, serverFault = false) => {
   switch (status) {
     case 401:
     case 403:
@@ -38,7 +38,7 @@ export const httpFailureDetail = (status: number, body: string | undefined) => {
     case 402:
       return "Your model provider account is out of credits. Add credits or switch models.";
     case 429:
-      return isServerFault(body)
+      return serverFault
         ? OVERLOADED
         : "The model provider's rate limit was reached. Try again later.";
     case 503:

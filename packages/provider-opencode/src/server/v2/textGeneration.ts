@@ -12,7 +12,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
-import { httpFailureDetail } from "../requestFailure.ts";
+import { httpFailureDetail, isServerFault } from "../requestFailure.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -52,12 +52,12 @@ const failedExecutionDetail = (error: {
       return USAGE_LIMIT;
     case "provider.quota":
       // An empty balance is a quota error too, told apart only by its HTTP 402.
-      return error.status === 402 ? httpFailureDetail(402, undefined) : USAGE_LIMIT;
+      return error.status === 402 ? httpFailureDetail(402) : USAGE_LIMIT;
     case "provider.auth":
     case "provider.go-access":
-      return httpFailureDetail(401, undefined);
+      return httpFailureDetail(401);
     case "provider.rate-limit":
-      return httpFailureDetail(429, error.response?.body);
+      return httpFailureDetail(429, isServerFault(error.response?.body));
     case "provider.no-route":
       return "The selected model is not available. Choose another model.";
     case "aborted":
@@ -65,7 +65,7 @@ const failedExecutionDetail = (error: {
     default:
       return error.status === undefined
         ? "OpenCode could not generate the text."
-        : httpFailureDetail(error.status, error.response?.body);
+        : httpFailureDetail(error.status, isServerFault(error.response?.body));
   }
 };
 
