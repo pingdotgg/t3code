@@ -188,6 +188,9 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
+// This client's native socket takes no upgrade headers yet, so it keeps tickets.
+export const supportsHeaders = false;
+
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
   native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);
