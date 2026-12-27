@@ -147,8 +147,6 @@ export function usageTimestampFilter(
   };
 }
 
-export { resolveModelAliases } from "@t3tools/shared/model";
-
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
 function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
   if (filter === undefined) return true;
