@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import Speech
+import Synchronization
 
 @available(iOS 26, macOS 26, *)
 enum AppleSpeechEngine {
@@ -42,58 +43,57 @@ enum AppleSpeechEngine {
     )
   }
 
-  // Exhaust local models for this language before the caller tries the next language.
-  private static func resolve(_ identifier: String) async throws -> (locale: Locale, useDictation: Bool) {
+  private static func makeDictationTranscriber(for locale: Locale) -> DictationTranscriber {
+    DictationTranscriber(locale: locale, preset: .longDictation)
+  }
+
+  // Locales `prepare` matched to DictationTranscriber, so `transcribe` runs that model without another lookup.
+  private static let dictationLocales = Mutex<Set<String>>([])
+
+  static func prepare(_ identifier: String) async throws -> String {
+    try requireAvailable()
     let requested = Locale(identifier: identifier)
-    if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
-      let module = makeTranscriber(for: locale)
-      if await AssetInventory.status(forModules: [module]) != .unsupported {
-        return (locale, false)
-      }
+    if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested),
+      try await install(makeTranscriber(for: locale)) {
+      let resolved = locale.identifier(.bcp47)
+      dictationLocales.withLock { _ = $0.remove(resolved) }
+      return resolved
     }
     #if os(iOS)
-    if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested) {
-      let module = DictationTranscriber(locale: locale, preset: .longDictation)
-      if await AssetInventory.status(forModules: [module]) != .unsupported {
-        return (locale, true)
-      }
+    if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested),
+      try await install(makeDictationTranscriber(for: locale)) {
+      let resolved = locale.identifier(.bcp47)
+      dictationLocales.withLock { _ = $0.insert(resolved) }
+      return resolved
     }
     #endif
     throw Failure.unsupportedLocale(identifier)
   }
 
-  static func prepare(_ identifier: String) async throws -> String {
-    try requireAvailable()
-    let (locale, useDictation) = try await resolve(identifier)
-    let transcriber: any SpeechModule
-    if useDictation {
-      transcriber = DictationTranscriber(locale: locale, preset: .longDictation)
-    } else {
-      transcriber = makeTranscriber(for: locale)
-    }
+  /// Returns false when this device has no model for the transcriber's locale.
+  private static func install(_ transcriber: any SpeechModule) async throws -> Bool {
     switch await AssetInventory.status(forModules: [transcriber]) {
     case .installed:
-      break
+      return true
     case .supported, .downloading:
       if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
         try await request.downloadAndInstall()
       }
+      return true
     case .unsupported:
-      throw Failure.unsupportedLocale(identifier)
+      return false
     @unknown default:
       throw Failure.unknownAssetStatus
     }
-    return locale.identifier(.bcp47)
   }
 
   static func transcribe(_ identifier: String, file: URL) async throws -> String {
     try requireAvailable()
     guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let audioFile = try AVAudioFile(forReading: file)
-    let (locale, useDictation) = try await resolve(identifier)
-    if useDictation {
-      let module = DictationTranscriber(locale: locale, preset: .longDictation)
-      return try await analyze(module, file: audioFile) { $0.text }
+    let locale = Locale(identifier: identifier)
+    if dictationLocales.withLock({ $0.contains(identifier) }) {
+      return try await analyze(makeDictationTranscriber(for: locale), file: audioFile) { $0.text }
     }
     return try await analyze(makeTranscriber(for: locale), file: audioFile) { $0.text }
   }
