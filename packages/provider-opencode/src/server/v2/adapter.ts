@@ -2936,17 +2936,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       stoppedJobs: ReadonlySet<string>,
     ) {
       const callers = sessionsOf(state);
-      for (const [id, shell] of shells) {
-        if (shell.running && !stoppedJobs.has(id) && callers.includes(shell.state))
-          yield* stopShell(id).pipe(Effect.ignore({ log: true }));
-      }
+      const lateShells = [...shells].flatMap(([id, shell]) =>
+        shell.running && !stoppedJobs.has(id) && callers.includes(shell.state)
+          ? [stopShell(id)]
+          : [],
+      );
+      const lateScripts = callers.flatMap((caller) =>
+        [...caller.scriptJobs].flatMap((id) =>
+          stoppedJobs.has(id) ? [] : [stopScript(caller, id)],
+        ),
+      );
       for (const caller of callers) {
-        for (const id of caller.scriptJobs) {
-          if (!stoppedJobs.has(id))
-            yield* stopScript(caller, id).pipe(Effect.ignore({ log: true }));
-        }
         for (const report of caller.reports.values()) caller.stoppedChildren.add(report.childId);
       }
+      // The event lock is held here, so one slow job must not add to the next one's wait.
+      yield* Effect.forEach(
+        [...lateShells, ...lateScripts],
+        (stop) => stop.pipe(Effect.ignore({ log: true })),
+        { concurrency: "unbounded", discard: true },
+      );
       yield* Effect.forEach(
         runningCalls(state).filter((call) => call.background && !call.stopped),
         Effect.fnUntraced(function* (call) {

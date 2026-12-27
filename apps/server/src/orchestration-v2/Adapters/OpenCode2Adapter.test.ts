@@ -1654,6 +1654,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       ],
       after: [],
     },
+    {
+      work: "pair of shells",
+      launch: ["sh_one", "sh_two"].flatMap((id) => [
+        ...toolOk(
+          `call-${id}`,
+          "shell",
+          { command: "sleep 600", background: true },
+          [{ type: "text", text: "Launched" }],
+          { shellID: id },
+        ),
+        ...shellOut("", 0),
+      ]),
+      // Both removals go out before either is answered.
+      stop: [
+        out("shell.output", "<any>"),
+        out("shell.output", "<any>"),
+        reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+        reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+        out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
+        out("shell.remove", { id: "sh_two", "location[directory]": WORK }),
+        reply("shell.remove", null),
+        reply("shell.remove", null),
+      ],
+      after: [],
+    },
   ])("stops a background $work launched while Stop is in flight", ({ launch, stop, after }) =>
     Effect.gen(function* () {
       const offered: Array<string | null> = [];
