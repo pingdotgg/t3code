@@ -5,6 +5,7 @@ import {
   buildAccessClientRows,
   createAccessEnvironmentsAtom,
   type DeviceRevocation,
+  forgetEndedAccessLinks,
   hasOpenAccessLinks,
   deviceRevocationFailure,
   otherClientsRevocationCopy,
@@ -14,8 +15,6 @@ import {
   revokeOnEnvironments,
   waitingDevicesNote,
 } from "@t3tools/client-runtime/access-matrix";
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import { forgetEndedPairingLinks } from "@t3tools/client-runtime/created-pairing-links";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -80,22 +79,7 @@ export function useForgetEndedPairingLinks(nowMs: number) {
   const environments = useAtomValue(accessEnvironmentsAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends a link, and its code must then leave memory
   useEffect(() => {
-    forgetEndedPairingLinks(appAtomRegistry, (environmentId) => {
-      const readable = environments.some(
-        (environment) =>
-          environment.environmentId === environmentId && environment.read === "ready",
-      );
-      const event = readable
-        ? AsyncResult.getOrElse(
-            appAtomRegistry.get(authEnvironment.accessChanges({ environmentId, input: null })),
-            () => null,
-          )
-        : null;
-      return {
-        snapshot: event?.type === "snapshot" ? event.payload : null,
-        serverNowMs: toServerClock(environmentId, nowMs),
-      };
-    });
+    forgetEndedAccessLinks(appAtomRegistry, accessReads, environments, nowMs);
   }, [environments, nowMs]);
 }
 
