@@ -4,6 +4,7 @@ import {
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
+  type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -15,12 +16,7 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import {
-  hubModelSlug,
-  hubRoutes,
-  instanceHubs,
-  windowLimitsModel,
-} from "@t3tools/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -195,6 +191,7 @@ export const make = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
+  const codexHubResetsRef = yield* Ref.make<CodexHubResets>(new Map());
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
     PubSub.shutdown,
@@ -279,7 +276,9 @@ export const make = Effect.gen(function* () {
     const changed = yield* Ref.modify(stateRef, (previous) =>
       samePlainValue(previous, next) ? [false, previous] : [true, next],
     );
-    if (changed) yield* PubSub.publish(changes, next);
+    if (!changed) return;
+    yield* Ref.set(codexHubResetsRef, codexHubResets(next));
+    yield* PubSub.publish(changes, next);
   });
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
@@ -411,6 +410,7 @@ export const make = Effect.gen(function* () {
 
   return {
     current: Ref.get(stateRef),
+    codexHubResets: Ref.get(codexHubResetsRef),
     consumeResetCredit,
     refresh,
     get streamChanges() {
@@ -424,50 +424,81 @@ export const make = Effect.gen(function* () {
         }),
       );
     },
-  } satisfies UsageLimitSources["Service"];
+  } satisfies UsageLimitSources["Service"] & {
+    readonly codexHubResets: Effect.Effect<CodexHubResets>;
+  };
 });
 
-export class Current extends Context.Reference<UsageLimitSources["Service"]["current"]>(
-  "t3/usage/UsageLimitSources/Current",
-  { defaultValue: () => Effect.succeed([]) },
+/** When a spent account can serve again; null while it may still serve or its reading is unsure. */
+function codexAccountResetAt(account: UsageLimitSourceAccount, hubCheckedAt: string) {
+  const { checkedAt, unavailable, windows } = account.usageLimits;
+  // A failed probe can retain old bars, so only a reading from the hub's latest poll counts.
+  if (account.driver !== "codex" || unavailable || Date.parse(checkedAt) < Date.parse(hubCheckedAt))
+    return null;
+  const spent = windows.filter((window) => window.usedPercent >= 100);
+  if (spent.length === 0 || spent.some((window) => window.overageAllowed)) return null;
+  const resetAt = Math.max(...spent.map((window) => Date.parse(window.resetsAt ?? "")));
+  return Number.isFinite(resetAt) ? resetAt : null;
+}
+
+/** By hub origin and listed model, the first reset of a pool whose accounts are all spent. */
+type CodexHubResets = ReadonlyMap<string, ReadonlyMap<string, number | null>>;
+
+export function codexHubResets(sources: ReadonlyArray<UsageLimitSourceSnapshot>): CodexHubResets {
+  const hubs = new Map<string, ReadonlyMap<string, number | null>>();
+  for (const { accounts, checkedAt, error, origin, unreadProviders } of sources) {
+    if (!origin || error || unreadProviders?.length) continue;
+    const resets = accounts.map((account) => codexAccountResetAt(account, checkedAt));
+    if (resets.every((resetAt) => resetAt === null)) continue;
+    // An account with an unread model list, or a second hub here, may still serve any model.
+    if (
+      accounts.some((account) => account.driver === "codex" && !account.models) ||
+      sources.filter((source) => source.origin === origin).length > 1
+    )
+      continue;
+    const models = new Map<string, number | null>();
+    for (const [index, account] of accounts.entries()) {
+      const resetAt = resets[index] ?? null;
+      for (const model of account.models ?? []) {
+        const earliest = models.get(model);
+        models.set(
+          model,
+          resetAt === null || earliest === null ? null : Math.min(earliest ?? resetAt, resetAt),
+        );
+      }
+    }
+    hubs.set(origin, models);
+  }
+  return hubs;
+}
+
+/** Kept with each hub report, so text generation looks a model up instead of walking the pool. */
+export class CurrentCodexHubResets extends Context.Reference<Effect.Effect<CodexHubResets>>(
+  "t3/usage/UsageLimitSources/CurrentCodexHubResets",
+  { defaultValue: () => Effect.succeed(new Map()) },
 ) {}
 
-export const layer = Layer.effect(
-  Current,
-  Effect.map(UsageLimitSources, (sources) => sources.current),
-).pipe(
-  Layer.provideMerge(Layer.effect(UsageLimitSources, make)),
-  Layer.provide(SecretResolverLayer.layer),
-);
+export const layer = Layer.effectContext(
+  Effect.map(make, (sources) =>
+    Context.make(UsageLimitSources, sources).pipe(
+      Context.add(CurrentCodexHubResets, sources.codexHubResets),
+    ),
+  ),
+).pipe(Layer.provide(SecretResolverLayer.layer));
 
-export function codexHubPoolExhausted(
+export function codexHubExhausted(
   provider: ServerProvider | undefined,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  hubs: CodexHubResets,
   model: string,
   now: number,
 ) {
   if (provider?.driver !== "codex" || provider.usageLimits?.unavailable?.reason !== "unsupported")
     return false;
-  const hubs = instanceHubs(provider, sources);
-  const [hub] = hubs;
-  if (!hub || hubs.length !== 1 || hub.error || hub.unreadProviders?.length) return false;
-  const checkedAt = Date.parse(hub.checkedAt);
-  // A failed probe can retain old bars. Only this poll's readings for known routes can
-  // move generation to another account.
-  const accounts = hub.accounts.filter(hubRoutes(hubs, provider.driver, model));
-  const slug = hubModelSlug(hubs, model) ?? model;
-  return (
-    accounts.every(({ driver, models, usageLimits }) => {
-      const readAt = Date.parse(usageLimits.checkedAt);
-      return (
-        driver === provider.driver &&
-        models?.includes(slug) &&
-        readAt >= checkedAt &&
-        readAt <= now &&
-        !usageLimits.windows.some((window) => window.overageAllowed)
-      );
-    }) && hubPoolResetAt(hubs, provider.driver, model, now) !== null
-  );
+  const models = hubs.get(provider.auth.endpoint ?? "");
+  // The hub routes a thinking suffix such as "gpt-5.2(high)" by its base model when one lists it.
+  const base = model.replace(/\([^)]*\)$/, "");
+  const resetAt = models?.get(models.has(base) ? base : model);
+  return resetAt != null && resetAt > now;
 }
 
 /** A hub returns a usage limit only when every account it routes the model to is spent. */
