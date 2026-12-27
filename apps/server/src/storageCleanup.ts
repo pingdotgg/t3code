@@ -2316,6 +2316,9 @@ const make = Effect.gen(function* () {
           reason: string,
           /** The commit that passed the rules. */
           checkedHead: string,
+          /** As `branchChanged` takes them. */
+          branch: string | null | undefined,
+          mergedHead?: string,
         ) {
           const blocked = Effect.fnUntraced(function* (fresh: boolean) {
             return (
@@ -2337,6 +2340,7 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 // The walk takes time: a turn may have started, or a file may have entered Git.
                 if (yield* blocked(true)) return null;
+                if (yield* branchChanged(root, branch, mergedHead)) return "changed";
                 const head = yield* git.resolveCommit({ cwd: root, revision: "HEAD" });
                 if (head.commitSha !== checkedHead) return null;
                 const current = new Set((yield* rebuildableFolders(root, settings)).flat());
@@ -2375,6 +2379,10 @@ const make = Effect.gen(function* () {
           }
           if (freed.success === null) {
             entries.push(keptEntry);
+            return;
+          }
+          if (freed.success === "changed") {
+            entries.push({ ...keptEntry, reason: sentence("repository or branch changed") });
             return;
           }
           const names = new Set(freed.success.folders.map((folder) => path.basename(folder)));
@@ -2503,7 +2511,13 @@ const make = Effect.gen(function* () {
               for (const keptCheckout of result.kept) {
                 const checkedHead = freeableCheckouts.get(keptCheckout.path);
                 if (checkedHead !== undefined) {
-                  keptChanged.push([keptCheckout.path, keptCheckout.reason, checkedHead]);
+                  keptChanged.push([
+                    keptCheckout.path,
+                    keptCheckout.reason,
+                    checkedHead,
+                    undefined,
+                    keptCheckout.path === taskFolder.projectPath ? mergedHead : undefined,
+                  ]);
                   continue;
                 }
                 entries.push({
@@ -2815,7 +2829,7 @@ const make = Effect.gen(function* () {
         if (changes !== null) {
           dirtyWorktrees.set(checkoutKey, changes);
           if (deleted && settings.worktreeOnDelete) kept.push(worktreePath);
-          yield* keepAndFree(worktreePath, changes, head.commitSha);
+          yield* keepAndFree(worktreePath, changes, head.commitSha, thread.branch, mergedHead);
           return yield* noteFreedInThread;
         }
         const blocked = yield* blockedSinceCheck(false);
@@ -3213,7 +3227,7 @@ const make = Effect.gen(function* () {
             prefixes.has(ref.slice(0, ordinalStart)) &&
             (/^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart)) ||
               (scopeIdByPrefix.has(ref.slice(0, ordinalStart)) &&
-                /^[1-9]\d*-start$/.test(ref.slice(ordinalStart))))
+                /^[1-9]\d*-(?:refused-)?start$/.test(ref.slice(ordinalStart))))
           );
         });
         if (refs.length > 0) {
