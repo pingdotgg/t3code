@@ -745,6 +745,18 @@ describe("compactItemBodies wire projection", () => {
     });
   });
 
+  it("drops headings and star bullets before joining the lines of a settled subagent result", () => {
+    const result = `Done.\n\n# Changes\n\n* **Lexer**: 2 * 3\n- C#\n\`\`\`sh\n# install\n\`\`\`\nUse # and ## ${"a".repeat(400)}`;
+    const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {
+      compactItemBodies: true,
+    });
+    expect(compacted).toMatchObject({
+      result: expect.stringMatching(
+        /^Done\. Changes \*\*Lexer\*\*: 2 \* 3 - C# ```sh # install ``` Use # and ## a+…$/,
+      ),
+    });
+  });
+
   it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
     const failedError = `Unhandled rejection in worker:\n${"at frame() src/worker.ts:42\n".repeat(30)}`;
     const failedItem = makeSubagentItem({ status: "failed", result: failedError });

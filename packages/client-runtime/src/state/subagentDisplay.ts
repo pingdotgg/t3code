@@ -203,13 +203,14 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
 
 /**
  * Markdown as the text it stands for, lines kept. Headings and bullets are read per line, so this
- * runs before the client joins the lines: after that a `#` in a sentence looks like a heading.
+ * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
   const code: string[] = [];
   let restored = 0;
-  const joined = !markdown.includes("\n");
+  // A result the server cut arrives as one long line.
+  const cut = markdown.length > 280 && markdown.endsWith("…") && !markdown.includes("\n");
   return (
     markdown
       // Brackets that are no link are matched and kept whole: retrying from each `[` is quadratic.
@@ -219,23 +220,22 @@ function markdownText(markdown: string): string {
       )
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
-      // Code is literal, so it sits out as NUL while the marks around it go. A fence is no code here:
-      // once lines are joined it can hold a whole report.
-      .replace(/(?<!`)`([^`\n]+)`(?!`)/g, (_, inner: string) => {
+      // Code is literal, so it sits out as NUL while the marks around it go.
+      .replace(/`([^`\n]+)`/g, (_, inner: string) => {
         code.push(inner);
         return "\0";
       })
       .replace(/`/g, "")
-      // The server joins the lines of a long result, which leaves its headings inside the line.
-      .replace(/(?<!\S)#{2,6}(?=[\s…]|$)/g, (marks) => (joined ? "" : marks))
       // Delimiters must hug words, which leaves globs, products and snake_case alone.
-      .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
+      // The length limit keeps text with many unclosed marks from being rescanned whole for each.
+      .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]{1,1000}?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
       .replace(
         /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(\0])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
         "$2",
       )
-      // Bold text that the server cut off has no closing mark.
-      .replace(/(?<![\w*\\/])\*{2,3}(?=[^\s*/])((?:(?!\*\*)[^\n])*?)\*?…$/, "$1…")
+      .replace(/(?<![\w*\\/])\*{2,3}(?=[^\s*/])((?:(?!\*\*)[^\n])*?)\*?…$/, (match, bold: string) =>
+        cut ? `${bold}…` : match,
+      )
       .replace(/\0/g, () => code[restored++] ?? "")
   );
 }
@@ -254,10 +254,11 @@ export function subagentCardPreview(input: {
   readonly result?: string | null | undefined;
   readonly progress?: string | null | undefined;
 }): string | null {
-  const preview = subagentDetailPreview({
-    status: input.status,
-    result: input.result && markdownText(input.result.slice(0, PREVIEW_SOURCE_CHARS)),
-    progress: input.progress && markdownText(input.progress.slice(0, PREVIEW_SOURCE_CHARS)),
-  });
+  const { status, result, progress } = input;
+  const [preferred, fallback] = isTerminalSubagentStatus(status)
+    ? [result, progress]
+    : [progress, result];
+  const source = (preferred?.trimStart() || fallback?.trimStart())?.slice(0, PREVIEW_SOURCE_CHARS);
+  const preview = subagentDetailPreview({ status, progress: source && markdownText(source) });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }

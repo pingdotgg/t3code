@@ -40,6 +40,10 @@ const COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS = 320;
 // Same link shape clients strip from subagent card text. It also matches brackets that are no link,
 // with no destination group, because retrying from each `[` is quadratic.
 const MARKDOWN_LINK = /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g;
+// Clients read these marks per line, so they go before the lines are joined. A `-` bullet stays: it
+// still separates the items. Matched only at a line start, and never inside a code fence.
+const LINE_MARK = /(?:#{1,6}|\*)[ \t]+(?=\S)/y;
+const CODE_FENCE = /(?:`{3,}[^`\n]*|~{3,}[^\n]*)$/my;
 const TRUNCATION_MARKER = "\n… output truncated for transport";
 const TRUNCATION_MARKER_BYTES = Buffer.byteLength(TRUNCATION_MARKER, "utf8");
 
@@ -56,14 +60,31 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
-function compactSingleLinePreview(value: string, maxChars: number): string {
+function compactSingleLinePreview(
+  value: string,
+  maxChars: number,
+  options?: { readonly dropLineMarks: boolean },
+): string {
   let out = "";
   let pendingSpace = false;
+  let atLineStart = options?.dropLineMarks === true;
+  let inFence = false;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
     if (/\s/u.test(ch)) {
       if (out.length > 0) pendingSpace = true;
+      if (ch === "\n") atLineStart = options?.dropLineMarks === true;
       continue;
+    }
+    if (atLineStart) {
+      CODE_FENCE.lastIndex = index;
+      if (CODE_FENCE.test(value)) inFence = !inFence;
+      LINE_MARK.lastIndex = index;
+      if (!inFence && LINE_MARK.test(value)) {
+        index = LINE_MARK.lastIndex - 1;
+        continue;
+      }
+      atLineStart = false;
     }
     if (pendingSpace) {
       out += " ";
@@ -143,6 +164,7 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
         destination === undefined ? match : label,
       ),
       COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
+      { dropLineMarks: true },
     );
     nextResultOmitted = true;
   }

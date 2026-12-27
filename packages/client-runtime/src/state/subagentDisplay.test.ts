@@ -39,15 +39,15 @@ describe("subagent card text", () => {
     expect(subagentCardPreview({ status: "running", progress: "_Reading_ files" })).toBe(
       "Reading files",
     );
-    const joinedByServer = "Summary. ## Follow-up **Fixed `a*b` now** and **cut o…";
-    expect(subagentCardPreview({ status: "completed", result: joinedByServer })).toBe(
-      "Summary. Follow-up Fixed a*b now and cut o…",
-    );
+    expect(subagentCardDetail("**Fixed `a*b` now**")).toBe("Fixed a*b now");
+    const words = "word ".repeat(60);
+    expect(subagentCardDetail(`${words}**cut o…`)).toBe(`${words}cut o…`);
   });
 
   it("keeps characters that are not Markdown syntax", () => {
     for (const literal of [
       "The parser treats # as a comment marker.",
+      "Use ## to paste tokens and pass **kwargs on…",
       "Issue #12: 2 * 3 * 4 = 24 and a*b*c",
       "Matched src/**/*.ts and test/**/*.ts, then *.ts,*.js",
       "Renamed my_var_name in __init__.py and _private_ones",
