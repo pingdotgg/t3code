@@ -1,10 +1,26 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
+import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
+  selectEnvironmentQueryData,
   atomCommandFailureMessage,
   runAtomCommand,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { isUnknownRequestTag } from "@t3tools/client-runtime/state/server";
+import {
+  createWorktreeScan,
+  storageOverview,
+  compactStorageBubbles,
+  worktreeBreakdown,
+  cleanupCopy,
+  appDataDetails,
+  projectStorageDetails,
+  storageSize,
+  type CleanupPlan,
+  type WorktreeScan,
+} from "@t3tools/client-runtime/worktreeStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HostStorageAnalyzeInput,
@@ -13,10 +29,10 @@ import type {
   HostStorageManageInput,
 } from "@t3tools/contracts/resourceTelemetry";
 import { formatBytes } from "@t3tools/shared/formatBytes";
-import { useEffect, useRef, useState } from "react";
 import * as Clipboard from "expo-clipboard";
 import { useGT, useMessages } from "gt-react-native";
-import { View } from "react-native";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
@@ -26,8 +42,11 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { vcsEnvironment } from "../../state/vcs";
+import { pushSettingsPage } from "./settings-navigation";
 
 export function StorageAnalysis({
   environmentId,
@@ -255,5 +274,242 @@ export function StorageAnalysis({
         </ListSection>
       ) : null}
     </>
+  );
+}
+
+export function StorageFootprint({
+  environmentId,
+  disks,
+}: {
+  environmentId: EnvironmentId;
+  disks: HostStorageSummary["disks"];
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const projects = useProjects();
+  const threads = useVisibleThreadShells();
+  const canRead = useAtomValue(vcsEnvironment.listWorktrees.permissionAtom(environmentId));
+  const database = useAtomValue(
+    serverEnvironment.databaseStorage({ environmentId, input: {} }),
+    selectEnvironmentQueryData,
+  );
+  const [scan] = useState(() =>
+    createWorktreeScan(appAtomRegistry, environmentId, vcsEnvironment, serverEnvironment),
+  );
+  const state = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const { loading, worktrees: all, appData, cleaning } = state;
+  const [mount, setMount] = useState("all");
+  const {
+    summary,
+    items: worktrees,
+    runningPaths,
+    partial,
+    measured: measuredBytes,
+  } = storageOverview(state, environmentId, threads, mount === "all" ? undefined : mount);
+  const { segments, total } = worktreeBreakdown(worktrees ?? [], runningPaths);
+  const bubbles = compactStorageBubbles(worktrees ?? [], runningPaths, m, formatBytes);
+  const details = appDataDetails(appData, database?.databaseBytes, formatBytes)
+    .map((d) => m(d))
+    .join(" · ");
+  const refresh = () => void scan.start(projects, disks);
+  const size = appData ? formatBytes(appData.totalBytes) : null;
+  const measured = measuredBytes !== null ? formatBytes(measuredBytes) : null;
+  const navigation = useNavigation();
+  const options = [
+    { id: "all", title: gt`All drives` },
+    ...disks.map((d) => ({ id: d.mount, title: gt`This disk only · ${{ mount: d.mount }}` })),
+  ];
+  if (!canRead) return null;
+  return (
+    <>
+      <ListSection
+        title={gt`AK Code storage footprint`}
+        problem={partial ? gt`Partial results. Some folders or sizes are unavailable.` : undefined}
+      >
+        <View className="gap-1.5 p-4">
+          <Text className="font-t3-medium text-foreground">
+            {size ? gt`App data · ${{ size }}` : gt`App data`}
+          </Text>
+          <Text selectable textRole="footnote" className="text-foreground-muted">
+            {appData?.path ?? "~/.t3"}
+          </Text>
+          {details ? (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {details}
+            </Text>
+          ) : null}
+          <Text
+            textRole="footnote"
+            className="text-foreground-muted"
+          >{gt`Git checkpoints are included in project sizes.`}</Text>
+        </View>
+        <ListRow
+          label={gt`Maintenance`}
+          onPress={() => pushSettingsPage(navigation, "SettingsEnvironmentMaintenance")}
+        />
+        <ListActionRow
+          label={loading ? gt`Cancel scan` : all ? gt`Rescan` : gt`Scan storage`}
+          icon="arrow.clockwise"
+          disabled={cleaning !== null}
+          onPress={loading ? scan.cancel : refresh}
+        />
+        {all && (
+          <View className="gap-1 px-4 py-3">
+            <Text className="font-t3-medium text-foreground">
+              {measured
+                ? gt`${{ total: measured }} measured across all drives`
+                : gt`Projects on all drives`}
+            </Text>
+            <Text
+              textRole="footnote"
+              className="text-foreground-muted"
+            >{gt`Projects ${{ size: storageSize(summary.projectCheckoutBytes, formatBytes, m) }} · Worktrees ${{ bytes: storageSize(summary.worktreesBytes, formatBytes, m) }}`}</Text>
+          </View>
+        )}
+        {summary.projects.map((project) => {
+          const row = projectStorageDetails(project, formatBytes, m);
+          return (
+            <View key={project.id} className="gap-1 px-4 py-3">
+              <View className="flex-row flex-wrap items-center gap-2">
+                <Text className="font-t3-medium text-foreground">{project.name}</Text>
+                <Text
+                  className="rounded bg-subtle-strong px-1.5 text-foreground-muted"
+                  textRole="footnote"
+                >
+                  {project.mounts.join(" · ")}
+                </Text>
+              </View>
+              <Text textRole="footnote" className="text-foreground-muted">
+                {[row.sizes, row.reclaimable].join(" · ")}
+              </Text>
+            </View>
+          );
+        })}
+        <BulkCleanup
+          environmentId={environmentId}
+          plan={summary}
+          scan={scan}
+          cleaning={cleaning}
+          onRefresh={refresh}
+        />
+      </ListSection>
+      {all && (
+        <ListSection title={gt`Worktree space`}>
+          <Menu
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={gt`Worktree graph scope`}
+            actions={options}
+            onPressAction={({ nativeEvent: { event } }) => setMount(event)}
+          >
+            <View className="px-4 py-3">
+              <Text className="font-t3-medium text-primary">
+                {options.find((item) => item.id === mount)?.title ?? gt`All drives`} ⌄
+              </Text>
+            </View>
+          </Menu>
+          {worktrees && (
+            <View className="gap-2.5 p-4">
+              <Text className="font-t3-medium text-foreground">
+                {!worktrees.length
+                  ? gt`No worktrees found.`
+                  : !segments.some((s) => s.measured)
+                    ? gt`Sizes unavailable`
+                    : gt`${{ size: formatBytes(total) }} measured`}
+              </Text>
+              {bubbles.length > 0 && (
+                <View className="flex-row flex-wrap items-center justify-center gap-2">
+                  {bubbles.map((bubble) => (
+                    <Pressable
+                      key={bubble.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={bubble.title}
+                      onPress={() => Dialog.alert(bubble.title, bubble.paths)}
+                      className="items-center justify-center rounded-full border-2 p-1"
+                      style={{
+                        width: bubble.diameter,
+                        height: bubble.diameter,
+                        borderColor: bubble.color,
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        className="text-xs text-foreground"
+                      >
+                        {bubble.size}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+              {segments.map((s) => (
+                <View key={s.tone} className="flex-row items-center gap-2">
+                  <View className="size-2.5 rounded-full" style={{ backgroundColor: s.color }} />
+                  <Text className="flex-1 text-foreground">
+                    {m(s.label)} · {s.count}
+                  </Text>
+                  <Text className="text-foreground-muted">
+                    {s.measured ? formatBytes(s.bytes) : gt`Unknown`}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+        </ListSection>
+      )}
+    </>
+  );
+}
+
+export function BulkCleanup({
+  environmentId,
+  scan,
+  plan,
+  cleaning,
+  onRefresh,
+  manager = false,
+  disabled = false,
+}: {
+  environmentId: EnvironmentId;
+  scan: WorktreeScan;
+  plan: CleanupPlan;
+  cleaning: number | null;
+  onRefresh: () => void;
+  manager?: boolean;
+  disabled?: boolean;
+}) {
+  const m = useMessages();
+  const allowed = useAtomValue(vcsEnvironment.cleanupWorktree.permissionAtom(environmentId));
+  const gt = useGT();
+  if (!allowed || !plan.safe.length) return null;
+  const copy = cleanupCopy(plan.safe, formatBytes);
+  const remove = async () => {
+    const failed = await scan.clean(plan);
+    if (!failed) return;
+    if (failed.length) Dialog.alert(gt`Some worktrees could not be removed`, failed.join("\n"));
+    onRefresh();
+  };
+  return (
+    <ListActionRow
+      label={
+        cleaning !== null
+          ? gt`Cleaning ${{ cleaning }} of ${{ count: plan.safe.length }}`
+          : manager
+            ? gt`Clean all safe`
+            : m(copy.label)
+      }
+      icon="trash"
+      disabled={disabled || cleaning !== null}
+      onPress={() =>
+        void Dialog.confirm({
+          title: gt`Clean safe worktrees?`,
+          message: m(copy.message) + "\n\n" + copy.paths,
+          confirmText: gt`Remove worktrees`,
+          destructive: true,
+          onConfirm: () => void remove(),
+        })
+      }
+    />
   );
 }

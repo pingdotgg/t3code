@@ -7,7 +7,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { analyzeDirectory, planStorageChange, type Volume } from "./storageFiles.ts";
+import {
+  analyzeDirectory,
+  analyzeStoragePath,
+  planStorageChange,
+  type Volume,
+} from "./storageFiles.ts";
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -42,6 +47,41 @@ function editableItem(analysis: HostStorageAnalysis, name: string) {
 }
 
 describe("host storage", () => {
+  it.live(
+    "only returns totals for private app data and linked worktrees, keeping both out of the disk browser",
+    () =>
+      Effect.gen(function* () {
+        const { at, volume, fs } = yield* fixture;
+        const config = {
+          baseDir: at(".t3"),
+          stateDir: at(".t3", "userdata"),
+          worktreesDir: at(".t3", "worktrees"),
+          secretsDir: at(".t3", "userdata", "secrets"),
+        };
+        const guarded = { ...volume, privatePaths: Object.values(config) };
+        const tree = at(".t3", "worktrees", "app", "fix");
+        yield* fs.makeDirectory(tree, { recursive: true });
+        yield* fs.makeDirectory(config.secretsDir, { recursive: true });
+        yield* fs.writeFileString(at(".t3", "userdata", "statev2.sqlite"), "12345");
+        yield* fs.writeFileString(at(".t3", "userdata", "secrets", "hidden"), "private");
+        const analyze = (path: string) =>
+          Effect.promise((signal) => analyzeStoragePath(guarded, path, config, signal));
+        yield* refused((signal) => analyzeStoragePath(guarded, tree, config, signal));
+        yield* fs.writeFileString(at(".t3", "worktrees", "app", "fix", ".git"), "gitdir: /repo");
+        expect(yield* analyze("~/.t3")).toMatchObject({
+          totalBytes: 5,
+          entries: [],
+          appData: { database: 5, other: 0 },
+        });
+        const measured = yield* analyze(tree);
+        expect(measured.entries).toEqual([]);
+        expect(measured.totalBytes).toBeGreaterThan(0);
+        expect(measured.partial).toBe(false);
+        expect((yield* scan(guarded)).entries).toEqual([]);
+        yield* refused((signal) => analyzeStoragePath(guarded, config.stateDir, config, signal));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("measures a folder with shell metacharacters and counts immediate file bytes once", () =>
     Effect.gen(function* () {
       const { at, volume, fs } = yield* fixture;

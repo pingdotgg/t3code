@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   filterWorktrees,
@@ -7,6 +7,11 @@ import {
   worktreeCleanupMessage,
   worktreeRepositories,
 } from "@t3tools/client-runtime/worktreeManagement";
+import {
+  createWorktreeScan,
+  repositoryStorage,
+  repositorySizeLabel,
+} from "@t3tools/client-runtime/worktreeStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   VcsListWorktreesInput,
@@ -15,10 +20,13 @@ import type {
 } from "@t3tools/contracts/git";
 import { part, plural, useGT, useMessages } from "gt-react";
 import { GitBranchIcon, LockKeyholeIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatBytes } from "../../lib/formatBytes";
+import { useVisibleThreadShells } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import {
@@ -38,6 +46,7 @@ import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { BulkCleanup } from "./StorageGraph";
 import { SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsCommandError } from "./useSettingsCommandError";
@@ -152,6 +161,25 @@ function WorktreeList({
   const [mergedOnly, setMergedOnly] = useState(false);
   const [selected, setSelected] = useState<VcsWorktreeEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const registry = useContext(RegistryContext);
+  const [scan] = useState(() =>
+    createWorktreeScan(registry, environmentId, vcsEnvironment, serverEnvironment),
+  );
+  const {
+    loading: measuring,
+    cleaning,
+    incomplete,
+  } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const canMeasure = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
+  const cached = useAtomValue(scan.sizesAtom);
+  const storage = repositoryStorage(
+    input,
+    data,
+    canMeasure ? cached : null,
+    environmentId,
+    useVisibleThreadShells(),
+  );
+  const busy = loading || deleting || measuring || cleaning !== null;
   const load = useStableCallback(async (signal: AbortSignal) => {
     const result = await list({ environmentId, input }, { signal });
     if (signal.aborted) return;
@@ -215,7 +243,7 @@ function WorktreeList({
             <Switch checked={mergedOnly} onCheckedChange={setMergedOnly} />
             {gt`Merged only`}
           </label>
-          <Button size="sm" variant="outline" disabled={loading || deleting} onClick={refresh}>
+          <Button size="sm" variant="outline" disabled={busy} onClick={refresh}>
             {loading ? <Spinner /> : <RefreshCwIcon />}
             {gt`Refresh`}
           </Button>
@@ -226,6 +254,32 @@ function WorktreeList({
               {base ? gt`Base branch: ${{ branch: base }}` : gt`Base branch unknown`}
             </span>
             {!canDelete && <span>{gt`You don’t have permission to delete worktrees.`}</span>}
+          </div>
+        )}
+        {data && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1 text-xs font-medium">
+              {m(repositorySizeLabel(storage, incomplete, formatBytes))}
+            </span>
+            {canMeasure && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy && !measuring}
+                onClick={() => (measuring ? scan.cancel() : void scan.measure(input, data))}
+              >
+                {measuring ? gt`Cancel scan` : gt`Measure sizes`}
+              </Button>
+            )}
+            <BulkCleanup
+              manager
+              environmentId={environmentId}
+              scan={scan}
+              cleaning={cleaning}
+              plan={storage}
+              disabled={loading || deleting || measuring}
+              onRefresh={refresh}
+            />
           </div>
         )}
         {error && (
@@ -244,8 +298,9 @@ function WorktreeList({
             <WorktreeRow
               key={entry.path}
               entry={entry}
+              bytes={storage.sizes.get(entry.path) ?? null}
               onDelete={canDelete ? () => setSelected(entry) : null}
-              disabled={loading || deleting}
+              disabled={busy}
             />
           ))}
           {entries.length === 0 && (
@@ -294,10 +349,12 @@ function WorktreeList({
 
 function WorktreeRow({
   entry,
+  bytes,
   onDelete,
   disabled,
 }: {
   entry: VcsWorktreeEntry;
+  bytes: number | null;
   onDelete: (() => void) | null;
   disabled: boolean;
 }) {
@@ -313,6 +370,7 @@ function WorktreeRow({
           <span dir="ltr" className="wrap-anywhere font-mono text-sm font-medium">
             {entry.branch ?? gt`Detached HEAD`}
           </span>
+          {bytes !== null && <Badge variant="info">{formatBytes(bytes)}</Badge>}
           {entry.main && (
             <Badge variant="secondary">{gt({ context: "primary Git worktree" })`Main`}</Badge>
           )}

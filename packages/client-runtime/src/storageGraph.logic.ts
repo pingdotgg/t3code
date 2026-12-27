@@ -4,6 +4,7 @@ import { msg } from "gt-i18n";
 
 export interface StorageWorktree {
   readonly project: string;
+  readonly mount: string | null;
   readonly workspaceRoot: string;
   readonly input: VcsListWorktreesInput;
   readonly entry: VcsWorktreeEntry;
@@ -106,6 +107,7 @@ export function storageTone(
     entry.merged &&
     entry.dirty === false &&
     !entry.main &&
+    entry.path !== worktree.workspaceRoot &&
     !entry.locked &&
     !entry.prunable &&
     entry.threadCount === 0 &&
