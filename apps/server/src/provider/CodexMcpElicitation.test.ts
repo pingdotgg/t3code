@@ -191,6 +191,9 @@ describe("Codex MCP elicitation approvals", () => {
         "Approve (can't be reversed)",
         "Approve and stop the server",
         "Approve and cancel the subscription",
+        "Approve and block this sender",
+        "Approve and disable the account",
+        "Approve and revoke access",
         "Allow once (not permanent)",
         "Just once, not forever",
       ].map((label) => ({
@@ -254,6 +257,8 @@ describe("Codex MCP elicitation approvals", () => {
       "Do not approve",
       "Approve? No",
       "Approve? Do not approve",
+      "Approve and deny",
+      "Approve or cancel the request",
       "Allow once per session",
       "Allow once this session, not permanent",
       "Allow once, then always allow",

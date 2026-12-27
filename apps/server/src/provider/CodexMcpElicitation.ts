@@ -325,7 +325,7 @@ function isOneTimeLabel(label: string): boolean {
     if (!NEGATED_CHOICE_WORDS.has(word)) return true;
     const next = words[index + 1];
     if (!next) return false;
-    if (word === "stop" || word === "cancel") return words[index - 1] === "and";
+    if (words[index - 1] === "and") return true;
     return (
       ["not", "dont", "never", "cannot", "cant"].includes(word) &&
       (!APPROVING_CHOICE_WORDS.has(next) || next === "remember")
