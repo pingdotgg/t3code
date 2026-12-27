@@ -555,7 +555,9 @@ function blockFileLinkSources(
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
 ): BlockFileLinkSources {
-  const rawHrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text));
+  const rawHrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text), {
+    chips: true,
+  });
   const hrefs =
     rawHrefs.length === 0
       ? EMPTY_STRINGS
@@ -568,7 +570,7 @@ function blockFileLinkSources(
           .filter((href) =>
             resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory),
           );
-  const rawSpans = extractInlineCodeSpans(text);
+  const rawSpans = extractInlineCodeSpans(text, { chips: true });
   const spans =
     rawSpans.length === 0
       ? EMPTY_STRINGS

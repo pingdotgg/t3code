@@ -210,13 +210,15 @@ function markdownThreadFindText(
     });
   const paths = [
     ...resolvedPaths(
-      extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
-        (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
-      ),
+      extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true }), {
+        chips: true,
+      }).map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true)),
     ),
     // Inline `C:\x` that chat keeps as code is not a chip, so it takes no part in naming.
     ...resolvedPaths(
-      extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
+      extractInlineCodeSpans(markdown, { chips: true }).flatMap(
+        (span) => inlineCodeFilePathCandidate(span) ?? [],
+      ),
     ).filter((path) => windowsDrivePaths !== false || !isWindowsDrivePath(path)),
   ];
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);

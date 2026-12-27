@@ -58,6 +58,19 @@ it("excludes structured context chips without joining text across them", () => {
 const assistantSegments = (text: string, cwd?: string) =>
   searchableMessageSegments({ role: "assistant", text, streaming: false }, cwd);
 
+it("names a chip's folder only for a same-named file that is also shown as a chip", () => {
+  expect(
+    assistantSegments("[![alt](a/x.json)](https://e.org) and [x.json](b/x.json)", "/repo"),
+  ).toEqual(["alt and x.json"]);
+  // The bare URL takes the outer image's opening bracket, so the inner image is a chip.
+  expect(
+    assistantSegments(
+      "https://e.com/![outer ![inner](a/x.json)](o.png) [![alt](a/x.json)](https://e.org) [x.json](b/x.json)",
+      "/repo",
+    ),
+  ).toEqual(["https://e.com/![outer x.json · repo/a](o.png) alt x.json · repo/b"]);
+});
+
 it("tells apart same-named files cited in a footnote's continuation paragraph", () => {
   const cite = (path: string) => `:codex-file-citation{path="${path}" line_range_start="3"}`;
   const text = `Edited ${cite("src/app.ts")}.[^1]\n\n[^1]: Summary\n\n    Also ${cite("lib/app.ts")}.`;

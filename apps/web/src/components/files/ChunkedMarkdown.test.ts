@@ -21,6 +21,15 @@ it("counts a phrase across repeated spaces in a block, but not across two blocks
   expect(count("deploy\n\nCafé", "deploy Café")).toBe(0);
 });
 
+it("names a chip's folder only for a same-named file that is also shown as a chip", () => {
+  expect(shownText("[Open ![the manifest](a/x.json)](https://e.org) and `b/x.json`")).toBe(
+    "Open the manifest and x.json",
+  );
+  expect(shownText("![the manifest](a/x.json) and `b/x.json`")).toBe(
+    "x.json · repo/a and x.json · repo/b",
+  );
+});
+
 it("skips the footnotes label that only screen readers get", () => {
   const markdown = "Release notes are out.[^1]\n\n[^1]: Footnotes live here.";
   expect(count(markdown, "notes")).toBe(2);
