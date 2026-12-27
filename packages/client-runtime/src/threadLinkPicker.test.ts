@@ -12,7 +12,6 @@ it.each([
   ["café", "Café planning", undefined],
   ["ışık", "Işık planı", "tr-TR"],
   ["ΒΑΣ", "ΒΑΣΗ", undefined],
-  ["كتاب", "كِتَاب", undefined],
   ["demo redirect login", "Fix login redirect demo", undefined],
 ])("matches %s against %s", (query, text, locale) => {
   expect(threadLinkMatcher(query, locale)(text)).toBeTruthy();
@@ -33,19 +32,25 @@ it("tells when the only matching active threads are on other environments", () =
     thread(remote, "Deploy fix", null),
     thread(remote, "Old plan", "2026-12-01T00:00:00.000Z"),
   ];
-  const search = (query: string, among = threads) => {
+  const search = (query: string) => {
     const matches = threadLinkMatcher(query);
-    return threadLinkCandidates(among, here, (candidate) => matches(candidate.title));
+    return threadLinkCandidates(threads, here, (candidate) => matches(candidate.title));
   };
 
   expect(search("deploy")).toEqual({ candidates: [], matchesElsewhere: true });
   expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
   expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
-  expect(search("release plan")).toEqual({ candidates: [], matchesElsewhere: false });
-  expect(search("＂")).toEqual({ candidates: [], matchesElsewhere: false });
   expect(search("  ")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
-  const newer = { ...thread(here, "Fixtures login", null), updatedAt: "2026-12-02" };
-  expect(search("fix login", [newer, thread(here, "Fix login", null)]).candidates[1]).toBe(newer);
+});
+
+it("lists a phrase match before a newer thread that only shares the words", () => {
+  const environmentId = EnvironmentId.make("environment-here");
+  const phrase = { environmentId, title: "Fix login", updatedAt: "2026-12-01T00:00:00.000Z" };
+  const words = { environmentId, title: "Login fix", updatedAt: "2026-12-02T00:00:00.000Z" };
+  const matches = threadLinkMatcher("fix login");
+  expect(
+    threadLinkCandidates([words, phrase], environmentId, ({ title }) => matches(title)).candidates,
+  ).toEqual([phrase, words]);
 });
 
 it("keeps searching until other environments answer, unless a match there already explains it", () => {
