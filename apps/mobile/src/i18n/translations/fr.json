@@ -1803,6 +1803,7 @@
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
+  "487cb8e319034ca3": "Report",
   "ab9fdda9e256dc06": "Report aléatoire",
   "c811dafd8c154de2": "Place Aléatoire en tête des menus de report. Le fil revient à un moment au hasard entre votre première et votre dernière option de report, de 8:00 à 20:00 quand c’est possible.",
   "b6a8173852e5dbd1": "Mettez à jour le serveur T3 Code pour utiliser Aléatoire.",

@@ -1803,6 +1803,7 @@
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
+  "487cb8e319034ca3": "Snooze",
   "ab9fdda9e256dc06": "Random snooze",
   "c811dafd8c154de2": "Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.",
   "b6a8173852e5dbd1": "Update the T3 Code server to use Random.",

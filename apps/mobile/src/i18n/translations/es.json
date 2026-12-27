@@ -1803,6 +1803,7 @@
   "080216bcb7953282": "Navegador de vista previa",
   "cc274ca68179cb42": "Acceso de agentes al navegador",
   "f10b70ce3d236ea6": "Permite que los agentes usen el navegador de vista previa de la app.",
+  "487cb8e319034ca3": "Posponer",
   "ab9fdda9e256dc06": "Posponer al azar",
   "c811dafd8c154de2": "Pone Aleatorio al principio de los menús de posponer. El hilo vuelve en un momento al azar entre la primera y la última de tus opciones de posponer, de 8:00 a 20:00 cuando es posible.",
   "b6a8173852e5dbd1": "Actualiza el servidor de T3 Code para usar Aleatorio.",

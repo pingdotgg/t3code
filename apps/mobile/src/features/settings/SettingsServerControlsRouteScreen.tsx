@@ -447,7 +447,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 {projectSelected ? null : (
-                  <SettingsSection>
+                  <SettingsSection title={gt`Snooze`}>
                     <SettingsSwitchRow
                       icon="clock"
                       label={gt`Random snooze`}

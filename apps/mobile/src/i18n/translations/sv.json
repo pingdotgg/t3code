@@ -1803,6 +1803,7 @@
   "080216bcb7953282": "Förhandsvisningswebbläsare",
   "cc274ca68179cb42": "Agenters webbläsaråtkomst",
   "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
+  "487cb8e319034ca3": "Snooza",
   "ab9fdda9e256dc06": "Slumpvis snooze",
   "c811dafd8c154de2": "Lägger Slumpvis först i snooze-menyerna. Tråden vaknar vid en slumpad tid mellan ditt första och sista snooze-alternativ, mellan 8:00 och 20:00 när det går.",
   "b6a8173852e5dbd1": "Uppdatera T3 Code-servern för att använda Slumpvis.",

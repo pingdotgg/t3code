@@ -743,7 +743,7 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             {projectSelected ? null : (
-              <GroupedSection>
+              <GroupedSection title={m(msg("Snooze"))}>
                 <ToggleRow
                   title={m(msg("Random snooze"))}
                   description={
