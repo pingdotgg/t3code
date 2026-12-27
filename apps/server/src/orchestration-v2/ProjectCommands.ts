@@ -26,6 +26,7 @@ export interface ProjectCreateCommand {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly createdAsNewProject?: boolean;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
 }
@@ -164,6 +165,7 @@ export function planProjectCommand(input: {
           projectId: command.projectId,
           title: command.title,
           workspaceRoot: command.workspaceRoot,
+          ...(command.createdAsNewProject ? { createdAsNewProject: true } : {}),
           defaultModelSelection: null,
           faviconPath: null,
           projectIcon: null,

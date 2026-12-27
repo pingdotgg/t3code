@@ -41,6 +41,7 @@ export type FilesystemBrowseEntry = typeof FilesystemBrowseEntry.Type;
 export const FilesystemBrowseResult = Schema.Struct({
   parentPath: TrimmedNonEmptyString,
   entries: Schema.Array(FilesystemBrowseEntry),
+  repositoryRoot: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type FilesystemBrowseResult = typeof FilesystemBrowseResult.Type;
 
@@ -66,6 +67,7 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     platform: Schema.optional(TrimmedNonEmptyString),
     /** Set when the directory does not exist; older clients ignore it. */
     pathMissing: Schema.optional(Schema.Boolean),
+    repositoryRoot: Schema.optional(TrimmedNonEmptyString),
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),
   },
@@ -78,6 +80,7 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     readonly parentPath?: string;
     readonly platform?: string;
     readonly pathMissing?: boolean;
+    readonly repositoryRoot?: string;
     readonly cause?: unknown;
   }) {
     const cwd = props.cwd === undefined ? "" : ` from '${props.cwd}'`;

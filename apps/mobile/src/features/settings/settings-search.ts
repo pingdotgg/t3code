@@ -104,6 +104,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg("last project", { $context: "settings search keyword" }),
   ],
   SettingsThreads: [
+    msg("new projects", { $context: "settings search keyword" }),
+    msg("new projects directory", { $context: "settings search keyword" }),
+    msg("add project starts in", { $context: "settings search keyword" }),
     msg("new threads", { $context: "settings search keyword" }),
     msg("default workspace", { $context: "settings search keyword" }),
     msg("default permissions", { $context: "settings search keyword" }),

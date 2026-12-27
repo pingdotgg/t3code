@@ -245,34 +245,36 @@ describe("resolveNewThreadEnvMode", () => {
   );
   const newProject = {
     projectSettings: worktreeEnvironment,
-    workspaceRoot: "/data/projects/pinball-stats",
-    newProjectsRoot: "/data/projects/",
+    createdAsNewProject: true,
     projectHasThreads: false,
   };
 
-  it("starts a new project's first thread in its checkout", () => {
+  it("starts an explicit New Project repository's first thread in its checkout", () => {
     expect(resolveNewThreadEnvMode(newProject)).toBe("local");
+  });
+
+  it("keeps worktree default for existing repositories in any folder and once a thread exists", () => {
+    expect(resolveNewThreadEnvMode({ ...newProject, projectHasThreads: true })).toBe("worktree");
+    expect(resolveNewThreadEnvMode({ ...newProject, createdAsNewProject: false })).toBe("worktree");
+    expect(resolveNewThreadEnvMode({ ...newProject, createdAsNewProject: undefined })).toBe(
+      "worktree",
+    );
     expect(
       resolveNewThreadEnvMode({
         ...newProject,
-        workspaceRoot: "C:\\Data\\Projects\\Pinball-Stats",
-        newProjectsRoot: "c:/data/projects",
+        createdAsNewProject: undefined,
+        workspaceRoot: "/home/dev/.agentvela/projects/app",
+        legacyNewProjectsRoot: "/home/dev/.agentvela/projects",
       }),
     ).toBe("local");
-  });
-
-  it("keeps the configured default once the project has a thread or is not a new project", () => {
-    expect(resolveNewThreadEnvMode({ ...newProject, projectHasThreads: true })).toBe("worktree");
-    expect(resolveNewThreadEnvMode({ ...newProject, workspaceRoot: "/data/projects" })).toBe(
-      "worktree",
-    );
     expect(
-      resolveNewThreadEnvMode({ ...newProject, workspaceRoot: "/data/projects/a/nested" }),
+      resolveNewThreadEnvMode({
+        ...newProject,
+        createdAsNewProject: undefined,
+        workspaceRoot: "/home/dev/.agentvela/projects/nested/app",
+        legacyNewProjectsRoot: "/home/dev/.agentvela/projects",
+      }),
     ).toBe("worktree");
-    expect(resolveNewThreadEnvMode({ ...newProject, workspaceRoot: "/data/projects-old/a" })).toBe(
-      "worktree",
-    );
-    expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
   });
 
   it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {

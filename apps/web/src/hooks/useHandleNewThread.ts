@@ -118,8 +118,8 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
-    const targetServerSettings =
-      environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const targetServerConfig = environmentServerConfigs.get(projectRef.environmentId);
+    const targetServerSettings = targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
       getComposerDraft,
       getDraftSessionByLogicalProjectKey,
@@ -195,8 +195,12 @@ export function createNewThreadHandler(router: AnyRouter) {
           project,
           projectFile,
         ),
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
+        createdAsNewProject: project?.createdAsNewProject,
+        workspaceRoot: project?.workspaceRoot,
+        legacyNewProjectsRoot:
+          targetServerConfig?.environment?.capabilities?.newProjectsDirectory === true
+            ? null
+            : targetServerConfig?.newProjectsRoot,
         projectHasThreads:
           readThreadShells().some(
             (thread) =>

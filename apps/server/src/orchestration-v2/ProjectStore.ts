@@ -3,10 +3,12 @@ import {
   IsoDateTime,
   ModelSelection,
   type OrchestrationProjectShell,
-  StoredProjectIcon,
+  type Project,
   ProjectId,
   ProjectScript,
   ProjectTrackedFolders,
+  type RepositoryIdentity,
+  StoredProjectIcon,
   ThreadEnvMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -34,6 +36,7 @@ export const ProjectRow = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   hasCustomTitle: Schema.Boolean,
+  createdAsNewProject: Schema.optional(Schema.Boolean),
   workspaceRoot: Schema.String,
   defaultModelSelection: Schema.NullOr(ModelSelection),
   defaultThreadEnvMode: Schema.NullOr(ThreadEnvMode),
@@ -54,6 +57,7 @@ const ProjectDbRow = Schema.Struct({
   ...ProjectRow.fields,
   defaultModelSelection: Schema.NullOr(Schema.fromJsonString(ModelSelection)),
   hasCustomTitle: Schema.BooleanFromBit,
+  createdAsNewProject: Schema.BooleanFromBit,
   autoPull: Schema.BooleanFromBit,
   projectIcon: Schema.NullOr(Schema.fromJsonString(StoredProjectIcon)),
   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
@@ -65,6 +69,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     id: row.projectId,
     title: row.title,
     hasCustomTitle: row.hasCustomTitle,
+    ...(row.createdAsNewProject ? { createdAsNewProject: true } : {}),
     workspaceRoot: row.workspaceRoot,
     repositoryIdentity: null,
     defaultModelSelection: row.defaultModelSelection,
@@ -78,6 +83,34 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
+  };
+}
+
+export function projectFromRow(
+  row: ProjectRow,
+  enrichment: {
+    readonly repositoryIdentity: RepositoryIdentity | null;
+    readonly faviconPath: string | null;
+  } | null,
+): Project {
+  return {
+    id: row.projectId,
+    title: row.title,
+    workspaceRoot: row.workspaceRoot,
+    ...(row.createdAsNewProject ? { createdAsNewProject: true } : {}),
+    repositoryIdentity: enrichment?.repositoryIdentity ?? null,
+    faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
+    defaultModelSelection: row.defaultModelSelection,
+    defaultThreadEnvMode: row.defaultThreadEnvMode,
+    autoPull: row.autoPull,
+    projectIcon: row.projectIcon,
+    scripts: row.scripts,
+    trackedFolders: row.trackedFolders,
+    pinnedAt: row.pinnedAt,
+    archivedAt: row.archivedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    deletedAt: row.deletedAt,
   };
 }
 
@@ -125,6 +158,7 @@ export const make = Effect.gen(function* () {
         project_id AS "projectId",
         title,
         has_custom_title AS "hasCustomTitle",
+        created_as_new_project AS "createdAsNewProject",
         workspace_root AS "workspaceRoot",
         default_model_selection_json AS "defaultModelSelection",
         default_thread_env_mode AS "defaultThreadEnvMode",
@@ -152,13 +186,14 @@ export const make = Effect.gen(function* () {
   });
 
   const upsertRow = (row: ProjectRow) =>
-    encodeRow(row).pipe(
+    encodeRow({ ...row, createdAsNewProject: row.createdAsNewProject === true }).pipe(
       Effect.flatMap(
         (encoded) => sql`
           INSERT INTO projection_projects (
             project_id,
             title,
             has_custom_title,
+            created_as_new_project,
             workspace_root,
             default_model_selection_json,
             default_thread_env_mode,
@@ -177,6 +212,7 @@ export const make = Effect.gen(function* () {
             ${encoded.projectId},
             ${encoded.title},
             ${encoded.hasCustomTitle},
+            ${encoded.createdAsNewProject},
             ${encoded.workspaceRoot},
             ${encoded.defaultModelSelection},
             ${encoded.defaultThreadEnvMode},
@@ -199,6 +235,10 @@ export const make = Effect.gen(function* () {
               ELSE excluded.title
             END,
             has_custom_title = MAX(projection_projects.has_custom_title, excluded.has_custom_title),
+            created_as_new_project = MAX(
+              projection_projects.created_as_new_project,
+              excluded.created_as_new_project
+            ),
             workspace_root = excluded.workspace_root,
             default_model_selection_json = excluded.default_model_selection_json,
             default_thread_env_mode = excluded.default_thread_env_mode,
@@ -247,10 +287,14 @@ export const make = Effect.gen(function* () {
     function* (event) {
       if (event.type === "project.created") {
         const payload = event.payload;
+        const createdAsNewProject =
+          payload.createdAsNewProject === true ||
+          event.commandId?.startsWith("named-project:") === true;
         return yield* upsertRow({
           projectId: payload.projectId,
           title: payload.title,
           hasCustomTitle: false,
+          ...(createdAsNewProject ? { createdAsNewProject: true } : {}),
           workspaceRoot: payload.workspaceRoot,
           defaultModelSelection: payload.defaultModelSelection,
           defaultThreadEnvMode: payload.defaultThreadEnvMode ?? null,

@@ -99,6 +99,7 @@ const withScratch = <A, E>(
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
     | GitWorkflow.GitWorkflowService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -508,7 +509,7 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const root = path.resolve(baseDir, "projects");
-        assert.equal(folders.namedProjectsRoot, root);
+        assert.equal(yield* folders.namedProjectsRoot, root);
         const attributes = path.join(baseDir, "crlf.gitattributes");
         const crlfConfig = path.join(baseDir, "crlf.gitconfig");
         yield* fileSystem.writeFileString(attributes, "* text=auto eol=crlf\n");
@@ -525,6 +526,7 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const project = Option.getOrThrow(yield* projects.getById(first.projectId));
         assert.equal(project.title, "Pinball Stats");
         assert.equal(project.workspaceRoot, first.workspaceRoot);
+        assert.isTrue(project.createdAsNewProject);
 
         const readme = yield* fileSystem.readFileString(
           path.join(first.workspaceRoot, "README.md"),
@@ -647,7 +649,7 @@ it.effect("keeps a folder that another project owns when the create conflicts", 
         const projects = yield* ProjectService.ProjectService;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const taken = path.join(folders.namedProjectsRoot, "taken");
+        const taken = path.join(yield* folders.namedProjectsRoot, "taken");
         yield* projects.create({
           commandId: CommandId.make("command:owner"),
           projectId: ProjectId.make("project:owner"),
@@ -737,4 +739,56 @@ it.effect("removes the folder when the create is cancelled before the project ex
       },
     );
   }),
+);
+
+it.effect("dynamically resolves newProjectsDirectory with ~ expansion and lazy mkdir", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
+        const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const fakeHome = path.join(baseDir, "home", "alice");
+        yield* serverSettings.updateSettings({ newProjectsDirectory: "~/codes/nested" });
+        const expectedHomeRoot = path.join(fakeHome, "codes", "nested");
+        assert.equal(
+          yield* folders.namedProjectsRoot.pipe(
+            Effect.provideService(HostProcess.HomeDirectory, fakeHome),
+          ),
+          expectedHomeRoot,
+        );
+        assert.isFalse(yield* fileSystem.exists(expectedHomeRoot));
+
+        const fromHome = yield* folders
+          .createNamedProject({ name: "Home App" })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, fakeHome));
+        assert.equal(fromHome.workspaceRoot, path.join(expectedHomeRoot, "home-app"));
+        assert.isTrue(yield* fileSystem.exists(path.join(fromHome.workspaceRoot, ".git")));
+
+        const customAbsolute = path.join(baseDir, "custom-workspace");
+        yield* serverSettings.updateSettings({ newProjectsDirectory: customAbsolute });
+        assert.equal(yield* folders.namedProjectsRoot, customAbsolute);
+
+        const fromAbsolute = yield* folders.createNamedProject({ name: "Custom App" });
+        assert.equal(fromAbsolute.workspaceRoot, path.join(customAbsolute, "custom-app"));
+
+        const importedPath = path.join(customAbsolute, "existing-imported");
+        yield* fileSystem.makeDirectory(importedPath, { recursive: true });
+        const imported = yield* projects.create({
+          commandId: CommandId.make("command:imported"),
+          projectId: ProjectId.make("project:imported"),
+          title: "Imported",
+          workspaceRoot: importedPath,
+        });
+        assert.isUndefined(imported.createdAsNewProject);
+
+        yield* serverSettings.updateSettings({ newProjectsDirectory: "" });
+        assert.equal(yield* folders.namedProjectsRoot, path.resolve(baseDir, "projects"));
+      }),
+    ),
+  ),
 );

@@ -1,11 +1,18 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
-import type { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import {
+  type OrchestrationProjectShell,
+  PROJECT_SHELL_WIRE_POLICY,
+  type ShellScalarDefault,
+  type ShellWirePolicy,
+} from "./orchestrationProject.ts";
 import type {
   OrchestrationV2AppThreadLineage,
   OrchestrationV2ThreadShell,
 } from "./orchestrationV2.ts";
+
+export { PROJECT_SHELL_WIRE_POLICY };
 
 /**
  * Opt-in v1 shell wire compaction: omits documented default/derived fields and interns repeated
@@ -17,22 +24,8 @@ type ThreadShellEncoded = typeof OrchestrationV2ThreadShell.Encoded;
 type ProjectShellEncoded = typeof OrchestrationProjectShell.Encoded;
 type ThreadLineageEncoded = typeof OrchestrationV2AppThreadLineage.Encoded;
 
-type ScalarDefault = string | number | boolean;
+type ScalarDefault = ShellScalarDefault;
 type ThreadShellDerivedKey = "providerInstanceId" | "visibleItemCount" | "updatedAt" | "lineage";
-type ProjectShellDerivedKey = "updatedAt";
-
-type ShellFieldPolicy<V, Derived extends boolean> =
-  | "keep"
-  | (null extends V ? "null" : never)
-  | (readonly [] extends V ? "empty-array" : never)
-  | (Extract<V, ScalarDefault> extends never
-      ? never
-      : { readonly default: Extract<V, ScalarDefault> })
-  | (Derived extends true ? "derived" : never);
-
-type ShellWirePolicy<T, DerivedKeys extends keyof T> = {
-  readonly [K in keyof T]-?: ShellFieldPolicy<T[K], K extends DerivedKeys ? true : false>;
-};
 
 type StringFieldKey<T> = {
   readonly [K in keyof T]-?: string extends Extract<T[K], string> ? K : never;
@@ -122,25 +115,6 @@ export const THREAD_SHELL_WIRE_POLICY = {
   lastTitleRegeneration: "null",
   deletedAt: "null",
 } as const satisfies ShellWirePolicy<ThreadShellEncoded, ThreadShellDerivedKey>;
-
-export const PROJECT_SHELL_WIRE_POLICY = {
-  id: "keep",
-  title: "keep",
-  hasCustomTitle: "keep",
-  workspaceRoot: "keep",
-  repositoryIdentity: "keep",
-  defaultModelSelection: "null",
-  defaultThreadEnvMode: "keep",
-  autoPull: "keep",
-  faviconPath: "keep",
-  projectIcon: "keep",
-  scripts: "empty-array",
-  trackedFolders: "keep",
-  pinnedAt: "keep",
-  archivedAt: "keep",
-  createdAt: "keep",
-  updatedAt: "derived",
-} as const satisfies ShellWirePolicy<ProjectShellEncoded, ProjectShellDerivedKey>;
 
 type PolicyEntry =
   | "keep"

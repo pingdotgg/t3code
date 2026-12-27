@@ -67,8 +67,12 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
     ? "local"
     : resolveNewThreadEnvMode({
         projectSettings,
-        workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: serverConfig?.newProjectsRoot,
+        createdAsNewProject: project?.createdAsNewProject,
+        workspaceRoot: project?.workspaceRoot,
+        legacyNewProjectsRoot:
+          serverConfig?.environment?.capabilities?.newProjectsDirectory === true
+            ? null
+            : serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
   // While t3.json loads, the environment default is provisional; t3.json may replace it.

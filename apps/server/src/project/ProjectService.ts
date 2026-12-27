@@ -59,6 +59,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly createdAsNewProject?: boolean;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
@@ -228,28 +229,6 @@ export const make = Effect.gen(function* () {
   const workspaceLocks = yield* KeyedLock.make<string>();
   let topologyRevision = 0;
 
-  const toProject = (
-    row: ProjectStore.ProjectRow,
-    enrichment: ProjectEnrichmentService.ProjectEnrichment | null,
-  ): Project => ({
-    id: row.projectId,
-    title: row.title,
-    workspaceRoot: row.workspaceRoot,
-    repositoryIdentity: enrichment?.repositoryIdentity ?? null,
-    faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
-    defaultModelSelection: row.defaultModelSelection,
-    defaultThreadEnvMode: row.defaultThreadEnvMode,
-    autoPull: row.autoPull,
-    projectIcon: row.projectIcon,
-    scripts: row.scripts,
-    trackedFolders: row.trackedFolders,
-    pinnedAt: row.pinnedAt,
-    archivedAt: row.archivedAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    deletedAt: row.deletedAt,
-  });
-
   // Clients read `trackedFolders` off the project, so the stored list is brought back in step
   // with the disk when a project is read, at most this often. Server work reads the disk itself.
   const folderSyncDue = new Map<ProjectId, number>();
@@ -294,7 +273,7 @@ export const make = Effect.gen(function* () {
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
         : yield* projectEnrichment.peek(row.workspaceRoot);
-    return toProject(row, enrichment);
+    return ProjectStore.projectFromRow(row, enrichment);
   });
 
   const readRow = (projectId: ProjectId, options?: { readonly includeDeleted?: boolean }) =>
@@ -645,6 +624,7 @@ export const make = Effect.gen(function* () {
           projectId: input.projectId,
           title: input.title,
           workspaceRoot,
+          ...(input.createdAsNewProject ? { createdAsNewProject: true } : {}),
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
           trackedFolders,
         },
@@ -987,7 +967,7 @@ export const make = Effect.gen(function* () {
           // A catalog lookup needs repository identities. Refreshing every project's folders
           // here competes with turn startup for the same filesystem workers.
           projectEnrichment.getAvailable(row.workspaceRoot).pipe(
-            Effect.map((enrichment) => toProject(row, enrichment)),
+            Effect.map((enrichment) => ProjectStore.projectFromRow(row, enrichment)),
             Effect.filterOrElse(
               (project) => project.repositoryIdentity !== null,
               (project) =>

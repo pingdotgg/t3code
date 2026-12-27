@@ -62,6 +62,7 @@ export * from "./threadTitle.ts";
 export * from "./t3ProjectFile.ts";
 export * from "./editor.ts";
 export * from "./project.ts";
+export * from "./projectDirectory.ts";
 export * from "./workspaceUpload.ts";
 export * from "./workspaceFolders.ts";
 export * from "./filesystem.ts";

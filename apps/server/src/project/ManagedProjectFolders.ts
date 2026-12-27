@@ -1,13 +1,12 @@
 import {
   CommandId,
-  GitCommandError,
   type GitManagerServiceError,
   ProjectId,
   type ProjectScript,
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
-import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+import { foldLatinDiacritics } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -26,8 +25,22 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import {
+  claimNamedProjectFolder,
+  defaultNamedProjectsRoot,
+  describeCommitFailure,
+  NamedProjectCreateError,
+  type NamedProjectError,
+  NamedProjectFolderError,
+  namedProjectIconSvg,
+  namedProjectReadme,
+  resolveHostNamedProjectsRoot,
+} from "./namedProjectsDirectory.ts";
 import * as ProjectService from "./ProjectService.ts";
+
+export { NamedProjectCreateError, type NamedProjectError, NamedProjectFolderError };
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",
@@ -74,42 +87,6 @@ export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
-// The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
-const isMissingExecutable = (cause: unknown) =>
-  PlatformError.isPlatformError(cause) &&
-  cause.reason._tag === "NotFound" &&
-  cause.reason.method === "spawn";
-
-const isGitCommandError = Schema.is(GitCommandError);
-
-export class NamedProjectFolderError extends Schema.TaggedError<NamedProjectFolderError>()(
-  "NamedProjectFolderError",
-  {
-    folder: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return isGitCommandError(this.cause) && isMissingExecutable(this.cause.cause)
-      ? "Git isn't installed on this machine. Install Git to create a project."
-      : "Failed to create the project folder.";
-  }
-}
-
-export class NamedProjectCreateError extends Schema.TaggedError<NamedProjectCreateError>()(
-  "NamedProjectCreateError",
-  {
-    workspaceRoot: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Failed to create the project.";
-  }
-}
-
-export type NamedProjectError = NamedProjectFolderError | NamedProjectCreateError;
-
 export class ManagedProjectFolders extends Context.Service<
   ManagedProjectFolders,
   {
@@ -123,7 +100,7 @@ export class ManagedProjectFolders extends Context.Service<
       readonly threadId: ThreadId;
       readonly text: string;
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
-    readonly namedProjectsRoot: string;
+    readonly namedProjectsRoot: Effect.Effect<string>;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
     readonly createNamedProject: (input: {
       readonly name: string;
@@ -149,79 +126,6 @@ const folderWords = (text: string) =>
     .slice(0, 48)
     .replace(/-+$/, "");
 
-const ICON_BACKGROUNDS = [
-  "#dc2626",
-  "#ea580c",
-  "#d97706",
-  "#16a34a",
-  "#059669",
-  "#0d9488",
-  "#0891b2",
-  "#0284c7",
-  "#2563eb",
-  "#4f46e5",
-  "#7c3aed",
-  "#9333ea",
-  "#c026d3",
-  "#db2777",
-  "#e11d48",
-] as const;
-
-const MAX_NAMED_FOLDER_ATTEMPTS = 100;
-
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-// ProjectFaviconResolver finds assets/icon.svg on every clone.
-function namedProjectIconSvg(name: string): string {
-  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const initials =
-    words
-      .slice(0, 2)
-      .map((word) => Array.from(word)[0] ?? "")
-      .join("")
-      .toUpperCase() ||
-    Array.from(name.trim())[0] ||
-    "?";
-  let hash = 0;
-  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
-  const background = ICON_BACKGROUNDS[hash % ICON_BACKGROUNDS.length];
-  return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`,
-    `  <rect width="64" height="64" rx="14" fill="${background}"/>`,
-    `  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="${initials.length > 1 ? 26 : 32}" font-weight="600" fill="#ffffff">${escapeXml(initials)}</text>`,
-    `</svg>`,
-    "",
-  ].join("\n");
-}
-
-function namedProjectReadme(name: string): string {
-  return [
-    `<img src="assets/icon.svg" width="64" height="64" alt="">`,
-    "",
-    `# ${name}`,
-    "",
-    "Created in AgentVela.",
-    "",
-  ].join("\n");
-}
-
-function describeCommitFailure(stderr: string): string {
-  if (/identity unknown|tell me who you are|no (name|email) was given/i.test(stderr)) {
-    return "Git has no name or email on this machine. Set user.name and user.email, then commit.";
-  }
-  const lines = stderr
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return lines.at(-1) ?? "Git could not make the first commit.";
-}
-
 const settledProbeRetry = Schedule.exponential("1 second").pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.minutes(1))),
@@ -238,6 +142,7 @@ const isGitMissing = (error: GitManagerServiceError) =>
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const gitWorkflow = yield* GitWorkflow.GitWorkflowService;
@@ -409,39 +314,24 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const namedProjectsRoot = path.resolve(config.baseDir, "projects");
-
-  const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
-    name: string,
-  ) {
-    yield* fileSystem
-      .makeDirectory(namedProjectsRoot, { recursive: true })
-      .pipe(
-        Effect.mapError(
-          (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
-        ),
-      );
-    const folderName = newProjectFolderName(name);
-    const claimed = yield* claimFreeFolder(
-      (attempt) =>
-        Effect.succeed(
-          attempt > MAX_NAMED_FOLDER_ATTEMPTS
-            ? Option.none()
-            : Option.some(
-                path.join(
-                  namedProjectsRoot,
-                  attempt === 1 ? folderName : `${folderName}-${attempt}`,
-                ),
-              ),
-        ),
-      (folder, cause) => new NamedProjectFolderError({ folder, cause }),
+  const defaultProjectsRoot = defaultNamedProjectsRoot(config.baseDir, path);
+  const namedProjectsRoot: ManagedProjectFolders["Service"]["namedProjectsRoot"] =
+    serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ newProjectsDirectory: "" })),
+      Effect.flatMap((settings) =>
+        resolveHostNamedProjectsRoot(settings.newProjectsDirectory, config.baseDir, path),
+      ),
     );
-    if (Option.isSome(claimed)) return claimed.value;
-    return yield* new NamedProjectFolderError({
-      folder: path.join(namedProjectsRoot, folderName),
-      cause: `Every folder name for "${folderName}" is taken.`,
+
+  const claimNamedFolder = (name: string) =>
+    claimNamedProjectFolder({
+      name,
+      defaultProjectsRoot,
+      readSettings: serverSettings.getSettings,
+      fileSystem,
+      path,
+      claimFreeFolder,
     });
-  });
 
   const scaffoldRepository = Effect.fn("ManagedProjectFolders.scaffoldRepository")(function* (
     cwd: string,
@@ -507,6 +397,7 @@ const make = Effect.gen(function* () {
         projectId: ProjectId.make(id),
         title: input.name,
         workspaceRoot,
+        createdAsNewProject: true,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       })
       .pipe(

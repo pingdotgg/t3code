@@ -301,12 +301,11 @@ import {
   OrchestrationV2ThreadLaunchError,
 } from "./orchestrationV2.ts";
 import {
-  ProjectCreateNewInput,
-  ProjectCreateNewResult,
   ProjectCreateFromThreadInput,
   ProjectCreateFromThreadResult,
   ProjectEnsureScratchResult,
 } from "./project.ts";
+import { ProjectCreateNewInput, ProjectCreateNewResult } from "./projectDirectory.ts";
 import {
   TerminalAttachInput,
   TerminalObserveInput,

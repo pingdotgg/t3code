@@ -44,6 +44,8 @@ export function useSettingsWriter() {
     const failures = outcomes.filter((outcome) => outcome !== null);
     if (failures.length > 0) {
       Dialog.alert(gt("Could not save settings"), failures.join("\n\n"));
+      return false;
     }
+    return true;
   };
 }

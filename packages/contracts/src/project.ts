@@ -182,6 +182,7 @@ export const Project = Schema.Struct({
   id: ProjectId,
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
+  createdAsNewProject: Schema.optional(Schema.Boolean),
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
   faviconPath: Schema.optional(Schema.NullOr(NonBlankString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
@@ -574,19 +575,6 @@ export const ProjectEnsureScratchResult = Schema.Struct({
   projectId: ProjectId,
 });
 export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
-
-export const ProjectCreateNewInput = Schema.Struct({
-  name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-});
-export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
-
-export const ProjectCreateNewResult = Schema.Struct({
-  projectId: ProjectId,
-  workspaceRoot: TrimmedNonEmptyString,
-  /** The project and its files exist either way. */
-  commitError: Schema.optionalKey(TrimmedNonEmptyString),
-});
-export type ProjectCreateNewResult = typeof ProjectCreateNewResult.Type;
 
 export const ProjectCreateFromThreadInput = Schema.Struct({
   threadId: ThreadId,

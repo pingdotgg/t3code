@@ -191,7 +191,7 @@ const clientLaunchHarness = (input: {
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-      namedProjectsRoot: "/projects",
+      namedProjectsRoot: Effect.succeed("/projects"),
       isScratchProject: () => Effect.succeed(false),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
@@ -1222,7 +1222,7 @@ it.effect("creating a project through MCP refuses a model default instead of dro
           getById: (id) => Effect.succeedSome({ ...deletedProject(id), deletedAt: null }),
         }),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
+          namedProjectsRoot: Effect.succeed("/projects"),
           createNamedProject: (input) =>
             Effect.sync(() => named.push(input)).pipe(
               Effect.as({
@@ -1394,7 +1394,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       harness.dependencies,
       Layer.mergeAll(
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
+          namedProjectsRoot: Effect.succeed("/projects"),
           isScratchProject: (projectId) => Effect.succeed(projectId === harness.projectId),
         }),
         Layer.mock(Project.ProjectService)({

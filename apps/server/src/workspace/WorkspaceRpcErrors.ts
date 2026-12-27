@@ -21,6 +21,7 @@ export function filesystemBrowseFailureContext(
   readonly parentPath?: string;
   readonly platform?: string;
   readonly pathMissing?: boolean;
+  readonly repositoryRoot?: string;
 } {
   switch (error._tag) {
     case "WorkspaceEntriesWindowsPathUnsupportedError":
@@ -32,6 +33,7 @@ export function filesystemBrowseFailureContext(
         failure: "read_directory_failed",
         parentPath: error.parentPath,
         ...(error.pathMissing ? { pathMissing: true } : {}),
+        ...(error.repositoryRoot === undefined ? {} : { repositoryRoot: error.repositoryRoot }),
       };
     default:
       return unexpectedWorkspaceRpcError(error);

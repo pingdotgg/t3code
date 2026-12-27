@@ -15,11 +15,18 @@ import { peekT3ProjectFile, readT3ProjectFile } from "./t3ProjectFileDefaults";
 function readWorkspaceContext(projectRef: ScopedProjectRef) {
   const project = readProject(projectRef);
   const serverConfig = readEnvironment(projectRef.environmentId)?.serverConfig;
-  return { project, serverConfig, settings: serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS };
+  return {
+    project,
+    settings: serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+    legacyNewProjectsRoot:
+      serverConfig?.environment?.capabilities?.newProjectsDirectory === true
+        ? null
+        : serverConfig?.newProjectsRoot,
+  };
 }
 
 async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSignal) {
-  let { project, serverConfig, settings } = readWorkspaceContext(projectRef);
+  let { project, settings, legacyNewProjectsRoot } = readWorkspaceContext(projectRef);
   let projectFile: T3ProjectFile | null = null;
   const workspaceRoot = project?.workspaceRoot;
   if (
@@ -31,7 +38,7 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
     if (cached === undefined) {
       // A paired project can appear before its connection summary reports connected.
       projectFile = await readT3ProjectFile(projectRef.environmentId, workspaceRoot, signal);
-      ({ project, serverConfig, settings } = readWorkspaceContext(projectRef));
+      ({ project, settings, legacyNewProjectsRoot } = readWorkspaceContext(projectRef));
     } else {
       projectFile = cached;
     }
@@ -44,8 +51,9 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
   );
   const envMode = resolveNewThreadEnvMode({
     projectSettings,
-    workspaceRoot: project?.workspaceRoot ?? null,
-    newProjectsRoot: serverConfig?.newProjectsRoot,
+    createdAsNewProject: project?.createdAsNewProject,
+    workspaceRoot: project?.workspaceRoot,
+    legacyNewProjectsRoot,
     projectHasThreads:
       readThreadShells().some(
         (thread) =>

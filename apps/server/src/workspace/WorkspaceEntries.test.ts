@@ -1575,5 +1575,55 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         ]);
       }),
     );
+
+    it.effect(
+      "reports repositoryRoot when browsing an existing or future folder inside a Git worktree",
+      () =>
+        Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const plainDir = yield* makeTempDir({ prefix: "t3code-workspace-browse-plain-" });
+          const repoDir = yield* fileSystem.realPath(
+            yield* makeTempDir({ prefix: "t3code-workspace-browse-repo-", git: true }),
+          );
+          yield* writeTextFile(repoDir, "packages/app/README.md", "hi");
+
+          const outsideResult = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(plainDir),
+          });
+          expect(outsideResult.repositoryRoot).toBeUndefined();
+
+          const repoRootResult = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(repoDir),
+          });
+          expect(repoRootResult.repositoryRoot).toBe(repoDir);
+
+          const nestedExistingResult = yield* workspaceEntries.browse({
+            partialPath: yield* appendSeparator(path.join(repoDir, "packages")),
+          });
+          expect(nestedExistingResult.repositoryRoot).toBe(repoDir);
+
+          const nestedFutureFailure = yield* workspaceEntries
+            .browse({
+              partialPath: yield* appendSeparator(path.join(repoDir, "future", "projects")),
+            })
+            .pipe(Effect.flip);
+          expect(nestedFutureFailure).toMatchObject({
+            _tag: "WorkspaceEntriesReadDirectoryError",
+            pathMissing: true,
+            repositoryRoot: repoDir,
+          });
+
+          if ((yield* HostProcess.Platform) !== "win32") {
+            const symlinkPath = path.join(plainDir, "linked-into-repo");
+            yield* fileSystem.symlink(path.join(repoDir, "packages"), symlinkPath);
+            const symlinkResult = yield* workspaceEntries.browse({
+              partialPath: yield* appendSeparator(symlinkPath),
+            });
+            expect(symlinkResult.repositoryRoot).toBe(repoDir);
+          }
+        }),
+    );
   });
 });

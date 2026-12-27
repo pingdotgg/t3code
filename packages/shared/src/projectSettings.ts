@@ -179,32 +179,44 @@ function resolveProjectOverrides(
   return { settings: effective as ServerSettings, sources, overrides };
 }
 
+function isLegacyNewProjectWorkspace(
+  workspaceRoot: string | null | undefined,
+  legacyNewProjectsRoot: string | null | undefined,
+): boolean {
+  if (!workspaceRoot || !legacyNewProjectsRoot) return false;
+  const normalizedWorkspace = normalizeProjectPathForComparison(workspaceRoot);
+  const normalizedRoot = normalizeProjectPathForComparison(legacyNewProjectsRoot);
+  if (
+    normalizedWorkspace.length <= normalizedRoot.length + 1 ||
+    !normalizedWorkspace.startsWith(`${normalizedRoot}/`)
+  ) {
+    return false;
+  }
+  return !normalizedWorkspace.slice(normalizedRoot.length + 1).includes("/");
+}
+
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
 export function resolveNewThreadEnvMode(input: {
   readonly projectSettings: ResolvedProjectSettings<ResolvedServerSettings>;
-  readonly workspaceRoot: string | null;
-  readonly newProjectsRoot: string | null | undefined;
+  readonly createdAsNewProject?: boolean | undefined;
+  readonly workspaceRoot?: string | null | undefined;
+  readonly legacyNewProjectsRoot?: string | null | undefined;
   readonly projectHasThreads: boolean;
 }): ThreadEnvMode {
   const configured = input.projectSettings.settings.defaultThreadEnvMode;
   if (
     configured === "local" ||
     input.projectHasThreads ||
-    input.projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    input.workspaceRoot === null ||
-    input.newProjectsRoot == null
+    input.projectSettings.sources.defaultThreadEnvMode !== "environment"
   ) {
     return configured;
   }
-  const root = normalizeProjectPathForComparison(input.newProjectsRoot);
-  const folder = normalizeProjectPathForComparison(input.workspaceRoot);
-  const separator = root.includes("\\") ? "\\" : "/";
-  const prefix = root.endsWith(separator) ? root : `${root}${separator}`;
-  const isNewProjectFolder =
-    folder.startsWith(prefix) &&
-    folder.length > prefix.length &&
-    !folder.slice(prefix.length).includes(separator);
-  return isNewProjectFolder ? "local" : configured;
+  if (input.createdAsNewProject !== undefined) {
+    return input.createdAsNewProject ? "local" : configured;
+  }
+  return isLegacyNewProjectWorkspace(input.workspaceRoot, input.legacyNewProjectsRoot)
+    ? "local"
+    : configured;
 }
 
 /** Worktree mode needs a repository: the project folder, or a folder the project tracks. */

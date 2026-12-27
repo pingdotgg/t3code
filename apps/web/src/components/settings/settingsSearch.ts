@@ -14,6 +14,7 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
+import { NEW_PROJECTS_SETTINGS_SEARCH_ITEMS } from "./newProjectsSettingsSearch";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -937,23 +938,7 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg("new worktrees start remote origin latest fetched branch local"),
     ],
   },
-  {
-    id: "add-project-starts-in",
-    title: msg("Add project starts in"),
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: [msg("New projects"), msg("base directory folder browser path home")],
-  },
-  {
-    id: "ghq-clone-layout",
-    title: msg("Clone into host folders"),
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: [
-      msg("New projects"),
-      msg("ghq clone destination host owner repository root layout"),
-    ],
-  },
+  ...NEW_PROJECTS_SETTINGS_SEARCH_ITEMS,
   {
     id: "unpin-confirmation",
     title: msg("Unpin confirmation"),

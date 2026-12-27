@@ -694,9 +694,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-    Layer.provide(
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
-    ),
+    Layer.provide(Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({})),
     Layer.provide(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
         resolvePrimaryRemoteName: () => Effect.succeed("origin"),

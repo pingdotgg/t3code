@@ -1,11 +1,11 @@
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
@@ -21,6 +21,7 @@ import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { NewProjectsSettingsSection } from "./components/NewProjectsSettingsSection";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -31,6 +32,7 @@ import {
   resolveMobileSettingsTargets,
   uniformMobileSetting,
 } from "./settings-scoped-server";
+import { useSettingsWriter } from "./useSettingsWriter";
 
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
@@ -60,6 +62,51 @@ export function SettingsLabsRouteScreen() {
 }
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+export function ScopedNewProjectsSettingsSection(props: {
+  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly pending: boolean;
+}) {
+  const m = useMessages();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const writableIds = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const projectSelected = selectedProjectKey !== null;
+  const targets = resolveMobileSettingsTargets(
+    selectedTargets,
+    projectSelected ? (selectedProject?.members.map((member) => member.project) ?? []) : null,
+  );
+  const canWrite =
+    targets.length > 0 &&
+    targets.every((target) => writableIds.has(target.environment.environmentId));
+  const baseDisabled = !canWrite || props.pending || targets.length === 0 || projectSelected;
+  const managedNewProjects = managedSettingReason(targets, ["newProjectsDirectory"], m);
+  const managedAddProject = managedSettingReason(targets, ["addProjectBaseDirectory"], m);
+  const writeSettings = useSettingsWriter();
+
+  return (
+    <NewProjectsSettingsSection
+      environments={selectedTargets}
+      newProjectsDirectory={uniformMobileSetting(targets, "newProjectsDirectory")}
+      addProjectBaseDirectory={uniformMobileSetting(targets, "addProjectBaseDirectory")}
+      disabled={{
+        newProjectsDirectory: baseDisabled || managedNewProjects !== undefined,
+        addProjectBaseDirectory: baseDisabled || managedAddProject !== undefined,
+      }}
+      managedReason={{
+        newProjectsDirectory: managedNewProjects,
+        addProjectBaseDirectory: managedAddProject,
+      }}
+      projectSelected={projectSelected}
+      pending={props.pending}
+      onChangeScoped={props.write}
+      onSaveSingleHost={async (environmentId, patch) => {
+        if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return false;
+        return writeSettings(targets, [{ environmentId, patch }]);
+      }}
+    />
+  );
+}
 
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
