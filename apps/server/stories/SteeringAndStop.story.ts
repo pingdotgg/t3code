@@ -384,6 +384,44 @@ describe("Spec: Steering & Completion Races", () => {
   });
 
   it.effect(
+    "[#66467] keeps queue order when a promoted queued message is declined by the provider",
+    () => {
+      const t1 = Thread.ref("declined-promotion-head");
+      const t2 = Thread.ref("declined-promotion-middle");
+      return story(
+        // Promoting the first queued message and having it declined keeps it ahead of "two".
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "one")),
+        Story.when(Thread.queue(t1, "two")),
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "one" }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "one"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "two"),
+        Story.emit(Provider.turnCompleted(t1)),
+
+        // Promoting a middle queued message and having it declined keeps it between "zero" and "two".
+        Story.runningTurn(t2, "first"),
+        Story.when(Thread.queue(t2, "zero")),
+        Story.when(Thread.queue(t2, "one")),
+        Story.when(Thread.queue(t2, "two")),
+        Story.when(Thread.promoteQueued(t2, 1)),
+        Story.call(Provider.steerTurn, { threadId: t2, text: "one" }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.emit(Provider.turnCompleted(t2)),
+        Story.turnStarts(t2, "zero"),
+        Story.emit(Provider.turnCompleted(t2)),
+        Story.turnStarts(t2, "one"),
+        Story.emit(Provider.turnCompleted(t2)),
+        Story.turnStarts(t2, "two"),
+        Story.emit(Provider.turnCompleted(t2)),
+      );
+    },
+  );
+
+  it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {
       const t1 = Thread.ref("runtime-request-respond");

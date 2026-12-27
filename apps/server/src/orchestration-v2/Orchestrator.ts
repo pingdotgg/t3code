@@ -8148,6 +8148,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
     readonly stopRuledOut?: boolean;
+    readonly steerFollowUpAfterRunOrdinal?: number;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -8477,10 +8478,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerTurnId: providerTurn.id,
             messageId: input.messageId,
             ...(steerCarriesSelection ? { modelSelection: input.modelSelection } : {}),
-            steerFollowUpAfterRunOrdinal: Math.max(
-              0,
-              ...input.projection.runs.map((run) => run.ordinal),
-            ),
+            steerFollowUpAfterRunOrdinal:
+              input.steerFollowUpAfterRunOrdinal ??
+              Math.max(0, ...input.projection.runs.map((run) => run.ordinal)),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
@@ -10234,6 +10234,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             item.type === "user_message" && item.ordinal < steerOrdinal ? [item.messageId] : [],
           ),
         );
+        const firstLaterQueuedPosition = Math.min(
+          Number.POSITIVE_INFINITY,
+          ...projection.runs
+            .filter(
+              (candidate) =>
+                candidate.status === "queued" &&
+                candidate.ordinal > afterRunOrdinal &&
+                !earlierSteerMessageIds.has(candidate.userMessageId),
+            )
+            .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
+        );
         steerFollowUpQueuePosition =
           Math.max(
             0,
@@ -10242,7 +10253,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (candidate) =>
                   candidate.status === "queued" &&
                   (candidate.ordinal <= afterRunOrdinal ||
-                    earlierSteerMessageIds.has(candidate.userMessageId)),
+                    (earlierSteerMessageIds.has(candidate.userMessageId) &&
+                      (candidate.queuePosition ?? candidate.ordinal) < firstLaterQueuedPosition)),
               )
               .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
           ) + 1;
@@ -15018,6 +15030,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (target !== undefined && !modelSelectionsEqual(target.modelSelection, modelSelection)) {
       projection = yield* loadRecords();
     }
+    const queuedPosition = queuedRun.queuePosition ?? queuedRun.ordinal;
+    const laterQueued = projection.runs.filter(
+      (candidate) =>
+        candidate.status === "queued" &&
+        candidate.id !== queuedRun.id &&
+        (candidate.queuePosition ?? candidate.ordinal) > queuedPosition,
+    );
+    const firstLaterOrdinal =
+      laterQueued.length === 0
+        ? Number.POSITIVE_INFINITY
+        : Math.min(...laterQueued.map((candidate) => candidate.ordinal));
+    const steerFollowUpAfterRunOrdinal = Math.max(
+      0,
+      ...projection.runs
+        .filter(
+          (candidate) =>
+            candidate.status === "queued" &&
+            candidate.id !== queuedRun.id &&
+            (candidate.queuePosition ?? candidate.ordinal) < queuedPosition &&
+            candidate.ordinal < firstLaterOrdinal,
+        )
+        .map((candidate) => candidate.ordinal),
+    );
     yield* dispatchSteerIntoRun({
       command,
       events,
@@ -15045,6 +15080,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { idleCompaction: queuedMessage.idleCompaction }),
       ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
       forceRestart: false,
+      steerFollowUpAfterRunOrdinal,
     });
   });
 
