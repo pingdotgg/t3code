@@ -15,7 +15,7 @@ import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
   readTailscaleServeRootHolder,
-  readTailscaleServesWebOnPort,
+  readTailscaleServePortIsShareable,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
@@ -482,11 +482,12 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
     // A listener the Serve config does not show may have sent the 404, and publishing would hide it.
+    // Publishing would also end another app's Funnel on this port.
     if (existing._tag === "path-not-mounted") {
-      const servesWeb = yield* readTailscaleServesWebOnPort(input.servePort).pipe(
+      const shareable = yield* readTailscaleServePortIsShareable(input.servePort).pipe(
         Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
       );
-      if (!servesWeb) {
+      if (!shareable) {
         return yield* new ServePortOccupiedError({ servePort: input.servePort });
       }
     }

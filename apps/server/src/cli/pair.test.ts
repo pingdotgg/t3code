@@ -274,19 +274,25 @@ describe("t3 pair", () => {
   );
 
   // Tailscale itself answers 404 for a path without a handler, so a 404 does not mean the root is held.
-  // It may also come from a listener the Serve config does not show, which must keep the port.
+  // A listener the Serve config does not show must keep the port, and so must an app on Funnel, which
+  // `tailscale serve` would take off the internet.
   it.effect("publishes at the Serve root when another app only holds a sub-path", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const fetch = yield* FetchHttpClient.Fetch;
         const published: Array<ReadonlyArray<string>> = [];
-        const subPathConfig = JSON.stringify({
+        const subPath = {
           TCP: { "443": { HTTPS: true } },
           Web: {
             "host-a.tail.ts.net:443": {
               Handlers: { "/app": { Proxy: "http://127.0.0.1:9000" } },
             },
           },
+        };
+        const subPathConfig = JSON.stringify(subPath);
+        const funnelConfig = JSON.stringify({
+          ...subPath,
+          AllowFunnel: { "host-a.tail.ts.net:443": true },
         });
         let serveConfig = subPathConfig;
         let notFoundBody = "404 page not found\n";
@@ -340,12 +346,13 @@ describe("t3 pair", () => {
           }),
         );
 
-        for (const hidden of [
+        for (const held of [
           { config: "{}", body: "404 page not found\n" },
           { config: subPathConfig, body: "<center>nginx</center>" },
+          { config: funnelConfig, body: "404 page not found\n" },
         ]) {
-          serveConfig = hidden.config;
-          notFoundBody = hidden.body;
+          serveConfig = held.config;
+          notFoundBody = held.body;
           assert.instanceOf(yield* Effect.flip(pair), ServePortOccupiedError);
           assert.deepEqual(published, []);
         }
