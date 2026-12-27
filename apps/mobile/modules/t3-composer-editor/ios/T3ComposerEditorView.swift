@@ -656,6 +656,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
   private let textView = ComposerTextView(usingTextLayoutManager: false)
+  private let composerEdit = ComposerEdit()
   private let placeholderLabel = UILabel()
   private var placeholder = ""
   private var placeholderHint = ""
@@ -712,6 +713,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     clipsToBounds = true
     textView.clipsToBounds = true
     textView.delegate = self
+    textView.textStorage.delegate = composerEdit
     textView.textDropDelegate = self
     textView.backgroundColor = .clear
     textView.textContainerInset = .zero
@@ -1518,10 +1520,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       return
     }
     let draft = textView.serializedText()
-    let growth = draft.utf16.count - value.utf16.count
-    textView.resolveComposerFirstLetter(growth: growth) { lineStart, direction in
+    textView.resolveComposerFirstLetter(edit: composerEdit.range) { lineStart, direction in
+      if direction == .natural { return clearParagraphStyles && paragraphDirections.isEmpty ? paragraphStyle(.natural) : nil }
       if paragraphDirections.isEmpty {
-        guard direction == .rightToLeft else { return nil }
+        guard direction == .rightToLeft || clearParagraphStyles else { return nil }
         clearParagraphStyles = true
       } else {
         let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)

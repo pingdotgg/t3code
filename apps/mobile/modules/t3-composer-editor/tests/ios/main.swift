@@ -99,6 +99,22 @@ do {
   let style = inline.editor.textStorage.attribute(.paragraphStyle, at: 6, effectiveRange: nil) as? NSParagraphStyle
   check(style?.baseWritingDirection == .rightToLeft, "Inline code changed the paragraph direction")
 
+  let between = paragraphEditor("שלום\n`1`  `2`", caret: 9, ranges: [hebrew, ["start": 5, "end": 13, "direction": "rtl"]])
+  between.editor.insertText("H")
+  check(between.editor.caretRect(for: between.editor.endOfDocument).minX < between.bounds.midX, "Separate spans hid prose")
+
+  let replacement = paragraphEditor("שלום\n123", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
+  replacement.editor.selectedRange = NSRange(location: 5, length: 3)
+  replacement.editor.insertText("Hello")
+  check(replacement.editor.caretRect(for: replacement.editor.endOfDocument).minX < replacement.bounds.midX, "Replacement waited for JS")
+
+  for paste in ["https://example.com", "Hello שלום עולם טוב"] {
+    let pasted = paragraphEditor("שלום\n", caret: 5, ranges: [hebrew, ["start": 5, "end": 5, "direction": "rtl"]])
+    pasted.editor.insertText(paste)
+    let pastedStyle = pasted.editor.textStorage.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle
+    check(pastedStyle?.baseWritingDirection == .rightToLeft, "Paste overrode inherited direction")
+  }
+
   for closed in [false, true] {
     let text = closed ? "```\na\n```" : "```\na"
     let end = text.utf16.count
@@ -115,8 +131,9 @@ do {
   let view = paragraphEditor("12 ", caret: 3, ranges: [])
   view.editor.insertText("נ")
   view.editor.deleteBackward()
-  view.setControlledDocumentJson(document("12 ", revision: 2, isNativeEcho: true))
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "The deletion kept a provisional RTL style")
   view.editor.insertText("Hello")
+  check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "English waited for the echo")
   view.setControlledDocumentJson(document("12 Hello", revision: 3, isNativeEcho: true))
   check(view.editor.caretRect(for: view.editor.endOfDocument).minX < view.bounds.midX, "Deleted RTL letter left its style behind")
 }
