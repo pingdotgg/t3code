@@ -1,6 +1,6 @@
-// A project bound to a standalone tracker (Linear) in settings lists it beside its git host's.
-// References outside the project's own repositories (upstream and fork) may be read on the host,
-// but every write must pass through requireWritable.
+// Standalone tracker bindings list beside the project's root and tracked repositories.
+// Each Git repository contributes an issue scope and its own tracker working directory.
+// Same-host references outside those scopes remain read-only.
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -122,9 +122,13 @@ interface ProjectTrackerBinding {
   readonly accountId: IssueTrackerAccountId | null;
 }
 
-/** A project the registry has a tracker for, ready to serve reads and writes. */
-interface SupportedProject extends ProjectTrackerBinding {
+/** A project tracker scope checked out in one repository folder. */
+interface ProjectTrackerCandidate extends ProjectTrackerBinding {
   readonly project: OrchestrationProjectShell;
+}
+
+/** A project the registry has a tracker for, ready to serve reads and writes. */
+interface SupportedProject extends ProjectTrackerCandidate {
   readonly api: IssueTrackerApi;
 }
 
@@ -134,9 +138,10 @@ interface SupportedProject extends ProjectTrackerBinding {
  */
 function resolveGitHostBindings(
   project: OrchestrationProjectShell,
-): ReadonlyArray<ProjectTrackerBinding> {
+): ReadonlyArray<ProjectTrackerCandidate> {
   return sourceControlDefinitions.issueBindings(project.repositoryIdentity).map((binding) => ({
     ...binding,
+    project,
     tracker: IssueTrackerKind.make(binding.tracker),
     accountId: null,
   }));
@@ -293,6 +298,7 @@ const make = Effect.gen(function* () {
     );
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
+    project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
   ) {
     if (binding === undefined) return [];
@@ -301,6 +307,7 @@ const make = Effect.gen(function* () {
     const host = api.standalone.host;
     const accountId = binding.accountId ?? null;
     return issueTrackerBindingScopes(binding).map((scope) => ({
+      project,
       tracker: binding.tracker,
       host,
       scope,
@@ -309,20 +316,39 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * A project can group several repositories; tracker calls use the matching folder as cwd.
+   * Its standalone tracker binding is shared by every repository in the project.
    */
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
     binding: IssueTrackerProjectBinding | undefined,
   ) =>
     (project.repositoryIdentity != null
-      ? Effect.succeed(project.repositoryIdentity)
-      : repositoryIdentities.resolve(project.workspaceRoot).pipe(Effect.orElseSucceed(() => null))
+      ? Effect.succeed(project)
+      : repositoryIdentities.resolve(project.workspaceRoot).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+        )
     ).pipe(
-      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
+      Effect.zipWith(
+        Effect.forEach(
+          project.trackedFolders ?? [],
+          (folder) =>
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+              ),
+            ),
+          { concurrency: SCOPE_CONCURRENCY },
+        ),
+        (rootProject, trackedProjects) => [rootProject, ...trackedProjects.flat()],
+      ),
+      Effect.zipWith(resolveStandaloneBindings(project, binding), (repositories, standalone) => [
         ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
+        ...repositories.flatMap(resolveGitHostBindings),
       ]),
     );
 
@@ -365,12 +391,7 @@ const make = Effect.gen(function* () {
           );
           return yield* Effect.forEach(
             shells,
-            (project) =>
-              resolveProjectTracker(project, bound.get(project.id)).pipe(
-                Effect.map((candidates) =>
-                  candidates.map((candidate) => ({ project, ...candidate })),
-                ),
-              ),
+            (project) => resolveProjectTracker(project, bound.get(project.id)),
             { concurrency: SCOPE_CONCURRENCY },
           );
         }),
@@ -449,10 +470,9 @@ const make = Effect.gen(function* () {
   };
 
   /**
-   * The project whose checkout and credentials serve a reference, and whether the reference is
-   * one of the project's own scopes. A reference naming another scope on the same tracker and
-   * host is served by the project but marked read-only. A project with two trackers serves the
-   * one the reference names, and one with no binding for a standalone tracker still serves it.
+   * Serves a reference through the project that owns it: a root or tracked repository scope is
+   * writable, another same-host scope is read-only, and the tracker the reference names leads.
+   * A standalone tracker with no binding is still served.
    */
   const requireProject = (
     ref: IssueScopeRef,
