@@ -54,12 +54,20 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
+/** Only what follows the last full reset can still be in effect. */
+function penAfter(text: string, linePen: Pen): Pen {
+  const reset = text.lastIndexOf(PLAIN_SGR);
+  let pen = reset === -1 ? linePen : {};
+  const live = reset === -1 ? text : text.slice(reset + PLAIN_SGR.length);
+  for (const [sequence] of live.matchAll(SGR)) pen = applySgr(pen, sequence);
+  return pen;
+}
+
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(line: string, linePen: Pen) {
   let pen = linePen;
   if (!CURSOR_MOVE.test(line)) {
-    for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: line, cursor: "", pen };
+    return { text: line, cursor: "", pen: penAfter(line, pen) };
   }
   const characters: Array<string> = [];
   const styles: Array<string> = [];
@@ -120,8 +128,11 @@ function foldTerminalOutput(
   // Ordinary logs need no per-line buffers. Only styles before the last line carry into it.
   if (!CURSOR_MOVE.test(complete)) {
     const settled = complete.slice(0, complete.lastIndexOf("\n") + 1);
-    for (const [sequence] of settled.matchAll(SGR)) pen = applySgr(pen, sequence);
-    return { text: complete.replaceAll("\r\n", "\n"), pending, linePen: pen };
+    return {
+      text: complete.replaceAll("\r\n", "\n"),
+      pending,
+      linePen: penAfter(settled, linePen),
+    };
   }
   const lines = complete.split("\n");
   const last = lines.pop() ?? "";
@@ -163,14 +174,13 @@ function keepTail(text: string, maxChars: number) {
 
 /** The style in effect after text cut from the front, and whether the cut lost more than styles. */
 function restoreStyle(dropped: string) {
-  let pen: Pen = {};
   // The restored style can be longer than what was cut, so lengths cannot show whether text was lost.
   let styleChars = 0;
-  for (const [sequence] of dropped.matchAll(SGR)) {
-    pen = applySgr(pen, sequence);
-    styleChars += sequence.length;
+  for (const match of dropped.matchAll(SGR)) {
+    if (match.index !== styleChars) break;
+    styleChars += match[0].length;
   }
-  const style = penSgr(pen);
+  const style = penSgr(penAfter(dropped, {}));
   return {
     style: style === PLAIN_SGR ? "" : style,
     truncated: dropped.length > styleChars,
@@ -407,6 +417,7 @@ interface Pen {
 
 /** One code per entry; the colon form of a colour also carries a colour space, which is dropped. */
 function sgrCodes(sequence: string): Array<number> {
+  if (!sequence.includes(":")) return sequence.slice(2, -1).split(";").map(Number);
   return sequence
     .slice(2, -1)
     .split(";")
@@ -514,6 +525,12 @@ function spanStyle(pen: Pen, palette: ReadonlyArray<string>): TerminalSpanStyle 
   return Object.keys(style).length === 0 ? null : style;
 }
 
+interface SpanFormat {
+  readonly pen: Pen;
+  /** Resolved when text first uses it. */
+  style: TerminalSpanStyle | null | undefined;
+}
+
 /** Caps styled spans at maxSpans, then emits one plain remainder to bound DOM/native nodes. */
 export function terminalOutputSpans(
   text: string,
@@ -521,20 +538,36 @@ export function terminalOutputSpans(
   maxSpans = 2_000,
 ): ReadonlyArray<TerminalSpan> {
   const spans: Array<TerminalSpan> = [];
-  let pen: Pen = {};
+  const plain: SpanFormat = { pen: {}, style: null };
+  // Logs repeat a few colours after resets, so each is resolved once.
+  const formats = new Map([
+    [PLAIN_SGR, plain],
+    [`${ESC}[m`, plain],
+  ]);
+  const styleOf = (format: SpanFormat) =>
+    format.style === undefined ? (format.style = spanStyle(format.pen, palette)) : format.style;
+  let format = plain;
   let cursor = 0;
   for (const match of text.matchAll(SGR)) {
     if (match.index > cursor) {
-      spans.push({ text: text.slice(cursor, match.index), style: spanStyle(pen, palette) });
+      spans.push({ text: text.slice(cursor, match.index), style: styleOf(format) });
     }
-    cursor = match.index + match[0].length;
-    pen = applySgr(pen, match[0]);
+    const sequence = match[0];
+    cursor = match.index + sequence.length;
     if (spans.length >= maxSpans) {
-      pen = {};
+      format = plain;
       break;
     }
+    const known = formats.get(sequence);
+    if (known !== undefined && (known === plain || format === plain)) {
+      format = known;
+      continue;
+    }
+    const next = { pen: applySgr(format.pen, sequence), style: undefined };
+    if (format === plain) formats.set(sequence, next);
+    format = next;
   }
   const rest = text.slice(cursor).replace(SGR, "");
-  if (rest !== "") spans.push({ text: rest, style: spanStyle(pen, palette) });
+  if (rest !== "") spans.push({ text: rest, style: styleOf(format) });
   return spans;
 }
