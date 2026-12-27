@@ -204,9 +204,10 @@ const make = Effect.gen(function* () {
     // A result can wake the thread until its delivery is disposed, and a woken turn can delegate
     // again, so this looks again until it finds nothing new.
     while (true) {
+      // Tasks are read first: once a wake has taken a task's result, the later read finds its run.
+      const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
       const runs = yield* readOwnRuns();
       const ownRunIds = new Set(runs.map((run) => run.id));
-      const { subagents } = yield* threads.getThreadRecords(threadId, ["subagents"]);
       const newRuns = runs.filter((run) => !interrupted.has(run.id));
       const newTasks = subagents.filter(
         (task) =>
