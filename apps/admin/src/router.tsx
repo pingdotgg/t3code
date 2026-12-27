@@ -14,9 +14,11 @@ import { AppShell } from "./components/AppShell";
 import { SessionGate } from "./components/SessionGate";
 import { AuditLogsPage } from "./pages/AuditLogs";
 import { EnvironmentsPage } from "./pages/Environments";
+import { IssuesPage } from "./pages/Issues";
 import { OrganizationsPage } from "./pages/Organizations";
 import { OverviewPage } from "./pages/Overview";
 import { SharedThreadsPage } from "./pages/SharedThreads";
+import { SsoProvidersPage } from "./pages/SsoProviders";
 import { UsersPage } from "./pages/Users";
 
 /** Anyone can edit a URL: what is not a filled-in string is no filter. */
@@ -73,11 +75,22 @@ const sharedThreadsRoute = createRoute({
   path: "/shared-threads",
   component: SharedThreadsPage,
 });
+const issuesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/issues",
+  validateSearch: (search): { scope?: string | undefined } => ({ scope: text(search.scope) }),
+  component: IssuesPage,
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/users",
   validateSearch: (search): { query?: string | undefined } => ({ query: text(search.query) }),
   component: UsersPage,
+});
+const ssoRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sso",
+  component: SsoProvidersPage,
 });
 const auditLogsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -96,7 +109,9 @@ const routeTree = rootRoute.addChildren([
   organizationsRoute,
   environmentsRoute,
   sharedThreadsRoute,
+  issuesRoute,
   usersRoute,
+  ssoRoute,
   auditLogsRoute,
 ]);
 

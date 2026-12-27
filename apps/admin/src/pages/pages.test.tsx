@@ -5,6 +5,7 @@ import {
   AT,
   buttonTag,
   fakeCloud,
+  formOf,
   openPage,
   refusal,
 } from "../testkit/admin";
@@ -21,9 +22,9 @@ import { inviteLink } from "../lib/inviteLink";
 import { auditLogsQuery } from "../lib/queries";
 import { AuditLogsPage } from "./AuditLogs";
 import { EnvironmentsPage } from "./Environments";
-import { Members } from "./Organizations";
+import { Members, OrganizationsPage, suspendOrg, unsuspendOrg } from "./Organizations";
 import { revokeSharedThread, SharedThreadsPage } from "./SharedThreads";
-import { UsersPage } from "./Users";
+import { createUser, deleteUser, resetPassword, UsersPage } from "./Users";
 
 const orgId = CabriCodeOrgId.make("org_acme");
 const member = (name: string, role: string, banned = false) => ({
@@ -225,6 +226,122 @@ describe("invitation links", () => {
     const html = renderToString(<CopyLink label="Link" url={url} />);
     expect(html).toContain(`value="${url}"`);
     expect(html).toContain("Copy");
+  });
+});
+
+describe("suspending an organization", () => {
+  const org = (suspendedReason: string | null, suspendedAt: string | null) => ({
+    id: orgId,
+    name: "Acme",
+    slug: "acme",
+    createdAt: AT,
+    memberCount: 1,
+    environmentCount: 0,
+    suspendedAt,
+    suspendedReason,
+  });
+  const members = {
+    "GET /v1/admin/orgs/org_acme/members": () => Response.json({ members: [] }),
+  };
+
+  it("sends the reason, shows it, and is undone", async () => {
+    let current = org(null, null);
+    const cloud = fakeCloud({
+      ...asSuperadmin,
+      ...members,
+      "GET /v1/admin/orgs": () => Response.json({ orgs: [current] }),
+      "POST /v1/admin/orgs/org_acme/suspend": ({ body }) => {
+        current = org((body as { reason: string | null }).reason, AT);
+        return Response.json(current);
+      },
+      "POST /v1/admin/orgs/org_acme/unsuspend": () => {
+        current = org(null, null);
+        return Response.json(current);
+      },
+    });
+    const page = await openPage("/organizations?org=org_acme", OrganizationsPage);
+    expect(buttonTag(await page.html(), "Suspend Acme")).toBeDefined();
+
+    await page.mutate(() => suspendOrg(orgId, formOf({ reason: " Unpaid invoice " })));
+    const suspended = await page.html();
+    expect(suspended).toContain("Reason: Unpaid invoice");
+    expect(buttonTag(suspended, "Suspend Acme")).toBeUndefined();
+    expect(buttonTag(suspended, "Unsuspend Acme")).toBeDefined();
+
+    await page.mutate(() => unsuspendOrg(orgId));
+    expect(await page.html()).not.toContain("Suspended");
+
+    await page.mutate(() => suspendOrg(orgId, formOf({ reason: "  " })));
+    expect(cloud.to("POST /v1/admin/orgs/org_acme/suspend").at(-1)?.body).toEqual({ reason: null });
+    expect(await page.html()).toContain("No reason was given.");
+  });
+
+  it("is not offered to the organization's own admins, who still see why", async () => {
+    fakeCloud({
+      ...asOrgAdmin,
+      ...members,
+      "GET /v1/admin/orgs": () => Response.json({ orgs: [org("Unpaid invoice", AT)] }),
+    });
+    const html = await (await openPage("/organizations?org=org_acme", OrganizationsPage)).html();
+    expect(html).toContain("Reason: Unpaid invoice");
+    expect(buttonTag(html, "Unsuspend Acme")).toBeUndefined();
+  });
+});
+
+describe("managing accounts", () => {
+  const account = (name: string) => ({
+    id: `user_${name}`,
+    email: `${name}@example.test`,
+    name,
+    instanceRole: "user",
+    banned: false,
+    banReason: null,
+    createdAt: AT,
+    activeSessionCount: 0,
+    orgCount: 0,
+  });
+
+  it("creates one, resets its password, and deletes it", async () => {
+    let items = [account("ada")];
+    const cloud = fakeCloud({
+      ...asSuperadmin,
+      "GET /v1/admin/users": () => Response.json({ items, nextCursor: null }),
+      "POST /v1/admin/users": () => {
+        items = [account("ada"), account("bob")];
+        return Response.json(account("bob"));
+      },
+      "POST /v1/admin/users/user_bob/reset-password": () =>
+        Response.json({ ok: true, revokedSessions: 2 }),
+      "DELETE /v1/admin/users/user_bob": () => {
+        items = [account("ada")];
+        return Response.json({ deleted: true });
+      },
+    });
+    const page = await openPage("/users", UsersPage);
+    expect(await page.html()).toContain("Create user");
+
+    // A password keeps the spaces it was typed with.
+    const typed = { email: " bob@example.test ", name: "Bob", password: " secret 1 " };
+    await page.mutate(() => createUser(formOf({ ...typed, orgId: "org_acme", role: "admin" })));
+    await page.mutate(() => createUser(formOf({ ...typed, orgId: "", role: "admin" })));
+    const sent = { email: "bob@example.test", name: "Bob", password: " secret 1 " };
+    expect(cloud.to("POST /v1/admin/users").map(({ body }) => body)).toEqual([
+      { ...sent, orgId: "org_acme", role: "admin" },
+      sent,
+    ]);
+
+    const html = await page.html();
+    for (const action of ["Reset the password of", "Delete"]) {
+      expect(buttonTag(html, `${action} bob@example.test`)).toBeDefined();
+      expect(buttonTag(html, `${action} ada@example.test`)).toBeUndefined();
+    }
+
+    await page.mutate(() => resetPassword("user_bob", formOf({ password: "new-secret" })));
+    expect(cloud.to("POST /v1/admin/users/user_bob/reset-password")[0]?.body).toEqual({
+      password: "new-secret",
+    });
+    await page.mutate(() => deleteUser("user_bob"));
+    expect(await page.html()).not.toContain("bob@example.test");
   });
 });
 

@@ -144,3 +144,12 @@ export const openPage = async (url: string, page: ComponentType) => {
 /** The opening tag of the button with this accessible name. */
 export const buttonTag = (html: string, name: string) =>
   html.match(/<button[^>]*>/gu)?.find((tag) => tag.includes(`aria-label="${name}"`));
+
+/** What a submitted form sends: a list for a field ticked more than once. */
+export const formOf = (values: Readonly<Record<string, string | ReadonlyArray<string>>>) => {
+  const fields = new FormData();
+  for (const [name, value] of Object.entries(values)) {
+    for (const entry of [value].flat()) fields.append(name, entry);
+  }
+  return fields;
+};

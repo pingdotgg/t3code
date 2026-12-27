@@ -14,7 +14,8 @@ export function Table({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="overflow-x-auto rounded-md border border-border bg-panel">
+    // Positioned, or the hidden text inside would widen the page instead of scrolling with it.
+    <div className="relative overflow-x-auto rounded-md border border-border bg-panel">
       <table aria-label={label} className="w-full border-collapse text-left">
         <thead>
           <tr className="border-b border-border text-xs text-muted-foreground">

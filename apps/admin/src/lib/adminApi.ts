@@ -4,6 +4,7 @@ import {
   CabriCodeConflictError,
   CabriCodeForbiddenError,
   CabriCodeNotFoundError,
+  CabriCodeRateLimitError,
   CabriCodeValidationError,
 } from "@t3tools/contracts/cabricodeCloud";
 import * as Clock from "effect/Clock";
@@ -30,6 +31,7 @@ const isAnswer = Schema.is(
     CabriCodeConflictError,
     CabriCodeForbiddenError,
     CabriCodeNotFoundError,
+    CabriCodeRateLimitError,
     CabriCodeValidationError,
   ]),
 );
