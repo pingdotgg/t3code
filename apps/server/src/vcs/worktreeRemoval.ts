@@ -135,6 +135,22 @@ export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval"
 });
 
 /**
+ * `removeWorktreeContents` names its aside `<worktree>.removing-` plus `mkdtemp`'s 6 characters,
+ * or plus a UUID for what it renames in one piece on a full disk.
+ */
+export const REMOVAL_ASIDE_NAME =
+  /^(.+)\.removing-(?:[A-Za-z0-9]{6}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+/** Under the state folder: one record per aside whose files all moved and that is not yet deleted. */
+export const REMOVAL_RECORDS_FOLDER = "worktree-removals";
+
+const activeRemovals = new Map<string, number>();
+
+export const isRemovalActiveForAside = (asidePath: string, path: Path.Path) => {
+  const match = REMOVAL_ASIDE_NAME.exec(path.resolve(asidePath));
+  return match !== null && activeRemovals.has(match[1]!);
+};
+
+/**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
  * for minutes. A child process removes the folders instead, or leaves them as they were and
  * returns why (see `worktreeContentsWorker.ts`).
@@ -174,6 +190,38 @@ const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function*
     ? undefined
     : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
 }, Effect.scoped);
+
+const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (
+  worktreePath: string,
+  mark: string,
+  removalRecords: string,
+) {
+  const path = yield* Path.Path;
+  const key = path.resolve(worktreePath);
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      activeRemovals.set(key, (activeRemovals.get(key) ?? 0) + 1);
+    }),
+    () =>
+      runRemovalWorker([
+        "__remove-worktree-contents",
+        worktreePath,
+        mark,
+        String(process.pid),
+        removalRecords,
+      ]),
+    () =>
+      Effect.sync(() => {
+        const next = (activeRemovals.get(key) ?? 1) - 1;
+        if (next <= 0) activeRemovals.delete(key);
+        else activeRemovals.set(key, next);
+      }),
+  );
+});
+
+/** Deletes a `.removing-*` folder a removal left behind; returns why it could not. */
+export const removeLeftoverFolder = (folder: string) =>
+  runRemovalWorker(["__remove-leftover-contents", folder]);
 
 export class RebuildableFoldersRemovalError extends Schema.TaggedError<RebuildableFoldersRemovalError>()(
   "RebuildableFoldersRemovalError",
@@ -216,6 +264,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  /** `REMOVAL_RECORDS_FOLDER` in the server's state folder. */
+  readonly removalRecords: string;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -414,12 +464,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* runRemovalWorker([
-    "__remove-worktree-contents",
+  const folderFailure = yield* removeFolder(
     worktreePath,
     path.join(adminDir, REMOVAL_MARK),
-    String(process.pid),
-  ]).pipe(
+    input.removalRecords,
+  ).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),

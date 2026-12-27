@@ -19,12 +19,26 @@ export async function runCliCommand() {
   extendConnectionAttemptTimeout();
   if (command === "__remove-worktree-contents") {
     const { removeWorktreeContents } = await import("./vcs/worktreeContentsWorker.ts");
-    removeWorktreeContents(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
+    removeWorktreeContents(
+      process.argv[3]!,
+      process.argv[4]!,
+      Number(process.argv[5]),
+      process.argv[6]!,
+    );
   } else if (command === "__remove-rebuildable-folders") {
     const { removeRebuildableFolders } = await import("./vcs/worktreeContentsWorker.ts");
     const { text } = await import("node:stream/consumers");
     // A worktree can hold more folders than fit in a Windows command line.
     removeRebuildableFolders(JSON.parse(await text(process.stdin)) as string[]);
+  } else if (command === "__remove-leftover-contents") {
+    const { removeLeftoverContents } = await import("./vcs/worktreeContentsWorker.ts");
+    try {
+      removeLeftoverContents(process.argv[3]!);
+    } catch (error) {
+      // Storage cleanup reports this as the reason, so the message without a stack.
+      process.stderr.write(error instanceof Error ? error.message : String(error));
+      process.exitCode = 1;
+    }
   } else if (command === "__document-text") {
     const { extractOfficeText } = await import("./provider/officeText.ts");
     try {
