@@ -201,7 +201,7 @@ interface ClosingFenceLine {
   readonly length: number;
 }
 
-const UNCLOSED_FENCE = { "`": /`{3}/, "~": /(?<![^\s\uFFFC])~{3}/ };
+const UNCLOSED_FENCE = /`{3}|(?<![^\s\uFFFC])~{3}/;
 
 /**
  * Matches a trailing opening fence (` ```lang ` or ` ~~~lang `) at the end of `text`,
@@ -466,8 +466,7 @@ function parseTrailingOpeningFence(doc: ProseMirrorNode, $end: ResolvedPos) {
   const open = maskEscapedAndClosed(before + text, boundaries);
   const match = matchTrailingFence(open, before.length + lastStart);
   if (!match) return null;
-  const delimiter = match.fence[0] as "`" | "~";
-  if (UNCLOSED_FENCE[delimiter].test(open.slice(0, match.index))) return null;
+  if (UNCLOSED_FENCE.test(open.slice(0, match.index))) return null;
   return {
     fence: match.fence,
     language: match.language,

@@ -317,6 +317,8 @@ describe("convertCodeFenceOnEnter", () => {
 
   it.each([
     ["```js\nx\n````\n```ts", "```", "ts"],
+    ["~~~js\nx\n~~~\ntext ```ts", "```", "ts"],
+    ["```js\nx\n```\ntext ~~~py", "~~~", "py"],
     ["hello~~~\ncheck this ~~~py", "~~~", "py"],
     ["~~~js\n~~~not-a-close\n~~~\ntext ~~~py", "~~~", "py"],
     ["```js\n```not-a-close\n```\ntext ```ts", "```", "ts"],
@@ -324,6 +326,19 @@ describe("convertCodeFenceOnEnter", () => {
     for (const editor of [paragraphEditor(text), hardBreakEditor(text)]) {
       expect(convert(editor)).toBe(true);
       expect(editor.state.doc.lastChild!.attrs).toMatchObject({ fence, language });
+    }
+  });
+
+  it.each([
+    "~~~js\ntext ```ts",
+    "```js\ntext ~~~ts",
+    "~~~js\n```\ntext ```ts",
+    "```js\n~~~\ntext ~~~ts",
+  ])("keeps a different trailing delimiter inside the open fence in %j", (text) => {
+    for (const editor of [paragraphEditor(text), hardBreakEditor(text)]) {
+      const before = editor.state.doc.toJSON();
+      expect(convert(editor)).toBe(false);
+      expect(editor.state.doc.toJSON()).toEqual(before);
     }
   });
 
