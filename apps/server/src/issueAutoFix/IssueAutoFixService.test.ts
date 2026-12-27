@@ -1228,6 +1228,53 @@ it.effect(
       );
       expect(claim8AfterDeleteSweep.stdout.trim()).toBe("");
       expect(claim9AfterDeleteSweep.stdout.trim()).toBe("");
+
+      a.entries.push(issue("10", "[BUG] Multiple destinations"));
+      const mirror = path.join(root, "mirror.git");
+      const ref = "refs/heads/autofix/claims/10";
+      const claimOn = (repo: string) => runGit("ls-remote", "--refs", repo, ref);
+      yield* runGit("init", "--bare", mirror);
+      yield* runGit("-C", "A", "remote", "set-url", "--push", "--add", "origin", mirror);
+      const mirrored = (yield* serviceA.enqueueIssues({
+        ruleId: ruleA,
+        issueKeys: [10],
+        skipDebounce: true,
+      })).runs[0]!;
+      expect(mirrored.status).toBe("running");
+      yield* runGit("--git-dir", mirror, "config", "receive.denyDeletes", "true");
+      const partial = yield* serviceA.cancelRun({ runId: mirrored.id });
+      expect((yield* claimOn(origin)).stdout).toBe("");
+      expect((yield* claimOn(mirror)).stdout.trim()).toBe(mirrored.claimCommitSha + "\t" + ref);
+      expect(partial.claimCommitSha).toBe(mirrored.claimCommitSha);
+      yield* runGit("--git-dir", mirror, "config", "receive.denyDeletes", "false");
+      yield* TestClock.adjust("20 seconds");
+      yield* serviceA.sweep();
+      expect((yield* claimOn(mirror)).stdout).toBe("");
+      const afterSweep = (yield* serviceA.listRuns({})).runs.find((run) => run.id === partial.id);
+      expect(afterSweep?.claimRef).toBeNull();
+
+      // The second destination already belongs to another host. Undo only our partial acquisition.
+      yield* runGit("-C", "B", "push", mirror, "HEAD:" + ref);
+      const duplicate = yield* serviceA.retryRun({ runId: mirrored.id });
+      expect(duplicate.status).toBe("duplicate");
+      expect((yield* claimOn(origin)).stdout).toBe("");
+      expect((yield* claimOn(mirror)).stdout).not.toBe("");
+      yield* runGit("-C", "B", "push", mirror, ":" + ref);
+
+      // Reusing the resolved push URL for a fetch would rewrite it again to the empty mirror.
+      yield* runGit("-C", "A", "config", "--unset-all", "remote.origin.pushurl");
+      yield* runGit("-C", "A", "remote", "set-url", "origin", "alias:app");
+      yield* runGit("-C", "A", "config", "url." + origin + ".pushInsteadOf", "alias:app");
+      yield* runGit("-C", "A", "config", "url." + mirror + ".insteadOf", origin);
+      const rewritten = yield* serviceA.retryRun({ runId: mirrored.id });
+      expect(rewritten.status).toBe("running");
+      yield* runGit("--git-dir", origin, "config", "receive.denyDeletes", "true");
+      const refused = yield* serviceA.cancelRun({ runId: rewritten.id });
+      expect(refused.claimCommitSha).toBe(rewritten.claimCommitSha);
+      yield* runGit("--git-dir", origin, "config", "receive.denyDeletes", "false");
+      yield* TestClock.adjust("20 seconds");
+      yield* serviceA.sweep();
+      expect((yield* claimOn(origin)).stdout).toBe("");
     }).pipe(Effect.provide(a.layer));
   },
 );

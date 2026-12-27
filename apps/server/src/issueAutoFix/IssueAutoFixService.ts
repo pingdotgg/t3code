@@ -572,7 +572,14 @@ const make = Effect.gen(function* () {
       run.status === "launching" && run.threadId && (yield* workflow.getThreadShell(run.threadId));
     const decision = recovering ? "local" : yield* preferred(rule, run.issue);
     const claim = decision === "claim" ? yield* workflow.claimIssue(current, rule) : null;
-    if (decision === "blocked" || (decision === "claim" && claim === null)) {
+    if (decision === "blocked" || (decision === "claim" && !claim?.complete)) {
+      if (claim) {
+        current = yield* releaseOwnedClaim({
+          ...current,
+          claimRef: claim.ref,
+          claimCommitSha: claim.commitSha,
+        });
+      }
       return yield* save(
         {
           ...current,

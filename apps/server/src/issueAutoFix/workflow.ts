@@ -234,24 +234,29 @@ export const makeWorkflow = Effect.gen(function* () {
       // The empty lease forbids even a fast-forward. Git also exits zero for an
       // identical ref, so only the porcelain '*' (new ref) grants ownership.
       const refspec = commitSha + ":" + ref;
-      const result = yield* git.execute({
-        cwd,
-        operation: "IssueAutoFixService.claimIssue",
-        args: [
-          "push",
-          "--porcelain",
-          "--no-follow-tags",
-          "--force-with-lease=" + ref + ":",
-          "origin",
-          refspec,
-        ],
-        timeoutMs: 15000,
-        maxOutputBytes: 4096,
-      });
-      return !result.stdoutTruncated &&
-        result.stdout.split("\n").some((line) => line.startsWith("*\t" + refspec + "\t"))
-        ? { ref, commitSha }
-        : null;
+      const result = yield* git
+        .execute({
+          cwd,
+          operation: "IssueAutoFixService.claimIssue",
+          args: [
+            "push",
+            "--porcelain",
+            "--no-follow-tags",
+            "--force-with-lease=" + ref + ":",
+            "origin",
+            refspec,
+          ],
+          allowNonZeroExit: true,
+          timeoutMs: 15000,
+          maxOutputBytes: 4096,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      // A timeout or partial report can hide a successful push to an earlier destination.
+      if (!result || result.stdoutTruncated) return { ref, commitSha, complete: false };
+      const created = result.stdout
+        .split("\n")
+        .some((line) => line.startsWith("*\t" + refspec + "\t"));
+      return created ? { ref, commitSha, complete: result.exitCode === 0 } : null;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -271,42 +276,43 @@ export const makeWorkflow = Effect.gen(function* () {
         operation: "IssueAutoFixService.releaseClaim",
         args: [
           "push",
+          "--porcelain",
           "--no-follow-tags",
           "--force-with-lease=" + claim.ref + ":" + claim.commitSha,
           "origin",
           ":" + claim.ref,
         ],
+        env: { LC_ALL: "C" },
+        allowNonZeroExit: true,
         timeoutMs: 15000,
         maxOutputBytes: 4096,
       })
       .pipe(Effect.result);
-    if (pushed._tag === "Success") return "released";
-    const pushTarget = yield* git
+    if (pushed._tag === "Failure") return "transient_error";
+    if (pushed.success.exitCode === 0) return "released";
+    if (pushed.success.stdoutTruncated) return "transient_error";
+    // Git reports one leased delete per push URL. Checking a resolved URL with ls-remote
+    // can apply insteadOf a second time and inspect a different repository.
+    const settled = pushed.success.stdout
+      .split(/\r?\n/u)
+      .filter(
+        (line) =>
+          line.startsWith("-\t:" + claim.ref + "\t") ||
+          line === "!\t(delete):" + claim.ref + "\t[rejected] (stale info)",
+      );
+    if (!settled.length) return "transient_error";
+    const targets = yield* git
       .execute({
         cwd,
         operation: "IssueAutoFixService.resolveClaimPushUrl",
-        args: ["remote", "get-url", "--push", "origin"],
+        args: ["remote", "get-url", "--push", "--all", "origin"],
         timeoutMs: 10000,
         maxOutputBytes: 4096,
       })
-      .pipe(
-        Effect.map((result) => result.stdout.trim() || "origin"),
-        Effect.orElseSucceed(() => "origin"),
-      );
-    const remote = yield* git
-      .execute({
-        cwd,
-        operation: "IssueAutoFixService.verifyClaimOwner",
-        args: ["ls-remote", "--refs", pushTarget, claim.ref],
-        timeoutMs: 15000,
-        maxOutputBytes: 4096,
-      })
       .pipe(Effect.result);
-    if (remote._tag === "Failure") return "transient_error";
-    const line = remote.success.stdout.trim();
-    if (!line) return "not_owned";
-    const remoteSha = line.split(/\s+/u)[0] ?? "";
-    return remoteSha !== claim.commitSha ? "not_owned" : "transient_error";
+    if (targets._tag === "Failure" || targets.success.stdoutTruncated) return "transient_error";
+    const count = targets.success.stdout.split(/\r?\n/u).filter(Boolean).length;
+    return settled.length === count ? "not_owned" : "transient_error";
   });
 
   const launch = Effect.fn("IssueAutoFixService.launch")(function* (
