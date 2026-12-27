@@ -15,6 +15,7 @@ import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -278,8 +279,12 @@ export const make = Effect.gen(function* () {
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
   const refreshLock = yield* Semaphore.make(1);
+  // Set by a read that ran early, when a client returned. A complete one starts the interval over.
+  // Otherwise the timer is left alone and the tick it was due at reads again, past the throttle.
+  let returnReadComplete = false;
+  let readOnReturn: ReadonlySet<string> = new Set();
   const refreshSources = Effect.fn("UsageLimitSources.refresh")(
-    function* (automatic: boolean) {
+    function* (mode: "manual" | "scheduled" | "return") {
       const settings = yield* settingsService.getSettings.pipe(
         Effect.orElseSucceed((): ServerSettings | null => null),
       );
@@ -288,26 +293,46 @@ export const make = Effect.gen(function* () {
       );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const snapshots = yield* Effect.forEach(
+      const results = yield* Effect.forEach(
         entries,
         ([id, config]) => {
-          const last =
-            automatic && config.kind === "cliproxy"
-              ? previous.find((source) => source.id === id)
-              : undefined;
-          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
-            ? Effect.succeed(last)
-            : readSource(id as UsageLimitSourceId, config);
+          const last = mode === "manual" ? undefined : previous.find((source) => source.id === id);
+          const throttled =
+            last !== undefined &&
+            config.kind === "cliproxy" &&
+            now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS &&
+            !(mode === "scheduled" && readOnReturn.has(id));
+          if (throttled) return Effect.succeed({ snapshot: last, fresh: false });
+          return readSource(id as UsageLimitSourceId, config).pipe(
+            Effect.map((snapshot) =>
+              // A failed early read changes nothing, so the tick it was due at still reads.
+              mode === "return" && "error" in snapshot && last !== undefined
+                ? { snapshot: last, fresh: false }
+                : { snapshot, fresh: true },
+            ),
+          );
         },
         { concurrency: "unbounded" },
       );
-      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      if (mode !== "manual") {
+        returnReadComplete = mode === "return" && results.every((result) => result.fresh);
+        readOnReturn = new Set(
+          mode === "return" && !returnReadComplete
+            ? results.flatMap((result) => (result.fresh ? [result.snapshot.id] : []))
+            : [],
+        );
+      }
+      yield* publish(
+        keepLastGoodReadings(
+          yield* Ref.get(stateRef),
+          results.map((result) => result.snapshot),
+        ),
+      );
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
   );
-  const refresh = refreshSources(false);
-  const automaticRefresh = refreshSources(true);
+  const refresh = refreshSources("manual");
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
   const consumeResetCredit = Effect.fn("UsageLimitSources.consumeResetCredit")(function* (
@@ -380,37 +405,42 @@ export const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
   );
+  let readSkipped = false;
+  let resumeInterval: Duration.Duration | undefined;
   yield* Effect.forever(
-    interval.pipe(
-      Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
-      Effect.flatMap((wait) =>
+    Effect.gen(function* () {
+      const configured = yield* interval;
+      yield* Ref.set(lastInterval, Duration.toMillis(configured));
+      const wait = Duration.isPositive(configured)
+        ? (resumeInterval ?? configured)
+        : Duration.minutes(1);
+      resumeInterval = undefined;
+      const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(wait);
+      const woke = yield* Effect.raceFirst(
         // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
         Effect.raceFirst(
-          Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
-          Queue.take(intervalChanges).pipe(Effect.as(false)),
+          Effect.sleep(wait).pipe(Effect.as("tick" as const)),
+          Queue.take(intervalChanges).pipe(Effect.as("changed" as const)),
         ),
-      ),
-      Effect.flatMap((elapsed) => (elapsed ? interval : Effect.succeed(Duration.zero))),
-      Effect.flatMap((current) =>
-        Duration.isPositive(current)
-          ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
-          : Effect.undefined,
-      ),
-      // A read nobody wanted is not dropped: it runs when a client returns, and the interval
-      // starts over from there, so the hub read throttle sees one schedule.
-      Effect.filterOrElse(
-        (shouldRun) => shouldRun !== false,
-        () =>
-          Effect.raceFirst(
-            backgroundPolicy
+        // A read nobody wanted is not dropped: it also runs as soon as a client returns.
+        readSkipped
+          ? backgroundPolicy
               .awaitScopeWork({ type: "provider-status" })
-              .pipe(Effect.andThen(interval), Effect.map(Duration.isPositive)),
-            Queue.take(intervalChanges).pipe(Effect.as(false)),
-          ),
-      ),
-      Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
-      Effect.ignoreCause({ log: true }),
-    ),
+              .pipe(Effect.as("returned" as const))
+          : Effect.never,
+      );
+      if (woke === "changed" || !Duration.isPositive(yield* interval)) return;
+      if (woke === "tick") {
+        readSkipped = !(yield* backgroundPolicy.shouldRunScopeWork({ type: "provider-status" }));
+        if (!readSkipped) yield* refreshSources("scheduled");
+        return;
+      }
+      readSkipped = false;
+      yield* refreshSources("return");
+      if (!returnReadComplete) {
+        resumeInterval = Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis)));
+      }
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
   yield* refresh.pipe(Effect.forkScoped);

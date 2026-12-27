@@ -318,7 +318,7 @@ it.effect.each([
   }),
 );
 
-const skippedReadCatchesUp = (requests: Ref.Ref<number>) =>
+const skippedReadCatchesUp = (requests: Ref.Ref<number>, refreshedBeforeLeaving: boolean) =>
   Effect.gen(function* () {
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const reportForeground = Effect.gen(function* () {
@@ -337,57 +337,70 @@ const skippedReadCatchesUp = (requests: Ref.Ref<number>) =>
         },
       );
     });
-    yield* UsageLimitSources.make;
-    yield* TestClock.adjust("1 second");
-    const first = yield* Ref.get(requests);
-    expect(first).toBeGreaterThan(0);
+    const sources = yield* UsageLimitSources.make;
+    yield* TestClock.adjust("3 minutes");
+    if (refreshedBeforeLeaving) yield* sources.refresh;
+    const before = yield* Ref.get(requests);
+    expect(before).toBeGreaterThan(0);
 
-    // The five-minute read finds no client and waits for one.
-    yield* TestClock.adjust("7 minutes");
-    expect(yield* Ref.get(requests)).toBe(first);
+    // The five-minute read finds no client and is left for the return at seven minutes.
+    yield* TestClock.adjust("4 minutes");
+    expect(yield* Ref.get(requests)).toBe(before);
     yield* reportForeground;
     yield* TestClock.adjust("1 second");
     const returned = yield* Ref.get(requests);
-    expect(returned).toBeGreaterThan(first);
+    // A hub read four minutes ago is inside the read throttle, so the return reads nothing.
+    expect(returned > before).toBe(!refreshedBeforeLeaving);
 
-    // The interval starts over at the return, so the hub read throttle has passed by the next read.
-    yield* TestClock.adjust("298 seconds");
+    // A return that read starts the interval over; one that did not leaves the ten-minute read.
+    yield* TestClock.adjust(refreshedBeforeLeaving ? "178 seconds" : "298 seconds");
     yield* reportForeground;
     expect(yield* Ref.get(requests)).toBe(returned);
     yield* TestClock.adjust("2 seconds");
     expect(yield* Ref.get(requests)).toBeGreaterThan(returned);
   });
 
-it.effect.each([{ kind: "http" as const }, { kind: "cliproxy" as const }])(
-  "a $kind read skipped with no client runs when one returns, and the next an interval later",
-  ({ kind }) =>
-    Effect.gen(function* () {
-      const requests = yield* Ref.make(0);
-      const client = HttpClient.make((request) =>
-        Ref.update(requests, (count) => count + 1).pipe(
-          Effect.as(
-            HttpClientResponse.fromWeb(request, Response.json({ version: 1, accounts: [] })),
+it.effect.each([
+  { name: "an HTTP read", kind: "http" as const, refreshedBeforeLeaving: false },
+  { name: "a hub read", kind: "cliproxy" as const, refreshedBeforeLeaving: false },
+  { name: "a throttled hub read", kind: "cliproxy" as const, refreshedBeforeLeaving: true },
+])("$name skipped with no client runs when one returns", ({ kind, refreshedBeforeLeaving }) =>
+  Effect.gen(function* () {
+    const requests = yield* Ref.make(0);
+    const client = HttpClient.make((request) =>
+      Ref.update(requests, (count) => count + 1).pipe(
+        Effect.as(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              kind === "http"
+                ? { version: 1, accounts: [] }
+                : new URL(request.url).pathname.endsWith("/auth-files")
+                  ? { files: [{ id: "first.json", auth_index: "a", provider: "codex" }] }
+                  : { status_code: 200, body: JSON.stringify({ plan_type: "pro" }) },
+            ),
           ),
         ),
-      );
-      yield* skippedReadCatchesUp(requests).pipe(
-        Effect.provide(
-          layerUsageTestEnv(
-            {
-              usageLimitSources: {
-                [UsageLimitSourceId.make("quota")]: {
-                  kind,
-                  url: "https://quota.test/v1",
-                  managementKey: "test-token",
-                  enabled: true,
-                },
+      ),
+    );
+    yield* skippedReadCatchesUp(requests, refreshedBeforeLeaving).pipe(
+      Effect.provide(
+        layerUsageTestEnv(
+          {
+            usageLimitSources: {
+              [UsageLimitSourceId.make("quota")]: {
+                kind,
+                url: "https://quota.test/v1",
+                managementKey: "test-token",
+                enabled: true,
               },
             },
-            client,
-          ),
+          },
+          client,
         ),
-      );
-    }),
+      ),
+    );
+  }),
 );
 
 it.effect("reads a management key from its secret provider", () => {

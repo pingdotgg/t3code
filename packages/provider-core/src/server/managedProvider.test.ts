@@ -3,6 +3,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,7 +15,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
-import { makeManagedServerProvider } from "./managedProvider.ts";
+import { DeclineIntervalRead, makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -97,6 +98,8 @@ function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
   /** Background work is refused until this completes. */
   readonly demand?: Deferred.Deferred<void>;
+  /** False for a host whose demand comes back without waking a waiter, as after an unlock. */
+  readonly reportsDemand?: boolean;
   readonly settings?: Pick<ProviderHost.ProviderHost["Service"], "settings">["settings"];
   readonly awaitServerReady?: Effect.Effect<void>;
 }) {
@@ -120,7 +123,8 @@ function layerProviderHost(input: {
       ...(input.demand
         ? {
             shouldRunBackgroundWork: () => Deferred.isDone(input.demand!),
-            awaitBackgroundWork: () => Deferred.await(input.demand!),
+            awaitBackgroundWork: () =>
+              input.reportsDemand === false ? Effect.never : Deferred.await(input.demand!),
           }
         : { shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork) }),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
@@ -269,42 +273,52 @@ describe("makeManagedServerProvider", () => {
     ),
   );
 
-  it.effect(
-    "runs a skipped periodic check when demand returns, and the next an interval later",
-    () =>
-      Effect.gen(function* () {
-        const demand = yield* Deferred.make<void>();
-        const checkCalls = yield* Ref.make(0);
-        const checks = yield* Queue.unbounded<void>();
-        yield* makeManagedServerProvider<TestSettings>({
-          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
-          getSettings: Effect.succeed({ enabled: true }),
-          streamSettings: Stream.empty,
-          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
-          refreshOnInterval: () => true,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.update(checkCalls, (count) => count + 1).pipe(
-            Effect.andThen(Queue.offer(checks, undefined)),
-            Effect.as(refreshedSnapshot),
-          ),
-          refreshInterval: "10 seconds",
-        }).pipe(Effect.provide(layerProviderHost({ runBackgroundWork: false, demand })));
+  it.effect.each([
+    // The interval starts over at the return, so a provider's own read throttle has passed.
+    { name: "runs on return and restarts the interval", expected: [0, 15, 25] },
+    {
+      name: "runs on return and keeps the next check when it declined to read",
+      declines: true,
+      expected: [0, 15, 20],
+    },
+    {
+      name: "runs at the next interval when nothing reports the demand",
+      reportsDemand: false,
+      expected: [0, 20],
+    },
+  ])("a periodic check skipped without demand $name", ({ declines, reportsDemand, expected }) =>
+    Effect.gen(function* () {
+      const demand = yield* Deferred.make<void>();
+      const checkedAt = yield* Ref.make<ReadonlyArray<number>>([]);
+      yield* makeManagedServerProvider<TestSettings>({
+        resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+        getSettings: Effect.succeed({ enabled: true }),
+        streamSettings: Stream.empty,
+        haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+        refreshOnInterval: () => true,
+        initialSnapshot: () => Effect.succeed(initialSnapshot),
+        checkProvider: Effect.gen(function* () {
+          const seconds = (yield* Clock.currentTimeMillis) / 1000;
+          yield* Ref.update(checkedAt, (times) => [...times, seconds]);
+          if (declines) yield* yield* DeclineIntervalRead;
+          return refreshedSnapshot;
+        }),
+        refreshInterval: "10 seconds",
+      }).pipe(
+        Effect.provide(
+          layerProviderHost({
+            runBackgroundWork: false,
+            demand,
+            ...(reportsDemand === undefined ? {} : { reportsDemand }),
+          }),
+        ),
+      );
 
-        yield* Queue.take(checks);
-        yield* TestClock.adjust("15 seconds");
-        assert.strictEqual(yield* Ref.get(checkCalls), 1);
-
-        yield* Deferred.succeed(demand, undefined);
-        yield* Queue.take(checks);
-        assert.strictEqual(yield* Ref.get(checkCalls), 2);
-
-        // The interval starts over at the return, so a provider's own read throttle has passed.
-        yield* TestClock.adjust("9 seconds");
-        assert.strictEqual(yield* Ref.get(checkCalls), 2);
-        yield* TestClock.adjust("1 second");
-        yield* Queue.take(checks);
-        assert.strictEqual(yield* Ref.get(checkCalls), 3);
-      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+      yield* TestClock.adjust("15 seconds");
+      yield* Deferred.succeed(demand, undefined);
+      yield* TestClock.adjust("11 seconds");
+      assert.deepStrictEqual(yield* Ref.get(checkedAt), expected);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.effect("stops periodic recovery checks once the snapshot is ready", () =>

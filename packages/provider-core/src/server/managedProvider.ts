@@ -4,6 +4,7 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -76,6 +77,15 @@ const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
   defaultValue: () => false,
 });
+
+/**
+ * Run by a `checkProvider` that leaves out its usage read because one ran too recently. A check
+ * that ran early, when a client returned, then keeps the next scheduled check where it was.
+ */
+export const DeclineIntervalRead = Context.Reference<Effect.Effect<void>>(
+  "t3/provider/DeclineIntervalRead",
+  { defaultValue: () => Effect.void },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -674,17 +684,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     return genericDemand || instanceDemand ? "due" : "unwanted";
   });
 
-  // Completes with false when the interval or the retry delay changes while waiting.
   const awaitIntervalDemand = Effect.gen(function* () {
     const awaitBackgroundWork = host.awaitBackgroundWork;
-    if (awaitBackgroundWork === undefined) return false;
+    if (awaitBackgroundWork === undefined) return yield* Effect.never;
     const { instanceId } = (yield* Ref.get(snapshotStateRef)).snapshot;
     return yield* Effect.raceFirst(
-      Effect.raceFirst(
-        awaitBackgroundWork({ type: "provider-status" }),
-        awaitBackgroundWork({ type: "provider-status", instanceId }),
-      ).pipe(Effect.as(true)),
-      Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
+      awaitBackgroundWork({ type: "provider-status" }),
+      awaitBackgroundWork({ type: "provider-status", instanceId }),
     );
   });
 
@@ -719,52 +725,57 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     Effect.asVoid(applySnapshot(nextSettings)).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(Effect.forkScoped);
 
+  // A check nobody wanted is not dropped: it also runs as soon as a client returns. When that
+  // early check read usage the interval starts over from it, so read throttles see one schedule;
+  // when it declined to, the timer is left alone and the next scheduled check still reads.
+  let intervalCheckSkipped = false;
+  let resumeInterval: Duration.Duration | undefined;
   yield* Effect.forever(
-    Effect.all([getRefreshInterval, Ref.get(recheckPendingRef)]).pipe(
-      Effect.flatMap(([configuredInterval, recheckPending]) => {
-        const refreshInterval =
-          recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
-            ? FAILED_CHECK_RECHECK_DELAY
-            : configuredInterval;
+    Effect.gen(function* () {
+      const [configuredInterval, recheckPending] = yield* Effect.all([
+        getRefreshInterval,
+        Ref.get(recheckPendingRef),
+      ]);
+      const configured = Duration.fromInputUnsafe(configuredInterval);
+      const enabled = Duration.toMillis(configured) > 0;
+      const wait = !enabled
+        ? Duration.minutes(1)
+        : recheckPending
+          ? Duration.fromInputUnsafe(FAILED_CHECK_RECHECK_DELAY)
+          : (resumeInterval ?? configured);
+      resumeInterval = undefined;
+      const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(wait);
+      const woke = yield* Effect.raceFirst(
         // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
-        return Effect.raceFirst(
-          Effect.sleep(
-            Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
-              ? "60 seconds"
-              : refreshInterval,
-          ).pipe(Effect.as(true)),
-          Queue.take(refreshIntervalChanges).pipe(Effect.as(false)),
-        ).pipe(
-          Effect.flatMap((intervalElapsed) =>
-            intervalElapsed && Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) > 0
-              ? intervalCheck.pipe(
-                  // A check nobody wanted is not dropped: it runs when a client returns, and the
-                  // interval starts over from there, so read throttles and retries see one schedule.
-                  Effect.filterOrElse(
-                    (check) => check !== "unwanted",
-                    () =>
-                      awaitIntervalDemand.pipe(
-                        Effect.flatMap((wanted) =>
-                          wanted ? intervalCheck : Effect.succeed("idle"),
-                        ),
-                      ),
-                  ),
-                  Effect.flatMap((check) =>
-                    check === "due"
-                      ? Ref.set(recheckPendingRef, false).pipe(
-                          Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-                          ),
-                        )
-                      : Effect.void,
-                  ),
-                )
-              : Effect.void,
-          ),
-        );
-      }),
-      Effect.ignoreCause({ log: true }),
-    ),
+        Effect.raceFirst(
+          Effect.sleep(wait).pipe(Effect.as("tick" as const)),
+          Queue.take(refreshIntervalChanges).pipe(Effect.as("changed" as const)),
+        ),
+        intervalCheckSkipped
+          ? awaitIntervalDemand.pipe(Effect.as("returned" as const))
+          : Effect.never,
+      );
+      if (woke === "changed" || !enabled) return;
+      const check = yield* intervalCheck;
+      intervalCheckSkipped = woke === "tick" && check === "unwanted";
+      let declined = check !== "due";
+      if (check === "due") {
+        yield* Ref.set(recheckPendingRef, false);
+        yield* refreshSemaphore
+          .withPermits(1)(refreshOnInterval(!recheckPending))
+          .pipe(
+            Effect.provideService(
+              DeclineIntervalRead,
+              Effect.sync(() => {
+                declined = true;
+              }),
+            ),
+          );
+      }
+      if (woke === "returned" && declined) {
+        resumeInterval = Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis)));
+      }
+    }).pipe(Effect.ignoreCause({ log: true })),
   ).pipe(
     (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
     // Runs for the provider's lifetime; under this span every check would join one endless trace.

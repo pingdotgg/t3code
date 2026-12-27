@@ -62,7 +62,7 @@ function layerFor(
     }),
   );
   return BackgroundPolicy.layer.pipe(
-    Layer.provide(Layer.merge(layerHost, ServerSettings.layerTest(settingsOverrides))),
+    Layer.provideMerge(Layer.merge(layerHost, ServerSettings.layerTest(settingsOverrides))),
   );
 }
 
@@ -129,6 +129,36 @@ describe("BackgroundPolicy", () => {
         yield* report({});
         yield* Fiber.join(waiter);
       }).pipe(Effect.scoped, Effect.provide(layerFor(nominalHostPower))),
+  );
+
+  it.effect("an unfocused client's renewal wakes a scope waiter once the host is unlocked", () =>
+    Effect.gen(function* () {
+      const policy = yield* BackgroundPolicy.BackgroundPolicy;
+      const hostPower = yield* HostPowerMonitor.HostPowerMonitor;
+      const renew = policy.reportClientActivity(
+        AuthSessionId.make("session-1"),
+        RpcClientId.make(1),
+        makeReport({ focused: false, recentlyInteracted: false }),
+      );
+      yield* renew;
+      const waiter = yield* policy
+        .awaitScopeWork({ type: "vcs-status", cwd: "/repo" })
+        .pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      assert.isUndefined(waiter.pollUnsafe());
+
+      yield* hostPower.report({ ...nominalHostPower, stale: false });
+      yield* renew;
+      yield* Fiber.join(waiter);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerFor(
+          { ...nominalHostPower, locked: "true", stale: false },
+          { backgroundActivity: { profile: "performance", schemaVersion: 1, overrides: {} } },
+        ),
+      ),
+    ),
   );
 
   it.effect("host work follows host constraints without any client lease", () =>

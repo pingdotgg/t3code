@@ -34,6 +34,7 @@ import {
   parseSessionModeState,
 } from "@t3tools/provider-acp/server/sessionConfig";
 import {
+  DeclineIntervalRead,
   DeferringFailedCheck,
   makeManagedServerProvider,
 } from "@t3tools/provider-core/server/managedProvider";
@@ -400,7 +401,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       lastUsageReadAt !== undefined &&
       now - lastUsageReadAt < USAGE_REFRESH_INTERVAL_MS
     ) {
-      return;
+      return yield* yield* DeclineIntervalRead;
     }
     lastUsageReadAt = now;
     yield* FiberHandle.run(
