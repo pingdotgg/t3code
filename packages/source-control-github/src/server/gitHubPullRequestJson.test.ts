@@ -299,6 +299,39 @@ describe("pull request list decoding", () => {
     expect(batch.items).toHaveLength(1);
     expect(batch.rawCount).toBe(2);
   });
+
+  it.each([
+    ["only queued runs", "PENDING", { QUEUED: 2, SUCCESS: 1 }, {}, true],
+    ["an expected commit status", "EXPECTED", { SUCCESS: 1 }, { EXPECTED: 1 }, true],
+    ["a run in progress beside queued ones", "PENDING", { QUEUED: 1, IN_PROGRESS: 1 }, {}, false],
+    ["a pending commit status", "PENDING", { QUEUED: 1 }, { PENDING: 1 }, false],
+    ["a run that needs a person", "PENDING", { QUEUED: 1, ACTION_REQUIRED: 1 }, {}, false],
+    ["a failed run beside queued ones", "FAILURE", { QUEUED: 1, FAILURE: 1 }, {}, false],
+    ["no counts", "PENDING", null, null, false],
+  ] as const)("tells whether the checks only wait from %s", (_, state, runs, statuses, waits) => {
+    const counts = (byState: Readonly<Record<string, number>> | null) =>
+      byState && Object.entries(byState).map(([state, count]) => ({ state, count }));
+    const contexts = {
+      checkRunCountsByState: counts(runs),
+      statusContextCountsByState: counts(statuses),
+    };
+    const batch = expectSuccess(
+      decodePullRequestListJson(
+        listJson([
+          // Enterprise Server reads the rollup off the last commit, github.com off the row.
+          { commits: { nodes: [{ commit: { statusCheckRollup: { state, contexts } } }] } },
+          { statusCheckRollup: { state, contexts }, stack: null, stackEntry: null },
+          // A credential refused the counts, or a legacy server, leaves them out.
+          { checks: state },
+        ]),
+      ),
+    );
+    expect(batch.items.map((entry) => entry.checksWaiting)).toEqual([
+      waits || undefined,
+      waits || undefined,
+      undefined,
+    ]);
+  });
 });
 
 describe("pull request detail decoding", () => {

@@ -404,6 +404,11 @@ export const PullRequestListEntry = Schema.Struct({
   labels: Schema.Array(PullRequestLabel),
   reviewDecision: Schema.optional(PullRequestReviewDecision),
   checksState: Schema.optional(PullRequestChecksState),
+  /**
+   * True while `checksState` is pending and no check has started or needs a person. Belongs to
+   * the `checksState` it came with: absent means running or unknown, so replace both together.
+   */
+  checksWaiting: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
 });
@@ -594,6 +599,8 @@ export const PullRequestSummary = Schema.Struct({
   changedFiles: Schema.optional(NonNegativeInt),
   reviewDecision: Schema.optional(Schema.NullOr(PullRequestReviewDecision)),
   checksState: Schema.optional(Schema.NullOr(PullRequestChecksState)),
+  /** See `PullRequestListEntry.checksWaiting`. Read only where `checksState` is present. */
+  checksWaiting: Schema.optional(Schema.Boolean),
   mergeability: Schema.optional(PullRequestMergeability),
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Null when the host says the pull request is in no stack; absent when the read did not ask. */

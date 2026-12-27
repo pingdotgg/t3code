@@ -113,6 +113,8 @@ export interface ProviderChangeRequest {
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  /** True while pending checks have all yet to start. Hosts that cannot tell leave it out. */
+  readonly checksWaiting?: boolean | undefined;
   /** Absent where the host has no private change requests or names no visibility. */
   readonly visibility?: PullRequestVisibility;
 }
@@ -134,6 +136,8 @@ export interface ProviderChangeRequestSummary {
   readonly changedFiles?: number | undefined;
   readonly reviewDecision?: PullRequestReviewDecision | null | undefined;
   readonly checksState?: PullRequestChecksState | null | undefined;
+  /** True while pending checks have all yet to start. Hosts that cannot tell leave it out. */
+  readonly checksWaiting?: boolean | undefined;
   readonly mergeability?: PullRequestMergeability | undefined;
   readonly rebaseRequired?: boolean | undefined;
   /** Null means no stack; absent means not requested. */

@@ -32,6 +32,16 @@ fragment PullRequestCommitRollup on PullRequest {
       commit {
         statusCheckRollup {
           state
+          contexts @include(if: $detailedChecks) {
+            checkRunCountsByState {
+              state
+              count
+            }
+            statusContextCountsByState {
+              state
+              count
+            }
+          }
         }
       }
     }
@@ -59,7 +69,12 @@ fragment PullRequestSummaryFields on PullRequest {
   }
 }
 
-query PullRequestSummary($owner: String!, $name: String!, $number: Int!) {
+query PullRequestSummary(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $detailedChecks: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
@@ -72,7 +87,15 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFieldsBase
-      ...PullRequestCommitRollup
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+            }
+          }
+        }
+      }
       latestReviews(first: 20) {
         nodes {
           state
@@ -103,6 +126,14 @@ fragment SummaryChecks on StatusCheckRollup {
     }
     pageInfo {
       hasNextPage
+    }
+    checkRunCountsByState {
+      state
+      count
+    }
+    statusContextCountsByState {
+      state
+      count
     }
   }
 }

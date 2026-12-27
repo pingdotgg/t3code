@@ -439,6 +439,8 @@ export interface GitHubPullRequestListItem {
   readonly hasTeamReviewRequest: boolean;
   readonly labels: ReadonlyArray<PullRequestLabel>;
   readonly checksState: PullRequestChecksState | null;
+  /** Set only while `checksState` is pending and every unfinished check has yet to start. */
+  readonly checksWaiting?: true;
 }
 
 export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
@@ -861,6 +863,43 @@ function toChecks(
   return dedupeChecks(toCheckEntries(raw));
 }
 
+type StateCounts = ReadonlyArray<{ readonly state: string; readonly count: number }> | null;
+
+interface CheckStateCounts {
+  readonly checkRunCountsByState: StateCounts;
+  readonly statusContextCountsByState: StateCounts;
+}
+
+const countOf = (counts: StateCounts, ...states: ReadonlyArray<string>) =>
+  (counts ?? []).reduce((sum, { state, count }) => (states.includes(state) ? sum + count : sum), 0);
+
+/**
+ * Whether no check of a pending rollup has started, told from GitHub's counts where the checks
+ * themselves were not read. Draws the same line as `isWaitingCheck`: a pending commit status
+ * counts as running. The counts cannot tell a run held for deployment reviewers from a queued one.
+ */
+function hasOnlyWaitingChecks(
+  contexts: CheckStateCounts | null | undefined,
+  missingRequiredCheck = false,
+): boolean {
+  if (contexts?.checkRunCountsByState == null || contexts.statusContextCountsByState == null) {
+    return false;
+  }
+  const runs = contexts.checkRunCountsByState;
+  const statuses = contexts.statusContextCountsByState;
+  if (countOf(runs, "IN_PROGRESS", "ACTION_REQUIRED") > 0 || countOf(statuses, "PENDING") > 0) {
+    return false;
+  }
+  return (
+    missingRequiredCheck ||
+    countOf(runs, "QUEUED", "WAITING", "PENDING", "REQUESTED") > 0 ||
+    countOf(statuses, "EXPECTED") > 0
+  );
+}
+
+const waitingField = (waiting: boolean): { readonly checksWaiting?: true } =>
+  waiting ? { checksWaiting: true } : {};
+
 function isReviewVerdict(reviewState: string | null): boolean {
   switch (reviewState?.toUpperCase()) {
     case "APPROVED":
@@ -1081,6 +1120,11 @@ function toRow(
   const dotCom = decodeRowDotCom(entry);
   const stack = Exit.isSuccess(dotCom) ? toStackMembership(dotCom.value) : undefined;
   const checks = decodeRowChecks(entry);
+  const rollup = Exit.isSuccess(dotCom)
+    ? dotCom.value.statusCheckRollup
+    : Exit.isSuccess(checks)
+      ? nodesOf(checks.value.commits)[0]?.commit.statusCheckRollup
+      : null;
   const reviewRequests = nodesOf(node.reviewRequests).flatMap(
     (request): ReadonlyArray<ReviewRequestFields> => {
       const reviewer = request.requestedReviewer;
@@ -1091,20 +1135,18 @@ function toRow(
       return slug === null ? [] : [{ slug }];
     },
   );
+  const item = toListItem({
+    ...node,
+    latestReviews: verdictReviewsOf(node),
+    reviewRequests,
+    labels: nodesOf(node.labels),
+    statusCheckRollup: rollupStates([{ statusCheckRollup: rollup ?? null }]),
+  });
   return {
     item: {
       nodeId: node.id,
-      ...toListItem({
-        ...node,
-        latestReviews: verdictReviewsOf(node),
-        reviewRequests,
-        labels: nodesOf(node.labels),
-        statusCheckRollup: Exit.isSuccess(dotCom)
-          ? rollupStates([dotCom.value])
-          : Exit.isSuccess(checks)
-            ? commitRollupStates(checks.value.commits)
-            : [],
-      }),
+      ...item,
+      ...waitingField(item.checksState === "pending" && hasOnlyWaitingChecks(rollup?.contexts)),
       ...(stack === undefined ? {} : { stack }),
     },
     repository: trimmed(node.repository.nameWithOwner),
@@ -1180,6 +1222,8 @@ export interface GitHubPullRequestSummary {
   readonly reviewDecision: PullRequestReviewDecision | null;
   /** Undefined when confirming an absent check requires another page. */
   readonly checksState: PullRequestChecksState | null | undefined;
+  /** Set only while `checksState` is pending and every unfinished check has yet to start. */
+  readonly checksWaiting?: true;
   readonly mergeability: PullRequestMergeability;
   /** Null means no stack; absent means not requested. */
   readonly stack?: PullRequestStackMembership | null;
@@ -1195,21 +1239,42 @@ function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(p
     : null;
 }
 
-function linkedChecksState(pr: LinkedPullRequest) {
+function linkedChecks(
+  pr: LinkedPullRequest,
+): Pick<GitHubPullRequestSummary, "checksState" | "checksWaiting"> {
   const source = checkedMergeCommit(pr) ?? pr;
-  const rollup = rollupChecksState(rollupStates([source]));
-  if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
-    return rollup;
-  }
-  if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
+  const checksState = rollupChecksState(rollupStates([source]));
   const contexts = source.statusCheckRollup?.contexts;
+  if (checksState === "pending") {
+    return { checksState, ...waitingField(hasOnlyWaitingChecks(contexts)) };
+  }
+  if (pr.state !== "OPEN" || pr.baseRef === null || checksState === "failing") {
+    return { checksState };
+  }
+  if (pr.baseRef.rules?.pageInfo.hasNextPage) return { checksState: undefined };
   const reported = nodesOf(contexts).filter(
     (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
   );
-  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  if (missingRequiredChecks(pr.baseRef, reported).length === 0) return { checksState };
   // A rollup without its contexts cannot establish which required checks reported.
-  if (source.statusCheckRollup !== null && contexts === undefined) return null;
-  return contexts?.pageInfo.hasNextPage ? undefined : "pending";
+  if (source.statusCheckRollup !== null && contexts === undefined) return { checksState: null };
+  if (contexts?.pageInfo.hasNextPage) return { checksState: undefined };
+  return {
+    checksState: "pending",
+    // With no rollup nothing has reported, so the missing required check is all there is.
+    ...waitingField(source.statusCheckRollup === null || hasOnlyWaitingChecks(contexts, true)),
+  };
+}
+
+function commitChecks(
+  commits: PullRequestCommitRollup["commits"],
+): Pick<GitHubPullRequestSummary, "checksState" | "checksWaiting"> {
+  const checksState = rollupChecksState(commitRollupStates(commits));
+  const contexts = nodesOf(commits)[0]?.commit.statusCheckRollup?.contexts;
+  return {
+    checksState,
+    ...waitingField(checksState === "pending" && hasOnlyWaitingChecks(contexts)),
+  };
 }
 
 export function toPullRequestSummary(
@@ -1217,8 +1282,6 @@ export function toPullRequestSummary(
     | LinkedPullRequest
     | (PullRequestSummaryFieldsBase & VerdictReviewFields & PullRequestCommitRollup),
 ): GitHubPullRequestSummary {
-  const checksState =
-    "commits" in pr ? rollupChecksState(commitRollupStates(pr.commits)) : linkedChecksState(pr);
   return {
     number: pr.number,
     title: pr.title,
@@ -1235,7 +1298,7 @@ export function toPullRequestSummary(
     deletions: pr.deletions,
     changedFiles: pr.changedFiles,
     reviewDecision: toReviewDecisionWithReviews(pr.reviewDecision, verdictReviewsOf(pr)),
-    checksState,
+    ...("commits" in pr ? commitChecks(pr.commits) : linkedChecks(pr)),
     mergeability: toMergeability(pr.mergeable),
     ...("stack" in pr ? { stack: toStackMembership(pr) ?? null } : {}),
   };
@@ -1247,7 +1310,6 @@ export interface GitHubPullRequestWatchFingerprint {
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
-type StateCounts = ReadonlyArray<{ readonly state: string; readonly count: number }> | null;
 
 const newestEdit = (connection: EditedConnection) =>
   (connection?.nodes ?? []).reduce(

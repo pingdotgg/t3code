@@ -5,6 +5,7 @@ import {
   truncateLongDiffLines,
 } from "@t3tools/source-control-core/server/diffFileRevisions";
 import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
+import { checksOnlyWait } from "@t3tools/source-control-core/server/pullRequestChecks";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import { runGitHubStackAction, type GitHubStackActionError } from "./githubStackActions.ts";
 import {
@@ -436,6 +437,15 @@ const isCheckContextsPath = (path: ReadonlyArray<unknown>) =>
   path[0] === "statusCheckRollup" &&
   path[1] === "contexts" &&
   (path.length === 2 || (path.length === 4 && path[2] === "nodes" && isIndex(path[3])));
+
+// List and summary reads ask only for the per-state counts of the connection.
+const isRefusedCheckCounts = (error: unknown): boolean =>
+  isGraphQlClientError(error) &&
+  error.reason._tag === "ResponseError" &&
+  error.reason.errors.some(
+    ({ type, path }) =>
+      type === "FORBIDDEN" && path !== undefined && isCheckContextsPath(path.slice(-2)),
+  );
 
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
@@ -2086,6 +2096,23 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
+  /** Reads with the per-state check counts until GitHub refuses them to this credential. */
+  const withCheckCounts = <A, E, R>(
+    key: string,
+    read: (checkCounts: boolean) => Effect.Effect<A, E, R>,
+  ) =>
+    Cache.has(refusedChecks, key).pipe(
+      Effect.flatMap((refused) =>
+        refused
+          ? read(false)
+          : read(true).pipe(
+              Effect.catchIf(isRefusedCheckCounts, () =>
+                Cache.set(refusedChecks, key, undefined).pipe(Effect.andThen(read(false))),
+              ),
+            ),
+      ),
+    );
+
   const readHeadChecks = (subject: {
     readonly owner: string;
     readonly name: string;
@@ -2449,6 +2476,7 @@ export const make = Effect.gen(function* () {
     readonly first: number;
     readonly after: string | null;
     readonly brief: boolean;
+    readonly checkCounts: boolean;
   }) =>
     client
       .PullRequestSearchWithStacks({ ...list, stats: false })
@@ -2470,6 +2498,7 @@ export const make = Effect.gen(function* () {
             first: Math.min(SEARCH_SLICE_ROWS + 1, first - start),
             after: start === 0 ? null : Base64.encode(`cursor:${start}`),
             brief: true,
+            checkCounts: false,
           });
         },
         { concurrency: "unbounded" },
@@ -2575,7 +2604,14 @@ export const make = Effect.gen(function* () {
             )
           : (yield* isLegacy(input.host))
             ? yield* GraphQLResolver.request(lookup, legacySummaryResolver)
-            : yield* GraphQLResolver.request(lookup, summaryResolver);
+            : yield* GraphQLResolver.request(
+                { ...lookup, detailedChecks: true },
+                summaryResolver,
+              ).pipe(
+                Effect.catchIf(isRefusedCheckCounts, () =>
+                  GraphQLResolver.request({ ...lookup, detailedChecks: false }, summaryResolver),
+                ),
+              );
       const pullRequest = result.repository?.pullRequest;
       if (pullRequest == null) {
         return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
@@ -2606,7 +2642,11 @@ export const make = Effect.gen(function* () {
         const fresh = toPullRequestSummary(yield* readPullRequestSummary(input));
         return { ...fresh, checksState: fresh.checksState ?? null };
       }
-      return { ...summary, checksState: detail.checksState };
+      return {
+        ...summary,
+        checksState: detail.checksState,
+        ...(checksOnlyWait(detail.checks) ? { checksWaiting: true as const } : {}),
+      };
     },
     (effect, input) =>
       effect.pipe((effect) =>
@@ -2693,6 +2733,7 @@ export const make = Effect.gen(function* () {
       });
       const stacks = input.host.toLowerCase() === "github.com";
       const legacy = yield* isLegacy(input.host);
+      const countsKey = yield* refusalKey(input);
       // Search cannot exclude numbers, so the rows already delivered at the boundary come back
       // first; read past them so they do not use up the limit.
       const seenAt = new Set(input.cursor?.seenAt ?? []);
@@ -2708,29 +2749,36 @@ export const make = Effect.gen(function* () {
         const requestedRows = input.limit + 1 + (continues ? seenAt.size : 0);
         return collect(
           continues ? requestedRows : fallbackMaxRows,
-          (after, rows) =>
-            (continues
-              ? (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
-                  q: query,
-                  first: pageRows(rows),
-                  after,
-                  stats: true,
-                  brief: false,
-                }).pipe(Effect.map((result) => toPage(toPullRequestRows(result.search, legacy))))
-              : (legacy ? client.PullRequestListLegacy : client.PullRequestList)({
-                  owner,
-                  name,
-                  states: LIST_STATES[input.state],
-                  first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
-                  after,
-                  stats: true,
-                  brief: false,
-                }).pipe(
+          (after, rows) => {
+            const search = { q: query, first: pageRows(rows), after, stats: true, brief: false };
+            const listing = {
+              owner,
+              name,
+              states: LIST_STATES[input.state],
+              first: pageRows(after === null ? Math.min(rows, requestedRows) : rows),
+              after,
+              stats: true,
+              brief: false,
+            };
+            const page = continues
+              ? (legacy
+                  ? client.PullRequestSearchLegacy(search)
+                  : withCheckCounts(countsKey, (checkCounts) =>
+                      client.PullRequestSearch({ ...search, checkCounts }),
+                    )
+                ).pipe(Effect.map((result) => toPullRequestRows(result.search, legacy)))
+              : (legacy
+                  ? client.PullRequestListLegacy(listing)
+                  : withCheckCounts(countsKey, (checkCounts) =>
+                      client.PullRequestList({ ...listing, checkCounts }),
+                    )
+                ).pipe(
                   Effect.map((result) =>
-                    toPage(toPullRequestRows(result.repository?.pullRequests, legacy)),
+                    toPullRequestRows(result.repository?.pullRequests, legacy),
                   ),
-                )
-            ).pipe(graphql(target)),
+                );
+            return page.pipe(Effect.map(toPage), graphql(target));
+          },
           (items) => !continues && matches(items).length >= input.limit,
         ).pipe(
           Effect.map(({ items: rawItems, rawCount, truncated: cutShort }) => {
@@ -2838,6 +2886,8 @@ export const make = Effect.gen(function* () {
       const stacks = input.host.toLowerCase() === "github.com";
       const legacy = yield* isLegacy(input.host);
       const brief = input.brief === true;
+      // A search spans repositories, so one refusal drops the counts for the whole host.
+      const countsKey = yield* refusalKey({ host: input.host, repository: "" });
       let endedShort = false;
       const wanted = Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size;
       const {
@@ -2851,19 +2901,26 @@ export const make = Effect.gen(function* () {
           ? Math.min(wanted, PULL_REQUEST_SEARCH_MAX_ROWS)
           : wanted,
         (after, rows) => {
-          const list = { q: query, first: pageRows(rows), after };
-          const whole = stacks
-            ? searchWithStacks({ ...list, brief })
-            : (legacy ? client.PullRequestSearchLegacy : client.PullRequestSearch)({
-                ...list,
-                stats: false,
-                brief,
-              }).pipe(Effect.map(({ search }) => search));
-          const inSlices =
-            stacks && brief && after === null && list.first > 2 * SEARCH_SLICE_ROWS
-              ? searchInSlices(list).pipe(Effect.filterOrElse(Predicate.isNotNull, () => whole))
-              : whole;
-          return (stacks && !brief ? lists.search(list, whole) : inSlices).pipe(
+          const span = { q: query, first: pageRows(rows), after };
+          const read = (checkCounts: boolean) => {
+            const list = { ...span, checkCounts };
+            const whole = stacks
+              ? searchWithStacks({ ...list, brief })
+              : legacy
+                ? client
+                    .PullRequestSearchLegacy({ ...span, stats: false, brief })
+                    .pipe(Effect.map(({ search }) => search))
+                : client
+                    .PullRequestSearch({ ...list, stats: false, brief })
+                    .pipe(Effect.map(({ search }) => search));
+            const inSlices =
+              stacks && brief && after === null && list.first > 2 * SEARCH_SLICE_ROWS
+                ? searchInSlices(list).pipe(Effect.filterOrElse(Predicate.isNotNull, () => whole))
+                : whole;
+            return stacks && !brief ? lists.search(list, whole) : inSlices;
+          };
+          // Agents read brief rows, which name no waiting state.
+          return (brief || legacy ? read(false) : withCheckCounts(countsKey, read)).pipe(
             graphql({ ...input, operation: "searchPullRequests" }),
             Effect.map((search) => {
               const page = toPullRequestRows(search, legacy);
