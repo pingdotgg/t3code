@@ -1749,6 +1749,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:move-data-directory",
       tag: WS_METHODS.serverMoveDataDirectory,
     }),
+    installLinuxDesktopLauncher: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-linux-desktop-launcher",
+      tag: WS_METHODS.serverInstallLinuxDesktopLauncher,
+    }),
+    installHeadlessRuntime: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-headless-runtime",
+      tag: WS_METHODS.serverInstallHeadlessRuntime,
+    }),
+    configureShellProgress: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:configure-shell-progress",
+      tag: WS_METHODS.serverConfigureShellProgress,
+    }),
     hostResources: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:server:host-resources",
       idleTtlMs: 0,

@@ -35,6 +35,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverManageStorage]: AuthTerminalOperateScope,
   [WS_METHODS.serverMigrateTrack]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverMoveDataDirectory]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverInstallLinuxDesktopLauncher]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverInstallHeadlessRuntime]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverConfigureShellProgress]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,

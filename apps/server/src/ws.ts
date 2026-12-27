@@ -4493,6 +4493,12 @@ const layerWsRpc = (
           [WS_METHODS.serverGetMigrationStatus]: () => migration.getStatus,
           [WS_METHODS.serverMigrateTrack]: (input) => migration.migrateTrack(input),
           [WS_METHODS.serverMoveDataDirectory]: (input) => migration.moveDataDirectory(input),
+          [WS_METHODS.serverInstallLinuxDesktopLauncher]: (input) =>
+            migration.installLinuxDesktopLauncher(input),
+          [WS_METHODS.serverInstallHeadlessRuntime]: (input) =>
+            migration.installHeadlessRuntime(input),
+          [WS_METHODS.serverConfigureShellProgress]: (input) =>
+            migration.configureShellProgress(input),
           [WS_METHODS.serverGetHostResources]: (input) =>
             input.detailed
               ? hostResources.readDetailed

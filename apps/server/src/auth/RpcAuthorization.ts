@@ -142,6 +142,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetMigrationStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.serverMigrateTrack]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverMoveDataDirectory]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverInstallLinuxDesktopLauncher]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverInstallHeadlessRuntime]: AuthEnvironmentMaintainScope,
+  [WS_METHODS.serverConfigureShellProgress]: AuthEnvironmentMaintainScope,
   // Thread load balancing reads host load, so it needs thread scope rather than diagnostics scope.
   [WS_METHODS.serverGetHostResources]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetProcessResourceHistory]: AuthDiagnosticsReadScope,

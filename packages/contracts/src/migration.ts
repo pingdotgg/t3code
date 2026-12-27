@@ -19,6 +19,16 @@ export const ServerMigrationStatus = Schema.Struct({
   serviceEnvExists: Schema.Boolean,
   akcodeCliLinked: Schema.Boolean,
   restartRecommended: Schema.Boolean,
+  platform: Schema.optionalKey(Schema.String),
+  isArchLinux: Schema.optionalKey(Schema.Boolean),
+  aurHelper: Schema.optionalKey(Schema.NullOr(Schema.Literals(["yay", "paru"]))),
+  desktopLauncherInstalled: Schema.optionalKey(Schema.Boolean),
+  desktopLauncherPath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  appImagePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  headlessRuntimeInstalled: Schema.optionalKey(Schema.Boolean),
+  headlessServiceDetected: Schema.optionalKey(Schema.Boolean),
+  shellProgressInstalled: Schema.optionalKey(Schema.Boolean),
+  shellProgressFiles: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ServerMigrationStatus = typeof ServerMigrationStatus.Type;
 
@@ -44,10 +54,60 @@ export const ServerMoveDataDirectoryResult = Schema.Struct({
 });
 export type ServerMoveDataDirectoryResult = typeof ServerMoveDataDirectoryResult.Type;
 
+export const ServerLinuxDesktopLauncherInput = Schema.Struct({
+  action: Schema.Literals(["install", "uninstall"]),
+  appImagePath: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type ServerLinuxDesktopLauncherInput = typeof ServerLinuxDesktopLauncherInput.Type;
+
+export const ServerLinuxDesktopLauncherResult = Schema.Struct({
+  status: ServerMigrationStatus,
+  installed: Schema.Boolean,
+  desktopEntryPath: Schema.String,
+  installedAppImagePath: Schema.NullOr(Schema.String),
+  iconPath: Schema.NullOr(Schema.String),
+});
+export type ServerLinuxDesktopLauncherResult = typeof ServerLinuxDesktopLauncherResult.Type;
+
+export const ServerHeadlessRuntimeInput = Schema.Struct({
+  version: Schema.optionalKey(TrimmedNonEmptyString),
+  restartService: Schema.optionalKey(Schema.Boolean),
+});
+export type ServerHeadlessRuntimeInput = typeof ServerHeadlessRuntimeInput.Type;
+
+export const ServerHeadlessRuntimeResult = Schema.Struct({
+  status: ServerMigrationStatus,
+  version: Schema.String,
+  akcodeBinPath: Schema.String,
+  serviceUnitPath: Schema.NullOr(Schema.String),
+  serviceRestarted: Schema.Boolean,
+  aurCommand: Schema.NullOr(Schema.String),
+});
+export type ServerHeadlessRuntimeResult = typeof ServerHeadlessRuntimeResult.Type;
+
+export const ServerShellProgressInput = Schema.Struct({
+  action: Schema.Literals(["install", "uninstall"]),
+});
+export type ServerShellProgressInput = typeof ServerShellProgressInput.Type;
+
+export const ServerShellProgressResult = Schema.Struct({
+  status: ServerMigrationStatus,
+  installed: Schema.Boolean,
+  updatedFiles: Schema.Array(Schema.String),
+});
+export type ServerShellProgressResult = typeof ServerShellProgressResult.Type;
+
 export class ServerMigrationError extends Schema.TaggedError<ServerMigrationError>()(
   "ServerMigrationError",
   {
-    operation: Schema.Literals(["status", "migrate-track", "move-data-dir"]),
+    operation: Schema.Literals([
+      "status",
+      "migrate-track",
+      "move-data-dir",
+      "linux-desktop-launcher",
+      "headless-runtime",
+      "shell-progress",
+    ]),
     detail: Schema.String,
   },
 ) {

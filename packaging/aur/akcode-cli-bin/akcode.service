@@ -1,0 +1,16 @@
+[Unit]
+Description=AK Code Background Agent Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=T3CODE_BRAND=akcode
+Environment=T3CODE_DISABLE_AUTO_UPDATE=true
+EnvironmentFile=-%h/.t3/service.env
+ExecStart=/usr/bin/akcode serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

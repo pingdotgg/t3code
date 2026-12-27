@@ -23,10 +23,13 @@ import {
   ArrowLeftRightIcon,
   CheckIcon,
   CopyIcon,
+  DownloadIcon,
   FolderInputIcon,
   HardDriveIcon,
+  MonitorIcon,
   QrCodeIcon,
   RotateCcwIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -41,6 +44,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -130,10 +134,24 @@ export function AkCodeMigrationSection({
   const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, {
     reportFailure: false,
   });
+  const installLauncher = useAtomCommand(serverEnvironment.installLinuxDesktopLauncher, {
+    reportFailure: false,
+  });
+  const installHeadless = useAtomCommand(serverEnvironment.installHeadlessRuntime, {
+    reportFailure: false,
+  });
+  const configureShellProgress = useAtomCommand(serverEnvironment.configureShellProgress, {
+    reportFailure: false,
+  });
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [launcherBusy, setLauncherBusy] = useState(false);
+  const [launcherAppImageInput, setLauncherAppImageInput] = useState("");
+  const [headlessBusy, setHeadlessBusy] = useState(false);
+  const [shellBusy, setShellBusy] = useState(false);
+  const [wantMoveDataDir, setWantMoveDataDir] = useState(false);
   const [targetDir, setTargetDir] = useState("");
   const [moveMessage, setMoveMessage] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -209,6 +227,111 @@ export function AkCodeMigrationSection({
     }
   };
 
+  const handleLinuxLauncher = async (action: "install" | "uninstall") => {
+    setLauncherBusy(true);
+    const trimmedPath = launcherAppImageInput.trim();
+    const result = await installLauncher({
+      environmentId,
+      input: {
+        action,
+        ...(action === "install" && trimmedPath.length > 0 ? { appImagePath: trimmedPath } : {}),
+      },
+    });
+    setLauncherBusy(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title:
+            action === "install"
+              ? gt`Added AK Code to GNOME / Linux applications`
+              : gt`Removed AK Code desktop launcher`,
+          description: result.value.desktopEntryPath,
+        }),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Desktop launcher update failed`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`Could not update Linux desktop launcher.`,
+        }),
+      );
+    }
+  };
+
+  const handleInstallHeadless = async (restartService: boolean) => {
+    setHeadlessBusy(true);
+    const result = await installHeadless({
+      environmentId,
+      input: { restartService },
+    });
+    setHeadlessBusy(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: gt`Installed headless akcode CLI (${result.value.version})`,
+          description: result.value.serviceRestarted
+            ? gt`Installed at ${result.value.akcodeBinPath} and restarted akcode.service.`
+            : gt`Installed at ${result.value.akcodeBinPath}.`,
+        }),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Headless runtime install failed`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`Could not install the headless akcode runtime.`,
+        }),
+      );
+    }
+  };
+
+  const handleShellProgress = async (action: "install" | "uninstall") => {
+    setShellBusy(true);
+    const result = await configureShellProgress({ environmentId, input: { action } });
+    setShellBusy(false);
+    if (result._tag === "Success") {
+      statusQuery.refresh();
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title:
+            action === "install"
+              ? gt`Enabled shell progress profile hook`
+              : gt`Removed shell progress profile hook`,
+          description:
+            result.value.updatedFiles.length > 0
+              ? result.value.updatedFiles.join(", ")
+              : gt`Shell profiles are already up to date.`,
+        }),
+      );
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Shell profile update failed`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : gt`Could not update shell profile.`,
+        }),
+      );
+    }
+  };
+
   const suggestedDrives = disks.filter((d) => !d.isT3Storage && d.mount !== "/");
 
   return (
@@ -264,12 +387,29 @@ export function AkCodeMigrationSection({
 
           <div className="space-y-2 border-t border-border/60 pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <p className="text-sm font-medium text-foreground">{gt`Move data directory`}</p>
-                <p className="text-xs text-muted-foreground">
-                  {gt`Move your shared .t3 data folder to another drive or folder. Missing folders are created automatically and saved for future launches.`}
-                </p>
-              </div>
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={wantMoveDataDir}
+                  disabled={!canMaintain || moving}
+                  onCheckedChange={(checked) => {
+                    const next = Boolean(checked);
+                    setWantMoveDataDir(next);
+                    if (!next) {
+                      setTargetDir("");
+                      setMoveError(null);
+                    }
+                  }}
+                />
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium text-foreground">
+                    {gt`Move shared data directory to another drive or folder`}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {gt`Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).`}
+                  </span>
+                </span>
+              </label>
               {status?.pointerBaseDir ? (
                 <Button
                   variant="ghost"
@@ -283,50 +423,54 @@ export function AkCodeMigrationSection({
               ) : null}
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Input
-                size="sm"
-                dir="ltr"
-                className="flex-1"
-                value={targetDir}
-                onChange={(e) => setTargetDir(e.target.value)}
-                placeholder={
-                  suggestedDrives[0]
-                    ? `${suggestedDrives[0].mount.replace(/\/$/, "")}/akcode-data`
-                    : "/mnt/data/akcode"
-                }
-                disabled={!canMaintain || moving}
-                aria-label={gt`Destination data directory`}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!canMaintain || moving || targetDir.trim().length === 0}
-                onClick={() => void handleMoveDataDir(false)}
-              >
-                {moving ? <Spinner /> : <FolderInputIcon />}
-                {gt`Move & save`}
-              </Button>
-            </div>
+            {wantMoveDataDir ? (
+              <>
+                <div className="flex flex-col gap-2 pl-6 sm:flex-row sm:items-center">
+                  <Input
+                    size="sm"
+                    dir="ltr"
+                    className="flex-1"
+                    value={targetDir}
+                    onChange={(e) => setTargetDir(e.target.value)}
+                    placeholder={
+                      suggestedDrives[0]
+                        ? `${suggestedDrives[0].mount.replace(/\/$/, "")}/akcode-data`
+                        : "/mnt/data/akcode"
+                    }
+                    disabled={!canMaintain || moving}
+                    aria-label={gt`Destination data directory`}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!canMaintain || moving || targetDir.trim().length === 0}
+                    onClick={() => void handleMoveDataDir(false)}
+                  >
+                    {moving ? <Spinner /> : <FolderInputIcon />}
+                    {gt`Move & save`}
+                  </Button>
+                </div>
 
-            {suggestedDrives.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-muted-foreground">{gt`Detected drives:`}</span>
-                {suggestedDrives.map((disk) => {
-                  const candidate = `${disk.mount.replace(/\/$/, "")}/akcode-data`;
-                  return (
-                    <Button
-                      key={disk.mount}
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => setTargetDir(candidate)}
-                    >
-                      <HardDriveIcon className="size-3" />
-                      <span dir="ltr">{candidate}</span>
-                    </Button>
-                  );
-                })}
-              </div>
+                {suggestedDrives.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 pl-6">
+                    <span className="text-xs text-muted-foreground">{gt`Detected drives:`}</span>
+                    {suggestedDrives.map((disk) => {
+                      const candidate = `${disk.mount.replace(/\/$/, "")}/akcode-data`;
+                      return (
+                        <Button
+                          key={disk.mount}
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => setTargetDir(candidate)}
+                        >
+                          <HardDriveIcon className="size-3" />
+                          <span dir="ltr">{candidate}</span>
+                        </Button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </>
             ) : null}
 
             {moveMessage ? (
@@ -340,6 +484,92 @@ export function AkCodeMigrationSection({
               </p>
             ) : null}
           </div>
+
+          {status?.platform === "linux" ? (
+            <div className="space-y-3 border-t border-border/60 pt-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-sm font-medium text-foreground">
+                    {gt`Linux Desktop (AppImage & GNOME) + Headless CLI`}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {gt`Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.`}
+                  </p>
+                  {status.isArchLinux ? (
+                    <p className="font-mono text-2xs text-muted-foreground" dir="ltr">
+                      {gt`Arch / AUR: ${{ cmd: `${status.aurHelper ?? "yay"} -S akcode-bin akcode-cli-bin` }}`}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant={status.desktopLauncherInstalled ? "outline" : "default"}
+                    size="xs"
+                    disabled={!canMaintain || launcherBusy}
+                    onClick={() =>
+                      void handleLinuxLauncher(
+                        status.desktopLauncherInstalled ? "uninstall" : "install",
+                      )
+                    }
+                  >
+                    {launcherBusy ? <Spinner /> : <MonitorIcon />}
+                    {status.desktopLauncherInstalled
+                      ? gt`Remove GNOME launcher`
+                      : gt`Add to GNOME launcher`}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={!canMaintain || headlessBusy}
+                    onClick={() => void handleInstallHeadless(true)}
+                  >
+                    {headlessBusy ? <Spinner /> : <DownloadIcon />}
+                    {status.headlessRuntimeInstalled
+                      ? gt`Update headless akcode`
+                      : gt`Install headless akcode`}
+                  </Button>
+                </div>
+              </div>
+
+              {!status.desktopLauncherInstalled && !status.appImagePath ? (
+                <Input
+                  size="sm"
+                  dir="ltr"
+                  value={launcherAppImageInput}
+                  onChange={(e) => setLauncherAppImageInput(e.target.value)}
+                  placeholder="/path/to/AK-Code-0.1.18-fork.2-x86_64.AppImage"
+                  disabled={!canMaintain || launcherBusy}
+                  aria-label={gt`AppImage file path`}
+                />
+              ) : null}
+            </div>
+          ) : null}
+
+          {status && status.platform !== "win32" ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  {gt`Shell progress & ETA profile hook`}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {gt`Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.`}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="xs"
+                disabled={!canMaintain || shellBusy}
+                onClick={() =>
+                  void handleShellProgress(status.shellProgressInstalled ? "uninstall" : "install")
+                }
+              >
+                {shellBusy ? <Spinner /> : <TerminalIcon />}
+                {status.shellProgressInstalled
+                  ? gt`Remove shell hook`
+                  : gt`Install in ~/.bashrc & zsh`}
+              </Button>
+            </div>
+          ) : null}
         </div>
       </SettingsSection>
 
@@ -376,6 +606,9 @@ function AkCodeMigrationWizardDialog({
   const moveDataDir = useAtomCommand(serverEnvironment.moveDataDirectory, {
     reportFailure: false,
   });
+  const installHeadless = useAtomCommand(serverEnvironment.installHeadlessRuntime, {
+    reportFailure: false,
+  });
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
@@ -387,12 +620,16 @@ function AkCodeMigrationWizardDialog({
   const [cloneFolder, setCloneFolder] = useState(
     primaryEnv?.serverConfig?.settings.defaultCloneDirectory ?? "",
   );
+  const [wantMoveDataDir, setWantMoveDataDir] = useState(false);
   const [targetDataDir, setTargetDataDir] = useState("");
   const [savingStep1, setSavingStep1] = useState(false);
   const [step1Status, setStep1Status] = useState<string | null>(null);
 
   const [deviceTrackState, setDeviceTrackState] = useState<
     Record<string, "idle" | "busy" | "akcode" | "t3code" | "error">
+  >({});
+  const [headlessInstallState, setHeadlessInstallState] = useState<
+    Record<string, "idle" | "busy" | "done" | "error">
   >({});
   const [batchBusy, setBatchBusy] = useState(false);
 
@@ -427,7 +664,7 @@ function AkCodeMigrationWizardDialog({
         notes.push(gt`Saved default Git clone folder.`);
       }
     }
-    if (targetDataDir.trim().length > 0) {
+    if (wantMoveDataDir && targetDataDir.trim().length > 0) {
       const res = await moveDataDir({
         environmentId: primaryEnvironmentId,
         input: { targetBaseDir: targetDataDir.trim(), copyExisting: true },
@@ -454,6 +691,40 @@ function AkCodeMigrationWizardDialog({
     }
     setDeviceTrackState((prev) => ({ ...prev, [envId]: "error" }));
     return false;
+  };
+
+  const installHeadlessOnDevice = async (envId: EnvironmentId, label: string) => {
+    setHeadlessInstallState((prev) => ({ ...prev, [envId]: "busy" }));
+    const res = await installHeadless({
+      environmentId: envId,
+      input: { restartService: true },
+    });
+    if (res._tag === "Success") {
+      setHeadlessInstallState((prev) => ({ ...prev, [envId]: "done" }));
+      setDeviceTrackState((prev) => ({ ...prev, [envId]: "akcode" }));
+      toastManager.add(
+        stackedThreadToast({
+          type: "success",
+          title: gt`Installed akcode ${res.value.version} on ${label}`,
+          description: res.value.akcodeBinPath,
+        }),
+      );
+      return;
+    }
+    setHeadlessInstallState((prev) => ({ ...prev, [envId]: "error" }));
+    if (!isAtomCommandInterrupted(res)) {
+      const err = squashAtomCommandFailure(res);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Headless install failed on ${label}`,
+          description:
+            err instanceof Error
+              ? (thrownErrorMessage(err, m) ?? err.message)
+              : gt`Could not install headless akcode runtime.`,
+        }),
+      );
+    }
   };
 
   const migrateAllDevices = async (track: MigrationTrack) => {
@@ -640,24 +911,66 @@ function AkCodeMigrationWizardDialog({
                   </p>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">
-                    {gt`Optional: Move shared data directory to another drive`}
+                <div className="space-y-2 rounded-lg border border-border/60 p-3">
+                  <label className="flex cursor-pointer items-start gap-2.5">
+                    <Checkbox
+                      className="mt-0.5"
+                      checked={wantMoveDataDir}
+                      disabled={savingStep1}
+                      onCheckedChange={(checked) => {
+                        const next = Boolean(checked);
+                        setWantMoveDataDir(next);
+                        if (!next) setTargetDataDir("");
+                      }}
+                    />
+                    <span className="space-y-0.5">
+                      <span className="block text-xs font-medium text-foreground">
+                        {gt`Move shared data directory to another drive or folder`}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {gt`Keep unchecked to stay on your current ~/.t3 folder without moving anything.`}
+                      </span>
+                    </span>
                   </label>
-                  <Input
-                    size="sm"
-                    dir="ltr"
-                    value={targetDataDir}
-                    onChange={(e) => setTargetDataDir(e.target.value)}
-                    placeholder={
-                      suggestedDrive
-                        ? `${suggestedDrive.mount.replace(/\/$/, "")}/akcode-data`
-                        : "/mnt/seagate/akcode-data"
-                    }
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {gt`Leave blank to keep using your current folder. If the folder doesn't exist yet, AK Code creates it and copies your data safely.`}
-                  </p>
+
+                  {wantMoveDataDir ? (
+                    <div className="space-y-1.5 pl-6">
+                      <Input
+                        size="sm"
+                        dir="ltr"
+                        value={targetDataDir}
+                        onChange={(e) => setTargetDataDir(e.target.value)}
+                        placeholder={
+                          suggestedDrive
+                            ? `${suggestedDrive.mount.replace(/\/$/, "")}/akcode-data`
+                            : "/mnt/seagate/akcode-data"
+                        }
+                        aria-label={gt`Destination data directory`}
+                      />
+                      {suggestedDrive ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs text-muted-foreground">{gt`Suggested:`}</span>
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() =>
+                              setTargetDataDir(
+                                `${suggestedDrive.mount.replace(/\/$/, "")}/akcode-data`,
+                              )
+                            }
+                          >
+                            <HardDriveIcon className="size-3" />
+                            <span dir="ltr">
+                              {`${suggestedDrive.mount.replace(/\/$/, "")}/akcode-data`}
+                            </span>
+                          </Button>
+                        </div>
+                      ) : null}
+                      <p className="text-xs text-muted-foreground">
+                        {gt`If the folder doesn't exist yet, AK Code creates it and copies your data safely.`}
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="space-y-1.5">
@@ -722,6 +1035,7 @@ function AkCodeMigrationWizardDialog({
                 <div className="divide-y divide-border/60 rounded-lg border border-border/60">
                   {connectedEnvs.map((env) => {
                     const state = deviceTrackState[env.environmentId] ?? "idle";
+                    const headlessState = headlessInstallState[env.environmentId] ?? "idle";
                     return (
                       <div
                         key={env.environmentId}
@@ -735,7 +1049,7 @@ function AkCodeMigrationWizardDialog({
                             {env.displayUrl ?? env.environmentId}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {state === "akcode" ? (
                             <Badge variant="default">{gt`AK Code`}</Badge>
                           ) : state === "t3code" ? (
@@ -750,6 +1064,22 @@ function AkCodeMigrationWizardDialog({
                             onClick={() => void migrateOneDevice(env.environmentId, "akcode")}
                           >
                             {state === "busy" ? <Spinner /> : gt`To AK Code`}
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={headlessState === "busy" || batchBusy}
+                            onClick={() =>
+                              void installHeadlessOnDevice(env.environmentId, env.label)
+                            }
+                          >
+                            {headlessState === "busy" ? (
+                              <Spinner />
+                            ) : headlessState === "done" ? (
+                              gt`Headless installed`
+                            ) : (
+                              gt`Install headless CLI`
+                            )}
                           </Button>
                           <Button
                             size="xs"

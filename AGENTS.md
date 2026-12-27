@@ -93,6 +93,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 - Never make a PR unless the developer explicitly asks you to do so.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
+- **AK Code CLI & Arch Linux AUR releases:** The primary AK Code CLI command is `akcode` (keeping `t3` as a backwards-compatible alias where needed). After publishing a new `personal-<version>` GitHub release on `akshaynexus/akcode`, update both Arch AUR packages (`packaging/aur/akcode-bin` for Desktop + GNOME launcher and `packaging/aur/akcode-cli-bin` for headless Linux CLI + systemd user unit) with `node scripts/fork/aur.ts --version <version>` (regenerates `PKGBUILD` and `.SRCINFO` from `SHA256SUMS`), and push to AUR with `--push` when AUR SSH credentials are configured.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
 - UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.

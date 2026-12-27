@@ -98,4 +98,79 @@ describe("MigrationService", () => {
         assert.strictEqual(reset.destinationBaseDir, baseDir);
       }),
   );
+
+  it.effect("installs and removes Linux AppImage GNOME desktop launcher cleanly", () =>
+    Effect.gen(function* () {
+      const tmpHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-gnome-test-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(tmpHome, { recursive: true, force: true })),
+      );
+      const baseDir = NodePath.join(tmpHome, ".t3");
+      const fakeAppImage = NodePath.join(tmpHome, "Downloads", "AK-Code-0.1.18-fork.2.AppImage");
+      NodeFS.mkdirSync(NodePath.dirname(fakeAppImage), { recursive: true });
+      NodeFS.writeFileSync(fakeAppImage, "#!/bin/sh\necho akcode\n", { mode: 0o755 });
+
+      const layer = makeTestLayer(tmpHome, baseDir);
+      const installed = yield* Effect.gen(function* () {
+        const svc = yield* MigrationService.MigrationService;
+        return yield* svc.installLinuxDesktopLauncher({
+          action: "install",
+          appImagePath: fakeAppImage,
+        });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(installed.installed, true);
+      assert.isTrue(NodeFS.existsSync(installed.desktopEntryPath));
+      assert.isTrue(
+        installed.installedAppImagePath !== null &&
+          NodeFS.existsSync(installed.installedAppImagePath),
+      );
+      const desktopText = NodeFS.readFileSync(installed.desktopEntryPath, "utf8");
+      assert.include(desktopText, "Name=AK Code");
+      assert.include(desktopText, "AK-Code.AppImage");
+
+      const removed = yield* Effect.gen(function* () {
+        const svc = yield* MigrationService.MigrationService;
+        return yield* svc.installLinuxDesktopLauncher({ action: "uninstall" });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(removed.installed, false);
+      assert.isFalse(NodeFS.existsSync(installed.desktopEntryPath));
+    }),
+  );
+
+  it.effect("installs and cleanly removes akcode-progress shell profile blocks", () =>
+    Effect.gen(function* () {
+      const tmpHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-shell-prog-test-"));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(tmpHome, { recursive: true, force: true })),
+      );
+      const baseDir = NodePath.join(tmpHome, ".t3");
+      const bashrc = NodePath.join(tmpHome, ".bashrc");
+      const zshrc = NodePath.join(tmpHome, ".zshrc");
+      NodeFS.writeFileSync(bashrc, "export EXISTING_VAR=1\n", "utf8");
+      NodeFS.writeFileSync(zshrc, "export ZSH_KEEP=1\n", "utf8");
+
+      const layer = makeTestLayer(tmpHome, baseDir);
+      const installed = yield* Effect.gen(function* () {
+        const svc = yield* MigrationService.MigrationService;
+        return yield* svc.configureShellProgress({ action: "install" });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(installed.installed, true);
+      assert.strictEqual(installed.status.shellProgressInstalled, true);
+      assert.include(NodeFS.readFileSync(bashrc, "utf8"), "AKCODE_PROGRESS");
+      assert.include(NodeFS.readFileSync(zshrc, "utf8"), "AKCODE_PROGRESS");
+
+      const removed = yield* Effect.gen(function* () {
+        const svc = yield* MigrationService.MigrationService;
+        return yield* svc.configureShellProgress({ action: "uninstall" });
+      }).pipe(Effect.provide(layer));
+
+      assert.strictEqual(removed.installed, false);
+      assert.strictEqual(removed.status.shellProgressInstalled, false);
+      assert.strictEqual(NodeFS.readFileSync(bashrc, "utf8"), "export EXISTING_VAR=1\n");
+      assert.strictEqual(NodeFS.readFileSync(zshrc, "utf8"), "export ZSH_KEEP=1\n");
+    }),
+  );
 });

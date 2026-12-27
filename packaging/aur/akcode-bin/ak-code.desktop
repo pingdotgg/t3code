@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AK Code
+Comment=Unofficial personal fork of T3 Code for coding agents
+Exec=/usr/bin/akcode-desktop %U
+Icon=ak-code
+Terminal=false
+Categories=Development;IDE;
+StartupNotify=true
+StartupWMClass=AK Code
+MimeType=x-scheme-handler/t3;

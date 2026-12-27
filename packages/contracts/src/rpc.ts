@@ -62,11 +62,17 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import {
+  ServerHeadlessRuntimeInput,
+  ServerHeadlessRuntimeResult,
+  ServerLinuxDesktopLauncherInput,
+  ServerLinuxDesktopLauncherResult,
   ServerMigrateTrackInput,
   ServerMigrationError,
   ServerMigrationStatus,
   ServerMoveDataDirectoryInput,
   ServerMoveDataDirectoryResult,
+  ServerShellProgressInput,
+  ServerShellProgressResult,
 } from "./migration.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
@@ -721,6 +727,9 @@ export const WS_METHODS = {
   serverGetMigrationStatus: "server.getMigrationStatus",
   serverMigrateTrack: "server.migrateTrack",
   serverMoveDataDirectory: "server.moveDataDirectory",
+  serverInstallLinuxDesktopLauncher: "server.installLinuxDesktopLauncher",
+  serverInstallHeadlessRuntime: "server.installHeadlessRuntime",
+  serverConfigureShellProgress: "server.configureShellProgress",
   serverGetHostResources: "server.getHostResources",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
@@ -1394,6 +1403,27 @@ const WsServerMigrateTrackRpc = Rpc.make(WS_METHODS.serverMigrateTrack, {
 const WsServerMoveDataDirectoryRpc = Rpc.make(WS_METHODS.serverMoveDataDirectory, {
   payload: ServerMoveDataDirectoryInput,
   success: ServerMoveDataDirectoryResult,
+  error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerInstallLinuxDesktopLauncherRpc = Rpc.make(
+  WS_METHODS.serverInstallLinuxDesktopLauncher,
+  {
+    payload: ServerLinuxDesktopLauncherInput,
+    success: ServerLinuxDesktopLauncherResult,
+    error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+  },
+);
+
+const WsServerInstallHeadlessRuntimeRpc = Rpc.make(WS_METHODS.serverInstallHeadlessRuntime, {
+  payload: ServerHeadlessRuntimeInput,
+  success: ServerHeadlessRuntimeResult,
+  error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerConfigureShellProgressRpc = Rpc.make(WS_METHODS.serverConfigureShellProgress, {
+  payload: ServerShellProgressInput,
+  success: ServerShellProgressResult,
   error: Schema.Union([ServerMigrationError, EnvironmentAuthorizationError]),
 });
 
@@ -2996,6 +3026,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetMigrationStatusRpc,
   WsServerMigrateTrackRpc,
   WsServerMoveDataDirectoryRpc,
+  WsServerInstallLinuxDesktopLauncherRpc,
+  WsServerInstallHeadlessRuntimeRpc,
+  WsServerConfigureShellProgressRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,

@@ -1,0 +1,45 @@
+# Maintainer: Akshay CM <akshaycm@hotmail.com>
+pkgname=akcode-cli-bin
+_upstream_ver=0.1.18-fork.2
+_tag="personal-${_upstream_ver}"
+pkgver=0.1.18.fork.2
+pkgrel=1
+pkgdesc="AK Code — standalone headless CLI (akcode) and background service (unofficial fork of T3 Code)"
+arch=('x86_64')
+url="https://github.com/akshaynexus/akcode"
+license=('MIT')
+depends=('glibc' 'gcc-libs')
+optdepends=(
+  'akcode-bin: AK Code desktop AppImage with GNOME launcher'
+  'tailscale: private remote access across devices'
+)
+options=('!strip' '!debug')
+source=(
+  "t3-${_upstream_ver}-linux-x64.tar.gz::https://github.com/akshaynexus/akcode/releases/download/${_tag}/t3-${_upstream_ver}-linux-x64.tar.gz"
+  "akcode.service"
+  "LICENSE::https://raw.githubusercontent.com/akshaynexus/akcode/main/LICENSE"
+)
+sha256sums=(
+  'ac15956a9cd999f0e4caad90059f6daee8d5708e798b16e77b980b6a80ef46b8'
+  'SKIP'
+  'SKIP'
+)
+
+package() {
+  install -dm755 "${pkgdir}/opt/akcode-cli"
+  cp -a "${srcdir}/t3-linux-x64/." "${pkgdir}/opt/akcode-cli/"
+
+  install -dm755 "${pkgdir}/usr/bin"
+  cat > "${pkgdir}/usr/bin/akcode" << 'EOF'
+#!/usr/bin/env sh
+export T3CODE_BRAND=akcode
+export T3CODE_DISABLE_AUTO_UPDATE=true
+exec /opt/akcode-cli/t3 "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/akcode"
+
+  install -Dm644 "${srcdir}/akcode.service" \
+    "${pkgdir}/usr/lib/systemd/user/akcode.service"
+  install -Dm644 "${srcdir}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

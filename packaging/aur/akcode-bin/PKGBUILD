@@ -1,0 +1,51 @@
+# Maintainer: Akshay CM <akshaycm@hotmail.com>
+pkgname=akcode-bin
+_upstream_ver=0.1.18-fork.2
+_tag="personal-${_upstream_ver}"
+pkgver=0.1.18.fork.2
+pkgrel=1
+pkgdesc="AK Code — unofficial, backwards-compatible personal fork of T3 Code (Desktop AppImage)"
+arch=('x86_64')
+url="https://github.com/akshaynexus/akcode"
+license=('MIT')
+depends=('fuse2' 'gtk3' 'libsecret' 'nss' 'alsa-lib' 'hicolor-icon-theme')
+optdepends=(
+  'akcode-cli-bin: standalone headless akcode CLI and systemd user service'
+  'libappindicator-gtk3: system tray support on GNOME and Wayland'
+)
+options=('!strip' '!debug')
+source=(
+  "AK-Code-${_upstream_ver}-x86_64.AppImage::https://github.com/akshaynexus/akcode/releases/download/${_tag}/AK-Code-${_upstream_ver}-x86_64.AppImage"
+  "ak-code.desktop"
+  "ak-code.png::https://raw.githubusercontent.com/akshaynexus/akcode/main/assets/prod/t3-black-web-icon-512x512.png"
+  "LICENSE::https://raw.githubusercontent.com/akshaynexus/akcode/main/LICENSE"
+)
+noextract=("AK-Code-${_upstream_ver}-x86_64.AppImage")
+sha256sums=(
+  '170ac3ce2f0caf7d8b116852393646aa5650b11668bd1858a991a67401c76b41'
+  'SKIP'
+  'SKIP'
+  'SKIP'
+)
+
+package() {
+  install -Dm755 "${srcdir}/AK-Code-${_upstream_ver}-x86_64.AppImage" \
+    "${pkgdir}/opt/akcode/AK-Code.AppImage"
+
+  install -dm755 "${pkgdir}/usr/bin"
+  cat > "${pkgdir}/usr/bin/akcode-desktop" << 'EOF'
+#!/usr/bin/env sh
+export T3CODE_BRAND=akcode
+export T3CODE_DISABLE_AUTO_UPDATE=true
+export T3CODE_DESKTOP_IN_PLACE=true
+exec /opt/akcode/AK-Code.AppImage "$@"
+EOF
+  chmod 755 "${pkgdir}/usr/bin/akcode-desktop"
+
+  install -Dm644 "${srcdir}/ak-code.desktop" \
+    "${pkgdir}/usr/share/applications/ak-code.desktop"
+  install -Dm644 "${srcdir}/ak-code.png" \
+    "${pkgdir}/usr/share/icons/hicolor/512x512/apps/ak-code.png"
+  install -Dm644 "${srcdir}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

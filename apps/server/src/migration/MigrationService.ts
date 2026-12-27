@@ -1,15 +1,23 @@
-// oxlint-disable effecttsgo/node-builtin-import -- uses atomic fs helpers for cross-volume directory copy and symlink inspection
+// oxlint-disable effecttsgo/node-builtin-import -- uses atomic fs helpers for cross-volume directory copy, Linux launcher install, and profile markers
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
   type MigrationTrack,
+  type ServerHeadlessRuntimeInput,
+  type ServerHeadlessRuntimeResult,
+  type ServerLinuxDesktopLauncherInput,
+  type ServerLinuxDesktopLauncherResult,
   type ServerMigrateTrackInput,
   ServerMigrationError,
   type ServerMigrationStatus,
   type ServerMoveDataDirectoryInput,
   type ServerMoveDataDirectoryResult,
+  type ServerShellProgressInput,
+  type ServerShellProgressResult,
 } from "@t3tools/contracts/migration";
 import {
   readSavedDataDirPointer,
@@ -20,6 +28,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -28,6 +39,31 @@ import { ServerConfig } from "../config.ts";
 const MIGRATION_RECORD_FILE = "akcode-migration.json";
 const SERVICE_ENV_FILE = "service.env";
 const SERVICE_ENV_BACKUP_FILE = "service.env.t3code.bak";
+const AKCODE_GITHUB_REPO = "akshaynexus/akcode";
+
+const SHELL_PROGRESS_START = "# >>> akcode-progress >>>";
+const SHELL_PROGRESS_END = "# <<< akcode-progress <<<";
+
+const POSIX_SHELL_PROGRESS_BLOCK = [
+  SHELL_PROGRESS_START,
+  "# Added by AK Code so CLI tools and builds report live progress & ETA automatically.",
+  'export AKCODE_PROGRESS="${AKCODE_PROGRESS:-1}"',
+  'if [ -d "$HOME/.local/bin" ]; then case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac; fi',
+  SHELL_PROGRESS_END,
+].join("\n");
+
+const FISH_SHELL_PROGRESS_CONTENT = [
+  SHELL_PROGRESS_START,
+  "# Added by AK Code so CLI tools and builds report live progress & ETA automatically.",
+  "if not set -q AKCODE_PROGRESS",
+  "    set -gx AKCODE_PROGRESS 1",
+  "end",
+  "if test -d $HOME/.local/bin",
+  "    fish_add_path -g $HOME/.local/bin",
+  "end",
+  SHELL_PROGRESS_END,
+  "",
+].join("\n");
 
 const SKIPPED_USERDATA_ENTRIES = new Set([
   "logs",
@@ -58,6 +94,15 @@ export interface MigrationServiceShape {
   readonly moveDataDirectory: (
     input: ServerMoveDataDirectoryInput,
   ) => Effect.Effect<ServerMoveDataDirectoryResult, ServerMigrationError>;
+  readonly installLinuxDesktopLauncher: (
+    input: ServerLinuxDesktopLauncherInput,
+  ) => Effect.Effect<ServerLinuxDesktopLauncherResult, ServerMigrationError>;
+  readonly installHeadlessRuntime: (
+    input: ServerHeadlessRuntimeInput,
+  ) => Effect.Effect<ServerHeadlessRuntimeResult, ServerMigrationError>;
+  readonly configureShellProgress: (
+    input: ServerShellProgressInput,
+  ) => Effect.Effect<ServerShellProgressResult, ServerMigrationError>;
 }
 
 export class MigrationService extends Context.Service<MigrationService, MigrationServiceShape>()(
@@ -125,14 +170,10 @@ function updateServiceEnvLines(
   return out.length > 0 ? `${out.join("\n")}\n` : "";
 }
 
-function isAkcodeSymlinkLinked(homeDir: string, platform: NodeJS.Platform): boolean {
+function isAkcodeBinAvailable(homeDir: string, platform: NodeJS.Platform): boolean {
   if (platform === "win32") return false;
-  const akcodeBin = NodePath.join(homeDir, ".local", "bin", "akcode");
-  try {
-    return NodeFS.lstatSync(akcodeBin).isSymbolicLink();
-  } catch {
-    return false;
-  }
+  const localBin = NodePath.join(homeDir, ".local", "bin", "akcode");
+  return NodeFS.existsSync(localBin) || NodeFS.existsSync("/usr/bin/akcode");
 }
 
 function ensureAkcodeCliSymlink(homeDir: string, platform: NodeJS.Platform): boolean {
@@ -145,7 +186,6 @@ function ensureAkcodeCliSymlink(homeDir: string, platform: NodeJS.Platform): boo
     try {
       const stat = NodeFS.lstatSync(akcodeBin);
       if (stat.isSymbolicLink()) return true;
-      // Never overwrite a non-symlink binary the user installed manually.
       return false;
     } catch {
       NodeFS.symlinkSync(t3Bin, akcodeBin);
@@ -170,6 +210,141 @@ function removeAkcodeCliSymlinkIfOwned(
   } catch {
     // Ignore cleanup errors.
   }
+}
+
+function detectArchLinux(platform: NodeJS.Platform): {
+  readonly isArchLinux: boolean;
+  readonly aurHelper: "yay" | "paru" | null;
+} {
+  if (platform !== "linux") return { isArchLinux: false, aurHelper: null };
+  let isArchLinux = NodeFS.existsSync("/usr/bin/pacman");
+  if (!isArchLinux) {
+    try {
+      const osRelease = NodeFS.readFileSync("/etc/os-release", "utf8");
+      isArchLinux = /(?:^|\n)ID(?:_LIKE)?=.*arch/i.test(osRelease);
+    } catch {
+      isArchLinux = false;
+    }
+  }
+  if (!isArchLinux) return { isArchLinux: false, aurHelper: null };
+  const aurHelper: "yay" | "paru" | null = NodeFS.existsSync("/usr/bin/paru")
+    ? "paru"
+    : NodeFS.existsSync("/usr/bin/yay")
+      ? "yay"
+      : null;
+  return { isArchLinux, aurHelper };
+}
+
+function linuxDataHome(homeDir: string, env: NodeJS.ProcessEnv): string {
+  const xdg = env.XDG_DATA_HOME?.trim();
+  return xdg && NodePath.isAbsolute(xdg) ? xdg : NodePath.join(homeDir, ".local", "share");
+}
+
+function linuxConfigHome(homeDir: string, env: NodeJS.ProcessEnv): string {
+  const xdg = env.XDG_CONFIG_HOME?.trim();
+  return xdg && NodePath.isAbsolute(xdg) ? xdg : NodePath.join(homeDir, ".config");
+}
+
+function linuxDesktopEntryPath(homeDir: string, env: NodeJS.ProcessEnv): string {
+  return NodePath.join(linuxDataHome(homeDir, env), "applications", "ak-code.desktop");
+}
+
+function linuxInstalledAppImagePath(homeDir: string, env: NodeJS.ProcessEnv): string {
+  return NodePath.join(linuxDataHome(homeDir, env), "akcode", "AK-Code.AppImage");
+}
+
+function linuxDesktopIconPath(homeDir: string, env: NodeJS.ProcessEnv): string {
+  return NodePath.join(
+    linuxDataHome(homeDir, env),
+    "icons",
+    "hicolor",
+    "512x512",
+    "apps",
+    "ak-code.png",
+  );
+}
+
+function resolveAkCodeIconSource(): string | null {
+  const candidates = [
+    NodePath.resolve(import.meta.dirname, "../../../../assets/prod/t3-black-web-icon-512x512.png"),
+    NodePath.resolve(import.meta.dirname, "../../client/t3-black-web-icon-512x512.png"),
+    "/usr/share/icons/hicolor/512x512/apps/ak-code.png",
+  ];
+  for (const candidate of candidates) {
+    if (NodeFS.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function renderGnomeDesktopEntry(execPath: string, iconPath: string | null): string {
+  return [
+    "[Desktop Entry]",
+    "Type=Application",
+    "Name=AK Code",
+    "Comment=Unofficial personal fork of T3 Code for coding agents",
+    `Exec="${execPath.replaceAll('"', '\\"')}" %U`,
+    `Icon=${iconPath ?? "ak-code"}`,
+    "Terminal=false",
+    "Categories=Development;IDE;",
+    "StartupNotify=true",
+    "StartupWMClass=AK Code",
+    "MimeType=x-scheme-handler/t3;",
+    "",
+  ].join("\n");
+}
+
+function tryExecQuiet(cmd: string, args: readonly string[]): boolean {
+  try {
+    NodeChildProcess.execFileSync(cmd, args, { stdio: "ignore", timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function detectShellProgressFiles(homeDir: string, env: NodeJS.ProcessEnv): Array<string> {
+  const installed: Array<string> = [];
+  for (const rc of [".bashrc", ".zshrc"]) {
+    const filePath = NodePath.join(homeDir, rc);
+    try {
+      if (NodeFS.readFileSync(filePath, "utf8").includes(SHELL_PROGRESS_START)) {
+        installed.push(filePath);
+      }
+    } catch {
+      // Ignore missing rc files.
+    }
+  }
+  const fishFile = NodePath.join(
+    linuxConfigHome(homeDir, env),
+    "fish",
+    "conf.d",
+    "akcode-progress.fish",
+  );
+  if (NodeFS.existsSync(fishFile)) {
+    installed.push(fishFile);
+  }
+  return installed;
+}
+
+function upsertManagedBlock(existing: string, block: string): string {
+  const pattern = new RegExp(
+    `\\n?${SHELL_PROGRESS_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${SHELL_PROGRESS_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n?`,
+    "g",
+  );
+  const cleaned = existing.replace(pattern, "\n").trimEnd();
+  return cleaned.length > 0 ? `${cleaned}\n\n${block}\n` : `${block}\n`;
+}
+
+function removeManagedBlock(existing: string): string {
+  const pattern = new RegExp(
+    `\\n?${SHELL_PROGRESS_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?${SHELL_PROGRESS_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n?`,
+    "g",
+  );
+  const cleaned = existing
+    .replace(pattern, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trimEnd();
+  return cleaned.length > 0 ? `${cleaned}\n` : "";
 }
 
 function isPathInside(candidate: string, parent: string): boolean {
@@ -201,6 +376,7 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
   const homeDir = yield* HostProcess.HomeDirectory;
   const env = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
+  const httpClient = yield* HttpClient.HttpClient;
   const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
 
   const readStatus = (): ServerMigrationStatus => {
@@ -226,6 +402,32 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
             ? "default"
             : "flag";
 
+    const arch = detectArchLinux(platform);
+    const desktopEntry = platform === "linux" ? linuxDesktopEntryPath(homeDir, env) : null;
+    const installedAppImage =
+      platform === "linux" ? linuxInstalledAppImagePath(homeDir, env) : null;
+    const detectedAppImage =
+      platform === "linux"
+        ? env.APPIMAGE?.trim() ||
+          (installedAppImage && NodeFS.existsSync(installedAppImage) ? installedAppImage : null)
+        : null;
+    const systemdUserDir = NodePath.join(linuxConfigHome(homeDir, env), "systemd", "user");
+    const headlessServiceDetected =
+      platform === "linux" &&
+      (NodeFS.existsSync(NodePath.join(systemdUserDir, "t3code.service")) ||
+        NodeFS.existsSync(NodePath.join(systemdUserDir, "akcode.service")) ||
+        NodeFS.existsSync("/usr/lib/systemd/user/akcode.service"));
+    const headlessRuntimeDir = NodePath.join(
+      linuxDataHome(homeDir, env),
+      "akcode",
+      "runtime",
+      "t3",
+    );
+    const headlessRuntimeInstalled =
+      platform === "linux" &&
+      (NodeFS.existsSync(headlessRuntimeDir) || NodeFS.existsSync("/opt/akcode-cli/t3"));
+    const shellProgressFiles = platform === "win32" ? [] : detectShellProgressFiles(homeDir, env);
+
     return {
       activeTrack: defaultTrack,
       migratedAt: record?.migratedAt ?? null,
@@ -236,8 +438,18 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
       pointerBaseDir,
       envOverrideActive,
       serviceEnvExists,
-      akcodeCliLinked: isAkcodeSymlinkLinked(homeDir, platform),
+      akcodeCliLinked: isAkcodeBinAvailable(homeDir, platform),
       restartRecommended: !envOverrideActive && activeBaseDir !== expectedBaseDir,
+      platform,
+      isArchLinux: arch.isArchLinux,
+      aurHelper: arch.aurHelper,
+      desktopLauncherInstalled: desktopEntry !== null && NodeFS.existsSync(desktopEntry),
+      desktopLauncherPath: desktopEntry,
+      appImagePath: detectedAppImage,
+      headlessRuntimeInstalled,
+      headlessServiceDetected,
+      shellProgressInstalled: shellProgressFiles.length > 0,
+      shellProgressFiles,
     };
   };
 
@@ -424,11 +636,380 @@ export const makeMigrationService = Effect.fn("MigrationService.make")(function*
     });
   });
 
+  const installLinuxDesktopLauncher = Effect.fn("MigrationService.installLinuxDesktopLauncher")(
+    function* (input: ServerLinuxDesktopLauncherInput) {
+      if (platform !== "linux") {
+        return yield* new ServerMigrationError({
+          operation: "linux-desktop-launcher",
+          detail: "GNOME/AppImage desktop launcher setup is only supported on Linux.",
+        });
+      }
+
+      return yield* Effect.tryPromise({
+        try: async () => {
+          const entryPath = linuxDesktopEntryPath(homeDir, env);
+          const appsDir = NodePath.dirname(entryPath);
+          const iconDest = linuxDesktopIconPath(homeDir, env);
+          const targetAppImage = linuxInstalledAppImagePath(homeDir, env);
+          const hicolorDir = NodePath.join(linuxDataHome(homeDir, env), "icons", "hicolor");
+
+          if (input.action === "uninstall") {
+            NodeFS.rmSync(entryPath, { force: true });
+            NodeFS.rmSync(iconDest, { force: true });
+            tryExecQuiet("update-desktop-database", [appsDir]);
+            tryExecQuiet("gtk-update-icon-cache", ["-f", "-t", hicolorDir]);
+            return {
+              status: readStatus(),
+              installed: false,
+              desktopEntryPath: entryPath,
+              installedAppImagePath: null,
+              iconPath: null,
+            };
+          }
+
+          const rawSource = input.appImagePath?.trim() || env.APPIMAGE?.trim() || "";
+          let execPath = "/usr/bin/akcode-desktop";
+          let installedAppImagePath: string | null = null;
+
+          if (rawSource.length > 0) {
+            const expanded = rawSource.startsWith("~/")
+              ? NodePath.join(homeDir, rawSource.slice(2))
+              : rawSource;
+            const resolvedSource = NodePath.resolve(expanded);
+            if (!NodeFS.existsSync(resolvedSource)) {
+              throw new Error(`AppImage not found at ${resolvedSource}`);
+            }
+            await NodeFSP.mkdir(NodePath.dirname(targetAppImage), { recursive: true, mode: 0o755 });
+            if (resolvedSource !== targetAppImage) {
+              const tmp = `${targetAppImage}.${process.pid}.tmp`;
+              await NodeFSP.copyFile(resolvedSource, tmp);
+              await NodeFSP.chmod(tmp, 0o755);
+              await NodeFSP.rename(tmp, targetAppImage);
+            } else {
+              await NodeFSP.chmod(targetAppImage, 0o755);
+            }
+            execPath = targetAppImage;
+            installedAppImagePath = targetAppImage;
+          } else if (NodeFS.existsSync(targetAppImage)) {
+            execPath = targetAppImage;
+            installedAppImagePath = targetAppImage;
+          } else if (!NodeFS.existsSync(execPath)) {
+            throw new Error(
+              "No running AppImage detected. Pass the path to AK-Code-*.AppImage or install akcode-bin from AUR.",
+            );
+          }
+
+          let installedIcon: string | null = null;
+          const iconSrc = resolveAkCodeIconSource();
+          if (iconSrc) {
+            await NodeFSP.mkdir(NodePath.dirname(iconDest), { recursive: true, mode: 0o755 });
+            await NodeFSP.copyFile(iconSrc, iconDest);
+            installedIcon = iconDest;
+          }
+
+          await NodeFSP.mkdir(appsDir, { recursive: true, mode: 0o755 });
+          const desktopContent = renderGnomeDesktopEntry(execPath, installedIcon);
+          const tmpEntry = `${entryPath}.${process.pid}.tmp`;
+          await NodeFSP.writeFile(tmpEntry, desktopContent, { encoding: "utf8", mode: 0o644 });
+          await NodeFSP.rename(tmpEntry, entryPath);
+
+          tryExecQuiet("update-desktop-database", [appsDir]);
+          tryExecQuiet("gtk-update-icon-cache", ["-f", "-t", hicolorDir]);
+
+          return {
+            status: readStatus(),
+            installed: true,
+            desktopEntryPath: entryPath,
+            installedAppImagePath,
+            iconPath: installedIcon,
+          };
+        },
+        catch: (cause) =>
+          new ServerMigrationError({
+            operation: "linux-desktop-launcher",
+            detail: cause instanceof Error ? cause.message : String(cause),
+          }),
+      });
+    },
+  );
+
+  const installHeadlessRuntime = Effect.fn("MigrationService.installHeadlessRuntime")(function* (
+    input: ServerHeadlessRuntimeInput,
+  ) {
+    if (platform !== "linux") {
+      return yield* new ServerMigrationError({
+        operation: "headless-runtime",
+        detail: "Headless Linux runtime installation is only supported on Linux hosts.",
+      });
+    }
+
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const arch = detectArchLinux(platform);
+    const aurCommand = arch.isArchLinux ? `${arch.aurHelper ?? "yay"} -S akcode-cli-bin` : null;
+
+    const rawTag = input.version?.trim()
+      ? input.version.trim().startsWith("personal-")
+        ? input.version.trim()
+        : `personal-${input.version.trim()}`
+      : "";
+    const apiUrl = rawTag
+      ? `https://api.github.com/repos/${AKCODE_GITHUB_REPO}/releases/tags/${encodeURIComponent(rawTag)}`
+      : `https://api.github.com/repos/${AKCODE_GITHUB_REPO}/releases/latest`;
+
+    const okHttp = HttpClient.filterStatusOk(httpClient);
+    const meta = yield* okHttp
+      .execute(
+        HttpClientRequest.get(apiUrl).pipe(
+          HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
+          HttpClientRequest.setHeader("User-Agent", "akcode-migrator"),
+        ),
+      )
+      .pipe(
+        Effect.flatMap((resp) => resp.json),
+        Effect.mapError(
+          (cause) =>
+            new ServerMigrationError({
+              operation: "headless-runtime",
+              detail: cause instanceof Error ? cause.message : String(cause),
+            }),
+        ),
+      );
+
+    const parsedMeta = meta as {
+      readonly tag_name?: string;
+      readonly assets?: ReadonlyArray<{
+        readonly name?: string;
+        readonly browser_download_url?: string;
+      }>;
+    };
+    const tag = parsedMeta.tag_name ?? rawTag;
+    const releaseVersion = tag.replace(/^personal-/, "");
+    const asset = (parsedMeta.assets ?? []).find(
+      (a) => typeof a.name === "string" && /^t3-.*-linux-x64\.tar\.gz$/.test(a.name),
+    );
+    if (!asset?.browser_download_url) {
+      return yield* new ServerMigrationError({
+        operation: "headless-runtime",
+        detail: `Release ${tag} does not include a linux-x64 CLI archive.`,
+      });
+    }
+    const tarballUrl = asset.browser_download_url;
+
+    const tarballBytes = yield* okHttp
+      .execute(
+        HttpClientRequest.get(tarballUrl).pipe(
+          HttpClientRequest.setHeader("User-Agent", "akcode-migrator"),
+        ),
+      )
+      .pipe(
+        Effect.flatMap((resp) => resp.arrayBuffer),
+        Effect.map((ab) => Buffer.from(new Uint8Array(ab))),
+        Effect.mapError(
+          (cause) =>
+            new ServerMigrationError({
+              operation: "headless-runtime",
+              detail: cause instanceof Error ? cause.message : String(cause),
+            }),
+        ),
+      );
+
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "akcode-headless-"));
+        try {
+          const tarPath = NodePath.join(tmpDir, "akcode-cli.tar.gz");
+          await NodeFSP.writeFile(tarPath, tarballBytes);
+
+          const extractDir = NodePath.join(tmpDir, "extract");
+          await NodeFSP.mkdir(extractDir, { recursive: true });
+          NodeChildProcess.execFileSync("tar", ["-xzf", tarPath, "-C", extractDir], {
+            stdio: "ignore",
+            timeout: 120_000,
+          });
+          const extractedRoot = NodePath.join(extractDir, "t3-linux-x64");
+          if (!NodeFS.existsSync(NodePath.join(extractedRoot, "t3"))) {
+            throw new Error("Downloaded archive did not contain t3-linux-x64/t3.");
+          }
+
+          const runtimeParent = NodePath.join(linuxDataHome(homeDir, env), "akcode");
+          const runtimeDir = NodePath.join(runtimeParent, "runtime");
+          const stagingDir = NodePath.join(runtimeParent, `runtime.${process.pid}.new`);
+          const oldDir = NodePath.join(runtimeParent, `runtime.${process.pid}.old`);
+          await NodeFSP.mkdir(runtimeParent, { recursive: true, mode: 0o755 });
+          NodeFS.rmSync(stagingDir, { recursive: true, force: true });
+          await NodeFSP.cp(extractedRoot, stagingDir, { recursive: true });
+          if (NodeFS.existsSync(runtimeDir)) {
+            NodeFS.renameSync(runtimeDir, oldDir);
+          }
+          NodeFS.renameSync(stagingDir, runtimeDir);
+          NodeFS.rmSync(oldDir, { recursive: true, force: true });
+
+          const localBinDir = NodePath.join(homeDir, ".local", "bin");
+          await NodeFSP.mkdir(localBinDir, { recursive: true, mode: 0o755 });
+          const akcodeBinPath = NodePath.join(localBinDir, "akcode");
+          const wrapper = [
+            "#!/usr/bin/env sh",
+            "export T3CODE_BRAND=akcode",
+            "export T3CODE_DISABLE_AUTO_UPDATE=true",
+            `exec "${NodePath.join(runtimeDir, "t3").replaceAll('"', '\\"')}" "$@"`,
+            "",
+          ].join("\n");
+          const tmpBin = `${akcodeBinPath}.${process.pid}.tmp`;
+          await NodeFSP.writeFile(tmpBin, wrapper, { encoding: "utf8", mode: 0o755 });
+          await NodeFSP.rename(tmpBin, akcodeBinPath);
+
+          // Update shared service.env + migration record cleanly
+          NodeFS.mkdirSync(config.baseDir, { recursive: true, mode: 0o700 });
+          const serviceEnvPath = NodePath.join(config.baseDir, SERVICE_ENV_FILE);
+          const backupPath = NodePath.join(config.baseDir, SERVICE_ENV_BACKUP_FILE);
+          const existingEnv = NodeFS.existsSync(serviceEnvPath)
+            ? NodeFS.readFileSync(serviceEnvPath, "utf8")
+            : "";
+          if (existingEnv.length > 0 && !NodeFS.existsSync(backupPath)) {
+            NodeFS.writeFileSync(backupPath, existingEnv, { encoding: "utf8", mode: 0o600 });
+          }
+          const updatedEnv = updateServiceEnvLines(existingEnv, {
+            T3CODE_DISABLE_AUTO_UPDATE: "true",
+            T3CODE_BRAND: "akcode",
+          });
+          NodeFS.writeFileSync(serviceEnvPath, updatedEnv, { encoding: "utf8", mode: 0o600 });
+          writeMigrationRecord(config.baseDir, {
+            activeTrack: "akcode",
+            migratedAt: now,
+            akcodeCliLinkedByUs: false,
+          });
+
+          // Write user systemd unit ~/.config/systemd/user/akcode.service
+          const systemdDir = NodePath.join(linuxConfigHome(homeDir, env), "systemd", "user");
+          await NodeFSP.mkdir(systemdDir, { recursive: true, mode: 0o755 });
+          const serviceUnitPath = NodePath.join(systemdDir, "akcode.service");
+          const unitContent = [
+            "[Unit]",
+            "Description=AK Code Background Agent Server",
+            "After=network-online.target",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            "Environment=T3CODE_BRAND=akcode",
+            "Environment=T3CODE_DISABLE_AUTO_UPDATE=true",
+            "EnvironmentFile=-%h/.t3/service.env",
+            `ExecStart="${akcodeBinPath.replaceAll('"', '\\"')}" serve`,
+            "Restart=on-failure",
+            "RestartSec=3",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+            "",
+          ].join("\n");
+          await NodeFSP.writeFile(serviceUnitPath, unitContent, { encoding: "utf8", mode: 0o644 });
+          tryExecQuiet("systemctl", ["--user", "daemon-reload"]);
+
+          let serviceRestarted = false;
+          if (input.restartService === true) {
+            serviceRestarted = tryExecQuiet("systemctl", [
+              "--user",
+              "enable",
+              "--now",
+              "akcode.service",
+            ]);
+          }
+
+          return {
+            status: readStatus(),
+            version: releaseVersion || "latest",
+            akcodeBinPath,
+            serviceUnitPath,
+            serviceRestarted,
+            aurCommand,
+          };
+        } finally {
+          NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      },
+      catch: (cause) =>
+        new ServerMigrationError({
+          operation: "headless-runtime",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+  });
+
+  const configureShellProgress = Effect.fn("MigrationService.configureShellProgress")(function* (
+    input: ServerShellProgressInput,
+  ) {
+    if (platform === "win32") {
+      return yield* new ServerMigrationError({
+        operation: "shell-progress",
+        detail: "Shell profile integration for bash/zsh/fish is only needed on macOS and Linux.",
+      });
+    }
+
+    return yield* Effect.try({
+      try: () => {
+        const updatedFiles: Array<string> = [];
+        const targets = [".bashrc", ".zshrc"];
+        for (const name of targets) {
+          const filePath = NodePath.join(homeDir, name);
+          const exists = NodeFS.existsSync(filePath);
+          if (input.action === "install") {
+            if (!exists && name !== ".bashrc") continue;
+            const current = exists ? NodeFS.readFileSync(filePath, "utf8") : "";
+            const next = upsertManagedBlock(current, POSIX_SHELL_PROGRESS_BLOCK);
+            if (next !== current) {
+              NodeFS.writeFileSync(filePath, next, { encoding: "utf8", mode: 0o644 });
+              updatedFiles.push(filePath);
+            }
+          } else if (exists) {
+            const current = NodeFS.readFileSync(filePath, "utf8");
+            if (current.includes(SHELL_PROGRESS_START)) {
+              const next = removeManagedBlock(current);
+              NodeFS.writeFileSync(filePath, next, { encoding: "utf8", mode: 0o644 });
+              updatedFiles.push(filePath);
+            }
+          }
+        }
+
+        const fishDir = NodePath.join(linuxConfigHome(homeDir, env), "fish", "conf.d");
+        const fishFile = NodePath.join(fishDir, "akcode-progress.fish");
+        if (input.action === "install") {
+          if (NodeFS.existsSync(NodePath.dirname(fishDir))) {
+            NodeFS.mkdirSync(fishDir, { recursive: true, mode: 0o755 });
+            NodeFS.writeFileSync(fishFile, FISH_SHELL_PROGRESS_CONTENT, {
+              encoding: "utf8",
+              mode: 0o644,
+            });
+            updatedFiles.push(fishFile);
+          }
+        } else if (NodeFS.existsSync(fishFile)) {
+          NodeFS.rmSync(fishFile, { force: true });
+          updatedFiles.push(fishFile);
+        }
+
+        return {
+          status: readStatus(),
+          installed: input.action === "install",
+          updatedFiles,
+        };
+      },
+      catch: (cause) =>
+        new ServerMigrationError({
+          operation: "shell-progress",
+          detail: cause instanceof Error ? cause.message : String(cause),
+        }),
+    });
+  });
+
   return {
     getStatus,
     migrateTrack,
     moveDataDirectory,
+    installLinuxDesktopLauncher,
+    installHeadlessRuntime,
+    configureShellProgress,
   } satisfies MigrationServiceShape;
 });
 
-export const layer = Layer.effect(MigrationService, makeMigrationService());
+export const layer = Layer.effect(MigrationService, makeMigrationService()).pipe(
+  Layer.provide(FetchHttpClient.layer),
+);
