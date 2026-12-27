@@ -122,7 +122,7 @@
     ],
     " n’autorise pas les commandes de disposition des worktrees des projets."
   ],
-  "cbc3c03f19d20954": "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+  "cbc3c03f19d20954": "Démarrez Codex pendant la rédaction d’un nouveau fil local. Les sessions inutilisées se ferment au bout d’une minute.",
   "b13dfb8a465528df": [
     "Prépare le contexte pendant que l’agent travaille avec ",
     [
@@ -1093,16 +1093,16 @@
       "detail"
     ]
   ],
-  "aedab532d7927ea8": "Safe to clean",
-  "561b11c2d961eeba": "Unsaved",
-  "854b71a5a19aa094": "Plan parallel tasks across connected providers",
-  "e07ed16048fc4cf3": "Swarm plan",
-  "359f72fef241a933": "Swarm running",
-  "0deed116afbecc69": "Swarm paused",
-  "dc849e4446ca903b": "Stopping swarm",
-  "6e6af059eb85a88d": "Swarm cancelled",
-  "9014158ac5a17f3b": "Swarm finished",
-  "5fd3e9d8430ef53c": "Queued",
+  "aedab532d7927ea8": "Suppression sans risque",
+  "561b11c2d961eeba": "Non enregistré",
+  "854b71a5a19aa094": "Planifier des tâches en parallèle sur les fournisseurs connectés",
+  "e07ed16048fc4cf3": "Plan de l’essaim",
+  "359f72fef241a933": "Essaim en cours d’exécution",
+  "0deed116afbecc69": "Essaim en pause",
+  "dc849e4446ca903b": "Arrêt de l’essaim en cours",
+  "6e6af059eb85a88d": "Essaim annulé",
+  "9014158ac5a17f3b": "Essaim terminé",
+  "5fd3e9d8430ef53c": "En file d’attente",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -3671,16 +3671,16 @@
   ],
   "3563fae05a6c0f6a": "Utilisation du disque vérifiée",
   "39b21b42aac3dd92": "Tentative de vérification de l’utilisation du disque",
-  "e160f517e5cb8746": "Checked provider fallback settings",
-  "26de6930a4c202b9": "Tried to check provider fallback settings",
-  "9d8fa5ca25934a8e": "Updated provider fallback settings",
-  "ae3a2fa11cd2bd05": "Tried to update provider fallback settings",
-  "1e06afa3bdc28f35": "Checked provider usage limits",
-  "67922e3813e6e17c": "Tried to check provider usage limits",
-  "4cfcc5c5e849931c": "Redeemed a provider reset credit",
-  "284afebf05e9266f": "Tried to redeem a provider reset credit",
-  "bf368f321bb4161e": "Resumed a subagent on the next provider",
-  "6725fb5cb23dea03": "Tried to resume a subagent on the next provider",
+  "e160f517e5cb8746": "Paramètres de basculement de fournisseur vérifiés",
+  "26de6930a4c202b9": "Tentative de vérification des paramètres de basculement de fournisseur",
+  "9d8fa5ca25934a8e": "Paramètres de basculement de fournisseur mis à jour",
+  "ae3a2fa11cd2bd05": "Tentative de mise à jour des paramètres de basculement de fournisseur",
+  "1e06afa3bdc28f35": "Limites d’utilisation du fournisseur vérifiées",
+  "67922e3813e6e17c": "Tentative de vérification des limites d’utilisation du fournisseur",
+  "4cfcc5c5e849931c": "Crédit de réinitialisation du fournisseur utilisé",
+  "284afebf05e9266f": "Tentative d’utilisation d’un crédit de réinitialisation du fournisseur",
+  "bf368f321bb4161e": "Sous-agent relancé chez le fournisseur suivant",
+  "6725fb5cb23dea03": "Tentative de reprise d’un sous-agent chez le fournisseur suivant",
   "a58cca685a4c13ef": "Fichiers modifiés sur l’hôte",
   "9ed4823dbcd4a528": "Tentative de modification des fichiers sur l’hôte",
   "728106cc0344e6fd": [
@@ -7235,31 +7235,31 @@
     ]
   ],
   "877de42e0fd6a655": [
-    "Burn rate: ",
+    "Rythme de consommation : ",
     [
       "rate"
     ],
-    "%/h"
+    " %/h"
   ],
   "09e75d10d8df6a08": [
-    "Lasts at least ",
+    "Durée minimale : ",
     [
       "time"
     ]
   ],
-  "4357eaf8649ce216": "Empty now",
+  "4357eaf8649ce216": "Quota épuisé",
   "dadd3b992139110f": [
-    "Runs out in ",
+    "Épuisement dans ",
     [
       "time"
     ]
   ],
   "c1463dda29d488d3": [
-    "Next reset: +",
+    "Prochaine réinitialisation : +",
     [
       "percent"
     ],
-    "% in ",
+    " % dans ",
     [
       "time"
     ]
@@ -7625,8 +7625,8 @@
   "22f223ff60f70712": "Envoie aussi des rapports d’erreur, des données de performance et les noms des modèles personnalisés.",
   "501567d807c92c56": "T3 Code est open source. La télémétrie nous indique combien de personnes l’utilisent et quels fournisseurs et modèles elles utilisent.",
   "f5655e9e3559a718": "En cours",
-  "58c7c83e29411ad6": "Waiting for verification",
-  "8455fc924871e173": "Verifying",
+  "58c7c83e29411ad6": "En attente de vérification",
+  "8455fc924871e173": "Vérification en cours",
   "8f87dd57633cf866": "Approbation requise",
   "775c4a4f12684201": "Attend votre réponse",
   "0a85b907cb9dc873": "Terminé",
@@ -7677,42 +7677,42 @@
   "f000b56920d8deae": "Démarrage",
   "552052a11ae4c14c": "Inactif",
   "dabc7e89d6ead3ce": [
-    "No project or model available for ",
+    "Aucun projet ou modèle disponible pour ",
     [
       "project"
     ],
     "."
   ],
   "11107d19edd91a53": [
-    "Fix ",
+    "Résolvez ",
     [
       "count"
     ],
-    " issues in ",
+    " tickets dans ",
     [
       "project"
     ]
   ],
   "c05a3302e9c07559": [
-    "Check ",
+    "Vérifiez si un nouveau fil existe dans ",
     [
       "project"
     ],
-    " for a new thread before retrying. The server did not confirm the launch."
+    " avant de réessayer. Le serveur n’a pas confirmé le démarrage."
   ],
   "8d85abb3b9daec34": [
-    "Could not start a thread for ",
+    "Impossible de démarrer un fil pour ",
     [
       "project"
     ],
     "."
   ],
   "875e92a9d3565614": [
-    "Thread started, but could not link ",
+    "Le fil a démarré, mais impossible de lier ",
     [
       "issue"
     ],
-    " in ",
+    " dans ",
     [
       "project"
     ],
@@ -7724,23 +7724,23 @@
       "plural",
       {
         "one": [
-          "Fix ",
+          "Résoudre ",
           [
             "count"
           ],
-          " issue in new thread"
+          " ticket dans un nouveau fil"
         ],
         "other": [
-          "Fix ",
+          "Résoudre ",
           [
             "count"
           ],
-          " issues in new thread"
+          " tickets dans un nouveau fil"
         ]
       }
     ]
   ],
-  "20aa88ed7da68488": "Could not start issue fixes.",
+  "20aa88ed7da68488": "Impossible de lancer la résolution des tickets.",
   "522d9cf03359e241": "En attente",
   "a9085ba0260e7e7b": "Terminé",
   "8faa4d870b9d92cd": "Interrompu",
@@ -10677,13 +10677,13 @@
           [
             "count"
           ],
-          " earlier update"
+          " mise à jour précédente"
         ],
         "other": [
           [
             "count"
           ],
-          " earlier updates"
+          " mises à jour précédentes"
         ]
       }
     ]
@@ -11403,25 +11403,25 @@
   "4650289399883fd1": "Rose",
   "24ad1d8afab5ea75": "Rose poudré",
   "a68bf71c12b601dc": [
-    "Auto-fix paused · No push · ",
+    "Correction automatique en pause · Aucun push · ",
     [
       "count"
     ]
   ],
   "2264e65b2db4a6de": [
-    "Auto-fix paused · Attempt limit · ",
+    "Correction automatique en pause · Limite de tentatives · ",
     [
       "count"
     ]
   ],
   "38fe56d032a6f5a8": [
-    "Fixing CI · ",
+    "Correction de la CI · ",
     [
       "count"
     ]
   ],
   "565a801653fb4fe9": [
-    "Auto-fix CI · ",
+    "Correction automatique de la CI · ",
     [
       "count"
     ]
@@ -12079,9 +12079,9 @@
   "93ba9bd4e6aea7c1": "Vos modifications non enregistrées seront perdues.",
   "30276660969a337e": "Continuer la modification",
   "68c3fc91482c027e": "Fermer (Esc)",
-  "2630be3d4b0d2b37": "System performance",
+  "2630be3d4b0d2b37": "Performances du système",
   "649294603dddda69": [
-    "Toggle main sidebar. ",
+    "Afficher ou masquer la barre latérale principale. ",
     [
       "summary"
     ]
@@ -12089,7 +12089,7 @@
   "cfbdf75fdb0c8102": "Frontend personnalisé",
   "3fe91fa543770231": "Configurer…",
   "a348c948219c6dbf": "Restaurer le frontend intégré",
-  "d060e58d4df2e285": "Commit and push",
+  "d060e58d4df2e285": "Commiter et pousser",
   "9cf217639b7829ef": "Afficher/masquer la barre latérale principale",
   "5a5871ff4f304d82": [
     "Afficher/masquer la barre latérale principale (",
@@ -12517,7 +12517,7 @@
   "9a9813c9ac981d18": "Trier un ticket",
   "e11e974339bb75ad": "Un agent examine un problème de T3 Code et vous aide à ouvrir un ticket",
   "f6386ab1adfc0f0a": "Rechercher dans le fil actuel",
-  "4c6d5b2058f59f36": "Point & comment",
+  "4c6d5b2058f59f36": "Pointer et commenter",
   "0a11016604287688": "Rechercher dans la page du navigateur",
   "1e4799a24780496c": "Copier le lien du prompt",
   "e7c030ee935e6eff": "Copier le lien du prompt avec le dépôt et le modèle",
@@ -12535,9 +12535,9 @@
   "6e63446be265174c": "Ouvrir les tickets",
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
-  "44a2051a547cbd76": "Open Spatial Canvas",
+  "44a2051a547cbd76": "Ouvrir le canevas spatial",
   "cb786d50180baabf": "Ouvrir l’utilisation",
-  "2967b58f71c5e056": "Open system performance",
+  "2967b58f71c5e056": "Ouvrir les performances du système",
   "f870e34a14ad3a3c": "Ouvrir Wrapped 2026",
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
@@ -13387,9 +13387,9 @@
       }
     ]
   ],
-  "f9bb00f6bafcc339": "Commit and push unavailable",
-  "89c35461260dec58": "Check your branch, remote, pending changes and write access.",
-  "8aa898d5bddc3461": "Changes pushed",
+  "f9bb00f6bafcc339": "Commit et push indisponibles",
+  "89c35461260dec58": "Vérifiez la branche, le dépôt distant, les modifications en attente et vos droits d’écriture.",
+  "8aa898d5bddc3461": "Modifications poussées",
   "a5dfa0d399b56a1b": "Échec du pull",
   "3e45feb875ee8e83": "Pull effectué",
   "629d11d746318d75": "Déjà à jour",
@@ -13526,25 +13526,25 @@
     [
       "total"
     ],
-    " completed · ",
+    " terminées · ",
     [
       "failed"
     ],
-    " failed"
+    " en échec"
   ],
   "c94600b9aece42b7": [
-    "Up to ",
+    "Jusqu’à ",
     [
       "count"
     ],
-    " at once · Usage ceiling ",
+    " à la fois · Plafond d’utilisation ",
     [
       "limit"
     ],
-    "%"
+    " %"
   ],
   "b7734932966fd61e": [
-    "Verifier · ",
+    "Vérificateur · ",
     [
       "account"
     ],
@@ -13553,15 +13553,15 @@
       "model"
     ]
   ],
-  "c207c5f11fca31e0": "A probe failed. Resume to continue with the remaining tasks.",
+  "c207c5f11fca31e0": "Un test a échoué. Reprenez l’exécution pour poursuivre les tâches restantes.",
   "b2ff45ceaa23b163": [
-    "Waiting for usage capacity · ",
+    "En attente de quota disponible · ",
     [
       "accounts"
     ]
   ],
   "ae7c360273ea22b8": [
-    "No usage data · ",
+    "Aucune donnée d’utilisation · ",
     [
       "accounts"
     ]
@@ -14726,8 +14726,8 @@
   ],
   "2f664754d005d9a7": "Aucun fil actif trouvé.",
   "6095e59daf8ac2d6": "Associé",
-  "994785d5648df938": "Terminal command finished",
-  "c82af0b76976e1cb": "Terminal needs input",
+  "994785d5648df938": "Commande du terminal terminée",
+  "c82af0b76976e1cb": "Le terminal attend une saisie",
   "957f597e50409e51": "Fil terminé",
   "641b628eee739c41": "Approbation requise",
   "c49b9856256d0529": "Échec du fil",
@@ -16768,8 +16768,8 @@
   "3c508acf751e65ff": "Contenu enregistré après",
   "d3d4906c67de01ee": "Explorateur de fichiers",
   "3a046338454e5d36": "Fichiers",
-  "b5deca4a57584623": "Connect a machine or open a project to use Quick Chat.",
-  "ea7391fbfd99602a": "Could not open Quick Chat",
+  "b5deca4a57584623": "Connectez une machine ou ouvrez un projet pour utiliser la discussion rapide.",
+  "ea7391fbfd99602a": "Impossible d’ouvrir la discussion rapide",
   "76711c22a3f59fcb": "L’API Presse-papiers n’est pas disponible pour copier le rapport d’erreur.",
   "7a679c7892b828b7": "Impossible de copier le rapport d’erreur dans le presse-papiers.",
   "207c38a9d85f6d9a": "Une erreur de routage inattendue s’est produite.",
@@ -17296,9 +17296,9 @@
   ],
   "df82478034ae69c6": "Modifier le commentaire de la citation",
   "5eeb203080dd342c": "Ajouter un commentaire à la citation",
-  "cb0d24691356e9db": "Region comment",
+  "cb0d24691356e9db": "Commentaire sur la zone",
   "8203f2f0724e25c3": "Commenter le texte sélectionné",
-  "a07a173813865736": "Enter to save the region comment. Shift+Enter for a new line.",
+  "a07a173813865736": "Appuyez sur Enter pour enregistrer le commentaire sur la zone et sur Shift+Enter pour passer à la ligne.",
   "392f151cfaf9c7cc": "Enter pour enregistrer le commentaire de la citation ; Command/Ctrl+Enter pour enregistrer et envoyer ; Shift+Enter pour une nouvelle ligne.",
   "719979312f837062": "Ajoutez un commentaire facultatif...",
   "5faaba2f94d48413": "Raccourcir le commentaire",
@@ -17416,7 +17416,7 @@
   "7caa0727e1cf8198": "Ce fil dépasse la taille limite des pièces jointes. Essayez un fil plus court.",
   "c19f375703739cc3": "Vérifiez que son environnement est connecté et à jour, puis réessayez.",
   "880f88aeff828c3d": "Impossible d’ajouter le fil",
-  "d51ee2a5798c836c": "That file is on another machine.",
+  "d51ee2a5798c836c": "Ce fichier se trouve sur une autre machine.",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
   "986d460ef539bde2": "Agrandir la zone de saisie",
   "8c0b1d41a7ce30df": "Activez un fournisseur dans les Paramètres",
@@ -18504,7 +18504,7 @@
       "v": "v"
     }
   ],
-  "39ffa14cd2534f52": "Fit",
+  "39ffa14cd2534f52": "Ajuster",
   "9bbecec926c3b695": "Réessayer",
   "de5331276861cb54": "Copier le message",
   "4e61e6a74e395adc": [
@@ -18730,7 +18730,7 @@
   "a034c6eed75c3256": "Aucun éditeur installé trouvé",
   "88c91fd12cf0f7d7": "Choisir un éditeur",
   "73194b698d566136": [
-    "Toggle thread details panel. Side chats: ",
+    "Afficher ou masquer les détails du fil. Discussions annexes : ",
     [
       "summary"
     ]
@@ -18745,7 +18745,7 @@
   ],
   "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
   "8dfdf66ae756aae9": [
-    "Side chats: ",
+    "Discussions annexes : ",
     [
       "summary"
     ]
@@ -19162,11 +19162,11 @@
   "bfec903268f98568": "en échec",
   "f89100d54ae622a7": "annulé",
   "80c1884a08d542b2": "interrompu",
-  "85b817f4ed480aed": "Probe",
-  "0b5da43b5a664624": "Result",
+  "85b817f4ed480aed": "Test",
+  "0b5da43b5a664624": "Résultat",
   "d4b3fe97dd0501a8": "Instructions",
-  "a7eb923c92109e8e": "Open worker",
-  "da20fbc1afe8b1ad": "Verifier",
+  "a7eb923c92109e8e": "Ouvrir l’agent exécutant",
+  "da20fbc1afe8b1ad": "Vérificateur",
   "a004925201ea5f96": [
     "Extrait du terminal, ",
     [
@@ -19440,11 +19440,11 @@
     ]
   ],
   "ce9c9b3cdc79aa96": [
-    "Temperature: ",
+    "Température : ",
     [
       "_gt_1"
     ],
-    "°C"
+    " °C"
   ],
   "b4d3e3d43fd03323": "Disque",
   "8ab1235557b08956": "Choisir ce qui s’affiche",
@@ -19948,14 +19948,14 @@
       "title"
     ]
   ],
-  "1d697363bcb20fdf": "Active progress",
+  "1d697363bcb20fdf": "Progression en cours",
   "a66b999aad7ffc17": [
-    "ETA ",
+    "Temps restant : ",
     [
       "eta"
     ]
   ],
-  "1b6e1300ac4d6db6": "Dismiss progress",
+  "1b6e1300ac4d6db6": "Masquer la progression",
   "d9923c1b9b9b32f5": "Déplacer",
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
@@ -20227,19 +20227,19 @@
   "2e428efbedf8ca48": "Tour précédent",
   "97997b64983b4f64": "Tour suivant",
   "570979af44ad1b2d": "Message de l’utilisateur",
-  "a3994e1bb17c9224": "Drop to add to your message",
+  "a3994e1bb17c9224": "Déposez ici pour ajouter à votre message",
   "d9569327842235c8": [
     [
       "count",
       "plural",
       {
-        "one": "Drop chat to attach",
+        "one": "Déposez la discussion pour la joindre",
         "other": [
-          "Drop ",
+          "Déposez ",
           [
             "count"
           ],
-          " chats to attach"
+          " discussions pour les joindre"
         ]
       }
     ]
@@ -20552,9 +20552,9 @@
       }
     }
   ],
-  "92e86f3874e8b4db": "Subagent hit usage limit",
-  "be81080e71122c66": "Subagent interrupted",
-  "835ddec388d1e9a2": "Continue on the next eligible provider while keeping this work.",
+  "92e86f3874e8b4db": "Le sous-agent a atteint la limite d’utilisation",
+  "be81080e71122c66": "Sous-agent interrompu",
+  "835ddec388d1e9a2": "Continuez chez le prochain fournisseur compatible sans perdre le travail effectué.",
   "08e4f118ba567126": "En attente d’une nouvelle tentative",
   "46119b67f9a0235a": [
     "Reprise ",
@@ -20584,7 +20584,7 @@
   "a6fa2e924e9b2ab2": "Reprendre à la réinitialisation",
   "f10b3c4292c41962": "Réveiller maintenant",
   "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
-  "d7dffe88569a4099": "Continuing…",
+  "d7dffe88569a4099": "Reprise…",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
   "d709f5b9ca38b7d9": "Envoi…",
   "2209c5cc5fccb393": [
@@ -20687,14 +20687,14 @@
   ],
   "0832a03c4dc5eac4": "Fil créé",
   "0fe941491a870029": [
-    "You've been recording for ",
+    "Vous enregistrez depuis ",
     [
       "elapsed"
     ],
-    ". What you've said so far won't be transcribed."
+    ". Ce que vous avez dit jusqu’ici ne sera pas transcrit."
   ],
-  "a3e158d4612946a5": "Discard this recording?",
-  "74e72049aee02e87": "Keep recording",
+  "a3e158d4612946a5": "Abandonner cet enregistrement ?",
+  "74e72049aee02e87": "Continuer à enregistrer",
   "34a2e814d1437969": "Micro bloqué",
   "e7f7a1847aaf1a15": "Aucun micro trouvé",
   "fd863349018b1913": "Brouillon indisponible",
@@ -21230,7 +21230,7 @@
     "."
   ],
   "44de1e00d6788061": "Aucune pull request trouvée dans ce dépôt.",
-  "098a676473feb153": "Could not continue on the next provider.",
+  "098a676473feb153": "Impossible de continuer chez le fournisseur suivant.",
   "3dfea5720723bed0": "Impossible de reprendre le fil.",
   "6d933a30db34b594": "Annotation jointe au brouillon",
   "e6df81b10404ce9e": "L’envoi est indisponible pour le moment. Terminez l’action en cours, puis envoyez.",
@@ -21545,7 +21545,7 @@
   "8a93e58d6891b837": "Clos",
   "6f1c7414253a4eeb": "Réouverture...",
   "728c07da35340d07": "Rouvrir",
-  "8a2bea1df682031d": "Usage limit",
+  "8a2bea1df682031d": "Limite d’utilisation",
   "a94e98bb5f6ae323": "Sorti du report",
   "cbf009f1ebed77fd": "Ce fournisseur ne permet pas d’annuler l’historique de conversation. Démarrez plutôt un nouveau fil.",
   "9f12d507f01db6a8": [
@@ -21895,10 +21895,10 @@
   ],
   "f27e279e67a9c931": "Backend ajouté",
   "7a8dae29148e27a5": "L’environnement est enregistré et se reconnectera au démarrage de l’app.",
-  "33597661e8219294": "Minimize window",
-  "d3099bdf8cc03611": "Restore window",
-  "81d8530121a8304a": "Maximize window",
-  "7316e487b69f764b": "Close window",
+  "33597661e8219294": "Réduire la fenêtre",
+  "d3099bdf8cc03611": "Restaurer la fenêtre",
+  "81d8530121a8304a": "Agrandir la fenêtre",
+  "7316e487b69f764b": "Fermer la fenêtre",
   "558601d482b1febd": "La fenêtre capturée est trop volumineuse pour être jointe.",
   "93fbb6b070dc4427": "Retirez une pièce jointe, puis relancez cette capture.",
   "1da8e254fec84eb7": "La fenêtre capturée n’a pas pu être enregistrée dans le brouillon.",
@@ -22241,7 +22241,7 @@
   "a7f7db481296601d": "Installées",
   "010a240f0d18e933": "Les versions n’ont pas été vérifiées.",
   "ba30007427030d21": "Aucun",
-  "a942a6cc425bae72": "PR checks",
+  "a942a6cc425bae72": "Vérifications de la PR",
   "4c34950054e6bfaf": "Niveaux de gris",
   "4616108b82f69568": "Rouge / vert (protanopie)",
   "1d1ad81fc523bcc6": "Vert / rouge (deutéranopie)",
@@ -22670,7 +22670,7 @@
   ],
   "d78cfeb7477ba03b": "Cette connexion ne peut pas lire les fichiers de l’hôte.",
   "900b31bfef2be835": [
-    "Point & comment (",
+    "Pointer et commenter (",
     [
       "shortcut"
     ],
@@ -23003,8 +23003,8 @@
   "21737fd15a710fa9": "Ouvrir le fichier",
   "25a3381da355603a": "Rechercher des fichiers…",
   "12e0b17270235916": "Ouvrez un projet pour rechercher dans ses fichiers.",
-  "d6b21ff7a59e35da": "Could not attach crop",
-  "ab87ea152d3c6e62": "Drag to select",
+  "d6b21ff7a59e35da": "Impossible de joindre la zone découpée",
+  "ab87ea152d3c6e62": "Faites glisser pour sélectionner",
   "6717e2e8af697d48": "Décodage de l’image annulé.",
   "3923e90b159dc12f": "Le décodage de cette image a pris trop de temps.",
   "2f6d3ddf55da6c24": "Impossible de charger le décodeur d’images.",
@@ -23224,34 +23224,34 @@
   "c82c2e3732669c2f": "Les fichiers joints peuvent totaliser jusqu’à 10 Mo par message.",
   "b8fa79bd3694a4d5": "Ce fichier ne peut pas être joint. Les images doivent être au format PNG, JPEG, GIF ou WebP.",
   "4ac4425e9c5460e8": "Impossible de charger cet élément.",
-  "4662633ab3f739ff": "Desktop 1",
+  "4662633ab3f739ff": "Bureau 1",
   "5ff3677287cd3a75": [
-    "Delete ",
+    "Supprimer ",
     [
       "name"
     ],
-    "? Your threads will be kept."
+    " ? Vos fils seront conservés."
   ],
   "b64ed51bb2100558": "AK Code Infinity",
-  "1db2dcd35639ca51": "New desktop",
-  "6e3f4c3fbae477e3": "Rename desktop",
-  "3029f1ffc1857cb1": "Delete desktop",
-  "abe9bcd0759bf287": "Add pane",
-  "ced63b45ce2a86b3": "Unavailable thread",
-  "ace4b6615ed13dfd": "Zoom to pane",
-  "b6d7ec28b5644aa7": "Remove pane",
-  "8ad1df9e16ad0615": "Spatial Canvas",
-  "a00a24e52acee0a3": "Add threads to work side by side. Drag the background to pan, or drag a pane by its title to move it.",
-  "29843138f217d89b": "Add a thread",
-  "83a9a39faf0d8d16": "Fit all",
+  "1db2dcd35639ca51": "Nouveau bureau",
+  "6e3f4c3fbae477e3": "Renommer le bureau",
+  "3029f1ffc1857cb1": "Supprimer le bureau",
+  "abe9bcd0759bf287": "Ajouter un volet",
+  "ced63b45ce2a86b3": "Fil indisponible",
+  "ace4b6615ed13dfd": "Zoomer sur le volet",
+  "b6d7ec28b5644aa7": "Retirer le volet",
+  "8ad1df9e16ad0615": "Canevas spatial",
+  "a00a24e52acee0a3": "Ajoutez des fils pour travailler côte à côte. Faites glisser l’arrière-plan pour vous déplacer ou le titre d’un volet pour le repositionner.",
+  "29843138f217d89b": "Ajouter un fil",
+  "83a9a39faf0d8d16": "Tout afficher",
   "b214638e8352a8ed": [
-    "Needs you: ",
+    "Votre attention est requise : ",
     [
       "title"
     ]
   ],
   "3c5bd60cebed6cdb": [
-    "Reply to ",
+    "Répondre à ",
     [
       "title"
     ]
@@ -23430,13 +23430,13 @@
   "29d8b88c443dab1f": "Mises à jour récemment",
   "b09ad1ea73a1d76c": "Plus récents",
   "ee07a37a7d4fa36f": "Le chargement de la page suivante a échoué.",
-  "6fa360e4dccb2a84": "Some issues need attention",
+  "6fa360e4dccb2a84": "Certains tickets nécessitent votre attention",
   "67975368ab390567": [
-    "Started ",
+    "Démarrage de ",
     [
       "count"
     ],
-    " threads"
+    " fils"
   ],
   "2efc3a752cd1f1d3": [
     [
@@ -23460,7 +23460,7 @@
   ],
   "66f919cd9fe92841": "Ce gestionnaire de tickets ne peut pas être lu pour le moment.",
   "e596b157564a563c": [
-    "Select ",
+    "Sélectionner ",
     [
       "issue"
     ],
@@ -23490,8 +23490,8 @@
   "50d0eefcbc70f840": "Aucun ticket avec ces filtres.",
   "c9cae7bac5f42342": "Charger plus",
   "54f59582f641cbaf": "Tickets",
-  "0a145a014f190afd": "Select all visible",
-  "4f113bb0bc732b3d": "Clear",
+  "0a145a014f190afd": "Tout sélectionner dans la vue",
+  "4f113bb0bc732b3d": "Effacer la sélection",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
   "d10b9053652c352a": "App",
   "e97ae06dbdd1bb66": "Accès",
@@ -23599,7 +23599,7 @@
     " ouvre la page de connexion, choisissez ce qu’elle peut faire et approuvez avec votre compte T3 Connect."
   ],
   "c9891dc3d7c338f5": "URL",
-  "79c45f10cdb4ed6b": "Baseline recorded",
+  "79c45f10cdb4ed6b": "Valeur de référence enregistrée",
   "1f2cb8dd96ddd135": "Message",
   "0ecdc77e7853ea0b": [
     "Aide de ",
@@ -26855,8 +26855,8 @@
       "number"
     ]
   ],
-  "9dd1e1a0fccc4609": "Turn off auto-fix CI",
-  "bb21dcc9d64a8c6c": "Auto-fix CI and push",
+  "9dd1e1a0fccc4609": "Désactiver la correction automatique de la CI",
+  "bb21dcc9d64a8c6c": "Corriger automatiquement la CI et pousser",
   "37cf0f199f9afac1": "Arrêter la surveillance",
   "7d81dfc4935197f7": "Surveiller les changements",
   "4b45e056cfaefaf6": "Écarter du fil",
@@ -27782,179 +27782,179 @@
   "556a695b117565ac": "URL du hub",
   "b35256ca61016104": "Ajouter une source",
   "27b770d3402abfa2": "Avancé",
-  "5876c1de71f2cd49": "Migrated to AK Code",
-  "d964513b5ab54f91": "Migrated back to T3 Code",
+  "5876c1de71f2cd49": "Migration vers AK Code terminée",
+  "d964513b5ab54f91": "Retour à T3 Code effectué",
   "4a07ce049cbe10dc": [
-    "Shared data at ",
+    "Les données partagées dans ",
     [
       "_gt_1"
     ],
-    " is ready for AK Code."
+    " sont prêtes pour AK Code."
   ],
-  "11682612551022a1": "Restored official T3 Code settings while keeping your shared data.",
-  "f9bb39590f3c3d8e": "Migration failed",
-  "fe8a1f2df0d4dd9c": "Could not update migration settings.",
+  "11682612551022a1": "Paramètres officiels de T3 Code rétablis. Vos données partagées sont conservées.",
+  "f9bb39590f3c3d8e": "Échec de la migration",
+  "fe8a1f2df0d4dd9c": "Impossible de mettre à jour les paramètres de migration.",
   "1699c0d30609479a": [
-    "Reset data directory to ",
+    "Dossier de données réinitialisé sur ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to apply."
+    ". Redémarrez l’application ou le service pour appliquer la modification."
   ],
   "8f9e20edc9316bb0": [
-    "Saved existing data directory ",
+    "Dossier de données existant enregistré : ",
     [
       "_gt_1"
     ],
-    ". Restart the app or service to switch."
+    ". Redémarrez l’application ou le service pour changer de dossier."
   ],
   "fa2b4e2c15060222": [
-    "Saved ",
+    "Dossier enregistré : ",
     [
       "_gt_1"
     ],
-    " (",
+    " (éléments copiés : ",
     [
       "_gt_2"
     ],
-    " items copied). Restart the app or service to switch."
+    "). Redémarrez l’application ou le service pour changer de dossier."
   ],
-  "1b134ad6577fc888": "Data directory reset",
-  "f006f2e9adead2fb": "Data directory saved",
-  "008d630c64e956fc": "Could not move the data directory.",
-  "7e7531b590a83a02": "Added AK Code to GNOME / Linux applications",
-  "ba05e6705efcde4c": "Removed AK Code desktop launcher",
-  "07716a4bbdd69641": "Desktop launcher update failed",
-  "3cb4ce3c9d6ec082": "Could not update Linux desktop launcher.",
+  "1b134ad6577fc888": "Dossier de données réinitialisé",
+  "f006f2e9adead2fb": "Dossier de données enregistré",
+  "008d630c64e956fc": "Impossible de déplacer le dossier de données.",
+  "7e7531b590a83a02": "AK Code a été ajouté aux applications GNOME/Linux",
+  "ba05e6705efcde4c": "Lanceur de bureau AK Code supprimé",
+  "07716a4bbdd69641": "Échec de la mise à jour du lanceur de bureau",
+  "3cb4ce3c9d6ec082": "Impossible de mettre à jour le lanceur du bureau Linux.",
   "647ae791965d6d36": [
-    "Installed headless akcode CLI (",
+    "CLI akcode sans interface graphique installée (",
     [
       "_gt_1"
     ],
     ")"
   ],
   "6b6eb0b2a5ca60b5": [
-    "Installed at ",
+    "Installation dans ",
     [
       "_gt_1"
     ],
-    " and restarted akcode.service."
+    " et redémarrage de akcode.service effectués."
   ],
   "3251f6e7d9fc3537": [
-    "Installed at ",
+    "Installation effectuée dans ",
     [
       "_gt_1"
     ],
     "."
   ],
-  "e2008e3f67f72d27": "Headless runtime install failed",
-  "858622f7ca36d21e": "Could not install the headless akcode runtime.",
-  "751c3fd297c6d111": "Enabled shell progress profile hook",
-  "6c9df8008b3c4ef3": "Removed shell progress profile hook",
-  "1680558bfb0ffe00": "Shell profiles are already up to date.",
-  "3a72fc647569d2dd": "Shell profile update failed",
-  "9dd00f316dc24973": "Could not update shell profile.",
+  "e2008e3f67f72d27": "Échec de l’installation de l’environnement d’exécution sans interface graphique",
+  "858622f7ca36d21e": "Impossible d’installer l’environnement d’exécution akcode sans interface graphique.",
+  "751c3fd297c6d111": "Hook de progression activé dans le profil du shell",
+  "6c9df8008b3c4ef3": "Hook de progression retiré du profil du shell",
+  "1680558bfb0ffe00": "Les profils du shell sont déjà à jour.",
+  "3a72fc647569d2dd": "Échec de la mise à jour du profil du shell",
+  "9dd00f316dc24973": "Impossible de mettre à jour le profil du shell.",
   "87c2d7d732189ed7": "AK Code",
   "2d063ba73d485448": "T3 Code",
-  "6f98a2ba60baff4b": "This device is migrated to AK Code",
-  "66405d26efb607c2": "Switch seamlessly between T3 Code and AK Code",
-  "8519c99e248aa241": "AK Code and T3 Code share the same data folder and Electron profile, so your desktop sessions, paired Tailscale devices, and threads carry over with zero duplication.",
+  "6f98a2ba60baff4b": "Cet appareil a migré vers AK Code",
+  "66405d26efb607c2": "Passez facilement de T3 Code à AK Code et inversement",
+  "8519c99e248aa241": "AK Code et T3 Code partagent le même dossier de données et le même profil Electron. Vous conservez vos sessions de bureau, vos appareils Tailscale jumelés et vos fils sans créer de doublons.",
   "46195f4b45362224": [
-    "Active data folder: ",
+    "Dossier de données actif : ",
     [
       "path"
     ]
   ],
   "323b509d82b73559": [
-    "Pending after restart: ",
+    "Après redémarrage : ",
     [
       "path"
     ]
   ],
-  "145533e0fea8d94b": "Migration wizard",
-  "735e1b1ef9681c4c": "Migrate back to T3 Code",
-  "b2ac481ed67679bd": "Migrate to AK Code",
-  "5590eb4cbdc817e0": "Move shared data directory to another drive or folder",
-  "95d2b43a4ecce25d": "Off by default so your existing ~/.t3 data stays in place. Tick to pick a new path (created automatically if missing).",
-  "e5607f09832a5283": "Reset to default (~/.t3)",
-  "fa5ea3971fc1593e": "Destination data directory",
-  "e3bd050dafc19c2c": "Move & save",
-  "e972aeb8eec93a16": "Detected drives:",
-  "e602302b40baea35": "Linux Desktop (AppImage & GNOME) + Headless CLI",
-  "64e967548ab92e1b": "Install the AppImage into ~/.local/share/akcode with a GNOME Applications launcher, or install the standalone headless akcode CLI & systemd user service.",
+  "145533e0fea8d94b": "Assistant de migration",
+  "735e1b1ef9681c4c": "Revenir à T3 Code",
+  "b2ac481ed67679bd": "Migrer vers AK Code",
+  "5590eb4cbdc817e0": "Déplacer le dossier de données partagé vers un autre disque ou dossier",
+  "95d2b43a4ecce25d": "Option désactivée par défaut pour laisser vos données dans ~/.t3. Cochez la case pour choisir un nouveau chemin, qui sera créé automatiquement si nécessaire.",
+  "e5607f09832a5283": "Rétablir le chemin par défaut (~/.t3)",
+  "fa5ea3971fc1593e": "Dossier de destination des données",
+  "e3bd050dafc19c2c": "Déplacer et enregistrer",
+  "e972aeb8eec93a16": "Disques détectés :",
+  "e602302b40baea35": "Bureau Linux (AppImage et GNOME) et CLI sans interface graphique",
+  "64e967548ab92e1b": "Installez l’AppImage dans ~/.local/share/akcode avec un lanceur dans les applications GNOME, ou installez la CLI akcode autonome sans interface graphique et le service utilisateur systemd.",
   "cb9ba7411ddbbd88": [
     "Arch / AUR: ",
     [
       "cmd"
     ]
   ],
-  "e67954255e07b8a5": "Remove GNOME launcher",
-  "6b32ff0b100e5476": "Add to GNOME launcher",
-  "43b1b98f70616be5": "Update headless akcode",
-  "a62c0f1abe703821": "Install headless akcode",
-  "55cf8b3c312c512e": "AppImage file path",
-  "8f4aa06f213702ee": "Shell progress & ETA profile hook",
-  "ab1e9b910eb87a85": "Commands inside AK Code already get progress env vars automatically. Enable this to also add AKCODE_PROGRESS=1 and ~/.local/bin to ~/.bashrc, ~/.zshrc, and fish for external terminals.",
-  "481e5e5cec18ea8f": "Remove shell hook",
-  "eb1b99e5899a2bfa": "Install in ~/.bashrc & zsh",
-  "3c55d32dedeba5be": "Pairing link copied",
-  "4b217aa979b1871f": "Could not copy pairing link",
-  "bded1fd91433db8f": "Saved default Git clone folder.",
+  "e67954255e07b8a5": "Supprimer le lanceur GNOME",
+  "6b32ff0b100e5476": "Ajouter au lanceur GNOME",
+  "43b1b98f70616be5": "Mettre à jour akcode sans interface graphique",
+  "a62c0f1abe703821": "Installer akcode sans interface graphique",
+  "55cf8b3c312c512e": "Chemin du fichier AppImage",
+  "8f4aa06f213702ee": "Hook de progression et de temps restant du profil du shell",
+  "ab1e9b910eb87a85": "Les commandes lancées dans AK Code reçoivent déjà automatiquement les variables d’environnement de progression. Activez cette option pour ajouter aussi AKCODE_PROGRESS=1 et ~/.local/bin à ~/.bashrc, ~/.zshrc et à la configuration de fish pour les terminaux externes.",
+  "481e5e5cec18ea8f": "Supprimer le hook du shell",
+  "eb1b99e5899a2bfa": "Installer dans ~/.bashrc et zsh",
+  "3c55d32dedeba5be": "Lien de jumelage copié",
+  "4b217aa979b1871f": "Impossible de copier le lien de jumelage",
+  "bded1fd91433db8f": "Dossier de clonage Git par défaut enregistré.",
   "a01a8fa9e54460b8": [
-    "Saved data directory ",
+    "Dossier de données enregistré : ",
     [
       "_gt_1"
     ],
-    " (",
+    " (éléments copiés : ",
     [
       "_gt_2"
     ],
-    " items copied)."
+    ")."
   ],
-  "d330949432e4b1ee": "Could not move data directory.",
-  "595f08df087f53c0": "No changes needed. Ready for the next step.",
+  "d330949432e4b1ee": "Impossible de déplacer le dossier de données.",
+  "595f08df087f53c0": "Aucune modification nécessaire. Vous pouvez passer à l’étape suivante.",
   "588ffe79b0bf7c90": [
-    "Installed akcode ",
+    "Installation d’akcode ",
     [
       "_gt_1"
     ],
-    " on ",
+    " sur ",
     [
       "_gt_2"
     ]
   ],
   "74c8f5c937e0ee77": [
-    "Headless install failed on ",
+    "Échec de l’installation sans interface graphique sur ",
     [
       "_gt_1"
     ]
   ],
-  "7fab6c20c03152ce": "Could not install headless akcode runtime.",
+  "7fab6c20c03152ce": "Impossible d’installer l’environnement d’exécution akcode sans interface graphique.",
   "e2a73c91421ff7ff": [
-    "Migrated ",
+    "Migration de ",
     [
       "_gt_1"
     ],
-    " of ",
+    " appareils sur ",
     [
       "_gt_2"
     ],
-    " devices to AK Code"
+    " vers AK Code terminée"
   ],
   "5c5115087fb70297": [
-    "Migrated ",
+    "Retour de ",
     [
       "_gt_1"
     ],
-    " of ",
+    " appareils sur ",
     [
       "_gt_2"
     ],
-    " devices back to T3 Code"
+    " à T3 Code effectué"
   ],
-  "ab28579456a1bf26": "Missing access permission",
+  "ab28579456a1bf26": "Autorisation d’accès manquante",
   "b204615a83fd32d2": [
-    "This session cannot mint pairing QR codes for ",
+    "Cette session ne peut pas générer de codes QR de jumelage pour ",
     [
       "_gt_1"
     ],
@@ -27967,77 +27967,77 @@
     ],
     ")"
   ],
-  "325d5903c624254e": "Could not generate QR code",
-  "554dba55ff743554": "Pairing request failed.",
-  "37af7ea887a6a447": "No direct Tailscale or LAN endpoints available",
-  "79223c38f9536a34": "Enable Tailscale HTTPS or LAN sharing in Settings → Sharing & access first so your phone can reach these machines outside T3 Connect.",
-  "5b308c31f3cb3448": "AK Code All-in-One Migration Wizard",
-  "41f0e140fda59fd0": "Move your desktop, Tailscale/LAN hosts, data directory, and mobile app to AK Code in one place, or switch back to T3 Code anytime.",
-  "1d906b3b83adb506": "1. Profile & folders",
+  "325d5903c624254e": "Impossible de générer le code QR",
+  "554dba55ff743554": "Échec de la demande de jumelage.",
+  "37af7ea887a6a447": "Aucun point de connexion direct Tailscale ou LAN disponible",
+  "79223c38f9536a34": "Activez d’abord Tailscale HTTPS ou le partage sur le réseau local dans Paramètres → Partage et accès pour que votre téléphone puisse joindre ces machines en dehors de T3 Connect.",
+  "5b308c31f3cb3448": "Assistant de migration tout-en-un vers AK Code",
+  "41f0e140fda59fd0": "Migrez l’application de bureau, les hôtes Tailscale/LAN, le dossier de données et l’application mobile vers AK Code depuis un seul endroit, ou revenez à T3 Code à tout moment.",
+  "1d906b3b83adb506": "1. Profil et dossiers",
   "969b313621b587ea": [
-    "2. Migrate devices (",
+    "2. Migrer les appareils (",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "fc8b8b965fb3fc10": "3. Mobile QR pairing",
-  "5c1ef4b638e5a400": "Desktop pairing & history carry over automatically",
+  "fc8b8b965fb3fc10": "3. Jumelage mobile par code QR",
+  "5c1ef4b638e5a400": "Le jumelage et l’historique de l’ordinateur sont conservés automatiquement",
   "ad83f802e5840b7d": [
-    "AK Code Desktop reuses your existing T3 Code data directory and Electron profile (t3code-v2). Your ",
+    "AK Code Desktop réutilise le dossier de données et le profil Electron (t3code-v2) de T3 Code. Vous conservez vos environnements connectés (",
     [
       "_gt_1"
     ],
-    " connected environment(s), Tailscale/LAN credentials, and chats stay paired on desktop without re-pairing."
+    "), vos identifiants Tailscale/LAN et vos discussions sur l’ordinateur sans nouveau jumelage."
   ],
-  "4d85ff768e5661ed": "Keep unchecked to stay on your current ~/.t3 folder without moving anything.",
-  "c9cc17f10586d167": "Suggested:",
-  "875a6e1e3b9f2d45": "If the folder doesn't exist yet, AK Code creates it and copies your data safely.",
-  "6043338e938bbfd4": "Optional: Default GitHub / Git clone folder",
-  "a20cb7cba444601d": "Git repo clones default here unless you choose another folder while cloning.",
-  "ca4c4cc572e55ea9": "Save folder choices",
-  "87de9f5f5562ecd0": "Switch every connected PC/server to AK Code in one go, or roll any device back to official T3 Code.",
-  "f9df746d0724d366": "Migrate all to AK Code",
-  "e47bbb060e68aa6d": "Migrate all back to T3 Code",
-  "38b829320011b2d9": "To AK Code",
-  "a287eb123c98672c": "Headless installed",
-  "f3fdf4d68d0ba959": "Install headless CLI",
-  "9055399ebe1259a6": "Back to T3",
-  "fec2bf28607ca62f": "One-scan QR for all direct & Tailscale devices",
-  "74be8dee7789a213": "Scan one QR code from AK Code Mobile (Add environment) to automatically add and re-pair every reachable PC or Mac outside of T3 Connect in one shot.",
-  "c87dfb21165b5347": "Regenerate all-in-one QR",
+  "4d85ff768e5661ed": "Laissez la case décochée pour conserver le dossier actuel ~/.t3 sans rien déplacer.",
+  "c9cc17f10586d167": "Suggestion :",
+  "875a6e1e3b9f2d45": "Si le dossier n’existe pas encore, AK Code le crée et y copie vos données en toute sécurité.",
+  "6043338e938bbfd4": "Facultatif : dossier de clonage GitHub/Git par défaut",
+  "a20cb7cba444601d": "Les dépôts Git sont clonés ici par défaut, sauf si vous choisissez un autre dossier lors du clonage.",
+  "ca4c4cc572e55ea9": "Enregistrer les dossiers choisis",
+  "87de9f5f5562ecd0": "Passez tous les PC et serveurs connectés à AK Code en une seule fois ou rétablissez la version officielle de T3 Code sur l’appareil de votre choix.",
+  "f9df746d0724d366": "Tout migrer vers AK Code",
+  "e47bbb060e68aa6d": "Tout migrer à nouveau vers T3 Code",
+  "38b829320011b2d9": "Vers AK Code",
+  "a287eb123c98672c": "Version sans interface graphique installée",
+  "f3fdf4d68d0ba959": "Installer la CLI sans interface graphique",
+  "9055399ebe1259a6": "Retour à T3",
+  "fec2bf28607ca62f": "Un seul code QR pour tous les appareils connectés directement ou via Tailscale",
+  "74be8dee7789a213": "Scannez un seul code QR dans AK Code Mobile (Ajouter un environnement) pour ajouter et jumeler à nouveau automatiquement tous les PC et Mac accessibles en dehors de T3 Connect.",
+  "c87dfb21165b5347": "Régénérer le code QR unique",
   "f190965d32c28816": [
-    "Generate all-in-one QR (",
+    "Générer le code QR unique (",
     [
       "_gt_1"
     ],
     ")"
   ],
-  "05e772fe7315d8bb": "No reachable Tailscale or LAN endpoints detected yet. Turn on Tailscale HTTPS or LAN sharing in Settings → Sharing & access, or generate individual pairing codes below.",
-  "8cf91ab310ce50b3": "All-in-one AK Code mobile migration QR",
+  "05e772fe7315d8bb": "Aucun point de connexion Tailscale ou LAN accessible pour le moment. Activez Tailscale HTTPS ou le partage sur le réseau local dans Paramètres → Partage et accès, ou générez des codes de jumelage individuels ci-dessous.",
+  "8cf91ab310ce50b3": "Code QR unique pour la migration mobile vers AK Code",
   "faa50aefd0bec9bc": [
-    "Bundled devices (",
+    "Appareils inclus (",
     [
       "_gt_1"
     ],
     ")"
   ],
   "69d23c2e0a8d3f25": [
-    "Skipped (localhost-only or no access): ",
+    "Ignorés (localhost uniquement ou accès refusé) : ",
     [
       "_gt_1"
     ]
   ],
-  "279446440be8979f": "Copy bundle for manual paste",
-  "834424e6bb03e92e": "Regenerate QR",
-  "5cb6f8619013a336": "Generate pairing QR",
+  "279446440be8979f": "Copier le lot pour le coller manuellement",
+  "834424e6bb03e92e": "Régénérer le code QR",
+  "5cb6f8619013a336": "Générer un code QR de jumelage",
   "452883132a8c8ad0": [
-    "Pairing QR code for ",
+    "Code QR de jumelage pour ",
     [
       "_gt_1"
     ]
   ],
-  "89d5ea289dcd85af": "Copy pairing link",
+  "89d5ea289dcd85af": "Copier le lien de jumelage",
   "2f0c483a5aea8b35": "Illustration",
   "e1ade8e1d15f6e0d": "Illustration Nightly",
   "e37677a15b1dc4dc": "Illustration Dev",
@@ -28048,8 +28048,8 @@
   "3030dbd27556b44d": "Comme la discussion",
   "6e884c1f8bd20472": "Mot",
   "355a2fee28a2a337": "Barres",
-  "561fc8c378980d59": "Show a blurred desktop behind the sidebar and chat.",
-  "93b80f43e7346082": "Couldn’t save the window setting. Try again.",
+  "561fc8c378980d59": "Afficher le bureau flouté derrière la barre latérale et la discussion.",
+  "93b80f43e7346082": "Impossible d’enregistrer le réglage de la fenêtre. Réessayez.",
   "9d870d19f23c6721": "Seuls les thèmes intégrés affichent une illustration ; ce thème affiche donc la pastille de version.",
   "054c67007b708d88": "Seuls les thèmes intégrés affichent une illustration.",
   "ad0aa38ee9fe8b32": "Choisissez comment les environnements Dev et Nightly sont identifiés.",
@@ -29255,9 +29255,9 @@
     " min. Les agents en cours s’arrêtent au redémarrage."
   ],
   "c56b618d212bf018": "Redémarrer et récupérer",
-  "e5d2a535d4e2ea74": "Use Command or Ctrl with Shift or Alt and a letter, number, function key, or Space. Some system shortcuts are reserved.",
-  "87f6a7eb6f1eb1ac": "The shortcut is unavailable. Choose another combination.",
-  "bf5cc8c2ad8c519f": "Open a floating composer from any app. Press the shortcut again to close it.",
+  "e5d2a535d4e2ea74": "Combinez Command ou Ctrl avec Shift ou Alt et une lettre, un chiffre, une touche de fonction ou Space. Certains raccourcis sont réservés au système.",
+  "87f6a7eb6f1eb1ac": "Ce raccourci est indisponible. Choisissez une autre combinaison.",
+  "bf5cc8c2ad8c519f": "Ouvrez une zone de saisie flottante depuis n’importe quelle application. Utilisez à nouveau le raccourci pour la fermer.",
   "2f712bd044f73b7d": "Vérification des environnements…",
   "3da1c6c4ef6f1238": [
     [
@@ -30605,10 +30605,10 @@
   "b0b7de4348cbbed4": "Zone de saisie : hôte",
   "2b3e2ac45686413a": "Zone de saisie : changer d’hôte",
   "bd193e3c7d88a4b3": "Zone de saisie : effort",
-  "2c505ad9c63a6372": "Cycle reasoning effort",
-  "b250e52962fd739a": "Next model",
-  "c9a6d683caf9e51f": "Previous model",
-  "aa3988c9d65f3c8f": "Next thread needing attention",
+  "2c505ad9c63a6372": "Parcourir les niveaux d’effort de raisonnement",
+  "b250e52962fd739a": "Modèle suivant",
+  "c9a6d683caf9e51f": "Modèle précédent",
+  "aa3988c9d65f3c8f": "Fil suivant nécessitant votre attention",
   "1d680532b84734ad": "Zone de saisie : augmenter l’effort",
   "30a5cf136d6077d4": "Zone de saisie : diminuer l’effort",
   "79ebd059191bd73e": "Zone de saisie : mode",
@@ -30644,7 +30644,7 @@
   "b9dfc7a0e0eda610": "Rouvrir l’onglet fermé",
   "e18fd44f484b3828": "Aperçu : focus sur l’URL",
   "12d674360d35e41c": "Aperçu : rechercher dans la page",
-  "1e8244f24fc2d973": "Preview: Point & comment",
+  "1e8244f24fc2d973": "Aperçu : pointer et commenter",
   "1ff0e38c0910f5b9": [
     "Fil : aller à : ",
     [
@@ -30801,7 +30801,7 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "ee27eb74450427f8": "Pre-warm draft sessions",
+  "ee27eb74450427f8": "Prédémarrer les sessions des brouillons",
   "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "bfe8496c33b2169d": "Compactage en arrière-plan",
@@ -31719,49 +31719,49 @@
   "3ee966dd3c55a8f6": "Définies à chaque démarrage de ce fournisseur, par exemple une clé d’API ou une URL de base.",
   "809c4cb33e21de85": "Les modifications des autres variables seront enregistrées une fois la variable signalée corrigée.",
   "834ec34e71d9b2f0": "Pour renommer un secret enregistré ou le passer en texte brut, saisissez à nouveau sa valeur.",
-  "b428f54e6b169eee": "Stay on the current provider while healthy. Switch to the highest-ranked eligible model when remaining usage drops below your threshold or hits a confirmed limit.",
-  "1cd8a9b8de765194": "Fallback scope",
-  "3c4b2d8fca274f3c": "Service default",
-  "3f40ede3ac6fa250": "Following service default",
-  "c3152f6144a11849": "This device uses the service-wide fallback policy. Create a device override to customize it or explicitly disable fallback here.",
-  "d340f977620e5513": "This device override",
-  "c1e446ad0e1b669f": "Applies only to this device. Revert to follow the service default again.",
-  "e26a4f413a2dfa16": "Enable fallback on this device",
-  "1ee0f1b62c065792": "Enable provider fallback",
-  "857b9a0343b03aad": "Turn off to explicitly disable automatic fallback on this device while keeping the service default unchanged.",
-  "069acbcad460c1fc": "Automatically switch subagents to the highest-ranked eligible model when the current provider runs low or hits a limit.",
-  "1ed9bdd1ba76b02b": "Reset provider fallback to default",
-  "02b0c67e22304084": "Fallback order",
-  "4fd221d17a68b20d": "Checked from top to bottom when switching. Include the provider instance, exact model, and any model options.",
+  "b428f54e6b169eee": "Conservez le fournisseur actuel tant qu’il fonctionne correctement. Passez au modèle compatible le plus prioritaire si le quota restant passe sous votre seuil ou si le fournisseur confirme qu’une limite a été atteinte.",
+  "1cd8a9b8de765194": "Portée du basculement",
+  "3c4b2d8fca274f3c": "Réglage par défaut du service",
+  "3f40ede3ac6fa250": "Réglage par défaut du service appliqué",
+  "c3152f6144a11849": "Cet appareil suit les règles de basculement du service. Définissez un réglage propre à cet appareil pour les personnaliser ou désactiver le basculement ici.",
+  "d340f977620e5513": "Réglage propre à cet appareil",
+  "c1e446ad0e1b669f": "S’applique uniquement à cet appareil. Rétablissez le réglage par défaut pour suivre à nouveau celui du service.",
+  "e26a4f413a2dfa16": "Activer le basculement sur cet appareil",
+  "1ee0f1b62c065792": "Activer le basculement de fournisseur",
+  "857b9a0343b03aad": "Désactivez cette option pour empêcher le basculement automatique sur cet appareil sans modifier le réglage par défaut du service.",
+  "069acbcad460c1fc": "Basculez automatiquement les sous-agents vers le modèle compatible le plus prioritaire lorsque le quota du fournisseur actuel est presque épuisé ou qu’une limite est atteinte.",
+  "1ed9bdd1ba76b02b": "Rétablir le basculement de fournisseur par défaut",
+  "02b0c67e22304084": "Ordre des modèles de secours",
+  "4fd221d17a68b20d": "Lors du basculement, la liste est parcourue de haut en bas. Indiquez l’instance du fournisseur, le modèle exact et ses éventuelles options.",
   "ae8745473cf98153": [
-    "Fallback model #",
+    "Modèle de secours nº ",
     [
       "rank"
     ]
   ],
-  "6a8be1d0ef10c695": "Already in fallback order",
+  "6a8be1d0ef10c695": "Déjà dans la liste des modèles de secours",
   "5181e57c78cb3a34": [
-    "Move fallback model #",
+    "Déplacer le modèle de secours nº ",
     [
       "rank"
     ],
-    " up"
+    " vers le haut"
   ],
   "b9e0580254115052": [
-    "Move fallback model #",
+    "Déplacer le modèle de secours nº ",
     [
       "rank"
     ],
-    " down"
+    " vers le bas"
   ],
   "22f085df66107f05": [
-    "Remove fallback model #",
+    "Supprimer le modèle de secours nº ",
     [
       "rank"
     ]
   ],
-  "e67fe0f46b00a2a3": "Add model",
-  "8af92441f22de0fd": "Add model to fallback order",
+  "e67fe0f46b00a2a3": "Ajouter un modèle",
+  "8af92441f22de0fd": "Ajouter le modèle à la liste des modèles de secours",
   "28ec7270cc39e13f": [
     [
       "count",
@@ -31771,36 +31771,36 @@
           [
             "count"
           ],
-          " ranked model"
+          " modèle classé"
         ],
         "other": [
           [
             "count"
           ],
-          " ranked models"
+          " modèles classés"
         ]
       }
     ]
   ],
-  "6177b4c8f44cf744": "Switch below",
-  "dc9236e425112985": "Switch away when the current provider's remaining usage drops below this percentage. Confirmed provider limits also trigger switching.",
-  "2950c4a751a4a9c1": "Decrease switch below percentage",
-  "d88e5c147338fe6c": "Switch below percentage",
-  "58ec2c1f0112a691": "Increase switch below percentage",
-  "7b6885f906648637": "Minimum destination",
-  "960f183050026c12": "Only switch to a ranked model whose provider has at least this much remaining usage.",
-  "44b08c38eb70508f": "Decrease minimum destination percentage",
-  "2ad4e8daa9825298": "Minimum destination percentage",
-  "99ea51ee5efb3230": "Increase minimum destination percentage",
-  "cc4bb8bfb49484bd": "Use reset credit before switching",
-  "ebe45b67eac5a563": "Automatically redeem one available reset credit on the current provider before falling back to another model.",
-  "c6bfbd36879c110f": "Include main threads",
-  "caae73b424f63b19": "Also apply automatic provider fallback to main threads, in addition to subagents.",
-  "5a2afb0bb263001a": "Configured per environment in Providers.",
-  "9338b89e211e242a": "Provider fallback",
-  "61d291b8fab44c87": "Switch to ranked fallback models when remaining usage drops below your threshold or hits a limit.",
-  "415be9664d98e332": "This device",
-  "db21a529c6c28f58": "Off",
+  "6177b4c8f44cf744": "Basculer en dessous de",
+  "dc9236e425112985": "Basculez lorsque le quota restant du fournisseur actuel passe sous ce pourcentage. Une limite confirmée par le fournisseur déclenche aussi le basculement.",
+  "2950c4a751a4a9c1": "Réduire le seuil de basculement",
+  "d88e5c147338fe6c": "Seuil de basculement en pourcentage",
+  "58ec2c1f0112a691": "Augmenter le seuil de basculement",
+  "7b6885f906648637": "Quota minimal à destination",
+  "960f183050026c12": "Basculez uniquement vers un modèle de la liste dont le fournisseur dispose au moins de ce quota restant.",
+  "44b08c38eb70508f": "Réduire le pourcentage minimal à destination",
+  "2ad4e8daa9825298": "Pourcentage minimal à destination",
+  "99ea51ee5efb3230": "Augmenter le pourcentage minimal à destination",
+  "cc4bb8bfb49484bd": "Utiliser un crédit de réinitialisation avant de basculer",
+  "ebe45b67eac5a563": "Utilisez automatiquement un crédit de réinitialisation disponible chez le fournisseur actuel avant de basculer vers un autre modèle.",
+  "c6bfbd36879c110f": "Inclure les fils principaux",
+  "caae73b424f63b19": "Appliquez le basculement automatique de fournisseur aux fils principaux en plus des sous-agents.",
+  "5a2afb0bb263001a": "À configurer pour chaque environnement dans Fournisseurs.",
+  "9338b89e211e242a": "Basculement de fournisseur",
+  "61d291b8fab44c87": "Basculez vers les modèles de secours par ordre de priorité lorsque le quota restant passe sous votre seuil ou qu’une limite est atteinte.",
+  "415be9664d98e332": "Cet appareil",
+  "db21a529c6c28f58": "Désactivé",
   "09f4b6575da2ea05": [
     "Commande d’installation de ",
     [
@@ -33190,9 +33190,9 @@
   "1a1bbef01a4c2aaf": "Destination",
   "5c4e7c23312b0d86": "Fil de destination",
   "8b479a8cc85ec5d8": "Rechercher des fils",
-  "e1bc3a2f8022fcd1": "Desktop name",
+  "e1bc3a2f8022fcd1": "Nom du bureau",
   "50bf562c08934f5e": [
-    "Show pane ",
+    "Afficher le volet ",
     [
       "number"
     ]
@@ -33200,8 +33200,8 @@
   "93b04434101c9bf1": "Rechercher dans tous les fils...",
   "541e21fa1e96b792": "La tâche planifiée est incomplète",
   "e27927a14d0cbb8a": "Ajoutez un titre, un prompt, un projet et un modèle.",
-  "805e715479a8cfd9": "Invalid watch gate",
-  "77e71a485c19d9a5": "Enter a target and a daily wake limit from 1 to 1440.",
+  "805e715479a8cfd9": "Condition de surveillance non valide",
+  "77e71a485c19d9a5": "Indiquez une cible et une limite quotidienne de réveils comprise entre 1 et 1440.",
   "a401b88ac0ef40f3": "Filtre non valide",
   "c41d78e668dd462a": "Le secret de signature est requis",
   "7d244941d6f1de30": "Saisissez l’en-tête de signature et le secret.",
@@ -33263,10 +33263,10 @@
   "cfee91ca237c457d": "Encodage",
   "d8506254b2ca66a2": "Secret",
   "0f9749e966e8230f": "Inchangé",
-  "f19e9319e14f738a": "Changed",
-  "845136253955115f": "Daily limit reached",
-  "0f444fbe0cbfce72": "Probe failed",
-  "a0d0f650556aad66": "The first check records a baseline. Only changes wake the agent.",
+  "f19e9319e14f738a": "Modifié",
+  "845136253955115f": "Limite quotidienne atteinte",
+  "0f444fbe0cbfce72": "Échec de la vérification",
+  "a0d0f650556aad66": "La première vérification enregistre une valeur de référence. Seuls les changements réveillent l’agent.",
   "ea6d8c4b707bfcba": [
     [
       "result"
@@ -33275,19 +33275,19 @@
     [
       "checkedAt"
     ],
-    " · Baseline ",
+    " · Référence ",
     [
       "baseline"
     ],
-    " · Last value ",
+    " · Dernière valeur ",
     [
       "observed"
     ],
-    " · Wakes today ",
+    " · Réveils aujourd’hui ",
     [
       "wakes"
     ],
-    " · Consecutive errors ",
+    " · Erreurs consécutives ",
     [
       "errors"
     ]
@@ -33304,9 +33304,9 @@
       }
     ]
   ],
-  "8ae28774a24f6ebb": "Watch gate",
-  "6e23fb975a38da26": "Target",
-  "9a5b8bd5f020e704": "Daily wake limit",
+  "8ae28774a24f6ebb": "Condition de surveillance",
+  "6e23fb975a38da26": "Cible",
+  "9a5b8bd5f020e704": "Limite quotidienne de réveils",
   "663236966ce34e4c": "Enregistrer la tâche",
   "732147fca729ea83": "Créer la tâche",
   "5baf27d764acc26d": "N’exécute que si tous les filtres correspondent. Les autres requêtes sont journalisées comme filtrées. Séparez les valeurs « fait partie de » par des virgules ; une valeur ne peut pas contenir de virgule.",
@@ -33368,7 +33368,7 @@
   "aceef99b454c3fd2": "Exécuter à",
   "06c1387ed52a09c7": "le",
   "c252355a8f2e8f2d": "Exécuter toutes les",
-  "999804903b96e402": "Watch gate",
+  "999804903b96e402": "Condition de surveillance",
   "a64cd4ce499fb678": "Activé",
   "a8fad08ceff4e04f": "Les tâches désactivées restent enregistrées mais ne s’exécutent pas.",
   "ac2bf5a209f469cb": "Enregistré, saisissez pour remplacer",
@@ -33549,7 +33549,7 @@
       }
     ]
   ],
-  "57c4043cb92638f8": "None",
+  "57c4043cb92638f8": "Aucun",
   "2b9bd921242b5600": [
     [
       "count",
@@ -33559,13 +33559,13 @@
           [
             "count"
           ],
-          " device"
+          " appareil"
         ],
         "other": [
           [
             "count"
           ],
-          " devices"
+          " appareils"
         ]
       }
     ]
@@ -33637,7 +33637,7 @@
   "b20f155f055c7bce": "Empilé",
   "81d62ef87a847a55": "Côte à côte",
   "f636a06002e8be68": "Immédiat",
-  "7e9756c206a36d27": "Local only",
+  "7e9756c206a36d27": "En local uniquement",
   "3f661cf6f276edfa": "Appui long",
   "555bc7814e684f24": "Double appui",
   "99143ca58211f28b": "Masquer les réussis",
@@ -33709,7 +33709,7 @@
   "8093a166374c3111": "Animations des panneaux",
   "4289aa2fe13992f5": "Langue",
   "3ac964c639e5b2de": "Format de l’heure",
-  "92ee7b4b537c8062": "Wait for subagents before notifying",
+  "92ee7b4b537c8062": "Attendre les sous-agents avant de notifier",
   "652e3e4292197762": "Seulement quand un fil a besoin de vous",
   "6a994710fa6038b8": "Notifications dans l’app",
   "34e6a30e96e3a25c": "Regroupement des projets",
@@ -33745,7 +33745,7 @@
   "cdc4bd4153a3c440": "Mode des nouveaux fils",
   "7977c8bfe083b169": "Les nouveaux worktrees partent du distant",
   "31024bdb03ce8c2e": "Répertoire de base pour l’ajout de projets",
-  "9ff93a5b60955bf6": "Default Git clone folder",
+  "9ff93a5b60955bf6": "Dossier de clonage Git par défaut",
   "0515115a707117e7": "Cloner dans des dossiers par hôte",
   "40bd3f35b245e2d4": "Confirmation avant de désépingler",
   "266a7726c03920f2": "Confirmation de l’archivage",
@@ -33763,7 +33763,7 @@
   ],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
   "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
-  "38ff6175a13ad5bd": "Delay completion alerts until the thread’s subagents finish.",
+  "38ff6175a13ad5bd": "Attendre que les sous-agents du fil aient terminé avant de signaler la fin du travail.",
   "6274c9c302ffafc6": "Barre latérale",
   "d3fcfd3978110b84": "Réinitialiser le regroupement des projets à la valeur par défaut",
   "dc07aa37cbf0c321": "Regroupement des projets",
@@ -33881,8 +33881,8 @@
   "e4ca6af30278cfd4": "Nouveaux projets",
   "684552d8719c3a60": "Laissez vide pour utiliser « ~/ » à l’ouverture du navigateur Ajouter un projet.",
   "45d2bd7dfbb9f73a": "Réinitialiser le répertoire de base pour l’ajout de projets à la valeur par défaut",
-  "dcbdef69b0fdc326": "Default folder where Git repos and GitHub URLs clone unless you choose another folder.",
-  "264d440e64367bc1": "Reset default Git clone folder to default",
+  "dcbdef69b0fdc326": "Les dépôts Git et les URL GitHub sont clonés ici par défaut, sauf si vous choisissez un autre dossier.",
+  "264d440e64367bc1": "Rétablir le dossier de clonage Git par défaut",
   "54eb3ed5fa2972b7": "Les clones vont dans github.com/owner/repo sous le dossier ci-dessus, comme ghq.",
   "87925bc70e6eb4fb": "Réinitialiser le clonage dans les dossiers de l’hôte à la valeur par défaut",
   "487cb8e319034ca3": "Report",
@@ -34235,7 +34235,7 @@
   "d09966287c279086": "Lignes de fil de la barre latérale",
   "7d30d1a52baa9b9e": "Choisissez ce qu’affiche chaque ligne de fil, et où.",
   "6d49999f19231b80": "Réinitialiser",
-  "a050ec5391485cf4": "Could not update desktop settings.",
+  "a050ec5391485cf4": "Impossible de mettre à jour les paramètres du bureau.",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
   "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
@@ -35008,13 +35008,13 @@
     " ",
     "/ 30 s"
   ],
-  "bd5351a590d4bb8b": "Worktree space",
-  "f6ffe03f3e6873fa": "Compare projects and worktrees on this disk. Scanning may take several minutes.",
-  "37c6f1071a63c1ca": "Cancel worktree scan",
-  "1ee7d745991d2241": "Rescan worktrees",
-  "ad3e268a806b68db": "Scan worktrees",
-  "38eb97f4859f3e6a": "Partial results. Some repositories or sizes are unavailable.",
-  "8dac594d4fecd6ac": "No worktrees found on this disk.",
+  "bd5351a590d4bb8b": "Espace occupé par les worktrees",
+  "f6ffe03f3e6873fa": "Comparez les projets et les worktrees de ce disque. L’analyse peut prendre plusieurs minutes.",
+  "37c6f1071a63c1ca": "Annuler l’analyse des worktrees",
+  "1ee7d745991d2241": "Réanalyser les worktrees",
+  "ad3e268a806b68db": "Analyser les worktrees",
+  "38eb97f4859f3e6a": "Résultats partiels. Certains dépôts ou certaines tailles sont indisponibles.",
+  "8dac594d4fecd6ac": "Aucun worktree trouvé sur ce disque.",
   "cbb42ac83e50c305": [
     "Copier le chemin de ",
     [
@@ -35249,41 +35249,41 @@
   ],
   "9e2be427e443b069": "Hériter",
   "d292627e33bc2cc2": "Personnalisé",
-  "ab5dbf082caa561c": "Disable on this device",
-  "a9911470694a37af": "Customize for this device",
-  "992582830730c859": "Revert to service default",
-  "d40238433ae676c4": "No models in the fallback order yet. Add models in priority order.",
-  "d76f635ed9a84ba4": "Add model",
+  "ab5dbf082caa561c": "Désactiver sur cet appareil",
+  "a9911470694a37af": "Personnaliser pour cet appareil",
+  "992582830730c859": "Rétablir le réglage par défaut du service",
+  "d40238433ae676c4": "Aucun modèle de secours pour le moment. Ajoutez les modèles par ordre de priorité.",
+  "d76f635ed9a84ba4": "Ajouter un modèle",
   "3344b24b3189f6ca": [
-    "Maximum of ",
+    "Le maximum de ",
     {
       "i": 1,
       "v": "v"
     },
-    " models reached."
+    " modèles est atteint."
   ],
-  "c86cbdf8889a91b9": "Configure",
+  "c86cbdf8889a91b9": "Configurer",
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
   "5efc044d1a29ed17": "Connectez un environnement pour surveiller ses ressources.",
-  "2383175dffe9b8cf": "System settings view",
+  "2383175dffe9b8cf": "Vue des paramètres système",
   "d87f14c8d9a1e099": "Vue d’ensemble",
   "009d54a3c33f470b": "Stockage",
-  "21a9ce5f4f97525c": "Open System Performance",
-  "ce1b3b55e7c701e9": "System Performance monitor",
-  "faa65cb6248bd0f6": "Open the dedicated btop-style view with live CPU core graphs, GPU sensors, network & disk I/O, and running processes. Also accessible from the bottom-right icon or sidebar.",
-  "d27eb15ed1ea2cda": "Launch monitor",
-  "3374aa7e90b20b78": "Live telemetry refresh interval",
-  "c1aa9f4da5b0cdde": "How often live system performance and thread details machine load refresh across desktop, web, and mobile.",
+  "21a9ce5f4f97525c": "Ouvrir les performances du système",
+  "ce1b3b55e7c701e9": "Moniteur de performances du système",
+  "faa65cb6248bd0f6": "Ouvrez la vue inspirée de btop pour suivre en direct les graphiques des cœurs du processeur, les capteurs du GPU, les E/S réseau et disque et les processus en cours. Cette vue est aussi accessible depuis l’icône en bas à droite ou la barre latérale.",
+  "d27eb15ed1ea2cda": "Lancer le moniteur",
+  "3374aa7e90b20b78": "Intervalle d’actualisation de la télémétrie en direct",
+  "c1aa9f4da5b0cdde": "Fréquence d’actualisation des performances du système et de la charge de la machine dans les détails du fil sur ordinateur, sur le Web et sur mobile.",
   "364aeca43f1ad1f4": [
-    "Every ",
+    "Toutes les ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "201d23b39a70d0df": "Resume",
+  "201d23b39a70d0df": "Reprendre",
   "8cbf2078ec8e4a63": [
     "Temps de fonctionnement : ",
     [
@@ -35291,26 +35291,26 @@
     ]
   ],
   "28d75c4720a0a90a": [
-    "Live · ",
+    "En direct · ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "2170302ca69252e1": "Refresh interval",
+  "2170302ca69252e1": "Intervalle d’actualisation",
   "eebf9a4b0a40da66": "Disques",
   "838eee122fb0396f": "Analyser le stockage",
-  "4d97b0a3a6e1f31d": "CPU utilization history",
-  "f6ba7f681db26774": "Per-core load",
+  "4d97b0a3a6e1f31d": "Historique d’utilisation du processeur",
+  "f6ba7f681db26774": "Charge par cœur",
   "b1fbd3b63e44a0b0": [
     [
       "count"
     ],
     " threads"
   ],
-  "b851ffd1620b4f16": "Memory usage history",
+  "b851ffd1620b4f16": "Historique d’utilisation de la mémoire",
   "33ca2af90dd004b2": [
-    "Used: ",
+    "Mémoire utilisée : ",
     [
       "value"
     ],
@@ -35320,18 +35320,18 @@
     ]
   ],
   "dda421e722d6834f": [
-    "Cached: ",
+    "En cache : ",
     [
       "value"
     ]
   ],
   "f694b0a3dd204a14": [
-    "Available: ",
+    "Disponible : ",
     [
       "value"
     ]
   ],
-  "29918fb389458519": "Swap",
+  "29918fb389458519": "Mémoire d’échange",
   "f45c5612976eaac5": [
     [
       "used"
@@ -35364,52 +35364,52 @@
     " MHz"
   ],
   "9486ff1afc4ff540": [
-    "GPU utilization history for ",
+    "Historique d’utilisation du GPU pour ",
     [
       "name"
     ]
   ],
   "05edf5e83e4fd6cc": "VRAM",
-  "46433698b8e45ee1": "Network throughput history",
-  "0b5953186230cfe1": "No active network interfaces.",
-  "f96ab7072a1c364e": "Disk I/O",
+  "46433698b8e45ee1": "Historique du débit réseau",
+  "0b5953186230cfe1": "Aucune interface réseau active.",
+  "f96ab7072a1c364e": "E/S disque",
   "c13430d388f7ab75": [
-    "R ",
+    "Lecture : ",
     [
       "rate"
     ]
   ],
   "7d58a5322385c1ce": [
-    "W ",
+    "Écriture : ",
     [
       "rate"
     ]
   ],
-  "278d7dcbcbe2942a": "Disk read and write throughput history",
-  "2be95f7e1a1c1a1e": "Live block-device read and write throughput across mounted drives.",
-  "aeb06c11bb3a6327": "Disk I/O counters are warming up or unavailable on this host.",
+  "278d7dcbcbe2942a": "Historique des débits de lecture et d’écriture du disque",
+  "2be95f7e1a1c1a1e": "Débits de lecture et d’écriture en direct des périphériques bloc sur tous les disques montés.",
+  "aeb06c11bb3a6327": "Les compteurs d’E/S disque sont en cours d’initialisation ou indisponibles sur cet hôte.",
   "514cefdb40afb1b7": [
     [
       "total"
     ],
-    " total · ",
+    " au total · ",
     [
       "running"
     ],
-    " running"
+    " en cours"
   ],
   "b67fa6a4b846b925": [
     [
       "total"
     ],
-    " total"
+    " au total"
   ],
-  "b63425e5e11f44c4": "Sort processes",
-  "5ae1f34b06bc904e": "Filter by process name, user, or PID",
-  "0daaa1a23a40a80a": "Filter processes",
+  "b63425e5e11f44c4": "Trier les processus",
+  "5ae1f34b06bc904e": "Filtrer par nom de processus, utilisateur ou PID",
+  "0daaa1a23a40a80a": "Filtrer les processus",
   "246babd79db1575e": "PID",
-  "fb8161b95b014827": "Process",
-  "6d9e35f578d63286": "User",
+  "fb8161b95b014827": "Processus",
+  "6d9e35f578d63286": "Utilisateur",
   "2a6bc8a2f4e05c87": "Disque",
   "942e9e4d44638ccc": "Aucun disque signalé par cet environnement.",
   "f8e6b8e7dab9ff43": "Choisir un disque",
@@ -36853,8 +36853,8 @@
   "4aff6a945816a99f": "Noms et termes à orthographier à votre façon, enregistrés sur cet appareil.",
   "745975a3581da25c": "Nettoyer les transcriptions",
   "5d9225bd1bc83965": "Désactivé par défaut. Envoie la transcription et le texte du brouillon voisin, jamais l’audio, au modèle de nettoyage.",
-  "b572acaf88c596a7": "Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.",
-  "6da4824eb2dafb57": "Send dictation on Enter",
+  "b572acaf88c596a7": "Appuyez sur Enter pendant l’enregistrement pour terminer la transcription et envoyer le message. Désactivez cette option pour relire le texte avant l’envoi.",
+  "6da4824eb2dafb57": "Envoyer la dictée avec Enter",
   "0e41d5b23fff4d46": "Instructions",
   "ce53e96e7b145637": "Vos propres instructions de nettoyage.",
   "0c21176a74dca79a": "Corriger la ponctuation, les nombres, les listes et les corrections dictées.",
@@ -36924,8 +36924,8 @@
   "c987ec2fc859a611": "Vous n’avez pas l’autorisation de consulter les worktrees.",
   "687143a2e1c07fbe": "Worktree supprimé",
   "d4e4ce83f0ea9296": "Impossible de supprimer le worktree",
-  "f3e02bc6e6de138f": "Worktree storage graph",
-  "be97cd47644f5de0": "Measured space",
+  "f3e02bc6e6de138f": "Graphique de stockage des worktrees",
+  "be97cd47644f5de0": "Espace mesuré",
   "8b1df3f4ec754a57": [
     [
       "count"
@@ -37124,28 +37124,28 @@
     ],
     " min d’inactivité"
   ],
-  "36e9b6a5b074cbec": "Off on this device",
-  "764ba54ee0a0919d": "Off",
-  "733ae453e1c6c0c0": "On on this device · no models",
-  "95eea86ed512dc3e": "On · no models",
+  "36e9b6a5b074cbec": "Désactivé sur cet appareil",
+  "764ba54ee0a0919d": "Désactivé",
+  "733ae453e1c6c0c0": "Activé sur cet appareil · aucun modèle",
+  "95eea86ed512dc3e": "Activé · aucun modèle",
   "720b0eafb78f20ef": [
     [
       "count",
       "plural",
       {
         "one": [
-          "On on this device · ",
+          "Activé sur cet appareil · ",
           [
             "count"
           ],
-          " model"
+          " modèle"
         ],
         "other": [
-          "On on this device · ",
+          "Activé sur cet appareil · ",
           [
             "count"
           ],
-          " models"
+          " modèles"
         ]
       }
     ]
@@ -37156,18 +37156,18 @@
       "plural",
       {
         "one": [
-          "On · ",
+          "Activé · ",
           [
             "count"
           ],
-          " model"
+          " modèle"
         ],
         "other": [
-          "On · ",
+          "Activé · ",
           [
             "count"
           ],
-          " models"
+          " modèles"
         ]
       }
     ]
@@ -37396,8 +37396,8 @@
   "8892e553d5365d77": "Thèmes",
   "3dd10a16cd11acfb": "apparence couleurs palette personnalisée importer",
   "72710f5a2462e0da": "couleurs bordures interface",
-  "5d8d663493602b74": "Translucent window",
-  "b48eefbe3880be4d": "blur vibrancy transparency compositor Hyprland",
+  "5d8d663493602b74": "Fenêtre translucide",
+  "b48eefbe3880be4d": "flou éclat transparence compositeur Hyprland",
   "b6ed2aab885b4c44": "transparent transparence opaque menus boîtes de dialogue zone de saisie",
   "621bd3cfb98d4ac9": "rouge vert bleu orange ajouts suppressions modifications compteurs palette daltonien",
   "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
@@ -37429,7 +37429,7 @@
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
   "250a9fc4b7e8bbda": "bêta workflow exécutions durables automatisation étapes planification webhook dossier",
   "ad9c3407cab83d7a": "workflow historique rétention supprimer anciennes exécutions ignorées webhook history retention skipped runs",
-  "182dac3267f6b4dd": "codex startup",
+  "182dac3267f6b4dd": "Codex démarrage",
   "ab8f35e31aabf233": "bêta compacter compactage contexte fenêtre de contexte résumer pause codex claude pi opencode",
   "d2f2aa0fd4e21fc9": "tab complete autocomplétion complétion prédire prochain prompt message claude codex texte fantôme",
   "c6fcc247fc1ddb08": "Réinitialiser la suggestion du prochain prompt à la valeur par défaut",
@@ -37446,7 +37446,7 @@
   "dcbb63960222cddf": "voix parole vad silero pauses bruit",
   "69b0b58c2f98cecc": "voix parole transcription hésitation euh heu nettoyage",
   "f9c66e42006b8ced": "parole transcription peaufiner nettoyer fournisseur prompt post-traitement",
-  "033ea30b3766946f": "voice finish transcription auto send",
+  "033ea30b3766946f": "voix terminer transcription envoi automatique",
   "38657e412d1087e0": "parole voix stt télécharger whisper parakeet canary moonshine précision vitesse benchmark langues",
   "9bd6e73a2b1ac6a1": "Matériel de transcription et déchargement du modèle",
   "4e571ddcd370f1fc": "Décharger maintenant",
@@ -37462,7 +37462,7 @@
   "6481013eafb34fdb": "pull request inactivité clôture automatique fusion fermeture barre latérale",
   "f1c5283ef348ebb4": "fil délai activité barre latérale",
   "06fc34ffaa476b64": "notification son alerte fin saisie approbation bureau",
-  "66f8f4c8de826183": "notifications background agents completion",
+  "66f8f4c8de826183": "notifications arrière-plan agents fin",
   "0aa70bdc67e51816": "notification son silencieux fin terminé approbation saisie échec",
   "e53926e46882fb86": "notification toast popup fin saisie approbation échec",
   "6cb68f069d92ec24": "Télémétrie",
@@ -37481,10 +37481,10 @@
   "9c14669e3cb7e075": "clic fichier chemin puce aperçu boîte de dialogue popup modale panneau droit panneau latéral",
   "ab41235eeda43783": "installé cli versions plus récentes disponibles codex claude cursor grok fx kiro opencode copilot",
   "e53f6cbec5550e10": "reprendre en cours actif interrompu travail redémarrer redémarrage machine plantage mise à jour bureau automatiquement",
-  "944b8cf514ffe5e4": "Global Quick Chat shortcut",
-  "5a19f61f2e36d9af": "Spotlight floating mini chat keyboard shortcut",
-  "1de3295610e3032f": "Dynamic Island macOS chats",
-  "fcfb7ce8dabb605a": "sleep power plugged in remote sessions",
+  "944b8cf514ffe5e4": "Raccourci global de la discussion rapide",
+  "5a19f61f2e36d9af": "Spotlight mini discussion flottante raccourci clavier",
+  "1de3295610e3032f": "Dynamic Island macOS discussions",
+  "fcfb7ce8dabb605a": "veille alimentation secteur sessions à distance",
   "613eaeb9848690c9": "caffeinate veille empêcher rester éveillé alimentation portable capot inhiber",
   "97da9f198299a802": "équilibré performances économie batterie avancé git fetch fournisseur état actualisation hôte énergie surveillance inactif politique",
   "2daed4667c7dad3b": "espace de travail par défaut mode brouillon local worktree",
@@ -37494,7 +37494,7 @@
   "67470327cb21eb7f": "nouveaux worktrees démarrer remote origin dernière branche récupérée locale",
   "00c6864b8b2efc98": "Dossier de départ d’Ajouter un projet",
   "c7b97f0636ba5228": "répertoire de base dossier navigateur chemin home",
-  "411a7de5c9536b00": "github git clone directory destination folder default",
+  "411a7de5c9536b00": "github git cloner répertoire destination dossier défaut",
   "3328b44c964ef58d": "ghq clone destination hôte propriétaire dépôt racine disposition",
   "346ee1f3b271675a": "demander avant fil section épinglée",
   "0c4d2d7a98d21e38": "demander avant fil second clic action en ligne",
@@ -37516,8 +37516,8 @@
   "332163367a25e054": "moniteur charge machine CPU GPU processeur graphismes RAM mémoire durée de fonctionnement disques",
   "f3f616aec43d9505": "Analyse du stockage",
   "617c27c862ff449d": "utilisation disque lecteurs volume analyse espace dossiers fichiers",
-  "8a36f689fd1bb11d": "AK Code migration & data folder",
-  "68016af80a20100e": "migrate akcode t3code switch back move data directory .t3 drive qr pairing wizard",
+  "8a36f689fd1bb11d": "Migration vers AK Code et dossier de données",
+  "68016af80a20100e": "migrer akcode t3code revenir déplacer dossier données .t3 disque QR jumelage assistant",
   "4a235d1b7925d25e": "OTel OTLP télémétrie export points de terminaison journaux traces métriques Grafana",
   "ed563ada609c0b4a": "journaux traces processus historique des ressources échecs spans cpu mémoire",
   "6d39b0ef101b8992": "rapport bug problème t3 équipe envoyer retour agents outils automatique à ma demande",
@@ -37533,7 +37533,7 @@
   "f6457c64a3cc42bc": "agents cli codex claude cursor grok fx kiro opencode github copilot antigravity google se connecter se déconnecter installer abonnement instances authentification clé d’api modèles configuration chemin du binaire répertoire de configuration codex_home home fantôme point de terminaison arguments variables d’environnement nom d’affichage couleur d’accent personnalisé favori masqué compactage auto sessions natives importer reprendre",
   "6979c1e59fade2f9": "Sources d’utilisation",
   "a1a6a5996a7a0957": "fournisseurs d’utilisation CLIProxyAPI proxy CLI hub HTTP quota abonnement limites clé de gestion jeton bearer ajouter modifier supprimer",
-  "48f50088720179a4": "fallback provider model order failover switch below percent threshold minimum destination auto redeem reset credit main threads subagents device override usage limits quota",
+  "48f50088720179a4": "basculement fournisseur modèle secours ordre seuil pourcentage minimum destination utiliser automatiquement crédit réinitialisation fils principaux sous-agents appareil dérogation limites utilisation quota",
   "9064800223f7e641": "Générateurs de texte",
   "4789486105d5b4aa": "modèle api clé d’api openai openrouter anthropic ollama lm studio point de terminaison personnalisé url de base titres de fils messages de commit",
   "ba742ef27be1950e": "Intervalle de vérification de l’état",
@@ -37715,18 +37715,18 @@
   ],
   "2251f0d3881496b8": "Changer le raccourci de capture",
   "a294d1740aa48375": "Appuyez sur le raccourci…",
-  "e4ff66d03cb1ae93": "Set shortcut",
-  "d190b2c81f134026": "Show active chats at the top of the screen. Right-click a chat to reply or pop it out.",
-  "514aee17581b4ca3": "Notch island",
-  "60d48eecbf53fadd": "Keep AK Code awake while agents work or remote sessions are connected. Releases on battery power.",
-  "025d8b3ca0e28e0b": "Keep awake on AC power",
+  "e4ff66d03cb1ae93": "Définir le raccourci",
+  "d190b2c81f134026": "Affichez les discussions actives en haut de l’écran. Faites un clic droit sur une discussion pour répondre ou l’ouvrir dans une fenêtre séparée.",
+  "514aee17581b4ca3": "Îlot de discussion dans l’encoche",
+  "60d48eecbf53fadd": "Gardez AK Code actif tant que des agents travaillent ou que des sessions à distance sont connectées. La veille est rétablie sur batterie.",
+  "025d8b3ca0e28e0b": "Empêcher la mise en veille sur secteur",
   "9648647691fbd9e4": "Changer le raccourci",
   "5d79960ab601b701": "Choisir un raccourci",
   "9569633d7b60853f": [
     [
       "count"
     ],
-    " awaiting approval"
+    " en attente d’approbation"
   ],
   "9c10be58825b841c": [
     [
@@ -37737,13 +37737,13 @@
           [
             "count"
           ],
-          " needs your input"
+          " attend votre réponse"
         ],
         "other": [
           [
             "count"
           ],
-          " need your input"
+          " attendent votre réponse"
         ]
       }
     ]
@@ -37752,13 +37752,13 @@
     [
       "count"
     ],
-    " with a guest request"
+    " avec une demande d’invité"
   ],
   "82c284fcc8b3ffcb": [
     [
       "count"
     ],
-    " finished"
+    " terminés"
   ],
   "2fbd421139ce3c29": "Revenir en arrière",
   "c4828c33d09ed09c": "Avancer",
@@ -38932,9 +38932,9 @@
     ],
     " depuis le bouton de mise à jour."
   ],
-  "1c5c9c9f9ad34439": "Select environment",
-  "fa9a7a54a7ed6ca0": "Connect an environment to monitor its live system performance.",
-  "16b381aa43505b1b": "System performance view",
+  "1c5c9c9f9ad34439": "Sélectionner un environnement",
+  "fa9a7a54a7ed6ca0": "Connectez un environnement pour suivre les performances de son système en direct.",
+  "16b381aa43505b1b": "Vue des performances du système",
   "9e415f0ae5ad30e1": "Mise à jour du fournisseur interrompue",
   "aed147971ae54e39": "Échec de la copie",
   "72d1c7bd9f9a10ec": "Mois précédent",
@@ -39151,67 +39151,67 @@
     [
       "rate"
     ],
-    "%/h"
+    " %/h"
   ],
   "abd1ccd970056f68": [
-    "Empty ",
+    "Épuisement : ",
     [
       "moment"
     ]
   ],
-  "22f257d19888e1d5": "Now",
-  "b817a53ef335d9b6": "Forecast",
-  "623090ac3362ffcf": "Estimate",
-  "3f1cc16d7765c4e2": "Drain rate",
-  "2f05db04cf099059": "Used",
-  "0d1fba492e883c0d": "Left",
-  "56930171441ef1e4": "Same as now",
-  "a3b399a89cc43526": "Twice as much",
-  "cf3f74945fb07574": "Half as much",
-  "f6988bb67c617c04": "No usage",
+  "22f257d19888e1d5": "Maintenant",
+  "b817a53ef335d9b6": "Prévision",
+  "623090ac3362ffcf": "Estimation",
+  "3f1cc16d7765c4e2": "Rythme de consommation",
+  "2f05db04cf099059": "Utilisé",
+  "0d1fba492e883c0d": "Restant",
+  "56930171441ef1e4": "Comme maintenant",
+  "a3b399a89cc43526": "Le double",
+  "cf3f74945fb07574": "La moitié",
+  "f6988bb67c617c04": "Aucune utilisation",
   "4832b10bebaccd0c": "Simple",
-  "f8e5dd56dc46313a": "Detailed",
-  "b3f11f03195b5d6b": "Weekly",
-  "8566079a9b29c819": "Remaining",
+  "f8e5dd56dc46313a": "Détaillée",
+  "b3f11f03195b5d6b": "Hebdomadaire",
+  "8566079a9b29c819": "Restant",
   "9b201817fb186545": [
-    "Limits view: ",
+    "Affichage des limites : ",
     [
       "label"
     ]
   ],
-  "3db924ad1f25318b": "Limit",
-  "fd851429f0a18537": "Chart",
-  "3337bc791d7336ed": "Burn rate",
+  "3db924ad1f25318b": "Limite",
+  "fd851429f0a18537": "Graphique",
+  "3337bc791d7336ed": "Rythme de consommation",
   "4ee38da78bb8eaef": [
-    "Last ",
+    "Sur les ",
     [
       "hours"
     ],
-    "h"
+    " dernières heures"
   ],
-  "9cfa95880730fec8": "Future usage",
-  "73e6aa94bb1ca60b": "Runs out",
-  "5a74920799d97544": "Not at this rate",
+  "9cfa95880730fec8": "Utilisation future",
+  "73e6aa94bb1ca60b": "Épuisement",
+  "5a74920799d97544": "Pas à ce rythme",
   "9bf7ff8c8773b221": [
-    "Not by ",
+    "Pas avant ",
     [
       "moment"
     ]
   ],
-  "07ec97fc0be859ab": "Next reset",
+  "07ec97fc0be859ab": "Prochaine réinitialisation",
   "26d43d93d33cb42c": [
-    "Burn rate, last ",
+    "Rythme de consommation sur les ",
     [
       "hours"
     ],
-    "h"
+    " dernières heures"
   ],
   "6bbf019322d4310a": "Plafond de 0 $",
-  "ae9d00a284469a85": "used",
-  "2a8a3f04d471d165": "left",
+  "ae9d00a284469a85": "utilisé",
+  "2a8a3f04d471d165": "restant",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
-  "e5bf4339aa8c54a4": "Providers only report what is left now. Faded lines are estimated from your recent activity, until enough readings are recorded here.",
+  "e5bf4339aa8c54a4": "Les fournisseurs indiquent uniquement le quota restant à l’instant présent. En attendant d’avoir assez de relevés, les lignes pâles représentent des estimations fondées sur votre activité récente.",
   "2bebb2c9c65ced7b": "T3 Code ne peut pas afficher les limites des connexions ChatGPT. Consultez votre utilisation dans ChatGPT ou utilisez une connexion par abonnement Codex CLI pour voir les limites ici.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",
@@ -39309,7 +39309,7 @@
   "d818fe0e2e529c56": "Estimation API",
   "5966626a3cd05f14": "Détails de l’utilisation sans prix",
   "3871b65032981a52": "Économies de cache",
-  "27312e23f26b66c7": "Saved by cached input, at API prices",
+  "27312e23f26b66c7": "Économies grâce aux entrées en cache, aux tarifs de l’API",
   "d31a081b889a9bd7": "Répartition de l’utilisation",
   "867635f7b1a0258b": "Heure",
   "1a0bf0162853daed": "Jour",
@@ -39321,7 +39321,7 @@
     ]
   ],
   "d78c305363efb01d": [
-    "Environments: ",
+    "Environnements : ",
     [
       "label"
     ]
@@ -39373,7 +39373,7 @@
     ]
   ],
   "f978f81aa0fb1474": [
-    "Providers: ",
+    "Fournisseurs : ",
     [
       "label"
     ]
@@ -39392,7 +39392,7 @@
     [
       "cached"
     ],
-    " read from cache"
+    " lus dans le cache"
   ],
   "8a86175b5560c0b4": "Répartition",
   "f144193ca84271f5": "Coût",
@@ -39411,28 +39411,28 @@
     ]
   ],
   "ffd6b67106e01e8f": [
-    "Pick at most ",
+    "Sélectionnez au maximum ",
     [
       "days"
     ],
-    " days"
+    " jours"
   ],
-  "2f6979b115976c25": "Pick an end day",
-  "e2eda3619661f16f": "1 day",
+  "2f6979b115976c25": "Choisissez une date de fin",
+  "e2eda3619661f16f": "1 jour",
   "c7e43bbfea0fd611": [
     [
       "days"
     ],
-    " days"
+    " jours"
   ],
   "7b0199d3ec4e6846": [
-    "Usage period: ",
+    "Période d’utilisation : ",
     [
       "period"
     ]
   ],
-  "d4450156e7f1c23a": "Choose usage period",
-  "0d1872759e70aa98": "Presets",
+  "d4450156e7f1c23a": "Choisir la période d’utilisation",
+  "0d1872759e70aa98": "Préréglages",
   "873ae13250e5bc5c": "Tous les environnements",
   "e051bdc6c63a0b4b": "Aucun environnement connecté.",
   "b11af3f3da3d494e": "Les totaux sont partiels pendant l’analyse des environnements sélectionnés.",
@@ -39530,9 +39530,9 @@
       "v": "v"
     }
   ],
-  "c51246a4cd137354": "How each period splits between providers",
-  "7e8109c0773af4f6": "What each period adds up to",
-  "1e99b34d77b7dc68": "Chart view",
+  "c51246a4cd137354": "Répartition par fournisseur pour chaque période",
+  "7e8109c0773af4f6": "Total de chaque période",
+  "1e99b34d77b7dc68": "Vue graphique",
   "5ea59c69eab27009": "Tokens traités par heure et par fournisseur",
   "c11edf3b18611877": "Coût par heure et par fournisseur",
   "b29c533ced7a7884": "Tokens traités par jour et par fournisseur",
@@ -39595,61 +39595,61 @@
   "00933e00ea3ba26b": "Impossible d’enregistrer. Réessayez.",
   "99a4c3e88fad5453": "Limites",
   "58fe0e0fec62cfdc": [
-    "Used up, back ",
+    "Épuisé, de nouveau disponible : ",
     [
       "moment"
     ]
   ],
-  "ea54380a121fd48a": "Used up",
+  "ea54380a121fd48a": "Épuisé",
   "f8af1683ada4bdd2": [
-    "At this pace, runs out ",
+    "À ce rythme, épuisement prévu : ",
     [
       "moment"
     ]
   ],
-  "4b997bb57696eb88": "Enough at this pace",
-  "af0058aa40e2c9d9": "left this session",
-  "442f1e084403c93f": "left this week",
-  "61da1a6d5ba6e7eb": "left this month",
-  "01864634c6b4f17e": "used this session",
-  "1f594a84ac352ba1": "used this week",
-  "e169e1fdd728c64c": "used this month",
+  "4b997bb57696eb88": "Suffisant à ce rythme",
+  "af0058aa40e2c9d9": "restant pour cette session",
+  "442f1e084403c93f": "restant cette semaine",
+  "61da1a6d5ba6e7eb": "restant ce mois-ci",
+  "01864634c6b4f17e": "utilisé pendant cette session",
+  "1f594a84ac352ba1": "utilisé cette semaine",
+  "e169e1fdd728c64c": "utilisé ce mois-ci",
   "7fdea13c787cc4a3": [
-    "of ",
+    "sur ",
     [
       "capacity"
     ],
-    "%"
+    " %"
   ],
   "96769ef0a89d424a": [
     [
       "percent"
     ],
-    "% of pooled quota used"
+    " % du quota commun utilisés"
   ],
   "39ab58d7bad56cf3": [
     [
       "percent"
     ],
-    "% of pooled quota left"
+    " % du quota commun restants"
   ],
   "a208cf348d54270e": [
     [
       "limit"
     ],
-    " limit, how fast it drains"
+    " – rythme de consommation du quota"
   ],
   "fb02d3f89ba4d330": [
     [
       "limit"
     ],
-    " limit, used over time"
+    " – évolution du quota utilisé"
   ],
   "d2b988143a7ae6b3": [
     [
       "limit"
     ],
-    " limit, left over time"
+    " – évolution du quota restant"
   ],
   "d62deebbf56a21aa": "Dernières 24 h",
   "31d67745f32ff01e": "7 jours",
@@ -40398,7 +40398,7 @@
   "c8f628c10dd40f1c": "Lecture",
   "434e56cd74e98446": "Pause",
   "0da4aba6279bf564": [
-    "Load: ",
+    "Charge : ",
     [
       "values"
     ]
@@ -42073,8 +42073,8 @@
   "8c4d63afc3ec27fc": "Espace disque faible",
   "efe351f7ec99eea8": "Impossible de lire cette réponse.",
   "15dd6ee655517763": "Impossible de reprendre la lecture.",
-  "00aa00878fa76f45": "Recent threads (20)",
-  "3d6de8a74e548339": "Last 10",
+  "00aa00878fa76f45": "Fils récents (20)",
+  "3d6de8a74e548339": "Les 10 derniers",
   "f6b33f6c6ccc404d": "Actions sur la sélection",
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "96596a9c1cf43dcc": "Impossible de lire à voix haute",
@@ -42291,14 +42291,14 @@
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "ab3eb29c2afd79f9": "Réponse requise",
   "cf6135da58d111a4": [
-    "Continue ",
+    "Continuer ",
     [
       "threadTitle"
     ],
-    " on next provider"
+    " chez le fournisseur suivant"
   ],
-  "e2a513cf61e49b76": "Could not continue on the next provider",
-  "d19be904271f02bb": "Continue on next provider",
+  "e2a513cf61e49b76": "Impossible de continuer chez le fournisseur suivant",
+  "d19be904271f02bb": "Continuer chez le fournisseur suivant",
   "bb587c71ad619254": "Impossible de charger les sous-agents",
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",
