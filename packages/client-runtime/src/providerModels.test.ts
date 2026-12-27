@@ -100,12 +100,15 @@ describe("provider models", () => {
     const favorites = ["my-custom", "retained"].map((slug) => ({ provider, model: slug }));
     const settings = { ...DEFAULT_SERVER_SETTINGS, favorites: null };
     const patch = forgetModelPatch(
+      settings,
+      [],
       provider,
       {
         models: [model("retained")],
         hiddenModels: [],
         modelOrder: [],
         favoriteModels: ["my-custom", "retained"],
+        favorites,
       },
       { lists: null, favorites: null },
       "my-custom",
