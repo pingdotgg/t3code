@@ -2705,6 +2705,13 @@ export const layer: Layer.Layer<
                     if (runtimeLost) yield* endWorkLostAfterRootRun(failureObservedAt);
                     return;
                   }
+                  yield* checkpointService.noteEventsLost({
+                    rootScopeId: input.checkpointScope.id,
+                    // With the session still open, its agents outlive the run.
+                    agentsWorkOn:
+                      !isRunExecutionIngestError(squashed) ||
+                      !isProviderEventStreamError(squashed.cause),
+                  });
                   const providerThread = yield* Ref.get(latestProviderThread);
                   const rootTerminalPersisted = yield* Ref.get(rootTerminalSeen);
                   const pendingTurn = flushingUsage ?? usage.finish()?.providerTurn;

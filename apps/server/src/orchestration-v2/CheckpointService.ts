@@ -263,6 +263,15 @@ export interface CheckpointServiceV2Shape {
     scopeId: CheckpointScopeId,
     item: OrchestrationV2TurnItem,
   ) => Effect.Effect<void>;
+  /**
+   * Notes that the rest of a run's events is lost, so nobody can tell when its agents edit files.
+   * Its turn is then compared with the last checkpoint. If they work on, so are the thread's later
+   * turns, until a restart.
+   */
+  readonly noteEventsLost: (input: {
+    readonly rootScopeId: CheckpointScopeId;
+    readonly agentsWorkOn: boolean;
+  }) => Effect.Effect<void>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly ordinalWithinScope: number;
@@ -611,6 +620,8 @@ export const layer: Layer.Layer<
         snapshots?: Deferred.Deferred<void>;
       }
     >();
+    // By root scope, the threads with an agent that can work on unseen.
+    const unwatchedThreads = new Set<CheckpointScopeId>();
     // Apart from the preparations: a short snapshot must not make one of those skip.
     const turnStartWriters = yield* Semaphore.make(2);
 
@@ -1596,6 +1607,7 @@ export const layer: Layer.Layer<
 
     const noteIdle: CheckpointServiceV2Shape["noteIdle"] = (input) =>
       Effect.sync(() => {
+        if (unwatchedThreads.has(input.rootScope.id)) return;
         idleThreads.set(input.rootScope.id, {
           ordinal: input.ordinalWithinScope + 1,
           cwd: input.rootScope.cwd,
@@ -1713,6 +1725,12 @@ export const layer: Layer.Layer<
         turn.firstCallAt = Math.min(turn.firstCallAt, began);
       });
 
+    const noteEventsLost: CheckpointServiceV2Shape["noteEventsLost"] = (input) =>
+      Effect.sync(() => {
+        idleThreads.delete(input.rootScopeId);
+        if (input.agentsWorkOn) unwatchedThreads.add(input.rootScopeId);
+      });
+
     const deleteStaleRefs: CheckpointServiceV2Shape["deleteStaleRefs"] = (input) =>
       withWorkspaceLock(
         input.scope.cwd,
@@ -1756,6 +1774,7 @@ export const layer: Layer.Layer<
       captureTurnStart,
       takeTurnStarts,
       noteTurnItem,
+      noteEventsLost,
       materializeBaselineCheckpoint,
       capture,
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
