@@ -796,7 +796,7 @@ export function IssuesPage() {
             {/* Pinned where the chat and pull request pages put it, not at the header's wider
                 gutter, so the button stays put when switching pages. */}
             <div
-              className="absolute top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]"
+              className="fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]"
               data-workspace-titlebar-controls
             >
               <PanelLayoutControls

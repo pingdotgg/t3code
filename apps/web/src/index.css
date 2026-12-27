@@ -159,7 +159,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
-  --workspace-topbar-height: 52px;
+  --window-titlebar-height: 52px;
+  /* Gap around the page card. Only the app frame has one, see [data-workspace-frame]. */
+  --workspace-inset: 0px;
+  --workspace-topbar-height: var(--window-titlebar-height);
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
   --workspace-titlebar-control-gap: 0.75rem;
@@ -168,7 +171,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
   );
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  --window-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  --workspace-controls-right: var(--window-controls-right);
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
@@ -199,15 +203,30 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
-  --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
+  --window-titlebar-height: max(40px, env(titlebar-area-height, 52px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(
+  --window-controls-right: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
   );
   --workspace-native-controls-inset: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
   );
+}
+
+/* The page sits on the window as a card. Its header gives up the gap above and below, so its
+   middle stays level with the native macOS buttons, which the page cannot move. Pop-outs and
+   portals sit outside the frame and keep the full title bar height. */
+[data-workspace-frame] {
+  @variant md {
+    --workspace-inset: 6px;
+    --workspace-topbar-height: max(
+      40px,
+      calc(var(--window-titlebar-height) - 2 * var(--workspace-inset))
+    );
+    --workspace-controls-top: calc(env(titlebar-area-y, 0px) + var(--workspace-inset));
+    --workspace-controls-right: calc(var(--window-controls-right) + var(--workspace-inset));
+  }
 }
 
 /* The font tokens are declared outside the inline theme so utilities reference
