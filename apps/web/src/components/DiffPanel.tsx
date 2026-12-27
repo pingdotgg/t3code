@@ -62,6 +62,7 @@ import {
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
@@ -112,6 +113,7 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxPopup,
+  ComboboxStatus,
   ComboboxTrigger,
 } from "./ui/combobox";
 import {
@@ -902,6 +904,7 @@ export default function DiffPanel({
     visible && baseRefPickerOpen && canSelectBranchBase && activeThread && branchRefsCwd
       ? { environmentId: activeThread.environmentId, cwd: branchRefsCwd }
       : null;
+  const baseRefSearch = sanitizeNewRefName(baseRefQuery);
   const localBranchRefs = useEnvironmentQuery(
     branchRefsTarget
       ? vcsEnvironment.listRefs({
@@ -910,7 +913,7 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "local",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
@@ -924,12 +927,16 @@ export default function DiffPanel({
             cwd: branchRefsTarget.cwd,
             includeMatchingRemoteRefs: true,
             refKind: "remote",
-            ...(baseRefQuery.trim().length > 0 ? { query: baseRefQuery.trim() } : {}),
+            ...(baseRefSearch.length > 0 ? { query: baseRefSearch } : {}),
             limit: 100,
           },
         })
       : null,
   );
+  const isLoadingBaseRefs = [localBranchRefs, remoteBranchRefs].some(
+    (refs) => refs.isPending && refs.data === null,
+  );
+  const baseRefsError = localBranchRefs.error ?? remoteBranchRefs.error;
   const baseRefChoices = buildBaseRefChoices(
     localBranchRefs.data?.refs.filter((ref) => ref.name !== comparisonHeadRef) ?? [],
     remoteBranchRefs.data?.refs ?? [],
@@ -944,7 +951,7 @@ export default function DiffPanel({
   );
   const baseRefItems = [AUTOMATIC_BASE_REF, ...baseRefChoiceByItem.keys()];
   const filteredBaseRefItems = [
-    ...(baseRefQuery.trim().length === 0 ? [AUTOMATIC_BASE_REF] : []),
+    ...(baseRefSearch.length === 0 ? [AUTOMATIC_BASE_REF] : []),
     ...matchingBaseRefChoices.map(valueForBaseRefChoice),
   ];
   const {
@@ -1718,6 +1725,7 @@ export default function DiffPanel({
               >
                 <ComboboxSearchInput
                   dir="ltr"
+                  pending={isLoadingBaseRefs}
                   placeholder={gt`Search refs...`}
                   value={baseRefQuery}
                   onChange={(event) => setBaseRefQuery(event.target.value)}
@@ -1734,7 +1742,9 @@ export default function DiffPanel({
                   </div>
                 </div>
                 <ComboboxEmpty>
-                  <T>No matching refs.</T>
+                  {isLoadingBaseRefs
+                    ? gt`Loading refs...`
+                    : baseRefsError === null && <T>No matching refs.</T>}
                 </ComboboxEmpty>
                 <ComboboxList className="min-w-0 overflow-x-hidden" scrollAreaClassName="max-h-64">
                   {(item: string) => {
@@ -1806,6 +1816,7 @@ export default function DiffPanel({
                     );
                   }}
                 </ComboboxList>
+                {baseRefsError ? <ComboboxStatus>{baseRefsError}</ComboboxStatus> : null}
               </ComboboxPopup>
             </Combobox>
           </div>
