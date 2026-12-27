@@ -142,6 +142,8 @@ export const SettingsProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   /** The environment the server's pages read and write; null is all of them. */
   scope: Schema.optional(Schema.NullOr(EnvironmentId)),
+  /** The route names an environment that has since been removed. */
+  scopeGone: Schema.optional(Schema.Boolean),
   /** The project in scope (its grouping key, the route's `?project=`); null is all projects. */
   projectScope: Schema.optional(Schema.NullOr(Schema.String)),
   /** The provider instance the route's `?instanceId=` opens on Providers. */
@@ -1682,6 +1684,8 @@ const SettingsViewBase = SettingsDef.make({
     const severalAccess = activeSection === "access" && accessCandidates.length > 1;
     // apps/web: Sharing & access follows the settings filter; All environments lists every client.
     const showsClients = severalAccess && (h.props.scope ?? null) === null;
+    // apps/web: a link or Back can name an environment that has since been removed.
+    const accessGone = activeSection === "access" && h.props.scopeGone === true;
     const accessBar = severalAccess
       ? h.div.class("flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2 px-3 sm:px-4").children(
           AccessEnvironmentPicker(h, m, {
@@ -1920,24 +1924,39 @@ const SettingsViewBase = SettingsDef.make({
                 : null,
               targetNotice !== null || offlineNotice !== null
                 ? null
-                : showsClients
+                : accessGone
                   ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
-                      AccessClientsSettings(h, {
-                        props: { environmentId: null },
-                        onEmit: (event) =>
-                          event._tag === "OpenedRequest"
-                            ? SettingsMessage.OpenedAccessRequest({
-                                environmentId: event.environmentId,
-                              })
-                            : event._tag === "PressedCreateLink"
-                              ? SettingsMessage.OpenedAccessCreateLink({
+                      h.div
+                        .class(
+                          "flex flex-wrap items-center gap-3 px-3 text-sm text-muted-foreground sm:px-4",
+                        )
+                        .children(
+                          h.p.children(m(msg("This environment is no longer available."))),
+                          Button(h, {
+                            size: "xs",
+                            variant: "outline",
+                            onPress: SettingsMessage.SelectedEnvironment({ environmentId: null }),
+                          }).children(m(msg("All environments"))),
+                        ),
+                    )
+                  : showsClients
+                    ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
+                        AccessClientsSettings(h, {
+                          props: { environmentId: null },
+                          onEmit: (event) =>
+                            event._tag === "OpenedRequest"
+                              ? SettingsMessage.OpenedAccessRequest({
                                   environmentId: event.environmentId,
                                 })
-                              : undefined,
-                      }),
-                      AccessSettingsSection(h, { props: {} }),
-                    )
-                  : section,
+                              : event._tag === "PressedCreateLink"
+                                ? SettingsMessage.OpenedAccessCreateLink({
+                                    environmentId: event.environmentId,
+                                  })
+                                : undefined,
+                        }),
+                        AccessSettingsSection(h, { props: {} }),
+                      )
+                    : section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",

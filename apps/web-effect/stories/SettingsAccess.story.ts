@@ -189,10 +189,10 @@ const clientsApp = layerApp([
   },
 ]);
 
-function layerApp(saved: ReadonlyArray<PlayHost>) {
+function layerApp(saved: ReadonlyArray<PlayHost>, url = "/settings/access") {
   return Layer.mergeAll(
     makePlayApp({
-      url: "/settings/access",
+      url,
       primary: {
         access: {
           clients: [
@@ -292,6 +292,29 @@ it.effect(
         .toHaveText(/Build box/);
       yield* play.expect(HtmlLocator.role("dialog", { name: "Create pairing link" })).toExist();
     }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
+  "Sharing & access for an environment that is gone says so, and All environments goes back, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const table = HtmlLocator.role("table", { name: "Clients" });
+      yield* play.expect(Locator.text("This environment is no longer available.")).toExist();
+      yield* play.expect(table).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "All environments" }));
+      yield* play
+        .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
+        .toExist();
+      yield* play.expect(Locator.text("This environment is no longer available.")).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        layerApp(
+          [{ environmentId: BUILD_BOX, label: "Build box" }],
+          "/settings/access?machine=env-gone",
+        ),
+      ),
+    ),
 );
 
 it.effect(
