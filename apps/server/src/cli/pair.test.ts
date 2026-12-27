@@ -39,7 +39,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { ServePortOccupiedError } from "./pair.ts";
+import { ServePortOccupiedError, TailscaleOperatorRequiredError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -270,6 +270,96 @@ describe("t3 pair", () => {
             }
           }),
         ),
+      ).pipe(Effect.provide(layerCliRuntime)),
+  );
+
+  it.effect(
+    "pairs through a Serve route that already reaches this server when Tailscale refuses to set it again",
+    () =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const fetch = yield* FetchHttpClient.Fetch;
+          const reaching = { name: "host-a.tail.ts.net", proxy: origin };
+          let route = reaching;
+          let answering = false;
+          const spawner = ChildProcessSpawner.make((command) => {
+            const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
+            const refused = args[0] === "serve" && args[1] !== "status";
+            if (refused) answering = route === reaching;
+            const exitCode = ChildProcessSpawner.ExitCode(refused ? 1 : 0);
+            const stdout =
+              args[0] === "status"
+                ? '{"BackendState":"Running","Self":{"DNSName":"host-a.tail.ts.net.","TailscaleIPs":["100.64.0.1"],"CapMap":{"https":null}}}'
+                : args[0] === "serve" && args[1] === "status"
+                  ? JSON.stringify({
+                      TCP: { "443": { HTTPS: true } },
+                      Web: {
+                        [`${route.name}:443`]: { Handlers: { "/": { Proxy: route.proxy } } },
+                      },
+                    })
+                  : "";
+            return Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(exitCode),
+                exitStatus: Effect.succeed({ _tag: "Exited", code: exitCode }),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.make(new TextEncoder().encode(stdout)),
+                stderr: refused
+                  ? Stream.make(
+                      new TextEncoder().encode(
+                        "sending serve config: Access denied: serve config denied",
+                      ),
+                    )
+                  : Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            );
+          });
+
+          const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-ts-ours-"));
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+            }),
+          });
+
+          const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+              if (String(input).startsWith(origin)) return fetch(input, init);
+              return answering
+                ? Response.json(testDescriptor)
+                : new Response(null, { status: 503 });
+            }),
+          );
+          const output = yield* captureStdout(pair);
+
+          assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
+          assert.notInclude(output, "Tailscale Serve now maps");
+
+          for (const unproven of [
+            { ...reaching, name: "former-name.tail.ts.net" },
+            // May dial another address than the one the server binds.
+            { ...reaching, proxy: `http://localhost:${new URL(origin).port}` },
+          ]) {
+            route = unproven;
+            answering = false;
+            const exit = yield* Effect.exit(pair);
+            assert.isTrue(Exit.isFailure(exit));
+            if (Exit.isFailure(exit)) {
+              assert.instanceOf(Cause.squash(exit.cause), TailscaleOperatorRequiredError);
+            }
+          }
+        }),
       ).pipe(Effect.provide(layerCliRuntime)),
   );
 

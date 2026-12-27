@@ -15,6 +15,7 @@ import {
   DEFAULT_TAILSCALE_SERVE_PORT,
   ensureTailscaleServe,
   readTailscaleServeRootHolder,
+  readTailscaleServeRoutesTo,
   readTailscaleStatus,
 } from "@t3tools/tailscale";
 import * as Config from "effect/Config";
@@ -475,18 +476,43 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     // The probe above fails whenever this host cannot reach its own MagicDNS name, so the Serve
     // config, not the probe, decides whether the port is free.
     const platform = yield* HostProcess.Platform;
-    const holder = yield* readTailscaleServeRootHolder(input.servePort, {
+    const serveTarget = {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
-    }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
+    };
+    const holder = yield* readTailscaleServeRootHolder(input.servePort, serveTarget).pipe(
+      Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
+    );
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
-    yield* ensureTailscaleServe({
+    // Setting a route again can fail, e.g. without a Tailscale operator, while it still serves.
+    // `holder` also counts a route under a former machine name, or to a name such as `localhost`
+    // that may dial another address; neither proves that `baseUrl` reaches this server.
+    const alreadyServed = readTailscaleServeRoutesTo(serveTarget).pipe(
+      Effect.map((routes) =>
+        routes.some(
+          (route) =>
+            route.servePort === input.servePort &&
+            route.mount === "/" &&
+            route.owner === undefined &&
+            route.ambiguous === undefined &&
+            route.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
+        ),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    const configured = yield* ensureTailscaleServe({
       localPort: localTarget.localPort,
       servePort: input.servePort,
       ...(localTarget.localHost !== undefined ? { localHost: localTarget.localHost } : {}),
     }).pipe(
+      Effect.as(true),
+      Effect.catch((cause) =>
+        Effect.flatMap(alreadyServed, (served) =>
+          served ? Effect.succeed(false) : Effect.fail(cause),
+        ),
+      ),
       Effect.mapError((cause) => {
         const diagnostic =
           cause._tag === "TailscaleCommandExitError" ? cause.stderrDiagnostic : undefined;
@@ -500,9 +526,11 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         return new TailscaleServeFailedError({ servePort: input.servePort, cause });
       }),
     );
-    notes.push(
-      `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
-    );
+    if (configured) {
+      notes.push(
+        `Tailscale Serve now maps ${baseUrl} to this server and persists across restarts. Remove it with \`tailscale serve --https=${String(input.servePort)} --set-path=/ off\`.`,
+      );
+    }
 
     const probed = yield* awaitEnvironmentDescriptor(baseUrl);
     if (probed._tag === "descriptor") {
