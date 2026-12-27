@@ -30,7 +30,6 @@ import {
   type IdleCompactionMode,
   type SidebarProjectGroupingMode,
   type DiffLayout,
-  ResetCreditAutoUse,
   ResetCreditReminder,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
@@ -158,19 +157,12 @@ const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string
   paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
 };
 
-const RESET_CREDIT_AUTO_USE_LABELS: Record<ResetCreditAutoUse, string> = {
-  off: msg("Off"),
-  whenLimited: msg("When a thread hits a limit"),
-  beforeExpiry: msg("Only if it would expire first"),
-};
-
 const RESET_CREDIT_REMINDER_LABELS: Record<ResetCreditReminder, string> = {
   off: msg("Off"),
   "1h": msg("1 hour before"),
   "6h": msg("6 hours before"),
   "24h": msg("24 hours before"),
 };
-const isResetCreditAutoUse = Schema.is(ResetCreditAutoUse);
 const isResetCreditReminder = Schema.is(ResetCreditReminder);
 
 const SIDEBAR_PROJECT_SORT_ORDER_LABELS: Record<SidebarProjectSortOrder, string> = {
@@ -577,9 +569,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
-    ...(settings.autoUseResetCredits !== DEFAULT_UNIFIED_SETTINGS.autoUseResetCredits
-      ? [gt`Use reset credits automatically`]
-      : []),
     ...(settings.resetCreditReminder !== DEFAULT_UNIFIED_SETTINGS.resetCreditReminder
       ? [gt`Reset credit reminders`]
       : []),
@@ -788,7 +777,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
-      autoUseResetCredits: DEFAULT_UNIFIED_SETTINGS.autoUseResetCredits,
       resetCreditReminder: DEFAULT_UNIFIED_SETTINGS.resetCreditReminder,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2321,37 +2309,6 @@ export function ThreadsSettingsPanel() {
               }
               aria-label={gt`Snooze until limits reset`}
             />
-          }
-        />
-        <SettingsRow
-          serverScoped
-          {...setting("auto-use-reset-credits")}
-          description={gt`Spend a banked reset credit when a thread hits its usage limit, then continue the thread.`}
-          settingKeys={["autoUseResetCredits"]}
-          control={
-            <Select
-              value={settings.autoUseResetCredits}
-              onValueChange={(value) => {
-                if (isResetCreditAutoUse(value)) updateSettings({ autoUseResetCredits: value });
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-56"
-                aria-label={gt`Use reset credits automatically`}
-              >
-                <SelectValue>
-                  {(value: ResetCreditAutoUse) => messages(RESET_CREDIT_AUTO_USE_LABELS[value])}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {ResetCreditAutoUse.literals.map((value) => (
-                  <SelectItem hideIndicator key={value} value={value}>
-                    {messages(RESET_CREDIT_AUTO_USE_LABELS[value])}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           }
         />
         <SettingsRow

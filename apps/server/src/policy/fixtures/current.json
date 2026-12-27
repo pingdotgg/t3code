@@ -7,7 +7,6 @@
     "agentFeedback": { "value": { "mode": "off" }, "locked": true },
     "autoResumeLimitedThreads": { "value": false, "locked": true },
     "autoUpdateProviders": { "value": false, "locked": true },
-    "autoUseResetCredits": { "value": "off", "locked": true },
     "automaticGitFetchInterval": { "value": 30000, "locked": true },
     "backgroundActivity": {
       "value": { "schemaVersion": 1, "profile": "balanced", "overrides": {} },

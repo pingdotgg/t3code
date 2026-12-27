@@ -7,7 +7,6 @@ import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   type ServerSettingsPatch,
   DEFAULT_SERVER_SETTINGS,
-  ResetCreditAutoUse,
   ResetCreditReminder,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
@@ -38,19 +37,12 @@ import {
   uniformMobileSetting,
 } from "./settings-scoped-server";
 
-const RESET_CREDIT_AUTO_USE_LABELS: Record<ResetCreditAutoUse, string> = {
-  off: msg("Off"),
-  whenLimited: msg("When a thread hits a limit"),
-  beforeExpiry: msg("Only if it would expire first"),
-};
-
 const RESET_CREDIT_REMINDER_LABELS: Record<ResetCreditReminder, string> = {
   off: msg("Off"),
   "1h": msg("1 hour before"),
   "6h": msg("6 hours before"),
   "24h": msg("24 hours before"),
 };
-const isResetCreditAutoUse = Schema.is(ResetCreditAutoUse);
 const isResetCreditReminder = Schema.is(ResetCreditReminder);
 
 export function SettingsLabsRouteScreen() {
@@ -183,7 +175,6 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
-      autoUseResetCredits?: ResetCreditAutoUse;
       resetCreditReminder?: ResetCreditReminder;
     },
   ) => props.write(patch);
@@ -232,32 +223,9 @@ export function AutoSettleSettingsRows(props: {
       {!projectSelected ? (
         <SettingsSection
           title={gt`Reset credits`}
-          footer={gt`A banked reset credit refills a usage limit early. Auto-use spends one when a thread hits its limit, then continues the thread.`}
+          footer={gt`A banked reset credit refills a usage limit early. Get a reminder before one expires unused.`}
         >
           <SettingsSelectRow
-            label={gt`Use automatically`}
-            value={(() => {
-              const value = uniformMobileSetting(displayTargets, "autoUseResetCredits");
-              return value === null ? gt`Mixed` : m(RESET_CREDIT_AUTO_USE_LABELS[value]);
-            })()}
-            actions={
-              disabledFor("autoUseResetCredits")
-                ? []
-                : ResetCreditAutoUse.literals.map((value) => ({
-                    id: value,
-                    title: m(RESET_CREDIT_AUTO_USE_LABELS[value]),
-                    state:
-                      uniformMobileSetting(displayTargets, "autoUseResetCredits") === value
-                        ? ("on" as const)
-                        : ("off" as const),
-                  }))
-            }
-            onSelect={(id) => {
-              if (isResetCreditAutoUse(id)) writeToAll({ autoUseResetCredits: id });
-            }}
-          />
-          <SettingsSelectRow
-            borderTop
             label={gt`Remind before expiry`}
             value={(() => {
               const value = uniformMobileSetting(displayTargets, "resetCreditReminder");

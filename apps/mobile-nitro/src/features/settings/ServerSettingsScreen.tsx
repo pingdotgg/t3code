@@ -15,7 +15,6 @@ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   type AgentFeedbackMode,
   type ProjectScopedServerSettingKey,
-  type ResetCreditAutoUse,
   type ResetCreditReminder,
   type ResponseStreamingMode,
   type ServerSettings,
@@ -150,20 +149,6 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
     value: "paragraph",
     title: msg("Finished paragraphs"),
     description: msg("Show each paragraph or code block as it completes."),
-  },
-];
-
-const RESET_CREDIT_AUTO_USE_CHOICES: ReadonlyArray<Choice<ResetCreditAutoUse>> = [
-  { value: "off", title: msg("Off"), description: msg("Use reset credits only when you choose.") },
-  {
-    value: "whenLimited",
-    title: msg("When a thread hits a limit"),
-    description: msg("Spend a banked reset credit, then continue the thread."),
-  },
-  {
-    value: "beforeExpiry",
-    title: msg("Only if it would expire first"),
-    description: msg("Spend a credit only when it expires before the limit refills on its own."),
   },
 ];
 
@@ -796,13 +781,6 @@ export function ServerSettingsScreen() {
                 )}
               </GroupedSection>
             ) : null}
-            {!projectSelected && autoSettleRef !== null
-              ? choices(
-                  "autoUseResetCredits",
-                  m(msg("Use reset credits automatically")),
-                  RESET_CREDIT_AUTO_USE_CHOICES,
-                )
-              : null}
             {!projectSelected && autoSettleRef !== null
               ? choices(
                   "resetCreditReminder",

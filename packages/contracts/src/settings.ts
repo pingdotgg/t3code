@@ -1515,10 +1515,6 @@ const WorkflowSkippedRunsKept = Schema.Int.check(
 export const ResetCreditReminder = Schema.Literals(["off", "1h", "6h", "24h"]);
 export type ResetCreditReminder = typeof ResetCreditReminder.Type;
 
-/** When a limited thread may spend a free reset; `beforeExpiry` only spends one that would lapse before the limit refills. */
-export const ResetCreditAutoUse = Schema.Literals(["off", "whenLimited", "beforeExpiry"]);
-export type ResetCreditAutoUse = typeof ResetCreditAutoUse.Type;
-
 const UsageHistoryRetentionDays = Schema.Union([
   Schema.Int.check(Schema.isGreaterThan(0)),
   Schema.Literal("unlimited"),
@@ -1662,7 +1658,6 @@ export const ServerSettings = Schema.Struct({
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   resetCreditReminder: ResetCreditReminder.pipe(Schema.withDecodingDefault(Effect.succeed("24h"))),
-  autoUseResetCredits: ResetCreditAutoUse.pipe(Schema.withDecodingDefault(Effect.succeed("off"))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2462,7 +2457,6 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   resetCreditReminder: Schema.optionalKey(ResetCreditReminder),
-  autoUseResetCredits: Schema.optionalKey(ResetCreditAutoUse),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
