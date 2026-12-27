@@ -6842,30 +6842,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   ) {
     if (upstream.remoteName === ".") return true;
-    if (isPullRequestWorktreeLocalBranchName(branch)) return false;
+    if (
+      isPullRequestWorktreeLocalBranchName(branch) ||
+      (yield* readConfigValue(cwd, checkedOutPullRequestKey(branch))) !== null
+    ) {
+      return false;
+    }
     const recordedBase = yield* readBranchBase(cwd, branch);
     if (recordedBase !== null) return recordedBase === upstream.branchName;
-    if ((yield* readConfigValue(cwd, checkedOutPullRequestKey(branch))) !== null) return false;
-    // Without a record, the reflog must show a branch still where it was cut from the upstream,
-    // so it has pushed nothing there, and never named like it, which a rename does not erase.
+    // Without a record, the reflog must show a branch cut from the upstream that has only
+    // followed it since, so it pushed nothing there, and that was never named like it, which a
+    // rename does not erase.
     const reflog = yield* executeGit(
       "GitVcsDriver.tracksBase.reflog",
       cwd,
-      ["log", "--walk-reflogs", "-n", "9", "--format=%gs", `refs/heads/${branch}`, "--"],
+      ["log", "--walk-reflogs", "-n", "100", "--format=%gs", `refs/heads/${branch}`, "--"],
       { allowNonZeroExit: true },
     );
     if (reflog.exitCode !== 0) return false;
     const entries = reflog.stdout.split("\n").filter((entry) => entry.length > 0);
     const start = /^branch: Created from (?:refs\/)?(?:remotes\/)?(.+)$/u.exec(entries.pop() ?? "");
     if (start?.[1] !== upstream.upstreamRef) return false;
-    const firstRename = entries.at(-1);
+    const renames = entries.filter((entry) => entry.startsWith("Branch: renamed "));
+    const firstRename = renames.at(-1);
     const firstName =
       firstRename === undefined
         ? branch
         : /^Branch: renamed refs\/heads\/(.+) to refs\/heads\//u.exec(firstRename)?.[1];
+    // A fast-forward to the upstream brings commits that were already published there.
+    const followsUpstream = (entry: string) => {
+      const merged = /^(pull|merge) ?(.*): Fast-forward$/u.exec(entry);
+      return (
+        merged !== null &&
+        (merged[1] === "pull" ||
+          ["@{u}", "@{upstream}", upstream.upstreamRef].includes(merged[2] ?? ""))
+      );
+    };
     return (
       firstName !== undefined &&
-      entries.every((entry) => entry.startsWith("Branch: renamed ")) &&
+      entries.every((entry) => entry.startsWith("Branch: renamed ") || followsUpstream(entry)) &&
       !isAliasOfUpstreamHead(firstName, upstream.branchName, upstream.upstreamRef)
     );
   });

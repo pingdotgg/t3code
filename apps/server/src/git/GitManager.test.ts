@@ -4090,6 +4090,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ];
       for (const { branch, setup, publishes } of [
         { branch: "release-fix", setup: [cut("release-fix")], publishes: true },
+        // Following the upstream with a fast-forward pull leaves it the base.
+        {
+          branch: "pulled-fix",
+          setup: [
+            cut("pulled-fix"),
+            ["checkout", "--detach"],
+            ["commit", "--allow-empty", "-m", "Theirs"],
+            ["push", "origin", "HEAD:feature/unpushed"],
+            ["checkout", "pulled-fix"],
+            ["pull", "--ff-only"],
+          ],
+          publishes: true,
+        },
         {
           branch: "recorded",
           setup: [
@@ -4099,6 +4112,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             ["config", "branch.recorded.t3-merge-base", "feature/unpushed"],
           ],
           publishes: true,
+        },
+        // A marked pull request checkout keeps its head even where the base record names it.
+        {
+          branch: "marked",
+          setup: [
+            cut("marked"),
+            ["config", "branch.marked.t3-merge-base", "feature/unpushed"],
+            ["config", "branch.marked.t3-pull-request", upstreamPr.url],
+          ],
+          publishes: false,
         },
         // A same-name checkout stays the upstream's own branch after a rename.
         {
