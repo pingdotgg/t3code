@@ -355,11 +355,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
     if (!/\p{Sc}/u.test(event.text)) return;
+    // Skills named in handed-off history are history, not a request.
+    const mark = event.text.lastIndexOf(piMcpConfig.USER_MESSAGE_MARK);
+    const ownText =
+      mark === -1 ? event.text : event.text.slice(mark + piMcpConfig.USER_MESSAGE_MARK.length);
+    const text = mark === -1 ? event.text : event.text.slice(0, mark) + ownText;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
-    const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
+    const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(text)?.[1];
     const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(PI_SKILL_MENTION_PATTERN)) {
+    for (const match of ownText.matchAll(PI_SKILL_MENTION_PATTERN)) {
       // Trim prose punctuation in one pass; a regex boundary here rescans long punctuation runs.
       const token = match[1] ?? "";
       let end = token.length;
@@ -379,10 +384,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         ctx.ui.notify(`Could not load skill ${name} from ${path}.`, "error");
       }
     }
-    if (blocks.length === 0) return;
+    if (blocks.length === 0 && mark === -1) return;
     return {
       action: "transform",
-      text: event.text + "\n\n" + blocks.join("\n\n"),
+      text: [text, ...blocks].join("\n\n"),
       ...(event.images === undefined ? {} : { images: event.images }),
     };
   });

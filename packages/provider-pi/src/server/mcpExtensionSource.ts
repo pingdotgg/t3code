@@ -24,6 +24,9 @@ export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 export const PI_T3_COMPACTION_POINT_STATUS = "t3-compaction-point";
 // Turns that status on; T3 sends it before each turn while background compaction is on.
 export const PI_T3_COMPACTION_POINT_COMMAND = "t3-compaction-point";
+// Pi gets one text per prompt, so this marks where handed-off history ends and the user's own
+// message starts. The extension removes it before the model sees the prompt.
+export const PI_T3_USER_MESSAGE_MARK = "<t3-user-message/>";
 // Pi's built-in compaction.reserveTokens.
 const PI_DEFAULT_COMPACTION_RESERVE_TOKENS = 16_384;
 // Anthropic models with fast mode (the \`speed\` field, no beta header); Pi's catalog lists no tiers for them.
@@ -113,6 +116,7 @@ export const piMcpConfig = {
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,
   COMPACTION_POINT_COMMAND: PI_T3_COMPACTION_POINT_COMMAND,
+  USER_MESSAGE_MARK: PI_T3_USER_MESSAGE_MARK,
   DEFAULT_COMPACTION_RESERVE_TOKENS: PI_DEFAULT_COMPACTION_RESERVE_TOKENS,
   ANTHROPIC_FAST_MODE_MODELS: PI_ANTHROPIC_FAST_MODE_MODELS,
   SKILL_MENTION_PATTERN: String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`,

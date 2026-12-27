@@ -3111,10 +3111,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           const newText = t3OrchestrationPrompt({
             prompt: yield* providerMessageTextWithAttachmentPaths({
-              text: yield* resolveCursorSkillText(
-                rawText,
-                turnInput.runtimePolicy.cwd ?? undefined,
-              ),
+              // Mentions in inline handoff history are history, not this turn's skill.
+              text:
+                rawText.slice(0, turnInput.inlineContextLength ?? 0) +
+                (yield* resolveCursorSkillText(
+                  rawText.slice(turnInput.inlineContextLength),
+                  turnInput.runtimePolicy.cwd ?? undefined,
+                )),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
               resolveExtractedTextPath: host.resolveExtractedTextPath,

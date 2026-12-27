@@ -75,6 +75,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_USER_MESSAGE_MARK,
 } from "./mcpExtensionSource.ts";
 import { makePiRpcConnection, PiRpcTimeoutError } from "./rpc.ts";
 
@@ -2108,8 +2109,9 @@ describe("PiAdapter", () => {
         });
         const { thread, harness } = yield* openPi({ fake });
         const steps: Array<string> = [];
-        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
-        yield* thread.startTurn(text, {
+        const history = "Earlier $review history\n\nUser message:\n";
+        yield* thread.startTurn(`${history}/git/hello WORLD`, {
+          inlineContextLength: history.length,
           onPromptOffer: Effect.sync(() => void steps.push("context")),
           bareCommand: {
             text: "/git/hello WORLD",
@@ -2117,7 +2119,10 @@ describe("PiAdapter", () => {
           },
         });
         const prompt = yield* fake.takeRequest("prompt");
-        assert.equal(prompt["message"], listed ? "/git/hello WORLD" : text);
+        assert.equal(
+          prompt["message"],
+          listed ? "/git/hello WORLD" : `${history}${PI_T3_USER_MESSAGE_MARK}/git/hello WORLD`,
+        );
         assert.deepEqual(steps, [listed ? "bare" : "context"]);
         assert.equal(
           harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,

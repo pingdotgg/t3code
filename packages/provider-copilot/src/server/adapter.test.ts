@@ -987,9 +987,12 @@ describe("CopilotAdapter", () => {
           copilot.session.skills = { review: "REVIEW INSTRUCTIONS" };
           yield* thread.turn("Please $review this");
           yield* thread.turn("Pay $unknown nothing");
+          const handedOff = "User: $review this\n\nUser message:\nFix the typo";
+          yield* thread.turn(handedOff, { inlineContextLength: handedOff.indexOf("Fix") });
           assert.include(sent[1]?.prompt, "REVIEW INSTRUCTIONS");
           assert.equal(sent[1]?.displayPrompt, "Please $review this");
           assert.equal(sent[2]?.prompt, "Pay $unknown nothing");
+          assert.equal(sent[3]?.prompt, handedOff);
         }),
       ),
     );

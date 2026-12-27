@@ -109,6 +109,7 @@ import {
   PI_T3_COMPACTION_POINT_STATUS,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  PI_T3_USER_MESSAGE_MARK,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
@@ -4389,13 +4390,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   Effect.orElseSucceed(() => undefined),
                 ),
               ).slashCommands.some((command) => command.name === bareCommandName);
+            const history = turnInput.message.text.slice(0, turnInput.inlineContextLength ?? 0);
             const payload =
               continuation || compactCommand !== null
                 ? null
                 : runsBareCommand
                   ? yield* resolvePromptPayload(bareCommand.text, [])
                   : yield* resolvePromptPayload(
-                      turnInput.message.text,
+                      /\p{Sc}/u.test(history)
+                        ? history +
+                            PI_T3_USER_MESSAGE_MARK +
+                            turnInput.message.text.slice(history.length)
+                        : turnInput.message.text,
                       turnInput.message.attachments,
                     );
             const startedAt = yield* DateTime.now;

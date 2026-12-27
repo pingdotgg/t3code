@@ -2204,6 +2204,7 @@ describe("CursorAdapter", () => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const sent: Array<string> = [];
         const steered: Array<string> = [];
         let cancelled = 0;
         let outcome: "complete_delivered" | "revert_to_followup" = "complete_delivered";
@@ -2211,8 +2212,9 @@ describe("CursorAdapter", () => {
 
         const { workspace, harness, thread } = yield* openCursorHarness({
           agentId: "native-cursor-steer",
-          onSend: ({ agentId }) =>
-            Effect.succeed({
+          onSend: ({ agentId, input }) => {
+            sent.push(JSON.stringify(input.message));
+            return Effect.succeed({
               agentId,
               runId: "native-cursor-steer-run",
               wait: Deferred.await(finished),
@@ -2229,7 +2231,8 @@ describe("CursorAdapter", () => {
                   steered.push(text);
                   return outcome;
                 }),
-            }),
+            });
+          },
         });
         assert.equal(harness.capabilities.turns.activeSteeringAcceptsAttachments, false);
 
@@ -2257,7 +2260,11 @@ describe("CursorAdapter", () => {
           );
         }
 
-        const turn = yield* thread.startTurn("Review the code.");
+        const text = "User: $grill-me My plan.\n\nUser message:\nThen $review the code.";
+        const turn = yield* thread.startTurn(text, { inlineContextLength: text.indexOf("Then") });
+        assert.include(sent[0], "User: $grill-me My plan.");
+        assert.include(sent[0], "Then /review the code.");
+        assert.notInclude(sent[0], "Ask one question at a time.");
         yield* turn.steer("$review $acme-deploy $private Look at the tests instead.");
         assert.deepEqual(steered, ["/review /acme-deploy $private Look at the tests instead."]);
         assert.equal(cancelled, 0);

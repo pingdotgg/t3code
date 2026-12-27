@@ -2579,8 +2579,12 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const resolveMessage = Effect.fnUntraced(function* (
         session: CopilotSessionHandle,
         message: ProviderAdapter.ProviderAdapterTurnMessage,
+        inlineContextLength = 0,
       ) {
-        const text = yield* expandCommands(session, message.text);
+        // Mentions in inline handoff history are history, not this turn's skill.
+        const text =
+          message.text.slice(0, inlineContextLength) +
+          (yield* expandCommands(session, message.text.slice(inlineContextLength)));
         const prompt = yield* providerMessageTextWithAttachmentPaths({
           text,
           attachments: message.attachments,
@@ -2646,6 +2650,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             : yield* resolveMessage(
                 session,
                 turnInput.resume === true ? { ...message, text: RESUME_PROMPT } : message,
+                turnInput.resume === true ? 0 : turnInput.inlineContextLength,
               );
         const { wake } = state;
         // Only stored events can be rewound to, so an ephemeral one cannot name the turn.
