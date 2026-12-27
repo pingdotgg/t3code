@@ -660,6 +660,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var placeholderHint = ""
   private var value = ""
   private var paragraphDirectionValue = ""
+  private var clearParagraphStyles = false
   private var paragraphDirections: [ComposerParagraphDirectionPayload] = []
   private var tokensJson = "[]"
   private var tokens: [ComposerTokenPayload] = []
@@ -946,6 +947,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let previousSelection = sourceSelection()
     value = document.value
     paragraphDirectionValue = document.value
+    if !paragraphDirections.isEmpty && document.paragraphDirections == nil {
+      clearParagraphStyles = true
+    }
     paragraphDirections = document.paragraphDirections ?? []
     requestedSelection = document.selection
     applyControlledDocument(force: tokensNeedRebuild)
@@ -1435,7 +1439,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   private func applyParagraphDirections() {
-    guard !paragraphDirections.isEmpty, paragraphDirectionValue.utf16.elementsEqual(value.utf16) else {
+    guard (clearParagraphStyles || !paragraphDirections.isEmpty), paragraphDirectionValue.utf16.elementsEqual(value.utf16) else {
       return
     }
     let storage = textView.textStorage
@@ -1444,6 +1448,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let wasApplyingControlledValue = isApplyingControlledValue
     isApplyingControlledValue = true
     storage.beginEditing()
+    if clearParagraphStyles && paragraphDirections.isEmpty {
+      storage.addAttribute(.paragraphStyle, value: paragraphStyle(.natural),
+        range: NSRange(location: 0, length: storage.length))
+    }
+    clearParagraphStyles = false
     for paragraph in paragraphDirections {
       guard paragraph.start >= 0, paragraph.end > paragraph.start, paragraph.end <= sourceLength else {
         continue
@@ -1484,7 +1493,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
        paragraphDirectionValue.utf16.elementsEqual((displayedValue ?? textView.serializedText()).utf16),
        let paragraph = paragraphDirections.last(where: { $0.start <= caret }) {
       attributes[.paragraphStyle] = paragraphStyle(paragraph.direction.writingDirection)
-    } else if let current = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {
+    } else if !paragraphDirections.isEmpty, let current = textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle {
       attributes[.paragraphStyle] = paragraphStyle(current.baseWritingDirection)
     }
     if !NSDictionary(dictionary: textView.typingAttributes).isEqual(to: attributes) {

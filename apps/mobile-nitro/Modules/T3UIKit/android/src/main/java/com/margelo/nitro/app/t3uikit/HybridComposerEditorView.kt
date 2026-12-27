@@ -27,7 +27,8 @@ import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.MimeTypeMap
-import android.widget.EditText
+import com.t3tools.composer.ParagraphEditText
+import org.json.JSONArray
 import androidx.core.view.ViewCompat
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -285,7 +286,7 @@ private constructor(
     onContentSizeChange?.callAndForget(singleLineWidth, height, viewWidth)
   }
 
-  override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
+  override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>, directions: String) {
     editor.applying = true
     documentId = state.documentId
     editor.setText(state.text)
@@ -296,13 +297,15 @@ private constructor(
       state.selectionEnd.toInt().coerceIn(0, length),
     )
     editor.applying = false
+    editor.setParagraphDirections(JSONArray(directions))
     reportContentSize()
   }
 
-  override fun setChips(text: String, chips: Array<ComposerChip>) {
+  override fun setChips(text: String, chips: Array<ComposerChip>, directions: String) {
     val current = editor.text?.toString() ?: ""
     if (current != text) return
     editor.applyChipsToCurrentText(text, chips)
+    editor.setParagraphDirections(JSONArray(directions))
     reportContentSize()
   }
 
@@ -470,7 +473,7 @@ internal class ComposerChipSpan(
   }
 }
 
-class ComposerEditText(context: Context) : EditText(context) {
+class ComposerEditText(context: Context) : ParagraphEditText(context) {
   var applying = false
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
@@ -497,6 +500,7 @@ class ComposerEditText(context: Context) : EditText(context) {
         InputType.TYPE_TEXT_FLAG_MULTI_LINE or
         InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     setSingleLine(false)
+    installParagraphLayout()
     setHorizontallyScrolling(false)
 
     ViewCompat.setOnReceiveContentListener(this, arrayOf("image/*", "text/plain")) { _, payload ->

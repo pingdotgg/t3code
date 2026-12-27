@@ -94,6 +94,41 @@ class ComposerContentWidthTest {
     assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(1))
     assertEquals(value.length, input.selectionStart)
     assertSame(editable, input.text)
+
+    input.text.insert(input.selectionStart, "א")
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(1))
+    assertEquals(value.length + 1, input.selectionStart)
+    directions.getJSONObject(1).put("end", input.length())
+    document.put("value", input.text.toString()).put("isNativeEcho", true)
+    composer.setControlledDocumentJson(document.toString())
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(1))
+    assertEquals(value + "א", input.text.toString())
+  }
+
+  @Test
+  fun repeatedNeutralLinesAndTrailingCaretFollowTheirOwnParagraphs() {
+    editor.installParagraphLayout()
+    val parts = listOf("שלום\n", "123\n", "English\u2029", "123\n", "שלום\n", "")
+    val directions = listOf("rtl", "rtl", "ltr", "ltr", "rtl", "rtl")
+    val draft = parts.joinToString("")
+    editor.setText(draft)
+    val ranges = JSONArray()
+    var start = 0
+    parts.forEachIndexed { index, part ->
+      val end = start + part.length
+      ranges.put(
+        JSONObject().put("start", start).put("end", end).put("direction", directions[index])
+      )
+      start = end
+    }
+    editor.setParagraphDirections(ranges)
+    val layout = layoutAt(900)
+    assertEquals(parts.size, layout.lineCount)
+    directions.forEachIndexed { index, direction ->
+      val expected = if (direction == "rtl") Layout.DIR_RIGHT_TO_LEFT else Layout.DIR_LEFT_TO_RIGHT
+      assertEquals(expected, layout.getParagraphDirection(index))
+    }
+    assertEquals(draft, editor.text.toString())
   }
 
   // JS keeps the compact row when the reported width is at most the compact slot's.

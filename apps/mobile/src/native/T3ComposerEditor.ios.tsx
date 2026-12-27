@@ -2,9 +2,10 @@ import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
-import { composerParagraphDirections } from "../lib/composerParagraphDirections";
+import { composerParagraphDirections } from "@t3tools/client-runtime/composer-editor/paragraph-directions";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
@@ -189,7 +190,10 @@ export function ComposerEditor({
     [props.value, tokens, skillLabels, modelTokens],
   );
   const paragraphDirections = useMemo(
-    () => composerParagraphDirections(props.value, editorTokens),
+    () =>
+      hasRightToLeftLetter(props.value)
+        ? composerParagraphDirections(props.value, editorTokens)
+        : undefined,
     [props.value, editorTokens],
   );
   const chipTextColor = createNativeComposerTheme(theme).text;

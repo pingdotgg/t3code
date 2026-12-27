@@ -33,6 +33,7 @@ const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
     `${app}/android`,
     // android/app/build.gradle.kts and Modules/T3Terminal/android/nitro-ui.cmake.
     "apps/mobile/modules/t3-terminal/android/src/main/jniLibs",
+    "apps/mobile/modules/t3-composer-editor/android/src/main/java/com/t3tools/composer",
     "native/libghostty-vt/include",
   ],
 };

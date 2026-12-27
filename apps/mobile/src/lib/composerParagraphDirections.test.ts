@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { composerParagraphDirections } from "./composerParagraphDirections";
+import { composerParagraphDirections } from "@t3tools/client-runtime/composer-editor/paragraph-directions";
 
 it("uses UTF-16 paragraph ranges and carries direction to a trailing empty paragraph", () => {
   const first = "Review בדקתי את התיקון 🚀.\r\n";

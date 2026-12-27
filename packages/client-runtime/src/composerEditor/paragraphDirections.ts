@@ -1,4 +1,4 @@
-import type { Root, RootContent } from "mdast";
+import type { RootContent } from "mdast";
 import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import {
   hasRightToLeftLetter,
@@ -40,7 +40,17 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
         end: match.index + match[0].length,
       }),
     );
-    const visit = (node: Root | RootContent) => {
+    // Plain prose needs no Markdown tree. Keep deep quotes off the JS call stack.
+    let pending: RootContent[] = [];
+    if (/[`$]|~~~|^(?: {4}|\t)|\\[([]/m.test(source)) {
+      try {
+        pending = parseMarkdownWithMath(source).children.reverse();
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+      }
+    }
+    while (pending.length > 0) {
+      const node = pending.pop()!;
       if (
         node.type === "code" ||
         node.type === "inlineCode" ||
@@ -49,18 +59,20 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
       ) {
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
-        if (start === undefined || end === undefined) return;
+        if (start === undefined || end === undefined) continue;
         const range = { start: start + bomLength, end: end + bomLength };
         masks.push(range);
         if (node.type === "code" || node.type === "math") codeBlocks.push(range);
       } else if ("children" in node) {
-        node.children.forEach(visit);
+        for (let index = node.children.length - 1; index >= 0; index--) {
+          pending.push(node.children[index]!);
+        }
       }
-    };
-    visit(parseMarkdownWithMath(source));
+    }
     prose = maskRanges(source, masks, " ");
   }
 
+  let blockIndex = 0;
   let previous: TextDirection = "ltr";
   const paragraphs: Array<SourceRange & { direction: TextDirection }> = [];
   const hasTrailingBreak = /[\r\n\u2029]$/.test(text);
@@ -68,11 +80,15 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
     const start = line.index;
     const end = start + line[0].length;
     if (start === end && start > 0 && !hasTrailingBreak) break;
-    if (
-      codeBlocks.some(
-        (block) => (start < block.end && end > block.start) || (start === end && end === block.end),
-      )
+    while (
+      blockIndex < codeBlocks.length &&
+      (codeBlocks[blockIndex]!.end < start ||
+        (codeBlocks[blockIndex]!.end === start && start !== end))
     ) {
+      blockIndex++;
+    }
+    const block = codeBlocks[blockIndex];
+    if (block && (start < block.end || (start === end && end === block.end)) && block.start < end) {
       paragraphs.push({ start, end, direction: "ltr" });
       continue;
     }

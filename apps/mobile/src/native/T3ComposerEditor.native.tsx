@@ -6,7 +6,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
-import { composerParagraphDirections } from "../lib/composerParagraphDirections";
+import { composerParagraphDirections } from "@t3tools/client-runtime/composer-editor/paragraph-directions";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
