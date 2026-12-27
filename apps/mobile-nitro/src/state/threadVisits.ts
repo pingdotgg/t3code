@@ -7,9 +7,12 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { environmentCatalog } from "./environments.ts";
-import { environmentThreadShells, threadEnvironment } from "./threads.ts";
+import { environmentThreadDetails, environmentThreadShells, threadEnvironment } from "./threads.ts";
 
-const wakeAwareShellAtom = createWakeAwareShellAtom(environmentThreadShells.threadShellAtom);
+const wakeAwareShellAtom = createWakeAwareShellAtom(
+  environmentThreadShells.threadShellAtom,
+  environmentThreadDetails.stateAtom,
+);
 
 interface ScreenFocus {
   readonly isFocused: () => boolean;

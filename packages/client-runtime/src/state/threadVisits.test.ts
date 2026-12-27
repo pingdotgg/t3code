@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +25,8 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 import { recordRpcStream } from "../../testkit/story/Runner.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
-import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { type EnvironmentThreadShell, presentThreadShell } from "./models.ts";
+import { v2Projection, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
@@ -554,6 +556,52 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(20) });
     expect(t.visits).toEqual([]);
     expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
+});
+
+it("records one open for a thread the shell leaves out, from its detail", () => {
+  const registry = AtomRegistry.make();
+  try {
+    const ref = { environmentId, threadId: v2Projection.thread.id };
+    const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+    const detailAtom = Atom.make({
+      data: Option.none<OrchestrationV2ThreadProjection>(),
+    });
+    const visits: Array<VisitThreadInput> = [];
+    const tracker = createThreadVisitTracker({
+      threadOpens: makeThreadOpenLedger(),
+      threadShellAtom: createWakeAwareShellAtom(
+        () => shellAtom,
+        () => detailAtom,
+      ),
+      sessionGenerationAtom: () => Atom.make(1),
+      visit: {
+        label: "test-visit",
+        run: (_registry, value) => Effect.sync(() => void visits.push(value.input)),
+      },
+    });
+    registry.mount(tracker(ref));
+    expect(visits).toEqual([]);
+
+    registry.set(detailAtom, {
+      data: Option.some({ ...v2Projection, updatedAt: DateTime.makeUnsafe(at(10)) }),
+    });
+    const open = { threadId: ref.threadId, visitedAt: at(10), opened: true };
+    expect(visits).toEqual([open]);
+
+    // The visit can bring the row back into the shell; that is not another open.
+    registry.set(
+      shellAtom,
+      presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        id: ref.threadId,
+        updatedAt: DateTime.makeUnsafe(at(10)),
+        lastVisitedAt: DateTime.makeUnsafe(at(10)),
+      }),
+    );
+    expect(visits).toEqual([open]);
+  } finally {
+    registry.dispose();
   }
 });
 

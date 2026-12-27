@@ -1,6 +1,9 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
+import {
+  latestResultCompletedAt,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,6 +26,7 @@ import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { type ThreadSnoozeShell, threadWokeAt } from "./threadSettled.ts";
 import { selectThreadShell } from "./threadShell.ts";
+import type { EnvironmentThreadState } from "./threadState.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -51,18 +55,48 @@ interface VisitedShell {
   readonly wokeAt?: string | null | undefined;
 }
 
+type VisitedDetail = Pick<EnvironmentThreadState, "data">;
+
+function visitedShellFromDetail(
+  environmentId: EnvironmentId,
+  { thread, runs, updatedAt }: OrchestrationV2ThreadProjection,
+): VisitedShell {
+  const latestRun = runs.at(-1);
+  return {
+    environmentId,
+    id: thread.id,
+    updatedAt: DateTime.formatIso(updatedAt),
+    lastVisitedAt: thread.lastVisitedAt === null ? null : DateTime.formatIso(thread.lastVisitedAt),
+    opens: thread.opens,
+    latestRun:
+      latestRun === undefined
+        ? null
+        : {
+            completedAt:
+              latestRun.completedAt === null ? null : DateTime.formatIso(latestRun.completedAt),
+          },
+  };
+}
+
 /**
- * A shell with the wake it currently shows. A scheduled wake can take effect without a newer server
- * update, so this rebuilds when one does and the tracker can clear Back at once.
+ * A shell with the wake it currently shows, rebuilt when a scheduled one takes effect without a
+ * server update. `threadDetailAtom` stands in for a row the server leaves out (an older settled
+ * thread opened by link), and is read only then.
  */
 export function createWakeAwareShellAtom<Shell extends VisitedShell & ThreadSnoozeShell>(
   threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<Shell | null>,
+  threadDetailAtom?: (ref: ScopedThreadRef) => Atom.Atom<VisitedDetail>,
 ) {
   const family = Atom.family((key: string) => {
-    const shellAtom = threadShellAtom(parseThreadKey(key));
-    return Atom.make((get) => {
+    const ref = parseThreadKey(key);
+    const shellAtom = threadShellAtom(ref);
+    return Atom.make((get): VisitedShell | null => {
       const shell = get(shellAtom);
-      if (shell === null) return null;
+      if (shell === null) {
+        const detail =
+          threadDetailAtom === undefined ? null : Option.getOrNull(get(threadDetailAtom(ref)).data);
+        return detail === null ? null : visitedShellFromDetail(ref.environmentId, detail);
+      }
       // oxlint-disable-next-line effecttsgo/global-date -- Atom reads run outside an Effect runtime
       const nowMs = Date.now();
       const wokeAt = threadWokeAt(shell, {

@@ -446,7 +446,10 @@ const USER_INPUT_TOGGLE_TIMING = {
   easing: Easing.out(Easing.cubic),
 };
 
-const wakeAwareShellAtom = createWakeAwareShellAtom(environmentThreadShells.threadShellAtom);
+const wakeAwareShellAtom = createWakeAwareShellAtom(
+  environmentThreadShells.threadShellAtom,
+  environmentThreadDetails.stateAtom,
+);
 
 // A result that lands in the background or under another screen is still unread.
 function createScreenVisitTracker(screen: {
@@ -1914,11 +1917,7 @@ function ThreadDetailBody(
       <ThreadViewEffects
         threadRef={props.selectedThreadDetailRef}
         // Showing the thread counts as viewing it, before its live shell arrives too.
-        visitRef={
-          showContent && !props.draftMode
-            ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
-            : null
-        }
+        visitRef={showContent && !props.draftMode ? props.selectedThreadDetailRef : null}
       />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
