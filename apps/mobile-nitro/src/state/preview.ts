@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
@@ -14,6 +14,7 @@ import type {
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useId } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -217,21 +218,18 @@ export function readEnvironmentPreviewTunnelOff(environmentId: EnvironmentId): b
   return config !== null && !allowsPreviewTunnel(config);
 }
 
-const {
-  accessAtom: previewStreamAccessAtom,
-  notBeforeAtom: previewStreamNotBeforeAtom,
-  readTransferAccess,
-  onReconnect,
-} = createPreviewStreamAccessAtoms({
-  runtime: connectionAtomRuntime,
-  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-});
+const { viewerAccessAtom, renewViewerAccess, readFreshAccess, onReconnect } =
+  createPreviewStreamAccessAtoms({
+    runtime: connectionAtomRuntime,
+    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+  });
 
-/** The stream's access for the environment, with its error text and ways to ask again. */
+/** One open stream's own access, its error text and ways to replace it without touching others. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
-  const atom = previewStreamAccessAtom(environmentId);
-  const result = useAtomValue(atom);
-  const refresh = useAtomRefresh(atom);
+  const viewer = useId();
+  const result = useAtomValue(viewerAccessAtom(environmentId)(viewer));
+  const renew = (delayMs?: number) =>
+    renewViewerAccess(appAtomRegistry, environmentId, viewer, delayMs);
   const m = useMessages();
   const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
   const error =
@@ -244,12 +242,11 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   return {
     access: error === null ? data : null,
     error,
-    refresh,
-    /** Resolves fresh stream access once `delayMs` has passed. */
-    retryAfter: (delayMs: number) =>
-      appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs),
+    refresh: () => renew(),
+    /** Replaces the stream's access once `delayMs` has passed. */
+    retryAfter: renew,
     /** New access for one upload or download; the open stream keeps its own. */
-    readTransferAccess: () => readTransferAccess(appAtomRegistry, environmentId),
+    readTransferAccess: () => readFreshAccess(appAtomRegistry, environmentId),
     /** Runs `listener` each time the app connects; returns the unsubscribe. */
     onReconnect: (listener: () => void) => onReconnect(appAtomRegistry, environmentId, listener),
   };

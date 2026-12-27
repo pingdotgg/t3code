@@ -45,9 +45,8 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import {
   onPreviewStreamReconnect,
-  readPreviewTransferAccess,
-  refreshPreviewStreamAccess,
-  usePreviewStreamAccess,
+  readFreshPreviewAccess,
+  usePreviewViewerAccess,
 } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 import { savePreviewDownload } from "./savePreviewDownload";
@@ -255,7 +254,7 @@ export function ServerBrowserSurface(props: {
     if (!chooser || fileChooserBusy) return;
     setUploadingChooser(chooser);
     // A rejected upload leaves the page's chooser open, so keep offering it until one succeeds.
-    void readPreviewTransferAccess(environmentId)
+    void readFreshPreviewAccess(environmentId)
       .then((access) => uploadPreviewStreamFiles(chooser, files, access))
       .then(
         () => setFileChooser((current) => (current === chooser ? null : current)),
@@ -277,7 +276,10 @@ export function ServerBrowserSurface(props: {
     getDocumentHidden,
     getServerDocumentHidden,
   );
-  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  const { access, renew } = usePreviewViewerAccess(environmentId, {
+    retry: visible && !accessDenied,
+  });
+  const accessRefused = useEffectEvent(renew);
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
@@ -646,7 +648,7 @@ export function ServerBrowserSurface(props: {
             return;
           }
           refreshTimer = setTimeout(
-            () => refreshPreviewStreamAccess(environmentId),
+            () => accessRefused(),
             refusals === 1 ? 0 : 1_000 * 2 ** (refusals - 1),
           );
         },
@@ -1258,7 +1260,7 @@ export function ServerBrowserSurface(props: {
             onClick={() => {
               unauthorizedRef.current = 0;
               setAccessDenied(false);
-              refreshPreviewStreamAccess(environmentId);
+              renew();
             }}
           >
             <T>Reconnect</T>

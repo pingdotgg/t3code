@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts/preview";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useId } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
@@ -189,31 +190,26 @@ export function useThreadServerBrowserTabCount(input: {
   );
 }
 
-const {
-  accessAtom: previewStreamAccessAtom,
-  notBeforeAtom: previewStreamNotBeforeAtom,
-  readTransferAccess,
-  onReconnect,
-} = createPreviewStreamAccessAtoms({
-  runtime: connectionAtomRuntime,
-  preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
-});
+const { viewerAccessAtom, renewViewerAccess, readFreshAccess, onReconnect } =
+  createPreviewStreamAccessAtoms({
+    runtime: connectionAtomRuntime,
+    preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
+  });
 
-/** Resolves fresh stream access once `delayMs` has passed. */
-function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number) {
-  appAtomRegistry.set(previewStreamNotBeforeAtom(environmentId), Date.now() + delayMs);
-}
-
+/** One open stream's own access, and ways to replace it without touching other streams. */
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
-  const query = useEnvironmentQuery(previewStreamAccessAtom(environmentId));
+  const viewer = useId();
+  const query = useEnvironmentQuery(viewerAccessAtom(environmentId)(viewer));
+  const renew = (delayMs?: number) =>
+    renewViewerAccess(appAtomRegistry, environmentId, viewer, delayMs);
   const access = query.error === null ? query.data : null;
   return {
     access,
     error: query.error,
-    refresh: query.refresh,
-    retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
+    refresh: () => renew(),
+    retryAfter: renew,
     /** New access for one upload or download; the open stream keeps its own. */
-    readTransferAccess: () => readTransferAccess(appAtomRegistry, environmentId),
+    readTransferAccess: () => readFreshAccess(appAtomRegistry, environmentId),
     /** Runs `listener` each time the app connects; returns the unsubscribe. */
     onReconnect: (listener: () => void) => onReconnect(appAtomRegistry, environmentId, listener),
   };

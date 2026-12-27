@@ -7,7 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type M, msg } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
-import { readPreviewTransferAccess } from "~/state/previewStream";
+import { readFreshPreviewAccess } from "~/state/previewStream";
 
 export async function savePreviewDownload(
   environmentId: EnvironmentId,
@@ -15,7 +15,7 @@ export async function savePreviewDownload(
   m: M,
 ): Promise<void> {
   try {
-    const access = await readPreviewTransferAccess(environmentId);
+    const access = await readFreshPreviewAccess(environmentId);
     const anchor = document.createElement("a");
     anchor.href = previewStreamFileUrl(access, download);
     anchor.download = download.fileName;

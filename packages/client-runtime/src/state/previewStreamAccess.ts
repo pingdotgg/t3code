@@ -3,10 +3,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { PreparedConnection } from "../connection/model.ts";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { PREVIEW_STREAM_BASE_PATH } from "../preview/serverBrowserStream.ts";
 import { type DeviceHubAccess, resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 
@@ -64,7 +66,56 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
   );
-  const transferAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+  const accessOf = (result: AsyncResult.AsyncResult<DeviceHubAccess, unknown>) =>
+    AsyncResult.isSuccess(result) ? result.value : null;
+  const refusedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.family((viewer: string) =>
+      Atom.make<DeviceHubAccess | null>(null).pipe(
+        Atom.withLabel(`preview-stream-refused:${environmentId}:${viewer}`),
+      ),
+    ),
+  );
+  /**
+   * The access one open stream uses. Viewers share requests, but a viewer keeps what it holds
+   * when another one renews, so opening a second stream never costs the first its control.
+   */
+  const viewerAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.family((viewer: string) =>
+      Atom.make((get): Atom.Type<ReturnType<typeof accessAtom>> => {
+        const latest = get(accessAtom(environmentId));
+        const address = get(addressAtom(environmentId));
+        const refused = get(refusedAtom(environmentId)(viewer));
+        const held = Option.getOrNull(get.self<typeof latest>());
+        const access = held === null ? null : accessOf(held);
+        return held !== null &&
+          access !== null &&
+          access !== refused &&
+          address !== null &&
+          access.httpBase === environmentEndpointUrl(address, PREVIEW_STREAM_BASE_PATH)
+          ? held
+          : latest;
+      }).pipe(Atom.withLabel(`preview-stream-viewer-access:${environmentId}:${viewer}`)),
+    ),
+  );
+  /** Replaces one viewer's access, after `delayMs` when that takes a new request. */
+  const renewViewerAccess = (
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentId,
+    viewer: string,
+    delayMs = 0,
+  ) => {
+    const held = accessOf(registry.get(viewerAccessAtom(environmentId)(viewer)));
+    registry.set(refusedAtom(environmentId)(viewer), held);
+    // Another viewer may already have renewed it.
+    if (accessOf(registry.get(accessAtom(environmentId))) !== held) return;
+    if (delayMs <= 0) {
+      registry.refresh(accessAtom(environmentId));
+      return;
+    }
+    // oxlint-disable-next-line effecttsgo/global-date -- a synchronous UI callback, outside any Effect
+    registry.set(notBeforeAtom(environmentId), Date.now() + delayMs);
+  };
+  const freshAccessAtom = Atom.family((environmentId: EnvironmentId) =>
     input.runtime
       .atom((get) =>
         Option.match(get(input.preparedConnectionAtom(environmentId)), {
@@ -73,14 +124,14 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
             resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH }),
         }),
       )
-      .pipe(Atom.withLabel(`preview-transfer-access:${environmentId}`)),
+      .pipe(Atom.withLabel(`preview-fresh-access:${environmentId}`)),
   );
-  /** New access for one upload or download, leaving the open stream and its control alone. */
-  const readTransferAccess = (
+  /** New access for one file transfer or one-off viewer, leaving open streams alone. */
+  const readFreshAccess = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
   ): Promise<DeviceHubAccess> => {
-    const atom = transferAccessAtom(environmentId);
+    const atom = freshAccessAtom(environmentId);
     registry.refresh(atom);
     return Effect.runPromise(
       AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
@@ -97,5 +148,5 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
     registry.subscribe(input.preparedConnectionAtom(environmentId), (prepared) => {
       if (Option.isSome(prepared)) listener();
     });
-  return { accessAtom, notBeforeAtom, readTransferAccess, onReconnect };
+  return { accessAtom, viewerAccessAtom, renewViewerAccess, readFreshAccess, onReconnect };
 }

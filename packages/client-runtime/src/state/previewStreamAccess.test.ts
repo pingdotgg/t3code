@@ -83,38 +83,58 @@ it.effect("keeps a browser stream's access, and so its control, when the app rec
   }),
 );
 
-it.effect("gives each file transfer a new ticket while the stream keeps its own", () =>
+it.effect("keeps one viewer's access while transfers and other viewers get new tickets", () =>
   Effect.gen(function* () {
     let tickets = 0;
     const prepared = Atom.make(
       connection("http://mac.local:3773", { _tag: "Bearer", token: "token" }),
     );
-    const { accessAtom, readTransferAccess } = createPreviewStreamAccessAtoms({
-      runtime: Atom.runtime(
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) =>
-            Effect.sync(() =>
-              HttpClientResponse.fromWeb(
-                request,
-                Response.json({ ticket: `t${++tickets}`, expiresAt: "2026-01-01T00:00:00.000Z" }),
+    const { viewerAccessAtom, renewViewerAccess, readFreshAccess } = createPreviewStreamAccessAtoms(
+      {
+        runtime: Atom.runtime(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.sync(() =>
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ ticket: `t${++tickets}`, expiresAt: "2026-01-01T00:00:00.000Z" }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-      preparedConnectionAtom: () => prepared,
-    });
+        preparedConnectionAtom: () => prepared,
+      },
+    );
     const registry = AtomRegistry.make();
-    const atom = accessAtom(environmentId);
-    using _access = { [Symbol.dispose]: registry.mount(atom) };
-    const stream = yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+    const viewer = (id: string) => {
+      const atom = viewerAccessAtom(environmentId)(id);
+      return {
+        [Symbol.dispose]: registry.mount(atom),
+        settled: AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }),
+      };
+    };
+    using controlling = viewer("controlling");
+    const held = yield* controlling.settled;
+    registry.set(prepared, Option.none());
+    registry.set(prepared, connection("http://mac.local:3773", { _tag: "Bearer", token: "token" }));
 
-    const transfer = () => Effect.promise(() => readTransferAccess(registry, environmentId));
-    const first = yield* transfer();
-    const second = yield* transfer();
-    const used = [stream, first, second].map((access) => access.query["wsTicket"]);
-    expect(new Set(used).size).toBe(3);
-    expect(Option.getOrNull(AsyncResult.value(registry.get(atom)))).toBe(stream);
+    const fresh = () => Effect.promise(() => readFreshAccess(registry, environmentId));
+    const first = yield* fresh();
+    const second = yield* fresh();
+
+    // A second stream opens after the shared ticket expired, so the server refuses it.
+    using opened = viewer("opened");
+    expect(yield* opened.settled).toBe(held);
+    renewViewerAccess(registry, environmentId, "opened");
+    const renewed = yield* opened.settled;
+    const used = [held, first, second, renewed].map((access) => access.query["wsTicket"]);
+    expect(new Set(used).size).toBe(4);
+    expect(yield* controlling.settled).toBe(held);
+
+    // Once refused itself, the first takes the access the second already has.
+    renewViewerAccess(registry, environmentId, "controlling");
+    expect(yield* controlling.settled).toBe(renewed);
   }),
 );
