@@ -15,6 +15,7 @@ import {
 
 import {
   MAX_PASTED_HTML_DEPTH,
+  type PastedElement,
   pastedHtmlToMarkdown,
   type PastedHtmlNode,
 } from "@t3tools/client-runtime/rich-text-paste";
@@ -32,7 +33,7 @@ export function readPastedPlainText(clipboardData: Pick<DataTransfer, "getData">
     .replace(/\r\n?/g, "\n");
 }
 
-function parsePastedHtml(html: string): PastedHtmlNode | null {
+function parsePastedHtml(html: string): PastedElement | null {
   let tooDeep = false;
   const read = (node: Node, depth: number): PastedHtmlNode => {
     if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
@@ -48,7 +49,7 @@ function parsePastedHtml(html: string): PastedHtmlNode | null {
   const template = document.createElement("template");
   template.innerHTML = html;
   const root = read(template.content, 0);
-  return tooDeep ? null : root;
+  return tooDeep || typeof root === "string" ? null : root;
 }
 
 export function readPastedComposerClipboard(

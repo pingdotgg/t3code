@@ -130,6 +130,8 @@ private final class ComposerTextView: UITextView {
   var clipboardFragment = ""
   var onSubmit: ((Bool) -> Void)?
   var isReadOnly = false
+  /// Which clipboard HTML JS turns into Markdown; empty for none.
+  var pastedFormatPattern = ""
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.max
   var enterBehavior: ComposerEnterBehavior = .send
@@ -298,7 +300,9 @@ private final class ComposerTextView: UITextView {
     // read() sees only the first item; native paste keeps every item of a longer pasteboard.
     if !bypassTextPasteInterception, pasteboard.numberOfItems == 1,
        !context["text", default: ""].isEmpty,
-       T3ComposerClipboard.hasFormatting(context["html", default: ""]) {
+       context["html", default: ""].range(
+         of: pastedFormatPattern, options: [.regularExpression, .caseInsensitive]
+       ) != nil {
       onPasteContext?(context)
       return
     }
@@ -1070,6 +1074,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
 
   func setAlternateSubmitTitle(_ title: String) {
     textView.alternateSubmitTitle = title
+  }
+
+  func setPastedFormatPattern(_ pattern: String) {
+    textView.pastedFormatPattern = pattern
   }
 
   func setTextPasteThresholdBytes(_ threshold: Int) {

@@ -36,6 +36,9 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var alternateSubmitTitle = "Send Message" {
     didSet { view.textView.alternateSubmitTitle = alternateSubmitTitle }
   }
+  var pastedFormatPattern = "" {
+    didSet { view.textView.pastedFormatPattern = pastedFormatPattern }
+  }
   var textPasteThresholdBytes: Double = 0 {
     didSet { view.textView.textPasteThresholdBytes = Int(textPasteThresholdBytes) }
   }
@@ -207,6 +210,7 @@ final class ComposerTextView: UITextView {
   private var pendingImageLoads = 0
   var onPasteText: ((_ text: String, _ html: String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
+  var pastedFormatPattern = ""
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.max
   var submitsOnReturn = false
@@ -330,7 +334,7 @@ final class ComposerTextView: UITextView {
     }
     // pasteboard.string is only the first item; super.paste inserts every text item.
     if !bypassTextPasteInterception, let text = pasteboard.strings?.joined(), !text.isEmpty {
-      let html = Self.formattedHtml(on: pasteboard)
+      let html = formattedHtml(on: pasteboard)
       if !html.isEmpty || shouldInterceptTextPaste(text) {
         onPasteText?(text, html)
         return
@@ -339,16 +343,14 @@ final class ComposerTextView: UITextView {
     super.paste(sender)
   }
 
-  /// The pasteboard's HTML when it carries formatting, which JS turns into Markdown
-  /// (packages/client-runtime/src/richTextPaste.ts). Several items keep their plain text.
-  private static func formattedHtml(on pasteboard: UIPasteboard) -> String {
+  /// The pasteboard's HTML when it carries formatting, which JS turns into Markdown.
+  /// Several items keep their plain text.
+  private func formattedHtml(on pasteboard: UIPasteboard) -> String {
     guard pasteboard.numberOfItems == 1,
       let html = pasteboard.data(forPasteboardType: UTType.html.identifier)
         .flatMap({ String(data: $0, encoding: .utf8) }),
       html.range(
-        of:
-          #"<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through"#,
-        options: [.regularExpression, .caseInsensitive]
+        of: pastedFormatPattern, options: [.regularExpression, .caseInsensitive]
       ) != nil
     else { return "" }
     return html

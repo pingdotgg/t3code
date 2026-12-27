@@ -386,6 +386,10 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     updateInputFlags()
   }
 
+  fun setPastedFormatPattern(pattern: String) {
+    editor.pastedFormat = Regex(pattern, RegexOption.IGNORE_CASE)
+  }
+
   fun setTextPasteThresholdBytes(threshold: Int) {
     editor.textPasteThresholdBytes = threshold
   }
@@ -676,6 +680,9 @@ internal class SelectionAwareEditText(
   var submitListener: ((Boolean) -> Unit)? = null
   var submitEnabled = false
   var returnSends = true
+
+  // Which clipboard HTML JS turns into Markdown; null for none.
+  var pastedFormat: Regex? = null
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
@@ -995,32 +1002,29 @@ internal class SelectionAwareEditText(
 
   private fun pasteContextOrImages(): Boolean {
     val payload = T3ComposerClipboard.read(context)
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    val clip = clipboard?.primaryClip
+    // read() sees only the first item; native paste keeps every item of a longer clip.
+    val isSingleItem = clip?.itemCount == 1
     return when {
       !payload["fragment"].isNullOrEmpty() ||
         payload["html"]?.contains("data-t3-context-fragment=") == true -> pasteContext(payload)
-      pasteImages() -> true
-      isSingleItemClip() && !payload["text"].isNullOrEmpty() &&
-        T3ComposerClipboard.hasFormatting(payload["html"].orEmpty()) -> pasteContext(payload)
-      pasteInterceptedText(primaryClip()) -> true
-      isSingleItemClip() && T3ComposerClipboard.hasThreadLink(payload["text"].orEmpty()) ->
+      pasteImages(clip) -> true
+      isSingleItem && !payload["text"].isNullOrEmpty() &&
+        pastedFormat?.containsMatchIn(payload["html"].orEmpty()) == true -> pasteContext(payload)
+      pasteInterceptedText(clip) -> true
+      isSingleItem && T3ComposerClipboard.hasThreadLink(payload["text"].orEmpty()) ->
         pasteContext(payload)
       else -> false
     }
   }
-
-  // read() sees only the first item; native paste keeps every item of a longer clip.
-  private fun isSingleItemClip(): Boolean = primaryClip()?.itemCount == 1
-
-  private fun primaryClip(): ClipData? =
-    (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip
 
   private fun pasteContext(payload: Map<String, String>): Boolean {
     pasteContextListener?.invoke(payload)
     return true
   }
 
-  private fun pasteImages(): Boolean {
-    val clip = primaryClip()
+  private fun pasteImages(clip: ClipData?): Boolean {
     val imageUris = buildList {
       if (clip != null) {
         for (index in 0 until clip.itemCount) {

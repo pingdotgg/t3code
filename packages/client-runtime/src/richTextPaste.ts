@@ -8,20 +8,31 @@ export type PastedHtmlNode =
       readonly tag: string;
       readonly attribute: (name: string) => string | null | undefined;
       readonly children: ReadonlyArray<PastedHtmlNode>;
+      /** The bullet or number of a Word list item, which Word writes as text. */
+      readonly marker?: string;
     };
-type PastedElement = Exclude<PastedHtmlNode, string>;
+export type PastedElement = Exclude<PastedHtmlNode, string>;
 
 /** Pages do not nest this deep; past it the paste stays plain instead of overflowing the stack. */
 export const MAX_PASTED_HTML_DEPTH = 200;
 
-const FORMAT_TAG = /<(?:b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]/i;
-const LINK_TAG = /<a\s/i;
-// Browsers and Google Docs write copied formatting as styles on spans.
-const FORMAT_STYLE = /font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through/i;
+const PASTED_FORMAT_PATTERN = [
+  String.raw`<(?:b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]`,
+  // Browsers and Google Docs write copied formatting as styles on spans, and Word its lists.
+  String.raw`font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through|mso-list:`,
+].join("|");
+/**
+ * Which clipboard HTML is worth converting, ignoring case. The mobile editors test it natively, so
+ * it keeps to syntax that JavaScript, ICU and Java regular expressions share.
+ */
+export const PASTED_FORMAT_OR_LINK_PATTERN = `${PASTED_FORMAT_PATTERN}|<a\\s`;
+const PASTED_FORMAT = new RegExp(PASTED_FORMAT_PATTERN, "i");
+const PASTED_FORMAT_OR_LINK = new RegExp(PASTED_FORMAT_OR_LINK_PATTERN, "i");
 
 const DROPPED_TAGS = new Set(["script", "style", "template", "head", "img", "picture"]);
 // Whether a page showed these is not in the HTML, so they go only once their text fails to match.
 const USUALLY_HIDDEN_TAGS = new Set(["title", "noscript", "desc", "metadata"]);
+const USUALLY_HIDDEN = /<(?:title|noscript|desc|metadata)[\s>]/i;
 const PARAGRAPH_TAGS = new Set(["p", "dl", "figure", "details"]);
 const BLOCK_TAGS = new Set(
   (
@@ -42,7 +53,6 @@ interface Style {
   readonly keepsSpace: boolean;
   /** Code views color their tokens with bold and italics that are not the author's. */
   readonly codeFont: boolean;
-  readonly hidden: boolean;
 }
 type Mark = "bold" | "italic" | "strike";
 const MARKS: ReadonlyArray<readonly [Mark, string]> = [
@@ -60,7 +70,6 @@ const PLAIN_STYLE: Style = {
   heading: false,
   keepsSpace: false,
   codeFont: false,
-  hidden: false,
 };
 
 interface Run {
@@ -135,7 +144,6 @@ function styleOf(element: PastedElement, parent: Style): Style {
     heading,
     keepsSpace: tag === "pre" || (space ? /^(?:pre|break-spaces)/.test(space) : parent.keepsSpace),
     codeFont,
-    hidden: isHidden(element, parent.hidden),
   };
 }
 
@@ -151,43 +159,116 @@ function isDropped(element: PastedElement, dropUsuallyHidden: boolean): boolean 
 const isSpace = (character: string) =>
   character <= " " || (character > "\u007f" && /\s/.test(character));
 // List markers are not HTML text, but some apps write them into the plain text.
-const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
+const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·§\uf0a7\uf0b7*+-])(?=\s)/y;
 
-/** Whether the HTML shows the same visible characters, in order, as the plain text. */
-function describesSameText(root: PastedHtmlNode, plain: string, dropUsuallyHidden: boolean) {
+const styleAttribute = (node: PastedHtmlNode) =>
+  typeof node === "string" ? "" : (node.attribute("style") ?? "");
+const textOf = (node: PastedHtmlNode): string =>
+  typeof node === "string" ? node : node.children.map(textOf).join("");
+
+const isWordMarker = (node: PastedHtmlNode) => /mso-list:\s*ignore/i.test(styleAttribute(node));
+
+function withoutWordMarker(node: PastedHtmlNode): PastedHtmlNode {
+  if (typeof node === "string") return node;
+  const children = node.children.filter((child) => !isWordMarker(child)).map(withoutWordMarker);
+  return { ...node, children };
+}
+
+function wordMarkerOf(node: PastedHtmlNode): string {
+  if (typeof node === "string") return "";
+  if (isWordMarker(node)) return textOf(node).trim();
+  for (const child of node.children) {
+    const marker = wordMarkerOf(child);
+    if (marker) return marker;
+  }
+  return "";
+}
+
+/** Word writes a list as paragraphs with a level and a marker; nests them as the lists they show. */
+function withWordLists(nodes: ReadonlyArray<PastedHtmlNode>): ReadonlyArray<PastedHtmlNode> {
+  const levelOf = (node: PastedHtmlNode) =>
+    typeof node !== "string" && node.tag === "p"
+      ? Number(/mso-list:[^;]*\blevel([1-9])/i.exec(styleAttribute(node))?.[1] ?? 0)
+      : 0;
+  if (!nodes.some(levelOf)) return nodes;
+  const out: PastedHtmlNode[] = [];
+  let open: Array<{ level: number; tag: string; children: PastedHtmlNode[] }> = [];
+  for (const node of nodes) {
+    const level = levelOf(node);
+    const marker = level > 0 ? wordMarkerOf(node) : "";
+    if (typeof node === "string" || !marker) {
+      if (typeof node !== "string" || node.trim()) open = [];
+      out.push(node);
+      continue;
+    }
+    const tag = /^\(?[\da-z]{1,9}[.)]$/i.test(marker) ? "ol" : "ul";
+    open = open.filter((list) => list.level < level || (list.level === level && list.tag === tag));
+    let list = open.at(-1);
+    if (list?.level !== level) {
+      const children: PastedHtmlNode[] = [];
+      const start = /\d+/.exec(marker)?.[0];
+      const attribute = (name: string) => (name === "start" ? start : null);
+      (list?.children ?? out).push({ tag, attribute, children });
+      list = { level, tag, children };
+      open.push(list);
+    }
+    const { children } = withoutWordMarker(node) as PastedElement;
+    list.children.push({ tag: "li", attribute: node.attribute, children, marker });
+  }
+  return out;
+}
+
+/** What the page showed, so that matching and writing read the same text. */
+function shownNode(
+  node: PastedElement,
+  dropUsuallyHidden: boolean,
+  inheritsHidden = false,
+): PastedElement {
+  const hidden = isHidden(node, inheritsHidden);
+  const children = node.children.flatMap((child): PastedHtmlNode[] => {
+    if (typeof child === "string") return hidden ? [] : [child];
+    if (isDropped(child, dropUsuallyHidden)) return [];
+    return [shownNode(child, dropUsuallyHidden, hidden)];
+  });
+  return { tag: node.tag, attribute: node.attribute, children: withWordLists(children) };
+}
+
+/** Whether the HTML shows the same characters, in order, as the plain text. */
+function describesSameText(root: PastedElement, plain: string) {
   let position = 0;
   const skipSpace = () => {
     while (position < plain.length && isSpace(plain[position]!)) position += 1;
   };
-  const visit = (
-    node: PastedHtmlNode,
-    hidden: boolean,
-    item: { started: boolean } | null,
-  ): boolean => {
+  const skipListMarker = () => {
+    LIST_MARKER.lastIndex = position;
+    if (LIST_MARKER.test(plain)) position = LIST_MARKER.lastIndex;
+    skipSpace();
+  };
+  const visit = (node: PastedHtmlNode, item: { started: boolean } | null): boolean => {
     if (typeof node !== "string") {
-      if (isDropped(node, dropUsuallyHidden)) return true;
-      const ownHidden = isHidden(node, hidden);
-      const ownItem = node.tag === "li" ? { started: false } : item;
-      return node.children.every((child) => visit(child, ownHidden, ownItem));
+      const ownItem = node.tag === "li" ? { started: node.marker !== undefined } : item;
+      if (node.marker !== undefined) {
+        skipSpace();
+        const end = position + node.marker.length;
+        // Word's plain text can show another bullet than the font character in its HTML.
+        if (plain.startsWith(node.marker, position) && isSpace(plain[end] ?? " ")) position = end;
+        else skipListMarker();
+      }
+      return node.children.every((child) => visit(child, ownItem));
     }
-    if (hidden) return true;
     for (const character of node) {
       if (isSpace(character)) continue;
       skipSpace();
       if (item && !item.started) {
         item.started = true;
-        if (!plain.startsWith(character, position)) {
-          LIST_MARKER.lastIndex = position;
-          if (LIST_MARKER.test(plain)) position = LIST_MARKER.lastIndex;
-          skipSpace();
-        }
+        if (!plain.startsWith(character, position)) skipListMarker();
       }
       if (!plain.startsWith(character, position)) return false;
       position += character.length;
     }
     return true;
   };
-  if (!visit(root, false, null)) return false;
+  if (!visit(root, null)) return false;
   skipSpace();
   return position === plain.length;
 }
@@ -267,29 +348,51 @@ function tableRows(table: PastedElement): PastedElement[] {
 const spanOf = (cell: PastedElement, name: string) =>
   Math.min(50, Math.max(1, Number.parseInt(cell.attribute(name) ?? "", 10) || 1));
 
+const CELL_COST = " | ".length;
+
 class MarkdownWriter {
   readonly lines: Line[] = [];
   readonly #containers: Container[] = [];
-  readonly #dropUsuallyHidden: boolean;
+  /** Characters left for structure: prefixes, table cells and repeated link addresses. */
+  #budget: number;
+  readonly #links = new Set<string>();
   #runs: Run[] = [];
   #blankBefore = false;
   hasFormat = false;
   hasLink = false;
 
-  constructor(dropUsuallyHidden: boolean) {
-    this.#dropUsuallyHidden = dropUsuallyHidden;
+  constructor(budget: number) {
+    this.#budget = budget;
+  }
+
+  /** Sparse tables and deep nesting can write far more than was copied; such a paste stays plain. */
+  get overflowed(): boolean {
+    return this.#budget < 0;
+  }
+
+  #spend(characters: number): boolean {
+    this.#budget -= characters;
+    return this.#budget >= 0;
   }
 
   #push(runs: Line["runs"]): void {
+    if (this.overflowed) return;
     if (this.#blankBefore && this.lines.length > 0) {
       const open = this.#containers.filter((container) => container.used);
-      this.lines.push({ prefix: open.map(({ rest }) => rest).join(""), runs: "" });
+      const blank = open.map(({ rest }) => rest).join("");
+      this.#spend(blank.length);
+      this.lines.push({ prefix: blank, runs: "" });
     }
     this.#blankBefore = false;
     let prefix = "";
     for (const container of this.#containers) {
       prefix += container.used ? container.rest : container.first;
       container.used = true;
+    }
+    this.#spend(prefix.length);
+    for (const { style } of typeof runs === "string" ? [] : runs) {
+      if (this.#links.has(style.href)) this.#spend(style.href.length);
+      else this.#links.add(style.href);
     }
     this.lines.push({ prefix, runs });
   }
@@ -308,7 +411,6 @@ class MarkdownWriter {
   }
 
   #text(text: string, style: Style): void {
-    if (style.hidden) return;
     if (style.keepsSpace) {
       const [first = "", ...rest] = text.replace(/\r\n?/g, "\n").split("\n");
       if (first) this.#runs.push({ text: first, style });
@@ -349,7 +451,6 @@ class MarkdownWriter {
       this.#text(node, parent);
       return;
     }
-    if (isDropped(node, this.#dropUsuallyHidden)) return;
     const style = styleOf(node, parent);
     const { tag } = node;
     const heading = /^h([1-6])$/.exec(tag)?.[1];
@@ -430,7 +531,6 @@ class MarkdownWriter {
         code += node;
         return;
       }
-      if (isDropped(node, this.#dropUsuallyHidden)) return;
       const startsLine = node.tag === "div" || node.tag === "p" || node.tag === "tr";
       if (node.tag === "br" || (startsLine && code && !code.endsWith("\n"))) code += "\n";
       for (const child of node.children) collect(child);
@@ -451,7 +551,7 @@ class MarkdownWriter {
   }
 
   #cell(cell: PastedElement, style: Style): string {
-    const writer = new MarkdownWriter(this.#dropUsuallyHidden);
+    const writer = new MarkdownWriter(this.#budget);
     // A fence cannot go inside a cell, so code there stays inline.
     const inline = (node: PastedHtmlNode): PastedHtmlNode =>
       typeof node === "string"
@@ -463,6 +563,7 @@ class MarkdownWriter {
           };
     writer.children(inline(cell) as PastedElement, styleOf(cell, style));
     writer.endLine();
+    this.#budget = writer.#budget;
     return writer.finish().split("\n").filter(Boolean).join(" ").replaceAll("|", "\\|");
   }
 
@@ -490,6 +591,13 @@ class MarkdownWriter {
         this.#separate();
       }
     }
+    const slots = rows.flat().reduce((sum, cell) => {
+      return sum + spanOf(cell, "colspan") * Math.min(rows.length, spanOf(cell, "rowspan"));
+    }, 0);
+    if (slots * CELL_COST > this.#budget) {
+      this.#budget = -1;
+      return;
+    }
     // A merged cell leaves its other slots empty, so later values stay under their headers.
     const grid: string[][] = rows.map(() => []);
     rows.forEach((row, rowIndex) => {
@@ -506,6 +614,7 @@ class MarkdownWriter {
       });
     });
     const width = grid.reduce((widest, row) => Math.max(widest, row.length), 0);
+    if (!this.#spend(width * (rows.length + 1) * CELL_COST)) return;
     const line = (row: ReadonlyArray<string | undefined>) =>
       `| ${Array.from({ length: width }, (_, column) => row[column] ?? "").join(" | ")} |`;
     grid.forEach((row, index) => {
@@ -542,10 +651,11 @@ class MarkdownWriter {
   }
 }
 
-function convert(root: PastedHtmlNode, linksAlone: boolean, dropUsuallyHidden: boolean) {
-  const writer = new MarkdownWriter(dropUsuallyHidden);
+function convert(root: PastedElement, plain: string, linksAlone: boolean) {
+  const writer = new MarkdownWriter(1000 + 20 * plain.length);
   writer.write(root, PLAIN_STYLE);
   writer.endLine();
+  if (writer.overflowed) return null;
   const markdown = writer.finish();
   return writer.hasFormat || (linksAlone && writer.hasLink) ? markdown : null;
 }
@@ -558,24 +668,21 @@ function convert(root: PastedHtmlNode, linksAlone: boolean, dropUsuallyHidden: b
 export function pastedHtmlToMarkdown(input: {
   readonly plain: string;
   readonly html: string;
-  readonly parse: (html: string) => PastedHtmlNode | null;
+  readonly parse: (html: string) => PastedElement | null;
   /** Whether links are formatting enough; web restores those on the plain text instead. */
   readonly linksAlone: boolean;
 }): string | null {
   const { plain, html, linksAlone } = input;
   if (!plain.trim()) return null;
-  if (!FORMAT_TAG.test(html) && !FORMAT_STYLE.test(html) && !(linksAlone && LINK_TAG.test(html))) {
-    return null;
-  }
+  if (!(linksAlone ? PASTED_FORMAT_OR_LINK : PASTED_FORMAT).test(html)) return null;
   if (detectPastedSecrets(plain)) return null;
   const root = input.parse(html);
   if (root === null) return null;
   // Editors copy a single identifier or command as a <pre>; a fence around it would be noise.
   if (!plain.trim().includes("\n") && /<pre[\s>]/i.test(html)) return null;
-  for (const dropUsuallyHidden of [false, true]) {
-    if (describesSameText(root, plain, dropUsuallyHidden)) {
-      return convert(root, linksAlone, dropUsuallyHidden);
-    }
+  for (const dropUsuallyHidden of USUALLY_HIDDEN.test(html) ? [false, true] : [false]) {
+    const shown = shownNode(root, dropUsuallyHidden);
+    if (describesSameText(shown, plain)) return convert(shown, plain, linksAlone);
   }
   return null;
 }

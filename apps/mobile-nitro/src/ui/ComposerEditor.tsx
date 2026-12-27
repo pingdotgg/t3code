@@ -1,3 +1,4 @@
+import { PASTED_FORMAT_OR_LINK_PATTERN } from "@t3tools/client-runtime/rich-text-paste";
 import { richPasteText } from "@t3tools/client-runtime/rich-text-paste/native";
 import {
   type ComposerChip,
@@ -28,6 +29,7 @@ interface NativeProps extends SharedViewProps {
   enterBehavior?: string;
   submitTitle?: string;
   alternateSubmitTitle?: string;
+  pastedFormatPattern?: string;
   textPasteThresholdBytes?: number;
   maxInputChars?: number;
 }
@@ -78,6 +80,9 @@ const NativeHost = registerView("ComposerEditorView", () => new NativeComposerEd
   },
   alternateSubmitTitle: (view, value) => {
     view.alternateSubmitTitle = value ?? "";
+  },
+  pastedFormatPattern: (view, value) => {
+    view.pastedFormatPattern = value ?? "";
   },
   textPasteThresholdBytes: (view, value) => {
     view.textPasteThresholdBytes = value ?? 0;
@@ -172,8 +177,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
     );
     view.setOnPasteText((text, html, state) => {
       const selection = { start: state.selectionStart, end: state.selectionEnd };
-      const pasted = richPasteText({ text, html, value: state.text, selection });
-      handlers.current.onPasteText?.(pasted, state);
+      void richPasteText({ text, html, value: state.text, selection }).then((pasted) =>
+        handlers.current.onPasteText?.(pasted, state),
+      );
     });
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
@@ -223,6 +229,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       enterBehavior={props.enterBehavior}
       submitTitle={props.submitTitle}
       alternateSubmitTitle={props.alternateSubmitTitle}
+      pastedFormatPattern={PASTED_FORMAT_OR_LINK_PATTERN}
       textPasteThresholdBytes={props.textPasteThresholdBytes}
       maxInputChars={props.maxInputChars}
     />

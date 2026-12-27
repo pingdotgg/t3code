@@ -136,6 +136,7 @@ class ComposerPasteTest {
   @Test
   fun formattedPasteReachesJsWithItsHtmlAndPasteAsTextStaysPlain() {
     val html = "Some <strong>bold</strong> text"
+    editor.pastedFormat = Regex("<strong>")
     clipboard.setPrimaryClip(ClipData.newHtmlText("page", "Some bold text", html))
     var pasted: Map<String, String>? = null
     editor.pasteContextListener = { pasted = it }

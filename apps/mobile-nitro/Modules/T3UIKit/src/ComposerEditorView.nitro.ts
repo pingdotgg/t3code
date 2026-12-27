@@ -68,6 +68,8 @@ export declare class ComposerEditorView extends View {
   /** Names the hardware-keyboard submit commands in the iPad shortcut overlay. */
   submitTitle: string;
   alternateSubmitTitle: string;
+  /** Which clipboard HTML goes to `onPasteText` with its text, ignoring case; empty for none. */
+  pastedFormatPattern: string;
   /** 0 keeps every paste inline. */
   textPasteThresholdBytes: number;
   maxInputChars: number;

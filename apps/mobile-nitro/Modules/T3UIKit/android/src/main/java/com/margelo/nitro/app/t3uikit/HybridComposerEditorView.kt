@@ -165,6 +165,12 @@ private constructor(
   override var submitTitle: String = ""
   override var alternateSubmitTitle: String = ""
 
+  override var pastedFormatPattern: String = ""
+    set(value) {
+      field = value
+      editor.pastedFormat = if (value.isEmpty()) null else Regex(value, RegexOption.IGNORE_CASE)
+    }
+
   override var textPasteThresholdBytes: Double = 0.0
     set(value) {
       field = value
@@ -470,15 +476,9 @@ internal class ComposerChipSpan(
   }
 }
 
-private val PASTED_FORMATTING =
-  Regex(
-    """<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|""" +
-      """font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through""",
-    RegexOption.IGNORE_CASE,
-  )
-
 class ComposerEditText(context: Context) : EditText(context) {
   var applying = false
+  var pastedFormat: Regex? = null
   var textPasteThresholdBytes = 0
   var maxInputChars = 0
   var hasImagePasteHandler = false
@@ -684,11 +684,11 @@ class ComposerEditText(context: Context) : EditText(context) {
     return super.onTextContextMenuItem(id)
   }
 
-  // JS turns this formatting into Markdown (packages/client-runtime/src/richTextPaste.ts).
+  // JS turns this formatting into Markdown.
   // Several items keep their plain text.
   private fun formattedHtml(clip: ClipData): String {
     val html = if (clip.itemCount == 1) clip.getItemAt(0).htmlText.orEmpty() else ""
-    return if (PASTED_FORMATTING.containsMatchIn(html)) html else ""
+    return if (pastedFormat?.containsMatchIn(html) == true) html else ""
   }
 
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {

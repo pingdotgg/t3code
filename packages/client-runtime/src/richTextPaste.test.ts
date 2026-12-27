@@ -40,13 +40,35 @@ describe("richPasteText", () => {
       expected: "| A | B |\n| --- | --- |\n| x | 1\\|2 |\n|  | `3` |",
     },
     {
+      case: "Word lists, whose bullets the plain text can write differently",
+      text: "Some bold\n•\tone\no\tdeep\n•\ttwo\n4.\tfour",
+      html: `<p class=MsoNormal>Some <b>bold</b><o:p></o:p></p>${[
+        ["l0 level1 lfo1", "·", "one"],
+        ["l0 level2 lfo1", "o", "deep"],
+        ["l0 level1 lfo1", "·", "two"],
+        ["l1 level1 lfo2", "4.", "four"],
+      ]
+        .map(
+          ([list, marker, text]) =>
+            `<p class=MsoListParagraph style='text-indent:-.25in;mso-list:${list}'><![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>${marker}<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span></span><![endif]>${text}<o:p></o:p></p>`,
+        )
+        .join("\n")}`,
+      expected: "Some **bold**\n\n- one\n  - deep\n- two\n\n4. four",
+    },
+    {
+      case: "only the content the page showed",
+      text: "one\ntwo\nA\tB\nx",
+      html: '<ul><li>one</li><li style="display:none">omitted</li><li>two</li></ul><table><tr><th>A</th><th>B</th></tr><tr style="display:none"><td>omitted</td></tr></table><pre>x<span style="visibility:hidden">omitted</span></pre>',
+      expected: "- one\n- two\n\n| A | B |\n| --- | --- |\n\n```\nx\n```",
+    },
+    {
       case: "a paste with only a link",
       text: "See docs now",
       html: '<p>See <a href="https://example.com/">docs</a> now</p>',
       expected: "See [docs](https://example.com/) now",
     },
-  ])("keeps $case", ({ text, html, expected }) => {
-    expect(paste(text, html)).toBe(expected);
+  ])("keeps $case", async ({ text, html, expected }) => {
+    expect(await paste(text, html)).toBe(expected);
   });
 
   it.each([
@@ -71,16 +93,22 @@ describe("richPasteText", () => {
       html: `<ul><li>keys</li><li>ghp_${"aB3dEFgH".repeat(5).slice(0, 36)}</li></ul>`,
     },
     {
+      case: "would write a sparse table far longer than the text",
+      text: "x".repeat(100),
+      html: `<table><tr>${"<td colspan=50>x".repeat(100)}${"<tr>".repeat(2798)}</table>`,
+    },
+    {
       case: "nests deeper than any page",
       text: "x",
       html: `${"<i><div>".repeat(5000)}x`,
     },
-  ])("pastes plain text when it $case", ({ text, html }) => {
-    expect(paste(text, html)).toBe(text);
+  ])("pastes plain text when it $case", async ({ text, html }) => {
+    expect(await paste(text, html)).toBe(text);
   });
 
-  it("pastes plain text inside a code block", () => {
-    expect(paste("bold", "<p><b>bold</b></p>", "```\n\n```", 4)).toBe("bold");
-    expect(paste("bold", "<p><b>bold</b></p>", "```\n\n```\n")).toBe("**bold**");
+  it("pastes plain text inside a code block", async () => {
+    expect(await paste("bold", "<p><b>bold</b></p>", "```\n\n```", 4)).toBe("bold");
+    expect(await paste("bold", "<p><b>bold</b></p>", "```js\n")).toBe("bold");
+    expect(await paste("bold", "<p><b>bold</b></p>", "```\n\n```\n")).toBe("**bold**");
   });
 });

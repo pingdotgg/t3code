@@ -121,10 +121,13 @@ export function ComposerEditor({
   const contextImports = useAtomValue(composerContextImportsAtom);
   const importing = draftKey ? contextImports[draftKey] === true : false;
   type ContextPaste = Parameters<NonNullable<NativeComposerEditorProps["onPasteContext"]>>[0];
-  const pasteFormatted = (clipboard: ContextPaste) => {
+  const pasteFormatted = async (clipboard: ContextPaste) => {
     if (importing || props.readOnly || props.editable === false) return;
-    const paste = { ...clipboard, text: richPasteText(clipboard) };
-    if (threadLinkContextReferences(paste.text, [], () => undefined).records.length > 0) {
+    const paste = { ...clipboard, text: await richPasteText(clipboard) };
+    if (
+      draftKey &&
+      threadLinkContextReferences(paste.text, [], () => undefined).records.length > 0
+    ) {
       void pasteContext(paste);
       return;
     }
@@ -325,7 +328,7 @@ export function ComposerEditor({
           const hasContext =
             clipboard.fragment !== "" || clipboard.html.includes("data-t3-context-fragment=");
           if (hasContext) void pasteContext(clipboard);
-          else pasteFormatted(clipboard);
+          else void pasteFormatted(clipboard);
         }}
         context={draft.context}
         onContextPress={(selection) => {

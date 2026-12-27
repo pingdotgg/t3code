@@ -9,14 +9,6 @@ enum T3ComposerClipboard {
     text.contains("t3-thread://v2/") || text.contains("https://app.t3.codes/threads/")
   }
 
-  // JS turns this formatting into Markdown; packages/client-runtime/src/richTextPaste.ts reads it.
-  static func hasFormatting(_ html: String) -> Bool {
-    html.range(
-      of: #"<(?:a|b|strong|em|i|del|s|strike|code|pre|h[1-6]|ul|ol|blockquote|table)[\s>]|font-weight:\s?(?:bold|[6-9]00)|font-style:\s?italic|line-through"#,
-      options: [.regularExpression, .caseInsensitive]
-    ) != nil
-  }
-
   private static func filteredFragment(for text: String, fragment: String) -> (encoded: Data, attribute: String)? {
     guard let data = fragment.data(using: .utf8),
           var payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -170,6 +162,9 @@ public class T3ComposerEditorModule: Module {
       }
       Prop("enterBehavior") { (view: T3ComposerEditorView, behavior: String) in
         view.setEnterBehavior(behavior)
+      }
+      Prop("pastedFormatPattern") { (view: T3ComposerEditorView, pattern: String) in
+        view.setPastedFormatPattern(pattern)
       }
       Prop("textPasteThresholdBytes") { (view: T3ComposerEditorView, threshold: Int) in
         view.setTextPasteThresholdBytes(threshold)
