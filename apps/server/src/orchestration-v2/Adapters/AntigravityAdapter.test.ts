@@ -1354,37 +1354,48 @@ describe("AntigravityAdapter workspace changes", () => {
 });
 
 describe("AntigravityAdapter prompt outcomes", () => {
-  it.effect("reports the native error once and keeps the same warning quoted in a reply", () =>
+  it.effect("reports a native error once, and keeps a warning no failure replaces", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
       const profile = yield* makeAgyProfile();
       const message = "Request contains an invalid argument.";
       const detail = `INVALID_ARGUMENT (code 400): ${message}`;
       const warning = `\n⚠ ${detail}\n`;
+      let recovers = false;
       const agy = yield* openAgyHarness({
         profileDirectory: profile.dir,
         runtime: {
           onPrompt: Effect.fn("errorCopy.onPrompt")(function* (_p, _o, ctrl) {
+            if (recovers) {
+              yield* profile.appendStep(17, 3, detail);
+              yield* ctrl.emitSessionUpdate(u.msg(warning, "step-3"));
+              yield* profile.appendStep(15, 3, "Done.");
+              return END_TURN;
+            }
+            // The model's reply quotes the same line the harness writes for the error step.
             yield* profile.appendStep(15, 3, warning);
             yield* ctrl.emitSessionUpdate(u.msg(warning, "step-1"));
             yield* profile.appendStep(17, 3, `\u0012B${detail}\u001aGo stack`);
             yield* ctrl.emitSessionUpdate(u.msg(warning, "step-2"));
-            // Settlement can no longer reread the evidence used to suppress the second copy.
-            yield* fileSystem.remove(profile.dbPath).pipe(Effect.orDie);
-            return { stopReason: "end_turn" as const };
+            return END_TURN;
           }),
         },
       });
-      const turn = yield* agy.thread.startTurn("What went wrong?");
-      const terminal = yield* turn.awaitTerminal();
+      const replyIds = (turn: Parameters<typeof agy.harness.turnItems>[0]) =>
+        agy.harness
+          .turnItems(turn)
+          .filter((item) => item.type === "assistant_message")
+          .map((item) => item.nativeItemRef?.nativeId?.split(":").at(-1));
+
+      const failed = yield* agy.thread.startTurn("What went wrong?");
+      const terminal = yield* failed.awaitTerminal();
       assert.equal(terminal.status, "failed");
       assert.equal(terminal.failure?.message, message);
-      const replies = agy.harness
-        .turnItems(turn)
-        .filter((item) => item.type === "assistant_message");
-      assert.lengthOf(replies, 1);
-      assert.match(replies[0]?.nativeItemRef?.nativeId ?? "", /:step-1$/u);
-      assert.equal(replies[0]?.text, warning);
+      assert.deepEqual(replyIds(failed), ["step-1"]);
+
+      recovers = true;
+      const recovered = yield* agy.thread.startTurn("Try again.");
+      assert.equal((yield* recovered.awaitTerminal()).status, "completed");
+      assert.deepEqual(replyIds(recovered), ["step-3"]);
     }).pipe(Effect.provide(layerSession)),
   );
 

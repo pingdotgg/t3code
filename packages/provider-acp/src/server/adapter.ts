@@ -198,6 +198,8 @@ export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
 // A model can stay silent this long before the first token of a reply the agent started itself.
 const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
+// Failures settle within milliseconds of their text; an agent that hangs instead must not hide it.
+const ACP_HELD_FAILURE_TEXT_GRACE: Duration.Input = "2 seconds";
 // An agent shutting down can answer its prompt `cancelled` just before its process exits.
 const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
@@ -471,6 +473,8 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /** The assistant message in which the agent already wrote this same failure. */
+  readonly repeatedByMessageId?: string;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -509,12 +513,12 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
-  /** Whether the prompt's own failure report already accounts for this assistant chunk. */
-  readonly isPromptFailureCopy?: (
-    check: AcpPromptOutcomeCheck,
-    messageId: string | null | undefined,
-    text: string,
-  ) => Effect.Effect<boolean> | undefined;
+  /**
+   * Whether an assistant chunk may repeat a failure `watchPromptOutcome` reports. Such a chunk is
+   * held briefly, until the turn's next content or its end, and dropped only when the reported
+   * failure names it in `repeatedByMessageId`.
+   */
+  readonly mayRepeatPromptFailure?: (text: string) => boolean;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
@@ -2186,6 +2190,8 @@ interface ActiveAcpTurn {
   lastBackgroundProgressTokens: ReadonlyArray<string> | undefined;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
   inactivityOutcomeCheck: AcpPromptOutcomeCheck | undefined;
+  /** An assistant chunk held by `mayRepeatPromptFailure`. */
+  heldFailureText: { readonly text: string; readonly messageId: string } | undefined;
   /** The outcome check of the turn's first prompt, which later prompt-steers build on. */
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
@@ -4669,7 +4675,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null =>
           context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
 
+        // Untraced: runs for every streamed chunk.
+        const releaseHeldFailureText = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+        ): Effect.fn.Return<void> {
+          const held = context.heldFailureText;
+          if (held === undefined) return;
+          context.heldFailureText = undefined;
+          yield* appendText(context, "assistant", held.text, held.messageId);
+        });
+
+        const dropRepeatedFailureText = (
+          context: ActiveAcpTurn,
+          failure: AcpPromptOutcomeFailure | undefined,
+        ) => {
+          if (
+            failure?.repeatedByMessageId !== undefined &&
+            context.heldFailureText?.messageId === failure.repeatedByMessageId
+          ) {
+            context.heldFailureText = undefined;
+          }
+        };
+
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          yield* releaseHeldFailureText(context);
           yield* closeTextStream(context, "user");
           yield* closeTextStream(context, "reasoning");
           yield* closeTextStream(context, "assistant");
@@ -4849,6 +4878,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const closeTextStreamsForNewTool = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          yield* releaseHeldFailureText(context);
           for (const kind of ["assistant", "reasoning"] as const) {
             const segment = textStreamFor(context, kind).current;
             if (
@@ -4897,6 +4927,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0) return;
+          yield* releaseHeldFailureText(context);
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
@@ -4927,6 +4958,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           text: string,
           messageId: string,
         ) {
+          yield* releaseHeldFailureText(context);
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
@@ -8541,11 +8573,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             case "agent_message_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
-                const check = context.inactivityOutcomeCheck;
-                const duplicate =
-                  check && flavor.isPromptFailureCopy?.(check, update.messageId, text);
-                if (duplicate !== undefined && (yield* duplicate)) break;
-                yield* appendText(context, "assistant", text, update.messageId);
+                if (update.messageId && flavor.mayRepeatPromptFailure?.(text) === true) {
+                  yield* releaseHeldFailureText(context);
+                  const held = { text, messageId: update.messageId };
+                  context.heldFailureText = held;
+                  yield* Effect.suspend(() =>
+                    context.heldFailureText === held
+                      ? releaseHeldFailureText(context)
+                      : Effect.void,
+                  ).pipe(Effect.delay(ACP_HELD_FAILURE_TEXT_GRACE), Effect.forkIn(sessionScope));
+                } else {
+                  yield* appendText(context, "assistant", text, update.messageId);
+                }
               }
               break;
             }
@@ -11886,6 +11925,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return "retired" as const;
               }
               const failed = recorded === "completed" ? undefined : recorded;
+              dropRepeatedFailureText(context, failed);
               const minutes = Math.max(1, Math.round(timeoutMillis / 60_000));
               yield* finalizeTurn(
                 context,
@@ -12408,6 +12448,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       )))
                       ? undefined
                       : outcome;
+                  dropRepeatedFailureText(context, hiddenFailure);
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
                     hiddenFailure !== undefined &&
@@ -12928,6 +12969,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               lastBackgroundProgressTokens: undefined,
               inactivityWatchdog: undefined,
               inactivityOutcomeCheck: undefined,
+              heldFailureText: undefined,
               turnOutcomeCheck: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
@@ -13306,6 +13348,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     { type: "text", text },
                     ...attachmentBlocks,
                   ];
+                  // The superseded prompt's outcome is never reported.
+                  yield* releaseHeldFailureText(context);
                   // The steer prompt carries the turn on, also past a prompt that already settled.
                   context.turnOutcomeCheck ??= checkPromptOutcome;
                   const released = context.foregroundIdle;

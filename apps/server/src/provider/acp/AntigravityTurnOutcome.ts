@@ -118,7 +118,7 @@ const TRANSPORT_ERROR_LINE =
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
-  readonly index: number | undefined;
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -181,21 +181,20 @@ const lastStepAfter =
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.type !== "number" || typeof row.idx !== "number") return undefined;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
     // A steer's reply only counts once agy has read the steer.
     if (plannerFinal && steered) {
       plannerFinal =
-        typeof row.idx === "number" &&
         database
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
     let blankReply = false;
     if (plannerFinal && hasFormat) {
-      if (row.format !== 0 || typeof row.idx !== "number") {
+      if (row.format !== 0) {
         plannerFinal = false;
       } else {
         const full = database
@@ -216,7 +215,7 @@ const lastStepAfter =
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
-      index: typeof row.idx === "number" ? row.idx : undefined,
+      index: row.idx,
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -244,6 +243,12 @@ function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | unde
 function statusError(text: string) {
   const match = STATUS_ERROR.exec(text);
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
+}
+
+/** Whether the text is only Antigravity's own "⚠ STATUS (code NNN): message" line. */
+export function isAntigravityFailureWarning(text: string): boolean {
+  const warning = /^\s*⚠\uFE0F?\s+(\S.*)$/su.exec(text)?.[1]?.trimEnd();
+  return warning !== undefined && statusError(warning)?.[0] === warning;
 }
 
 function balancedJsonObject(text: string, start: number): string | undefined {
@@ -442,54 +447,22 @@ const conversationSegments = ["antigravity-acp", "conversations"];
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
-) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
+) => Effect.Effect<
+  | (NonNullable<ReturnType<typeof turnFailure>> & { readonly repeatedByMessageId?: string })
+  | typeof BLANK_REPLY
+  | "completed"
+  | undefined
+>;
 
 interface PromptBaseline {
   readonly root: string;
   readonly sessionId: string;
   readonly identity: { readonly dev: number; readonly ino: number } | undefined;
   readonly startIndex: number;
-  readonly readStep: Effect.Effect<LastStep | undefined>;
-  matchedError?: LastStep;
 }
 
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
-
-/** Keep quotations and unverified warnings. Only an error step for this prompt can replace the text. */
-export function antigravityPromptFailureCopy(
-  check: PromptOutcomeCheck,
-  messageId: string | null | undefined,
-  text: string,
-): Effect.Effect<boolean> | undefined {
-  if (!messageId?.startsWith("step-") || text.length > MAX_ERROR_PAYLOAD_BYTES) return undefined;
-  const warning = /^⚠\uFE0F?\s+(.+)$/u.exec(text.trim())?.[1];
-  if (warning === undefined) return undefined;
-  const detail = statusError(warning);
-  const baseline = promptBaselines.get(check);
-  if (detail?.[0] !== warning || baseline === undefined) return undefined;
-  return baseline.readStep.pipe(
-    Effect.map((step) => {
-      if (
-        step?.type !== ERROR_STEP_TYPE ||
-        step.index === undefined ||
-        messageId !== `step-${step.index}` ||
-        step.payload === null
-      )
-        return false;
-      const payload = new TextDecoder().decode(step.payload);
-      const native = API_ERROR.exec(payload) ?? statusError(payload);
-      const matches =
-        native !== null &&
-        native[1] === detail[1] &&
-        native[2]?.trim() === detail[2] &&
-        // The protobuf length byte immediately before a status can itself be a letter.
-        (native[3] === detail[3] || native[0].slice(1) === warning);
-      if (matches) baseline.matchedError = step;
-      return matches;
-    }),
-  );
-}
 
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
@@ -553,7 +526,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
         turnBaseline.identity.ino === before.identity.ino))
       ? turnBaseline.startIndex
       : startIndex;
-  const readStep = Effect.gen(function* () {
+  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
+    result: EffectAcpSchema.PromptResponse,
+    options?: { readonly retired?: boolean },
+  ) {
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = yield* Effect.tryPromise({
       try: () => antigravityManagedPath(before.root, segments, "file"),
@@ -563,7 +539,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
       after !== undefined &&
       (before.identity === undefined ||
         (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
-    return sameFile
+    const step = sameFile
       ? yield* readSteps(
           after.path,
           lastStepAfter(startIndex, turnStartIndex, turnStart !== undefined),
@@ -574,18 +550,16 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
           Effect.orElseSucceed(() => undefined),
         )
       : undefined;
-  });
-  const check: PromptOutcomeCheck = Effect.fn("AntigravityTurnOutcome.check")(function* (
-    result: EffectAcpSchema.PromptResponse,
-    options?: { readonly retired?: boolean },
-  ) {
-    // Prefer newer steps, but do not lose a suppressed warning if the log became unreadable.
-    const step = (yield* readStep) ?? promptBaselines.get(check)?.matchedError;
     // A retired prompt's check runs long after the error, so a relative delay has no anchor.
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    if (failure !== undefined) return failure;
+    if (failure !== undefined) {
+      // Without a code the failure is generic, and the agent's own text says more.
+      return step?.type === ERROR_STEP_TYPE && failure.failure.code !== null
+        ? { ...failure, repeatedByMessageId: `step-${step.index}` }
+        : failure;
+    }
     // The reply finished but session/prompt never answered.
     if (retired) return step?.plannerFinal === true ? ("completed" as const) : undefined;
     return step?.blankReply === true && result.stopReason === "end_turn" ? BLANK_REPLY : undefined;
@@ -595,7 +569,6 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     sessionId,
     identity: before.identity,
     startIndex,
-    readStep,
   });
   return check;
 });
