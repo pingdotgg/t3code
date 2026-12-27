@@ -972,3 +972,29 @@ it.effect("an Antigravity on an API key offers Reconnect, not Switch account, as
     ),
   ),
 );
+
+it.effect("a signed-out account row says what apps/web says", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Sign in to use it here.")).toExist();
+  }).pipe(
+    Effect.provide(
+      providersApp(
+        `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=claudeAgent`,
+        {
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "claudeAgent",
+                displayName: "Claude",
+                auth: { status: "unauthenticated" },
+                setup: { canAuthenticate: true, canInstall: false },
+              }),
+            ],
+          },
+        },
+      ),
+    ),
+  ),
+);

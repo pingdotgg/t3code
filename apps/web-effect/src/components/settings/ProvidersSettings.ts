@@ -1757,7 +1757,7 @@ const Editor = (
     !codexManaged &&
     row.live &&
     (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
-      ? AccountRow(h, m, row, model, environment.environmentLabel)
+      ? AccountRow(h, m, row, model, environment.environmentLabel, signInPlace)
       : null,
     ...EnvironmentFields(h, m, row, environment, model, locks),
   ].filter((entry) => entry !== null);

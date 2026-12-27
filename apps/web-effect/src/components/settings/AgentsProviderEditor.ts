@@ -1,6 +1,8 @@
 import { vendorInstallerNote } from "@t3tools/client-runtime/provider-install";
 import {
+  isDiscoveringSignInMethods,
   plaintextStorageQuestion,
+  providerAccountStatus,
   providerUsesCredentials,
 } from "@t3tools/client-runtime/provider-sign-in";
 import { signInKeyText } from "@t3tools/client-runtime/provider-instance-settings";
@@ -1076,12 +1078,14 @@ export const AccountRow = (
   row: AgentsProviderRow,
   model: ProvidersSettingsModel,
   label: string,
+  signInPlace: string | null,
 ) => {
   const live = row.live!;
   const instanceId = row.instanceId;
   const state = model.auth[instanceId];
   const provider = accountFactsOf(live);
   const usesCredentials = providerUsesCredentials(provider);
+  const flow = state === undefined ? null : { phase: state.phase, methods: state.methods };
   const active =
     state !== undefined &&
     (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
@@ -1107,9 +1111,15 @@ export const AccountRow = (
       ? live.authEmail
         ? m(msg`Signed in as ${{ email: live.authEmail }}`)
         : m(msg("Signed in."))
-      : !live.canAuthenticate
-        ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-        : m(msg`Sign in on ${{ environment: label }}.`);
+      : providerAccountStatus(
+          provider,
+          flow,
+          {
+            discovering: isDiscoveringSignInMethods(provider, flow),
+            environment: signInPlace,
+          },
+          m,
+        );
   return Settings.Row(h, {
     title: m(msg("Account")),
     description,
