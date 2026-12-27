@@ -71,10 +71,10 @@ function useRequest() {
       await request();
     } catch (error) {
       setProblem(failureMessage(error));
-    } finally {
-      running.current = false;
-      setPending(false);
     }
+    // Not in a finally clause: React Compiler skips a hook that has one.
+    running.current = false;
+    setPending(false);
   };
   return { pending, problem, run };
 }
