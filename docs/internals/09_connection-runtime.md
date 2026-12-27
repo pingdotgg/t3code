@@ -8,7 +8,7 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that resets only after a connection stays up;
+  failures use jittered, capped exponential backoff that a short-lived connection does not reset;
   offline and auth failures wait for an explicit wakeup.
 - A better route connects beside the live session, which ends only once the new one is ready. That
   is what makes it safe to reconnect over the last working route first, whatever the saved order:

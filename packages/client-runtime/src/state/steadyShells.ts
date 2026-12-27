@@ -63,15 +63,15 @@ export interface SteadyShellInput {
   readonly confirmedResumes: number;
 }
 
-/** How long a return of the app keeps a reconnect out of a running thread's row. */
+/** How long a return of the app keeps a reconnect out of status labels. */
 const RECONNECTING_SHOW_DELAY_MS = 800;
 
 /**
- * The connection phase for thread rows. A closed app rests its lost connections, so opening it
- * always finds them connecting. A running thread keeps its own status meanwhile, unless the
- * connection takes longer than a moment.
+ * The connection phase to show in thread rows and drafts. A closed app rests its lost connections,
+ * so opening it always finds them connecting, and that shows only once it takes longer than a
+ * moment. Code that acts on the connection reads the real phase.
  */
-export function createRowConnectionPhaseAtom(input: {
+export function createShownConnectionPhaseAtom(input: {
   readonly connectionPhaseAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
@@ -88,14 +88,14 @@ export function createRowConnectionPhaseAtom(input: {
     const timer = setTimeout(() => get.setSelf(false), RECONNECTING_SHOW_DELAY_MS);
     get.addFinalizer(() => clearTimeout(timer));
     return true;
-  }).pipe(Atom.withLabel("row-connection-returning"));
+  }).pipe(Atom.withLabel("shown-connection-returning"));
   return Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const phase = get(input.connectionPhaseAtom(environmentId));
       const connecting = phase === "connecting" || phase === "reconnecting";
       // Read on every pass, so the return is noticed while the connection is still up.
       return get(returningAtom) && connecting ? "connected" : phase;
-    }).pipe(Atom.withLabel(`row-connection-phase:${environmentId}`)),
+    }).pipe(Atom.withLabel(`shown-connection-phase:${environmentId}`)),
   );
 }
 

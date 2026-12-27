@@ -10,7 +10,7 @@ import {
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import {
-  createRowConnectionPhaseAtom,
+  createShownConnectionPhaseAtom,
   createSteadyShellAtoms,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -49,13 +49,13 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
 );
 /** False while the app is in the background; `App.tsx` sets it. */
 export const appOpenAtom = Atom.make(true).pipe(Atom.keepAlive, Atom.withLabel("mobile-app-open"));
-const rowConnectionPhaseAtom = createRowConnectionPhaseAtom({
+export const shownConnectionPhaseAtom = createShownConnectionPhaseAtom({
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   appOpenAtom,
 });
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: rowConnectionPhaseAtom,
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -133,7 +133,7 @@ export function useLiveThreadRows() {
 }
 const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: rowConnectionPhaseAtom,
+  connectionPhaseAtom: shownConnectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
