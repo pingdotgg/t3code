@@ -922,7 +922,8 @@ function ThreadTerminal(props: {
                 : terminalTheme.background,
             // Measured top reservation is zero when UIKit already inset the body or moved the bar.
             paddingTop: contentTopInset,
-            paddingBottom: Platform.OS === "android" && !isKeyboardVisible ? insets.bottom : 0,
+            // A floating or hardware keyboard is visible at height 0 and leaves the navigation bar uncovered.
+            paddingBottom: Platform.OS === "android" && keyboardHeight === 0 ? insets.bottom : 0,
           }}
         >
           {!isEnvironmentReady ? (
