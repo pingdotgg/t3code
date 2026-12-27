@@ -13,6 +13,7 @@ import {
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
 import {
+  cacheHitRate,
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
   splitOutputTokens,
@@ -776,8 +777,7 @@ function TotalsSection(props: {
     (period) => period.totalTokens > 0,
   ).length;
   const periodAverage = activePeriods === 0 ? 0 : merged.totalTokens / activePeriods;
-  const observedInput = merged.uncachedInputTokens + merged.cachedInputTokens;
-  const cachedShare = observedInput === 0 ? 0 : merged.cachedInputTokens / observedInput;
+  const cachedShare = cacheHitRate(merged) ?? 0;
   const { thinking } = splitOutputTokens(merged);
 
   return (

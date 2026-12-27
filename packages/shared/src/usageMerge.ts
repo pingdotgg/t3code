@@ -48,6 +48,12 @@ export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenT
   return { thinking, otherOutput: outputTokens - thinking };
 }
 
+/** Returns null without input; cache writes count as misses because input was fully processed. */
+export function cacheHitRate(tokens: UsageTokenTotals): number | null {
+  const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheCreationTokens;
+  return input === 0 ? null : tokens.cachedInputTokens / input;
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
