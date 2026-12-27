@@ -466,7 +466,8 @@ it.effect(
           ({ item }) =>
             item.type === "user_message" &&
             item.messageId === feedbackMessageId &&
-            item.text === feedback,
+            item.text === feedback &&
+            item.sentFrom?.sessionId === sentFrom.sessionId,
         ),
       );
       const history = yield* projections.getTimelinePage(threadId, { limit: 20, view: "messages" });
@@ -475,7 +476,8 @@ it.effect(
           ({ item }) =>
             item.type === "user_message" &&
             item.messageId === feedbackMessageId &&
-            item.text === feedback,
+            item.text === feedback &&
+            item.sentFrom?.sessionId === sentFrom.sessionId,
         ),
       );
       assert.equal(projection.runs.length, 0);
