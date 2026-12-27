@@ -3377,6 +3377,83 @@ it.effect(
     }),
 );
 
+// regression: #67307 one dev server kept every later session of its thread open
+it.effect(
+  "ProviderSessionManagerV2 releases a thread's other idle sessions while one session's dev server listens",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listeningThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      const probes = yield* Queue.unbounded<void>();
+      const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+      const portDiscoveryLayer = PortScanner.layerTestWith({
+        hasAgentServerForThreads: (threadIds) =>
+          Ref.get(listeningThreads).pipe(
+            Effect.map((active) => [...threadIds].some((id) => active.has(id))),
+            Effect.tap(() => Queue.offer(probes, undefined)),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-dev-server-siblings",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-dev-server-siblings",
+          projectId,
+        });
+        const allocateSession = idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const serverSessionId = yield* allocateSession;
+        const freshSessionId = yield* allocateSession;
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: serverSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* Ref.set(listeningThreads, new Set([threadId]));
+        yield* manager.open({
+          threadId,
+          providerSessionId: freshSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        for (let minute = 0; minute < 5; minute += 1) {
+          yield* TestClock.adjust("1 minute");
+          const settled = Effect.raceFirst(Queue.take(probes), Queue.take(eventStreamsEnded));
+          yield* settled;
+          if (yield* manager.isLive(freshSessionId)) yield* settled;
+        }
+        assert.isTrue(yield* manager.isLive(serverSessionId));
+        assert.isFalse(yield* manager.isLive(freshSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities: ExclusiveCapabilities,
+            idleTimeoutMs: 60_000,
+            maxIdlePinMs: 2 * 60_000,
+            backgroundTasksEndWithProcess: false,
+            eventStreamsEnded,
+            portDiscoveryLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_output.delta", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
