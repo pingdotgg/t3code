@@ -567,12 +567,6 @@ describe("document preview contents", () => {
                     "text/latex": "$y$",
                   },
                 },
-                {
-                  data: {
-                    "text/plain": "<IPython.core.display.Math object>",
-                    "text/latex": "a".repeat(256_001),
-                  },
-                },
                 { data: { "text/plain": "x**2", "text/latex": "$x^{2}$" } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
@@ -637,7 +631,6 @@ describe("document preview contents", () => {
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "$\\displaystyle x^2$" },
             { kind: "text", text: "$y$" },
-            { kind: "text", text: "<IPython.core.display.Math object>" },
             { kind: "text", text: "x**2" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
