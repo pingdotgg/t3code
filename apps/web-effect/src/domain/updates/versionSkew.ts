@@ -1,6 +1,8 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ServerInstallation, ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
+import { ServerUpdateRefusal } from "@t3tools/contracts/server";
+import { refusedUpdateReason } from "@t3tools/client-runtime/state/server";
 import * as UiAtom from "effect/ui/UiAtom";
 import * as Atom from "effect/reactivity/Atom";
 import * as Schema from "effect/Schema";
@@ -67,6 +69,7 @@ export const BannerMachineInput = Schema.Struct({
   connected: Schema.Boolean,
   canMaintain: Schema.Boolean,
   managedPolicy: Schema.NullOr(ManagedPolicySummary),
+  refusedUpdates: Schema.Array(ServerUpdateRefusal),
   state: BannerUpdateState,
 });
 export type BannerMachineInput = typeof BannerMachineInput.Type;
@@ -76,6 +79,8 @@ export const BannerMachine = Schema.Struct({
   targetVersion: Schema.String,
   /** Whether "Update all" can update it here; otherwise it needs a manual update. */
   remoteUpdate: Schema.Boolean,
+  /** Why the server refuses `targetVersion` until it restarts; null when it may install. */
+  refusal: Schema.NullOr(Schema.String),
   /** The persisted dismissal for an idle mismatch; null otherwise. */
   dismissKey: Schema.NullOr(Schema.String),
   /** What dismissing it this session records: the mismatch, or the failed update. */
@@ -118,10 +123,12 @@ export function autoBalanceUpdateMachines(
           sessionKey !== null &&
           dismissed.session.includes(sessionKey);
     if (hidden) return [];
+    const targetVersion = state.status === "idle" ? client : state.targetVersion;
     return [
       {
         ...machine,
-        targetVersion: state.status === "idle" ? client : state.targetVersion,
+        targetVersion,
+        refusal: refusedUpdateReason(machine, targetVersion),
         remoteUpdate:
           machine.selfUpdate !== null &&
           (machine.selfUpdate !== "desktop-managed" || machine.desktopAppUpdate),

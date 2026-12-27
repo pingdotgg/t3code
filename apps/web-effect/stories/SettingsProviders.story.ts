@@ -8,6 +8,7 @@ import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as TestGlobalEvents from "effect/ui/html/testing/TestGlobalEvents";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -900,4 +901,153 @@ it.effect(
       );
     });
   },
+);
+
+it.effect(
+  "a provider whose latest version could not be looked up says so, and the page names its machine, as apps/web (#64432)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Could not check for provider updates:", { exact: false }))
+        .toExist();
+      yield* play.expect(Locator.text("(Codex)", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Could not check for updates")).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "This machine could not look up the latest version. A newer one may be out.",
+          ),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [
+              provider({
+                ...CODEX_ENCODED,
+                version: "0.50.0",
+                versionAdvisory: {
+                  status: "unknown",
+                  currentVersion: "0.50.0",
+                  latestVersion: null,
+                  updateCommand: "npm install -g @openai/codex@latest",
+                  canUpdate: true,
+                  checkFailed: true,
+                  checkedAt: null,
+                  message: null,
+                },
+              }),
+              claude,
+            ],
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("an Antigravity on an API key offers Reconnect, not Switch account, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Switch account" })).toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      providersApp(
+        `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=antigravity`,
+        {
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "antigravity",
+                displayName: "Antigravity",
+                auth: { status: "authenticated", type: "gemini-api-key" },
+                setup: { canInstall: true, canAuthenticate: true },
+              }),
+            ],
+          },
+        },
+      ),
+    ),
+  ),
+);
+
+it.effect("a signed-out account row says what apps/web says", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Sign in to use it here.")).toExist();
+  }).pipe(
+    Effect.provide(
+      providersApp(
+        `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=claudeAgent`,
+        {
+          serverConfig: {
+            providers: [
+              codex,
+              provider({
+                instanceId: "claudeAgent",
+                displayName: "Claude",
+                auth: { status: "unauthenticated" },
+                setup: { canAuthenticate: true, canInstall: false },
+              }),
+            ],
+          },
+        },
+      ),
+    ),
+  ),
+);
+
+it.effect("copying a sign-in link records consent, as opening it does, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const auth = (yield* PlayServers).primary.providerAuth;
+    const copied: Array<string> = [];
+    vi.stubGlobal("navigator", {
+      ...globalThis.navigator,
+      clipboard: {
+        writeText: async (text: string) => {
+          copied.push(text);
+        },
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    yield* play.click(providerRow("Claude"));
+    yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Copy sign-in link" }));
+    assert.deepStrictEqual(copied, ["https://claude.example.com/sign-in"]);
+    assert.deepStrictEqual(
+      auth.responses.map((input) => input.instanceId),
+      ["claudeAgent"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      providersApp("/settings/providers", {
+        providerAuth: {
+          interactions: {
+            claudeAgent: {
+              type: "browser",
+              id: "claude-browser",
+              url: "https://claude.example.com/sign-in",
+              requiresConsent: true,
+            },
+          },
+        },
+        serverConfig: {
+          providers: [
+            codex,
+            provider({
+              instanceId: "claudeAgent",
+              displayName: "Claude",
+              auth: { status: "unauthenticated" },
+              setup: { canAuthenticate: true, canInstall: false },
+            }),
+          ],
+        },
+      }),
+    ),
+  ),
 );

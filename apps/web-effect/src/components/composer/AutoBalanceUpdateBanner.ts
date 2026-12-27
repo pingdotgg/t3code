@@ -33,7 +33,11 @@ import {
   Popover,
   Toast,
 } from "../../ui/index.ts";
-import { CLIENT_VERSION, ServerUpdateAction } from "../settings/connections/ServerUpdate.ts";
+import {
+  CLIENT_VERSION,
+  ServerUpdateAction,
+  ServerUpdateErrorText,
+} from "../settings/connections/ServerUpdate.ts";
 import { NoticeCard } from "./ComposerBanner.ts";
 
 // apps/web's useAutoBalanceUpdateBanner: while load balancing picks a new thread's machine, one
@@ -66,6 +70,7 @@ export class LiveUpdateMachines extends Query.StreamService<LiveUpdateMachines>(
                 connected: machine.connected,
                 canMaintain: machine.canMaintain,
                 managedPolicy: config?.managedPolicy ?? null,
+                refusedUpdates: config?.refusedUpdates ?? [],
                 state:
                   state.status === "idle"
                     ? { status: "idle" }
@@ -243,7 +248,11 @@ const titleOf = (m: M, machines: ReadonlyArray<BannerMachine>) => {
 
 const updateTargets = (machines: ReadonlyArray<BannerMachine>) =>
   machines.filter(
-    (machine) => machine.connected && machine.remoteUpdate && machine.state.status !== "running",
+    (machine) =>
+      machine.connected &&
+      machine.remoteUpdate &&
+      machine.refusal === null &&
+      machine.state.status !== "running",
   );
 
 const machineDetail = (h: Html.H<BannerMsg>, m: M, machine: BannerMachine) => {
@@ -282,13 +291,17 @@ const machineDetail = (h: Html.H<BannerMsg>, m: M, machine: BannerMachine) => {
                 },
               }),
             )
-          : h.div
-              .class("text-muted-foreground")
-              .children(
-                machine.connected
-                  ? m(msg`Ready to update to ${{ version: machine.targetVersion }}`)
-                  : m(msg("Reconnect this machine to update")),
-              );
+          : machine.refusal !== null
+            ? h.div
+                .class("text-muted-foreground")
+                .children(ServerUpdateErrorText(h, machine.refusal, m))
+            : h.div
+                .class("text-muted-foreground")
+                .children(
+                  machine.connected
+                    ? m(msg`Ready to update to ${{ version: machine.targetVersion }}`)
+                    : m(msg("Reconnect this machine to update")),
+                );
   return h.div
     .key(machine.environmentId)
     .class("space-y-1")

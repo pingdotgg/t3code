@@ -277,11 +277,14 @@ function everythingOf(model: PillModel, m: M) {
     appVersion: runningAppVersionOf(state) ?? "",
     m,
   });
-  const runsEverything = plan.hasUpdates && state?.status !== "downloading";
+  // With nothing else to update, the button still opens the dialog that says why a server is behind.
+  const showsRefusalOnly = plan.hasRefusedServer && !plan.hasUpdates && action === "none";
+  const runsEverything = (plan.hasUpdates || showsRefusalOnly) && state?.status !== "downloading";
   return {
     action,
     localUpdateVersion,
     plan,
+    showsRefusalOnly,
     runsEverything,
     // A local update alone still confirms through the dialog when it would leave servers behind.
     confirmsEverything:
@@ -626,6 +629,10 @@ export const SidebarUpdatePill = Html.component({
             : null,
         providerCount: everything.plan.providerCount,
         rows: everything.plan.rows,
+        notes:
+          everything.plan.uncheckedProvidersNote === null
+            ? []
+            : [everything.plan.uncheckedProvidersNote],
         running: model.running,
         checking: model.checkingProviders,
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
@@ -697,7 +704,9 @@ export const SidebarUpdatePill = Html.component({
           status === "downloading" ||
           (!showsUpdate && !canCheckForUpdate(state));
       const tooltip = runsEverything
-        ? everything.plan.summary
+        ? everything.showsRefusalOnly
+          ? m(msg("Update available"))
+          : everything.plan.summary
         : showsUpdate && state !== null
           ? updateTooltip(state, m)
           : status === "checking"

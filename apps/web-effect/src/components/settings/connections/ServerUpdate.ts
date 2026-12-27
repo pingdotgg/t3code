@@ -5,7 +5,11 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import type * as View from "effect/ui/View";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
+import {
+  refusedUpdateReason,
+  serverUpdateFailureText,
+  splitMoreInfoLink,
+} from "@t3tools/client-runtime/state/server";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ServerInstallation, ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
@@ -45,6 +49,8 @@ export const ServerUpdateView = Schema.Struct({
   canMaintain: Schema.Boolean,
   connected: Schema.Boolean,
   managedPolicy: Schema.NullOr(ManagedPolicySummary),
+  /** Why the server refuses this client's version until it restarts; null when it may install. */
+  refusal: Schema.NullOr(Schema.String),
   state: Schema.Union([
     Schema.TaggedStruct("Idle", {}),
     Schema.TaggedStruct("Running", { stage: UpdateStage }),
@@ -77,6 +83,7 @@ export class LiveServerUpdate extends Query.StreamService<LiveServerUpdate>()(
               canMaintain: machine.canMaintain,
               connected: machine.connected,
               managedPolicy: config?.managedPolicy ?? null,
+              refusal: refusedUpdateReason(config, CLIENT_VERSION),
               state:
                 state.status === "idle"
                   ? { _tag: "Idle" }
@@ -89,6 +96,23 @@ export class LiveServerUpdate extends Query.StreamService<LiveServerUpdate>()(
     }),
   );
 }
+
+/** apps/web's ServerUpdateErrorText: a server error with its trailing T3 docs link as "More info". */
+export const ServerUpdateErrorText = <Msg>(h: Html.H<Msg>, message: string, m: M) => {
+  const { text, moreInfoUrl } = splitMoreInfoLink(message);
+  return h.span.class("contents").children(
+    text,
+    moreInfoUrl === null ? null : " ",
+    moreInfoUrl === null
+      ? null
+      : h.a
+          .attr("href", moreInfoUrl)
+          .attr("target", "_blank")
+          .attr("rel", "noreferrer")
+          .class("underline underline-offset-2 hover:text-foreground")
+          .children(m(msg("More info"))),
+  );
+};
 
 /** apps/web's resolveServerConfigVersionMismatch, as the client version a server is behind. */
 export const updateTargetOf = (view: ServerUpdateView | null) =>
@@ -373,6 +397,26 @@ export const ServerUpdateAction = Html.component({
       const denial = managedUpdatesDenial(view.managedPolicy ?? undefined, m);
       if (denial !== undefined) {
         return h.span.class("text-xs text-muted-foreground").children(denial);
+      }
+      if (view.refusal !== null) {
+        const { text } = splitMoreInfoLink(view.refusal);
+        return h.props.appearance === "icon"
+          ? Tooltip.Trigger(h, {
+              key: "server-update-refused",
+              label: text,
+              render: (trigger) =>
+                Button(h, {
+                  size: "icon-xs",
+                  variant: "ghost-muted",
+                  disabled: true,
+                  element: trigger(h.button),
+                })
+                  .attr("aria-label", text)
+                  .children(LucideIcon(h, CircleArrowUp, { size: 14 })),
+            })
+          : h.span
+              .class("text-xs text-muted-foreground")
+              .children(ServerUpdateErrorText(h, view.refusal, m));
       }
       if (view.selfUpdate === "desktop-managed" && !view.desktopAppUpdate) {
         return h.span

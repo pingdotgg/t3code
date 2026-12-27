@@ -68,6 +68,7 @@ import {
 } from "lucide";
 
 import { AppRoute, threadRoute } from "../../routes.ts";
+import type { ShellState } from "../../model.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -615,6 +616,19 @@ const withShownModel = (
     : { ...draft, modelInstanceId: automatic.instanceId, model: automatic.model };
 };
 
+/** apps/web's useThreadModelSelection: a bound task shows its thread's model, once known. */
+const withBoundModel = (draft: TaskDraft, shells: ShellState | null): TaskDraft => {
+  if (draft.threadId === null || shells === null) return draft;
+  const thread = [
+    ...shells.threads,
+    ...(shells.unlistedThreads ?? []),
+    ...(shells.archivedThreads ?? []),
+  ].find((entry) => entry.id === draft.threadId);
+  return thread === undefined
+    ? draft
+    : { ...draft, modelInstanceId: thread.provider, model: thread.model };
+};
+
 /**
  * The picker's models, less the ones Settings hides, in its order, as apps/web's; the task's own
  * model stays listed though hidden after it was picked.
@@ -654,6 +668,20 @@ export const ScheduledTasksSettings = Html.component({
           (project) => project.id === projectId,
         )?.environmentId;
         return model.destinationOpen && environmentId !== undefined ? { environmentId } : undefined;
+      },
+      restore: false,
+    },
+    // A task bound to a thread runs on that thread's current model, which its picker shows.
+    boundShells: {
+      query: LiveShells,
+      args: ({ props, model }) => {
+        const draft = model.draft;
+        const environmentId = props.projects.find(
+          (project) => project.id === draft?.projectId,
+        )?.environmentId;
+        return draft?.threadId != null && environmentId !== undefined
+          ? { environmentId }
+          : undefined;
       },
       restore: false,
     },
@@ -1362,7 +1390,10 @@ export const ScheduledTasksSettings = Html.component({
                     ),
                   );
 
-        const shown = withShownModel(draft, model.models);
+        const shown = withBoundModel(
+          withShownModel(draft, model.models),
+          Option.getOrNull(AsyncResult.value(h.queries.boundShells)),
+        );
         const offersThreadModes =
           draftEnvironment !== null &&
           (tasks?.threadModeEnvironments.includes(draftEnvironment) ?? false);

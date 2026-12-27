@@ -2,7 +2,7 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   defaultInstanceIdForDriver,
   type ProviderDriverKind,
@@ -55,6 +55,7 @@ export interface UpdateEverythingMachine {
     readonly environment: ServerConfig["environment"];
     readonly settings: Pick<ServerConfig["settings"], "continueThreadsAfterServerUpdate">;
     readonly managedPolicy?: ServerConfig["managedPolicy"];
+    readonly refusedUpdates?: NonNullable<ServerConfig["refusedUpdates"]>;
   } | null;
   readonly connected: boolean;
   readonly connectionError?: string | null;
@@ -177,9 +178,15 @@ export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
   m: M,
-): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
+): {
+  readonly targets: ServerUpdateTarget[];
+  readonly skipped: SkippedMachine[];
+  /** A server refused this release itself, so nothing else tells the user it is behind. */
+  readonly hasRefusal: boolean;
+} {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
+  let hasRefusal = false;
   for (const machine of machines) {
     const config = machine.serverConfig;
     if (machine.hostedByThisApp) continue;
@@ -222,6 +229,12 @@ export function collectServerUpdateTargets(
       skip(m(msg`on the ${{ channel: serverChannel }} channel`));
       continue;
     }
+    const refusal = refusedUpdateReason(config, targetVersion);
+    if (refusal !== null) {
+      skip(refusal);
+      hasRefusal = true;
+      continue;
+    }
     targets.push({
       environmentId: machine.environmentId,
       serverLabel: machine.label,
@@ -231,7 +244,7 @@ export function collectServerUpdateTargets(
       targetVersion,
     });
   }
-  return { targets, skipped };
+  return { targets, skipped, hasRefusal };
 }
 
 function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
@@ -341,6 +354,11 @@ export function collectChannelSwitchTargets(
           msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
         ),
       );
+      continue;
+    }
+    const refusal = refusedUpdateReason(config, release.version);
+    if (refusal !== null) {
+      skip(refusal);
       continue;
     }
     targets.push(target(move.selfUpdate, release.version));

@@ -79,6 +79,7 @@ const behindFleet = (updated: Array<string>, selfUpdates = true) =>
         hostedByThisApp: false,
         updateState: { status: "idle" },
         providerUpdates: [],
+        uncheckedProviders: "",
         serverConfig: serverConfig({
           environment: {
             serverVersion: "0.0.1",

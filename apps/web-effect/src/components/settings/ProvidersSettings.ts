@@ -17,6 +17,7 @@ import {
   providerVersionState,
 } from "@t3tools/client-runtime/provider-update";
 import { providerSignOutNote } from "@t3tools/client-runtime/provider-sign-in";
+import { uncheckedProvidersNote } from "@t3tools/client-runtime/provider-update-all";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -131,6 +132,7 @@ import { CodexManagedRuntime, CodexSetup, codexProviderFacts } from "./AgentsCod
 import { factsOfProjection, type ProviderVersionFacts } from "./AgentsProviderVersion.ts";
 import {
   LiveProviderUpdateMachines,
+  LiveUncheckedProviders,
   UpdateAllProviders,
   updatableMachineLine,
   type ProviderUpdateMachine,
@@ -155,6 +157,7 @@ import {
   ADD_STEPS,
   draftConfig,
   invalidDraftField,
+  variableBlocksSave,
   LOCAL_ACP_DRAFT,
   resolveAddNavigation,
 } from "./AgentsProviderAddSteps.ts";
@@ -632,7 +635,12 @@ const switchAddDriver = (model: ProvidersSettingsModel, driver: string) => {
 };
 
 type CreatePlan =
-  | { readonly kind: "blocked"; readonly step: number }
+  | {
+      readonly kind: "blocked";
+      readonly step: number;
+      /** The problem is in the Details step's Advanced fold, which then opens. */
+      readonly advanced?: true;
+    }
   | {
       readonly kind: "create";
       readonly instanceId: ProviderInstanceId;
@@ -647,17 +655,24 @@ const planCreateProvider = (
 ): CreatePlan => {
   if (environment === null) return { kind: "blocked", step: model.addStep };
   const typed = addInstanceIdOf(model, environment);
-  if (addDialogInstanceIdError(m, typed, environment) !== null) return { kind: "blocked", step: 1 };
+  if (addDialogInstanceIdError(m, typed, environment) !== null) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
   if (acpRequiredError(model, m) !== null) return { kind: "blocked", step: 1 };
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
-  if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 1 };
+  if (invalidDraftField(definition, model.addConfig) !== null) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   // A picked registry agent's config is already what apps/web saves.
   const drafted =
     model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
       ? model.addConfig
       : draftConfig(definition, model.addConfig);
   const local = model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === "local";
+  if (local && model.addVariables.some(variableBlocksSave)) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   const config = local ? { ...drafted, commandArgs: model.addCommandArgs } : drafted;
   // apps/web publishes only rows with a valid name.
   const variables = local
@@ -1078,7 +1093,15 @@ const ListRow = (
                       ? "text-warning"
                       : "text-muted-foreground",
                   )
-                  .children(LucideIcon(h, CircleArrowUp, { size: 14 })),
+                  .children(
+                    LucideIcon(
+                      h,
+                      version.problem === null && version.advisory?.checkFailed
+                        ? Info
+                        : CircleArrowUp,
+                      { size: 14 },
+                    ),
+                  ),
                 h.span.class("sr-only").children(versionNotice),
               ]
             : null,
@@ -1616,7 +1639,10 @@ const DetailAlerts = (
           .attr("role", "status")
           .children(
             AlertLayout(h, {
-              icon: LucideIcon(h, strongAdvisory ? TriangleAlert : CircleArrowUp),
+              icon: LucideIcon(
+                h,
+                strongAdvisory ? TriangleAlert : advisory.checkFailed ? Info : CircleArrowUp,
+              ),
               content: [
                 AlertTitle(h).children(advisory.title),
                 AlertDescription(h).children(
@@ -1744,7 +1770,7 @@ const Editor = (
     !codexManaged &&
     row.live &&
     (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
-      ? AccountRow(h, m, row, model, environment.environmentLabel)
+      ? AccountRow(h, m, row, model, environment.environmentLabel, signInPlace)
       : null,
     ...EnvironmentFields(h, m, row, environment, model, locks),
   ].filter((entry) => entry !== null);
@@ -1987,6 +2013,7 @@ const ProvidersSettingsDefinition = Html.component({
       restore: false,
     },
     updateMachines: { query: LiveProviderUpdateMachines, args: () => ({}), restore: false },
+    uncheckedProviders: { query: LiveUncheckedProviders, args: () => ({}), restore: false },
     acpResults: {
       query: SearchAcpRegistry,
       debounce: "300 millis",
@@ -2064,6 +2091,7 @@ export const ProvidersSettingsLayers = [
   UninstallAcpManagedBinary.layer,
   GetTextGeneratorModels.layer,
   LiveProviderUpdateMachines.layer,
+  LiveUncheckedProviders.layer,
   UpdateAllProviders.layer,
 ] as const;
 
@@ -3122,12 +3150,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         environmentOf($.queries),
         messagesFor($.reads.i18n.locale),
       );
-      // A problem in the Details step is in its Advanced fold: the instance ID or a launch setting.
       return plan.kind === "blocked"
         ? $.evolve({
             addStep: plan.step,
             addAttempted: true,
-            addAdvancedOpen: (open) => open || plan.step === 1,
+            addAdvancedOpen: (open) => open || plan.advanced === true,
           })
         : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },
@@ -3293,9 +3320,16 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               rows.find((row) => row.instanceId === model.selectedInstanceId) ??
               (model.selectedInstanceId === null ? rows[0] : undefined);
             const canAdd = policy?.limits?.providers?.allowedDrivers?.length !== 0;
+            const uncheckedNote = AsyncResult.isSuccess(h.queries.uncheckedProviders)
+              ? uncheckedProvidersNote(h.queries.uncheckedProviders.value, m)
+              : null;
             return Settings.Section(h, {
               id: "providers",
               title: m(msg("Providers")),
+              description:
+                uncheckedNote === null
+                  ? undefined
+                  : h.span.class("wrap-anywhere").children(uncheckedNote),
               headerAction: h.div.class("flex min-w-0 items-center gap-2").children(
                 LastChecked(
                   h,

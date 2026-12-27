@@ -55,6 +55,28 @@ export class LiveProviderUpdateMachines extends Query.StreamService<LiveProvider
   );
 }
 
+/** Each connected machine with the providers it could not check, for apps/web's UncheckedProvidersNote. */
+export class LiveUncheckedProviders extends Query.StreamService<LiveUncheckedProviders>()(
+  "settings-agents/LiveUncheckedProviders",
+  {
+    args: {},
+    success: Schema.Array(Schema.Struct({ label: Schema.String, names: Schema.String })),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const fleet = yield* UpdateFleet;
+      return () =>
+        fleet.machines.pipe(
+          Stream.map((machines) =>
+            machines.map(({ label, uncheckedProviders }) => ({ label, names: uncheckedProviders })),
+          ),
+          Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+        );
+    }),
+  );
+}
+
 /** apps/web's tooltip line per machine: "Machine: Codex, Claude". */
 export const updatableMachineLine = (machine: ProviderUpdateMachine) =>
   `${machine.label}: ${machine.providerUpdates

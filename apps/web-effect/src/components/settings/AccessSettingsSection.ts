@@ -568,79 +568,81 @@ export const AccessSettingsSection = Html.component({
       const environments = settings.map(({ environment }) => environment);
       const summary = permissionsSummary(environments);
       return h.div.class("contents").children(
-        Settings.Section(h, {
-          id: ACCESS_SETTINGS_SECTION_ID,
-          title: m(msg("Settings")),
-          description: m(
-            msg("A change applies to every environment that is connected and allows it."),
-          ),
-          children: [
-            ...ACCESS_SETTINGS.map(({ id }) => {
-              const title = m(TITLES[id]);
-              const presence = accessSettingPresence(id, settings);
-              if (presence === "hidden") return null;
-              if (id !== "approval" && id !== "preview" && !signedIn) {
-                return id === "tunnel"
-                  ? Settings.Row(h, {
-                      title,
-                      description: m(DESCRIPTIONS[id]),
-                      control: Button(h, {
-                        size: "sm",
-                        variant: "outline",
-                        onPress: AccessSettingsSectionMessage.PressedSignIn(),
-                      }).children(m(msg("Sign in"))),
-                    }).key(id)
-                  : null;
-              }
-              return AccessSwitch(
-                h,
-                id,
-                title,
-                presence === "checking" ? m(msg("Checking…")) : m(DESCRIPTIONS[id]),
-                settings,
-                model.slow.some((entry) => entry.id === id),
-                m,
-              ).key(id);
-            }),
-            ...tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) =>
-              Settings.Row(h, {
-                title: m(msg("Tunnel not working")),
-                description: label,
-                status: h.span.class("block whitespace-pre-line text-destructive").children(
-                  `${message} `,
-                  h.a
-                    .attr("href", helpUrl)
-                    .attr("target", "_blank")
-                    .attr("rel", "noreferrer")
-                    .class("underline underline-offset-2")
-                    .children(m(msg("More info"))),
-                ),
-              }).key(`tunnel:${environmentId}`),
-            ),
-            ...settings.map(({ environment: { environmentId, label }, linkFailure }) =>
-              linkFailure === null
-                ? null
-                : Settings.Row(h, {
-                    title: m(msg("Couldn't check T3 Connect")),
+        environments.length === 0
+          ? null
+          : Settings.Section(h, {
+              id: ACCESS_SETTINGS_SECTION_ID,
+              title: m(msg("Settings")),
+              description: m(
+                msg("A change applies to every environment that is connected and allows it."),
+              ),
+              children: [
+                ...ACCESS_SETTINGS.map(({ id }) => {
+                  const title = m(TITLES[id]);
+                  const presence = accessSettingPresence(id, settings);
+                  if (presence === "hidden") return null;
+                  if (id !== "approval" && id !== "preview" && !signedIn) {
+                    return id === "tunnel"
+                      ? Settings.Row(h, {
+                          title,
+                          description: m(DESCRIPTIONS[id]),
+                          control: Button(h, {
+                            size: "sm",
+                            variant: "outline",
+                            onPress: AccessSettingsSectionMessage.PressedSignIn(),
+                          }).children(m(msg("Sign in"))),
+                        }).key(id)
+                      : null;
+                  }
+                  return AccessSwitch(
+                    h,
+                    id,
+                    title,
+                    presence === "checking" ? m(msg("Checking…")) : m(DESCRIPTIONS[id]),
+                    settings,
+                    model.slow.some((entry) => entry.id === id),
+                    m,
+                  ).key(id);
+                }),
+                ...tunnelProblems(settings, m).map(({ environmentId, label, message, helpUrl }) =>
+                  Settings.Row(h, {
+                    title: m(msg("Tunnel not working")),
                     description: label,
-                    status: h.span
-                      .class("block text-destructive")
-                      .children(
-                        typeof linkFailure.error === "string"
-                          ? linkFailure.error
-                          : m(msg("The environment request failed.")),
-                      ),
-                    control: Button(h, {
-                      size: "xs",
-                      variant: "outline",
-                      disabled: linkFailure.retrying,
-                      onPress: AccessSettingsSectionMessage.PressedRetryLinks(),
-                    }).children(linkFailure.retrying ? m(msg("Checking…")) : m(msg("Try again"))),
-                  }).key(`link:${environmentId}`),
-            ),
-            environments.length === 0
-              ? null
-              : Settings.Row(h, {
+                    status: h.span.class("block whitespace-pre-line text-destructive").children(
+                      `${message} `,
+                      h.a
+                        .attr("href", helpUrl)
+                        .attr("target", "_blank")
+                        .attr("rel", "noreferrer")
+                        .class("underline underline-offset-2")
+                        .children(m(msg("More info"))),
+                    ),
+                  }).key(`tunnel:${environmentId}`),
+                ),
+                ...settings.map(({ environment: { environmentId, label }, linkFailure }) =>
+                  linkFailure === null
+                    ? null
+                    : Settings.Row(h, {
+                        title: m(msg("Couldn't check T3 Connect")),
+                        description: label,
+                        status: h.span
+                          .class("block text-destructive")
+                          .children(
+                            typeof linkFailure.error === "string"
+                              ? linkFailure.error
+                              : m(msg("The environment request failed.")),
+                          ),
+                        control: Button(h, {
+                          size: "xs",
+                          variant: "outline",
+                          disabled: linkFailure.retrying,
+                          onPress: AccessSettingsSectionMessage.PressedRetryLinks(),
+                        }).children(
+                          linkFailure.retrying ? m(msg("Checking…")) : m(msg("Try again")),
+                        ),
+                      }).key(`link:${environmentId}`),
+                ),
+                Settings.Row(h, {
                   title: m(msg("Your permissions")),
                   description: summary === null ? m(msg("Checking…")) : m(summary),
                   control: Button(h, {
@@ -649,8 +651,8 @@ export const AccessSettingsSection = Html.component({
                     onPress: AccessSettingsSectionMessage.PressedShowPermissions(),
                   }).children(m(msg("Show"))),
                 }).key("permissions"),
-          ],
-        }),
+              ],
+            }),
         model.permissionsOpen ? Permissions(h, environments, m) : null,
         ConfirmDialog.Root(h, {
           key: "access-settings-tunnel-off",

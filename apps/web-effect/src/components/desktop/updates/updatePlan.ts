@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { uncheckedProvidersNote } from "@t3tools/client-runtime/provider-update-all";
 import type { M } from "gt-i18n";
 
 import type { ChannelSwitchRelease } from "../../../domain/updates/trackSwitch.ts";
@@ -36,8 +37,12 @@ export function planUpdateEverything(input: {
     ...machine,
     connectionError: machine.connectionError == null ? null : m(machine.connectionError),
   }));
-  const { targets: servers, skipped } = channelSwitch
-    ? collectChannelSwitchTargets(resolved, channelSwitch, m)
+  const {
+    targets: servers,
+    skipped,
+    hasRefusal,
+  } = channelSwitch
+    ? { ...collectChannelSwitchTargets(resolved, channelSwitch, m), hasRefusal: false }
     : collectServerUpdateTargets(resolved, targetVersion, m);
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
@@ -69,6 +74,14 @@ export function planUpdateEverything(input: {
   return {
     ...view,
     hasUpdates: servers.length > 0 || providerMachines.length > 0,
+    hasRefusedServer: hasRefusal,
+    // A track switch moves app and servers only, so what providers could not check is moot.
+    uncheckedProvidersNote: channelSwitch
+      ? null
+      : uncheckedProvidersNote(
+          machines.map((machine) => ({ label: machine.label, names: machine.uncheckedProviders })),
+          m,
+        ),
     servers,
     restarts,
     providerMachines,

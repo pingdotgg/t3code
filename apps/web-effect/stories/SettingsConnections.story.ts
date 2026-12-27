@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { CLIENT_VERSION } from "../src/components/settings/connections/ServerUpdate.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const connectionsApp = Layer.mergeAll(
@@ -80,6 +81,48 @@ it.effect("a machine is linked by address and pairing code, then forgotten", () 
         makePlayApp({
           url: "/settings/connections",
           primary: { capabilities: { ...DEFAULT_CAPABILITIES, peerLinks: true } },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("a release the server already refused is not offered as an update, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "List" }));
+    yield* play.expect(Locator.text("Behind box", { exact: false })).toExist();
+    const refused = HtmlLocator.role("button", { name: "Its launcher is too old" });
+    yield* play.expect(refused).toExist();
+    yield* play.expect(refused).toHaveAttribute("disabled", "");
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Update for Behind box server" }))
+      .toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/settings/connections",
+          saved: [
+            {
+              environmentId: EnvironmentId.make("behind"),
+              label: "Behind box",
+              transport: (host) => {
+                host.serverConfig = {
+                  ...host.serverConfig,
+                  environment: {
+                    ...host.serverConfig.environment,
+                    serverVersion: "0.0.1",
+                    capabilities: { ...DEFAULT_CAPABILITIES, serverSelfUpdate: "respawn" },
+                  },
+                  refusedUpdates: [
+                    { targetVersion: CLIENT_VERSION, reason: "Its launcher is too old" },
+                  ],
+                };
+              },
+            },
+          ],
         }),
         TestGlobalEvents.layer,
       ),

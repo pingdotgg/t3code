@@ -10,11 +10,20 @@ import {
   ServerAuthSessionMethod,
 } from "@t3tools/contracts/auth";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
 import { ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import { SecretProviderConfig, ServerSettings } from "@t3tools/contracts/settings";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
-import { type ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import {
+  type ServerConfig,
+  ServerProvider,
+  ServerProviderAuthStatus,
+  ServerProviderState,
+} from "@t3tools/contracts/server";
 import * as Query from "effect/ui/Query";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -58,9 +67,9 @@ export type AgentsVersionAdvisory = typeof AgentsVersionAdvisory.Type;
 /** What the server last reported about one provider instance. */
 export const AgentsLiveProvider = Schema.Struct({
   instanceId: ProviderInstanceId,
-  driver: Schema.String,
+  driver: ProviderDriverKind,
   displayName: Schema.NullOr(Schema.String),
-  status: Schema.String,
+  status: ServerProviderState,
   enabled: Schema.Boolean,
   installed: Schema.Boolean,
   version: Schema.NullOr(Schema.String),
@@ -69,7 +78,7 @@ export const AgentsLiveProvider = Schema.Struct({
   canInstall: Schema.optionalKey(Schema.Boolean),
   /** T3 Code manages this CLI's own copy, so an install downloads it rather than run a script. */
   managedRuntime: Schema.optionalKey(Schema.Boolean),
-  authStatus: Schema.String,
+  authStatus: ServerProviderAuthStatus,
   authType: Schema.NullOr(Schema.String),
   authLabel: Schema.NullOr(Schema.String),
   authEmail: Schema.NullOr(Schema.String),

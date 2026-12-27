@@ -365,3 +365,59 @@ it.effect(
       ),
     ),
 );
+
+it.effect("a task bound to a thread shows the thread's model in its picker, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "GPT-5.5" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toHaveCount(0);
+  }).pipe(
+    Effect.provide(
+      tasksApp(
+        {
+          shell: {
+            threads: [
+              thread({
+                id: "thread-release",
+                projectId: "proj-1",
+                title: "Release notes",
+                modelSelection: { instanceId: "codex", model: "gpt-5.5" },
+              }),
+            ],
+          },
+          serverConfig: { providers: [codexWithModels] },
+          scheduledTasks: {
+            tasks: [
+              {
+                id: ScheduledTaskId.make("task-1"),
+                title: "Check in",
+                prompt: "How is it going?",
+                enabled: true,
+                schedule: { type: "interval", everyMs: 3_600_000 },
+                projectId: ProjectId.make("proj-1"),
+                threadId: ThreadId.make("thread-release"),
+                threadMode: "continue",
+                sendMode: "queue",
+                workspaceStrategy: { type: "root" },
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                createdBy: "user",
+                creationSource: "web",
+                createdAt: "2026-12-01T00:00:00.000Z",
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                nextRunAt: null,
+                lastRunAt: null,
+                lastRunStatus: "never",
+                lastRunError: null,
+                lastRunQueued: false,
+                runCount: 0,
+              },
+            ],
+          },
+        },
+        "/settings/scheduled-tasks?taskId=task-1",
+      ),
+    ),
+  ),
+);

@@ -86,5 +86,9 @@ export const UnavailableGroup = <M, C extends View.Children<M>>(
             .children(LucideIcon(h, Info, { size: 14 })),
           h.p.children(message),
         ),
-      h.div.class("[&_h3]:opacity-64 [&_p]:opacity-64").children(children),
+      h.div
+        .class(
+          "*:not-first:border-t *:not-first:border-border/50 [&>[data-slot=settings-row]]:rounded-none [&_h3]:opacity-64 [&_p]:opacity-64",
+        )
+        .children(children),
     );
