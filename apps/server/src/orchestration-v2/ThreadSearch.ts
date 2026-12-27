@@ -266,10 +266,11 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
+const USER_SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
 // Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
 // text. Tags are lowercase and on one line, and only HTML's boolean attributes go without a
 // value, which leaves Array<Table> and a <b and c> alone.
-const SNIPPET_MARKS =
+const ASSISTANT_SNIPPET_MARKS =
   /`+|\*\*|\n[^\S\n]*\n|(?<!\\)(?:<(su[bp])>([\d+− -]+)<\/\1>|<!--(?:(?!-->|<!--)[^`\n])*-->|<\/?([a-z][a-z0-9]*)(?:[^\S\n]+(?:autofocus|checked|compact|disabled|hidden|inert|ismap|itemscope|multiple|noshade|nowrap|open|readonly|required|reversed|[a-z][\w:-]*=(?:"[^"`\n]*"|'[^'`\n]*'|[^\s"'=<>`]+)))*[^\S\n]*\/?>)/g;
 const SNIPPET_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames);
 // Any other tag separates words, as <br> and <td> do.
@@ -294,7 +295,12 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
-function sliceWithoutMarks(text: string, start: number, end: number): string {
+function sliceWithoutMarks(
+  text: string,
+  start: number,
+  end: number,
+  source: OrchestrationThreadSearchSource,
+): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
   if (!/[*`<>]/.test(excerpt)) return excerpt;
@@ -303,7 +309,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
-  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
+  const pattern = source === "user" ? USER_SNIPPET_MARKS : ASSISTANT_SNIPPET_MARKS;
+  const marks = Array.from(context.matchAll(pattern), (found) => ({
     at: found.index,
     mark: found[0],
     script: found[1] && scriptNumber(found[1], found[2]!),
@@ -397,7 +404,11 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
  * whitespace collapsed, with ellipses where the text was cut. The client finds
  * the highlights again in the result.
  */
-export function buildSearchSnippet(text: string, matchStart: number): string {
+export function buildSearchSnippet(
+  text: string,
+  matchStart: number,
+  source: OrchestrationThreadSearchSource = "assistant",
+): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
@@ -435,7 +446,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
         start + graphemeBounds(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1).end;
     }
   }
-  const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
+  const shown = sliceWithoutMarks(text, start, rawEnd, source).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
@@ -1092,7 +1103,7 @@ export const make = Effect.gen(function* () {
         messageId: row.messageId,
         projectId: row.projectId,
         source: row.source,
-        snippet: buildSearchSnippet(text, offset),
+        snippet: buildSearchSnippet(text, offset, row.source),
         messageCreatedAt: row.messageCreatedAt,
         quality,
       })),

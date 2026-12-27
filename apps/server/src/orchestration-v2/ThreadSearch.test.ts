@@ -624,6 +624,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
+          message(escaped, "heron-html-user", "user", "**Replace** <input> with <button>"),
+          message(escaped, "heron-html-assistant", "assistant", "Press <kbd>Enter</kbd> now"),
           message(
             escaped,
             "heron-prose",
@@ -666,6 +668,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
+        ["input", "Replace <input> with <button>"],
+        ["Enter", "Press Enter now"],
         [
           "__prose__.py",
           String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
