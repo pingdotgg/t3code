@@ -2336,8 +2336,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       wc.loadURL(url),
     ).pipe(
       // Choosing to stay and superseding navigations both reject with ERR_ABORTED.
+      // The panel already shows a recorded load failure as its own page.
       Effect.catchIf(
-        (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
+        (error) =>
+          Predicate.hasProperty(error.cause, "errno") &&
+          (error.cause.errno === -3 || error.cause.errno === guestLoadFailures.get(wc.id)?.code),
         () => Effect.void,
       ),
     );
