@@ -260,7 +260,11 @@ const make = Effect.gen(function* () {
       }
       const sharedKey = `environment-credential:${credentialHash}`;
       const accepted = decodeAcceptedCredential(yield* sharedCache.get(sharedKey));
-      if (Option.isSome(accepted) && accepted.value.expiresAtMs > nowMs) {
+      // The cache read takes time, so compare the deadline with the clock after it.
+      if (
+        Option.isSome(accepted) &&
+        accepted.value.expiresAtMs > (yield* Clock.currentTimeMillis)
+      ) {
         const { expiresAtMs: _, ...principal } = accepted.value;
         yield* Effect.annotateCurrentSpan({
           "relay.auth.accepted_credential_cached": true,
