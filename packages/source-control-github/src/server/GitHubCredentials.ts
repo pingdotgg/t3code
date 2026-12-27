@@ -88,13 +88,17 @@ export function credentialAccessHint(input: {
   }
 }
 
+export function missingCredentialMessage(host: string): string {
+  const variables = isGitHubDotCom(host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
+  return `No GitHub credential for ${host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${host}\`.`;
+}
+
 export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingError>()(
   "GitHubCliMissingError",
   { host: Schema.String },
 ) {
   override get message(): string {
-    const variables = isGitHubDotCom(this.host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
-    return `No GitHub credential for ${this.host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${this.host}\`.`;
+    return missingCredentialMessage(this.host);
   }
 
   get userFacingDetail(): string {

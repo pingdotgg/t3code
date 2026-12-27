@@ -405,7 +405,7 @@ function fromGitHubApiError(
       return failure(
         GitHubCredentials.isGitHubDotCom(error.host)
           ? "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`."
-          : error.message,
+          : GitHubCredentials.missingCredentialMessage(error.host),
         error,
         "missing-tool",
       );
@@ -417,7 +417,7 @@ function fromGitHubApiError(
       return failure(
         GitHubCredentials.isGitHubDotCom(error.host)
           ? "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry."
-          : error.message,
+          : GitHubRequestPolicy.refusedCredentialMessage(error.host),
         error,
         "unauthenticated",
       );
