@@ -104,7 +104,7 @@ const MOCK_DIRS = new Set([
 
 // `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|asciidoc|org|pod|rdoc|textile|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|asciidoc|org|rdoc|textile|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME =
@@ -124,7 +124,7 @@ const GRADLE_TEST_PATH =
 const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
-const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc|asciidoc|pod|rdoc|textile)$/i;
+const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc|asciidoc|rdoc|textile)$/i;
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
@@ -133,33 +133,17 @@ const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
 const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 
 const DOCS_NAME =
-  /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|asciidoc|pod|rdoc|textile|txt)$/i;
+  /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|asciidoc|rdoc|textile|txt)$/i;
 // Org documents have one dot: `www.example.org` is a site's config or DNS zone.
 const ORG_NAME = /^[^.]+\.org$/i;
-// Web and DNS servers also name a config after a bare domain, such as `nginx/example.org`.
-// Case-sensitive: a domain is lower case, so `modules/config/README.org` stays a document.
-const DOMAIN_NAME = /^[a-z\d-]+\.org$/;
-const DOMAIN_CONFIG_DIRS = new Set([
-  "apache",
-  "apache2",
-  "bind",
-  "bind9",
-  "caddy",
-  "conf",
-  "conf.d",
-  "config",
-  "dns",
-  "httpd",
-  "named",
-  "nginx",
-  "sites-available",
-  "sites-enabled",
-  "vhosts",
-  "zone",
-  "zones",
-]);
-// Podman Quadlet also uses `.pod`, for a systemd unit such as `containers/systemd/web.pod`.
-const QUADLET_DIRS = new Set(["podman", "quadlet", "quadlets"]);
+// A lower-case name such as `host_vars/example.org` can be a config named after its domain, so it
+// counts as a document only under a known name or in a folder that holds prose.
+const DOMAIN_LIKE_NAME = /^[a-z\d-]+\.org$/;
+const ORG_DOC_NAME = /^(?:readme|changelog|contributing|notes|todo)\.org$/;
+const ORG_DOC_DIRS = new Set(["doc", "docs", "notes", "org", "specs"]);
+// Podman Quadlet also uses `.pod`, for systemd units such as `immich/immich.pod`, so Perl's Pod
+// counts only where Perl keeps it.
+const PERL_POD_DIRS = new Set(["doc", "docs", "lib", "pod"]);
 // `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
 const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
@@ -199,11 +183,9 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const dirs = segments.map((segment) => segment.toLowerCase());
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
   const isOrgDocument =
-    ORG_NAME.test(name) && !(DOMAIN_NAME.test(name) && inDir(DOMAIN_CONFIG_DIRS));
-  const isQuadletPod =
-    name.toLowerCase().endsWith(".pod") &&
-    (inDir(QUADLET_DIRS) ||
-      dirs.some((dir, index) => dir === "systemd" && dirs[index - 1] === "containers"));
+    ORG_NAME.test(name) &&
+    (!DOMAIN_LIKE_NAME.test(name) || ORG_DOC_NAME.test(name) || inDir(ORG_DOC_DIRS));
+  const isPerlPod = name.toLowerCase().endsWith(".pod") && inDir(PERL_POD_DIRS);
   if (
     GENERATED_FILES.has(name.toLowerCase()) ||
     GENERATED_NAME.test(name) ||
@@ -242,9 +224,8 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
   if (SQLX_QUERY_PATH.test(path)) return "generated";
   if (
-    (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name) || isOrgDocument) &&
+    (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name) || isOrgDocument || isPerlPod) &&
     !NOT_DOCS_NAME.test(name) &&
-    !isQuadletPod &&
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
