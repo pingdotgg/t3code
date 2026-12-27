@@ -795,7 +795,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
       : undefined;
-    let remarks: ReadonlyArray<PullRequestComment> | null = null;
+    // A planned skip has no new remarks. Reserve null for failed or incomplete reads.
+    let remarks: ReadonlyArray<PullRequestComment> | null = plan.activity ? null : [];
     let reread = false;
     let deferredThrough = last?.deferredThrough;
     // Only top-level remarks have continuation cursors. Missing threads require a fresh read.
