@@ -41,9 +41,9 @@ const CONTROLS = new RegExp(
   ].join("|"),
   "gu",
 );
-const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
-const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
-const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
+const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGKX])$`, "u");
+const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGKX]`, "u");
+const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKXm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
@@ -78,6 +78,9 @@ function foldLine(line: string, linePen: Pen) {
       } else {
         characters.length = Number(param) === 0 ? Math.min(characters.length, column) : 0;
       }
+    } else if (final === "X") {
+      characters.fill(" ", column, column + count);
+      styles.fill(PLAIN_SGR, column, column + count);
     } else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
     else if (final !== undefined) {
