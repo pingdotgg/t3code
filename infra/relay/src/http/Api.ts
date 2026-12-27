@@ -1256,7 +1256,7 @@ export const layerClientApi = HttpApiBuilder.group(
           const tunnelId = linked.allocation?.tunnelId;
           if (!tunnelId) return { ok: true };
           const now = yield* DateTime.now;
-          const expiresAt = DateTime.add(now, { minutes: 10 });
+          const expiresAt = DateTime.addDuration(now, RelayTokens.TUNNEL_HANDOVER_TTL);
           const handover = yield* relayTokens
             .issueTunnelHandover({
               userId,

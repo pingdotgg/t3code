@@ -460,7 +460,9 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.Host.setTunnel(fifth, true, { handover: true }),
         Story.status(403, { maxTunnels: 3 }),
         // Nobody but the machine itself is needed to finish, so the phone that asked can be gone.
+        // The machine keeps trying for 9 minutes when the relay does not answer.
         Story.User.handOverTunnel(alice, first, fourth),
+        Story.advance("9 minutes"),
         Story.Host.completeHandover(fourth),
         Story.ok({ ok: true }),
         // Once redeemed, it says nothing about a tunnel the owner turns on again.

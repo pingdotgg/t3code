@@ -23,6 +23,7 @@ const ACCESS_TOKEN_TYP = "t3-relay-dpop-access+jwt";
 const TUNNEL_HANDOVER_TYP = "t3-tunnel-handover+jwt";
 const LINK_CHALLENGE_KIND = "environment_link_challenge";
 export const RELAY_DPOP_ACCESS_TOKEN_TTL = "30 minutes";
+export const TUNNEL_HANDOVER_TTL = "10 minutes";
 
 const LinkChallengeClaims = Schema.Struct({
   kind: Schema.Literal(LINK_CHALLENGE_KIND),
@@ -211,6 +212,7 @@ const make = Effect.gen(function* () {
         typ: TUNNEL_HANDOVER_TYP,
         issuer,
         audience: issuer,
+        maxTokenAge: TUNNEL_HANDOVER_TTL,
       })
       .pipe(
         Effect.map(({ sub, from, tunnelId, to }) =>

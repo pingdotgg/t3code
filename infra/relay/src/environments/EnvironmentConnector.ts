@@ -135,7 +135,8 @@ export type EnvironmentConnectorError =
   | EnvironmentMintResponseInvalid
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
-const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
+// Clients give the relay 10 seconds. It answers before that, so they can try the machine directly.
+const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 8_000;
 const ENVIRONMENT_HEALTH_CLOCK_SKEW_MILLIS = 60 * 1_000;
 
 interface EnvironmentConnectInput {
