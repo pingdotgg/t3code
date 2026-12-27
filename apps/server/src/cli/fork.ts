@@ -56,7 +56,7 @@ export const forkCommand = Command.make("fork", {
           !isForkBuild(installedVersion)
         ) {
           yield* Console.log(
-            "This T3 home already follows T3 Code releases. Run `t3 update` to move to a newer one.",
+            "This T3 home already follows T3 Code releases. Run `t3 update` to move to a newer one, or to finish a switch whose service did not restart.",
           );
           return;
         }
