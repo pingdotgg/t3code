@@ -194,6 +194,61 @@ export const HostCleanBuildArtifactsResult = Schema.Struct({
 });
 export type HostCleanBuildArtifactsResult = typeof HostCleanBuildArtifactsResult.Type;
 
+export const HostDevCacheCategory = Schema.Literals([
+  "xcode",
+  "simulators",
+  "android",
+  "flutter",
+  "node",
+  "languages",
+  "ai-tools",
+  "docker",
+]);
+export type HostDevCacheCategory = typeof HostDevCacheCategory.Type;
+export const HostDevCacheSafety = Schema.Literals(["regenerable", "review"]);
+export type HostDevCacheSafety = typeof HostDevCacheSafety.Type;
+
+export const HostDevCacheEntry = Schema.Struct({
+  id: NonBlankString,
+  category: HostDevCacheCategory,
+  label: NonBlankString,
+  detail: Schema.String,
+  explanation: NonBlankString,
+  path: Schema.NullOr(NonBlankString),
+  sizeBytes: Schema.NullOr(NonNegativeInt),
+  lastModifiedAt: Schema.NullOr(Schema.Number),
+  lastUsedAt: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  unavailable: Schema.optionalKey(Schema.Boolean),
+  safety: HostDevCacheSafety,
+  actionKind: Schema.Literals([
+    "file",
+    "simctl-runtime",
+    "simctl-device",
+    "simctl-unavailable",
+    "docker-prune",
+  ]),
+});
+export type HostDevCacheEntry = typeof HostDevCacheEntry.Type;
+export const HostScanDevCachesInput = Schema.Struct({
+  category: Schema.optionalKey(HostDevCacheCategory),
+});
+export type HostScanDevCachesInput = typeof HostScanDevCachesInput.Type;
+export const HostScanDevCachesResult = Schema.Struct({
+  entries: Schema.Array(HostDevCacheEntry),
+  partial: Schema.Boolean,
+});
+export type HostScanDevCachesResult = typeof HostScanDevCachesResult.Type;
+export const HostCleanDevCachesInput = Schema.Struct({
+  ids: Schema.Array(NonBlankString).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  mode: Schema.Literals(["trash", "permanent"]),
+});
+export type HostCleanDevCachesInput = typeof HostCleanDevCachesInput.Type;
+export const HostCleanDevCachesResult = Schema.Struct({
+  deletedIds: Schema.Array(NonBlankString),
+  failed: Schema.Array(Schema.Struct({ id: NonBlankString, error: Schema.String })),
+});
+export type HostCleanDevCachesResult = typeof HostCleanDevCachesResult.Type;
+
 export const HostStorageEntry = Schema.Struct({
   name: NonBlankString,
   path: NonBlankString,

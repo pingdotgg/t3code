@@ -11,6 +11,14 @@ import {
   createArtifactCleaner,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
+import {
+  createDevCacheCleaner,
+  devCacheDate,
+  devCacheFilters,
+  devCacheLabels,
+  devCacheReview,
+  devCacheTitle,
+} from "@t3tools/client-runtime/hostDevCaches";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
@@ -213,6 +221,7 @@ export function StorageAnalysis({
           onPress={() => open(path)}
         />
       </GroupedSection>
+      <DevCacheSection key={environmentId} environmentId={environmentId} host={host} />
       {canScanArtifacts && (
         <ArtifactSection
           key={JSON.stringify([environmentId, mount])}
@@ -639,6 +648,149 @@ function ArtifactSection({
               }}
             />
           </View>
+          <GroupedRow
+            title={cleaning ? m(msg("Cleaning…")) : review.label}
+            tint={theme.danger}
+            disabled={busy}
+            onPress={() => void confirm()}
+          />
+        </>
+      )}
+    </GroupedSection>
+  );
+}
+
+function DevCacheSection({ environmentId, host }: { environmentId: EnvironmentId; host: string }) {
+  const m = useMessages();
+  const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
+  const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
+  const [cleaner] = useState(() =>
+    createDevCacheCleaner(appAtomRegistry, environmentId, serverEnvironment),
+  );
+  const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
+  const { selected, scanning, cleaning, result } = state;
+  const busy = scanning || cleaning;
+  const [limit, setLimit] = useState(20);
+  const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
+  const permanent = permanentSelection === selected;
+  const review = devCacheReview(state, host, permanent, m);
+  const submit = () => void cleaner.clean(selected, permanent, m);
+
+  const theme = useTheme();
+  const confirm = async () => {
+    if (
+      await confirmAlert({
+        title: review.title,
+        message: review.message,
+        confirmTitle: review.label,
+        destructive: true,
+      })
+    )
+      submit();
+  };
+
+  if (!canScan) return null;
+  return (
+    <GroupedSection title={m(devCacheTitle)} problem={review.problem ?? undefined}>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+        {devCacheFilters.map((filter) => (
+          <ButtonChip
+            key={filter}
+            chip={{
+              id: filter,
+              label: m(devCacheLabels[filter]),
+              active: state.filter === filter,
+              icon: state.filter === filter ? "checkmark" : "circle",
+              onPress: () => {
+                if (!busy) cleaner.filter(filter);
+              },
+            }}
+          />
+        ))}
+      </View>
+      <GroupedRow
+        title={scanning ? m(msg("Cancel scan")) : m(msg("Scan host caches"))}
+        {...(result ? { detail: review.summary } : {})}
+        disabled={cleaning}
+        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+      />
+      {state.feedback && <TextBlock lines={[state.feedback]} />}
+      {result && !review.rows.length && <TextBlock lines={[m(msg("No matching caches found."))]} />}
+      {canClean && review.rows.length > 0 && (
+        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+          <ButtonChip
+            chip={{
+              id: "safe",
+              label: m(msg("Select safe")),
+              active: false,
+              icon: "checkmark.circle",
+              onPress: () => {
+                if (!busy) cleaner.selectSafe();
+              },
+            }}
+          />
+          <ButtonChip
+            chip={{
+              id: "clear",
+              label: m(msg("Clear selection")),
+              active: false,
+              icon: "xmark.circle",
+              onPress: () => {
+                if (!busy) cleaner.clear();
+              },
+            }}
+          />
+        </View>
+      )}
+      {review.rows.slice(0, limit).map((entry) => (
+        <GroupedRow
+          key={entry.id}
+          title={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
+          subtitle={[
+            entry.safety === "review" ? m(msg("Review")) : m(msg("Safe")),
+            m(entry.explanation),
+            devCacheDate(entry, m),
+            entry.path,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          detail={entry.sizeBytes === null ? m(msg("Unknown")) : formatBytes(entry.sizeBytes)}
+          icon={selected.has(entry.id) ? "checkmark.circle.fill" : "circle"}
+          disabled={busy || !canClean}
+          onPress={() => cleaner.toggle(entry.id)}
+        />
+      ))}
+      {review.rows.length > limit && (
+        <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
+      )}
+      {canClean && selected.size > 0 && (
+        <>
+          {review.files && (
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+              <ButtonChip
+                chip={{
+                  id: "trash",
+                  label: m(msg("Move files to Trash")),
+                  active: !permanent,
+                  icon: !permanent ? "checkmark" : "circle",
+                  onPress: () => {
+                    if (!busy) setPermanentSelection(null);
+                  },
+                }}
+              />
+              <ButtonChip
+                chip={{
+                  id: "permanent",
+                  label: m(msg("Delete files permanently")),
+                  active: permanent,
+                  icon: permanent ? "checkmark" : "circle",
+                  onPress: () => {
+                    if (!busy) setPermanentSelection(selected);
+                  },
+                }}
+              />
+            </View>
+          )}
           <GroupedRow
             title={cleaning ? m(msg("Cleaning…")) : review.label}
             tint={theme.danger}

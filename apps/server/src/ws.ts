@@ -4521,6 +4521,8 @@ const layerWsRpc = (
               maxFiles: config.traceMaxFiles,
             }),
           [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
+          [WS_METHODS.serverScanHostDevCaches]: (input) => hostStorage.scanHostDevCaches(input),
+          [WS_METHODS.serverCleanHostDevCaches]: (input) => hostStorage.cleanHostDevCaches(input),
           [WS_METHODS.serverScanBuildArtifacts]: (input) => hostStorage.scanBuildArtifacts(input),
           [WS_METHODS.serverCleanBuildArtifacts]: (input) => hostStorage.cleanBuildArtifacts(input),
           [WS_METHODS.serverAnalyzeStorage]: (input) => hostStorage.analyze(input),

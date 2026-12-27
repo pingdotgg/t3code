@@ -443,6 +443,14 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  t3_storage_dev_caches_scan: tool(
+    ["Scan", "Scanning", "Scanned", "host dev caches"],
+    "storage-analyze",
+  ),
+  t3_storage_dev_caches_clean: tool(
+    ["Clean", "Cleaning", "Cleaned", "host dev caches"],
+    "storage-manage",
+  ),
   t3_storage_scan_build_artifacts: tool(
     ["Scan", "Scanning", "Scanned", "build caches"],
     "storage-analyze",

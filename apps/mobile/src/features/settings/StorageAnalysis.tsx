@@ -12,6 +12,14 @@ import {
   createArtifactCleaner,
   mobileArtifactReview,
 } from "@t3tools/client-runtime/buildArtifacts";
+import {
+  createDevCacheCleaner,
+  devCacheDate,
+  devCacheFilters,
+  devCacheLabels,
+  devCacheReview,
+  devCacheTitle,
+} from "@t3tools/client-runtime/hostDevCaches";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
@@ -224,6 +232,7 @@ export function StorageAnalysis({
           onPress={() => open(path)}
         />
       </ListSection>
+      <DevCacheSection key={environmentId} environmentId={environmentId} host={host} />
       {canScanArtifacts && (
         <ArtifactSection
           key={JSON.stringify([environmentId, mount])}
@@ -651,6 +660,123 @@ function ArtifactSection({
             disabled={busy}
             loading={cleaning}
             onPress={confirm}
+          />
+        </>
+      )}
+    </ListSection>
+  );
+}
+
+function DevCacheSection({ environmentId, host }: { environmentId: EnvironmentId; host: string }) {
+  const m = useMessages();
+  const gt = useGT();
+  const canScan = useAtomValue(serverEnvironment.scanHostDevCaches.permissionAtom(environmentId));
+  const canClean = useAtomValue(serverEnvironment.cleanHostDevCaches.permissionAtom(environmentId));
+  const [cleaner] = useState(() =>
+    createDevCacheCleaner(appAtomRegistry, environmentId, serverEnvironment),
+  );
+  const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
+  const { selected, scanning, cleaning, result } = state;
+  const busy = scanning || cleaning;
+  const [limit, setLimit] = useState(20);
+  const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
+  const permanent = permanentSelection === selected;
+  const review = devCacheReview(state, host, permanent, m);
+  const submit = () => void cleaner.clean(selected, permanent, m);
+
+  const confirm = () =>
+    void Dialog.confirm({
+      title: review.title,
+      message: review.message,
+      confirmText: review.label,
+      destructive: true,
+      onConfirm: submit,
+    });
+
+  if (!canScan) return null;
+  return (
+    <ListSection title={m(devCacheTitle)} problem={review.problem ?? undefined}>
+      <View className="flex-row flex-wrap gap-2 p-3">
+        {devCacheFilters.map((filter) => (
+          <Chip
+            key={filter}
+            label={m(devCacheLabels[filter])}
+            selected={state.filter === filter}
+            disabled={busy}
+            onPress={() => cleaner.filter(filter)}
+          />
+        ))}
+      </View>
+      <ListActionRow
+        label={scanning ? gt`Cancel scan` : gt`Scan host caches`}
+        {...(result ? { detail: review.summary } : {})}
+        disabled={cleaning}
+        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+      />
+      {state.feedback && <Text className="p-3 text-foreground-muted">{state.feedback}</Text>}
+      {result && !review.rows.length && (
+        <Text className="p-3 text-foreground-muted">{gt`No matching caches found.`}</Text>
+      )}
+      {canClean && review.rows.length > 0 && (
+        <View className="flex-row flex-wrap gap-2 p-3">
+          <Chip
+            label={gt`Select safe`}
+            selected={false}
+            disabled={busy}
+            onPress={() => cleaner.selectSafe()}
+          />
+          <Chip
+            label={gt`Clear selection`}
+            selected={false}
+            disabled={busy}
+            onPress={() => cleaner.clear()}
+          />
+        </View>
+      )}
+      {review.rows.slice(0, limit).map((entry) => (
+        <ListRow
+          key={entry.id}
+          label={m(entry.label) + (entry.detail ? " · " + entry.detail : "")}
+          description={[
+            entry.safety === "review" ? gt`Review` : gt`Safe`,
+            m(entry.explanation),
+            devCacheDate(entry, m),
+            entry.path,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          detail={entry.sizeBytes === null ? gt`Unknown` : formatBytes(entry.sizeBytes)}
+          selected={selected.has(entry.id)}
+          disabled={busy || !canClean}
+          onPress={() => cleaner.toggle(entry.id)}
+        />
+      ))}
+      {review.rows.length > limit && (
+        <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
+      )}
+      {canClean && selected.size > 0 && (
+        <>
+          {review.files && (
+            <View className="flex-row flex-wrap gap-2 p-3">
+              <Chip
+                label={gt`Move files to Trash`}
+                selected={!permanent}
+                disabled={busy}
+                onPress={() => setPermanentSelection(null)}
+              />
+              <Chip
+                label={gt`Delete files permanently`}
+                selected={permanent}
+                disabled={busy}
+                onPress={() => setPermanentSelection(selected)}
+              />
+            </View>
+          )}
+          <ListActionRow
+            label={cleaning ? gt`Cleaning…` : review.label}
+            tone="danger"
+            disabled={busy}
+            onPress={() => void confirm()}
           />
         </>
       )}

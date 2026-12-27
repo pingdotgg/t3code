@@ -3,6 +3,30 @@
     {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
+      "name": "XcodesCleanupKit",
+      "sourceUrl": "https://github.com/XcodesOrg/XcodesCleanupKit",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 XcodesCleanupKit contributors"]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "dev-cleaner",
+      "sourceUrl": "https://github.com/jemishavasoya/dev-cleaner",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2025 Jemish Vasoya"]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
       "name": "npkill",
       "sourceUrl": "https://github.com/voidcosmos/npkill",
       "generatedNotices": [

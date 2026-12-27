@@ -222,6 +222,13 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     let nextRun = false;
     let activeRunId = runId;
     const storage = HostStorage.HostStorage.of({
+      scanHostDevCaches: () => Effect.succeed({ entries: [], partial: false }),
+      cleanHostDevCaches: ({ ids }, beforeChange) =>
+        Effect.gen(function* () {
+          if (revoke) fullAccess = false;
+          yield* beforeChange ?? Effect.die("Missing live authorization check");
+          return { deletedIds: ids, failed: [] };
+        }),
       scanBuildArtifacts: () =>
         Effect.succeed({
           entries: [],
@@ -288,6 +295,28 @@ it.effect("only a local full-access thread can scan or change storage, even afte
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provide(services),
       );
+    const cacheScan = (scope = local) =>
+      toolkit.handle("t3_storage_dev_caches_scan", {}).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provide(services),
+      );
+    const cacheClean = (scope = local, confirm = true) =>
+      toolkit
+        .handle("t3_storage_dev_caches_clean", {
+          ids: ["cache:gradle-caches"],
+          mode: "trash",
+          confirm,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((results) => results.at(-1)?.result),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provide(services),
+        );
     const clean = (scope = local, confirm = true) =>
       toolkit.handle("t3_storage_clean_build_artifacts", { paths: ["/data/build"], confirm }).pipe(
         Stream.unwrap,
@@ -310,6 +339,8 @@ it.effect("only a local full-access thread can scan or change storage, even afte
       expect(yield* scan(scope)).toMatchObject(denied);
       expect(yield* manage(scope)).toMatchObject(denied);
       expect(yield* clean(scope)).toMatchObject(denied);
+      expect(yield* cacheScan(scope)).toMatchObject(denied);
+      expect(yield* cacheClean(scope)).toMatchObject(denied);
     }
     linked = true;
     expect(yield* scan()).toMatchObject(denied);
@@ -319,6 +350,9 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     expect(yield* scan()).toMatchObject({ analysis: { mount: "/data" } });
     expect(yield* clean(local, false)).toMatchObject({ code: "invalid_request" });
     expect(yield* clean()).toMatchObject({ failed: [] });
+    expect(yield* cacheScan()).toMatchObject({ entries: [] });
+    expect(yield* cacheClean(local, false)).toMatchObject({ code: "invalid_request" });
+    expect(yield* cacheClean()).toMatchObject({ deletedIds: ["cache:gradle-caches"] });
     expect(yield* manage(local, false)).toMatchObject({ code: "invalid_request" });
     expect(changed).toBe(0);
     expect(yield* manage()).toEqual({ path: item.path, action: item.action });
@@ -327,6 +361,8 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     expect(yield* manage()).toMatchObject(denied);
     nextRun = false;
     revoke = true;
+    expect(yield* cacheClean()).toMatchObject(denied);
+    fullAccess = true;
     expect(yield* manage()).toMatchObject(denied);
     expect(yield* scan()).toMatchObject(denied);
     expect(changed).toBe(1);

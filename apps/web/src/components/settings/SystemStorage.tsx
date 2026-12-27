@@ -17,6 +17,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { BuildArtifactCleaner } from "./BuildArtifactCleaner";
+import { HostDevCacheCleaner } from "./HostDevCacheCleaner";
 import { StorageGraph } from "./StorageGraph";
 import { StorageItemActions } from "./StorageItemActions";
 import { useSettingsCommandError } from "./useSettingsCommandError";
@@ -93,6 +94,7 @@ export function SystemStorage({
           environmentId={environmentId}
         />
       )}
+      {allowed && <HostDevCacheCleaner key={environmentId} environmentId={environmentId} />}
       {allowed && volume && (
         <StorageScan key={volume.mount} mount={volume.mount} environmentId={environmentId} />
       )}

@@ -466,6 +466,10 @@ import {
   ServerUpsertKeybindingResult,
 } from "./server.ts";
 import {
+  HostScanDevCachesInput,
+  HostScanDevCachesResult,
+  HostCleanDevCachesInput,
+  HostCleanDevCachesResult,
   HostScanBuildArtifactsInput,
   HostScanBuildArtifactsResult,
   HostCleanBuildArtifactsInput,
@@ -738,6 +742,8 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  serverScanHostDevCaches: "server.scanHostDevCaches",
+  serverCleanHostDevCaches: "server.cleanHostDevCaches",
   serverScanBuildArtifacts: "server.scanBuildArtifacts",
   serverCleanBuildArtifacts: "server.cleanBuildArtifacts",
   serverAnalyzeStorage: "server.analyzeStorage",
@@ -1410,6 +1416,18 @@ const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDia
   payload: Schema.Struct({}),
   success: ServerProcessDiagnosticsResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerScanHostDevCachesRpc = Rpc.make(WS_METHODS.serverScanHostDevCaches, {
+  payload: HostScanDevCachesInput,
+  success: HostScanDevCachesResult,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCleanHostDevCachesRpc = Rpc.make(WS_METHODS.serverCleanHostDevCaches, {
+  payload: HostCleanDevCachesInput,
+  success: HostCleanDevCachesResult,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
 });
 
 const WsServerScanBuildArtifactsRpc = Rpc.make(WS_METHODS.serverScanBuildArtifacts, {
@@ -3165,6 +3183,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsServerScanHostDevCachesRpc,
+  WsServerCleanHostDevCachesRpc,
   WsServerScanBuildArtifactsRpc,
   WsServerCleanBuildArtifactsRpc,
   WsServerAnalyzeStorageRpc,

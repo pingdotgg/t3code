@@ -58,6 +58,22 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
+    key: "XcodesCleanupKit",
+    name: "XcodesCleanupKit",
+    version: msg("Host cache cleaner"),
+    license: "MIT",
+    source: "https://github.com/XcodesOrg/XcodesCleanupKit",
+    noticeText: mitNotice("Copyright (c) 2026 XcodesCleanupKit contributors"),
+  },
+  {
+    key: "dev-cleaner",
+    name: "dev-cleaner",
+    version: msg("Host cache cleaner"),
+    license: "MIT",
+    source: "https://github.com/jemishavasoya/dev-cleaner",
+    noticeText: mitNotice("Copyright (c) 2025 Jemish Vasoya"),
+  },
+  {
     key: "npkill",
     name: "npkill",
     version: msg("Build cache scanner"),
