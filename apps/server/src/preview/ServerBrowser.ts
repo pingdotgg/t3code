@@ -417,6 +417,8 @@ const recorderCrashed = (stage: string) =>
 
 interface DialogResponse {
   readonly accept: boolean;
+  /** Older clients do not name the dialog they answer. */
+  readonly dialogId?: string | undefined;
   readonly promptText?: string | undefined;
   readonly authChallengeId?: string | undefined;
   readonly username?: string;
@@ -751,18 +753,11 @@ const make = Effect.gen(function* () {
   const dialogStatus = (tab: ServerTab) =>
     tab.dialog
       ? {
+          dialogId: tab.dialog.dialogId,
           type: tab.dialog.type,
           message: graphemePrefix(tab.dialog.message, 4_000),
           defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
-        }
-      : null;
-
-  const viewerDialogStatus = (tab: ServerTab) =>
-    tab.dialog
-      ? {
-          dialogId: tab.dialog.dialogId,
-          ...dialogStatus(tab)!,
         }
       : null;
 
@@ -790,14 +785,17 @@ const make = Effect.gen(function* () {
                 ? "agent"
                 : "unclaimed",
         generation: tab.control.generation,
-        dialog: viewerDialogStatus(tab),
+        dialog: dialogStatus(tab),
       });
   };
 
   const resolveDialog = async (tab: ServerTab, input: DialogResponse) => {
     const dialog = tab.dialog;
     if (!dialog) throw new Error("No dialog is pending.");
-    if (dialog.authChallengeId !== input.authChallengeId) {
+    if (
+      dialog.authChallengeId !== input.authChallengeId ||
+      (input.dialogId !== undefined && dialog.dialogId !== input.dialogId)
+    ) {
       throw new Error("The browser dialog has changed. Read its current status before responding.");
     }
     // A wrong password is challenged again at once, and an abandoned request cannot be answered.
@@ -3259,8 +3257,8 @@ const make = Effect.gen(function* () {
           message: "Enter HTTP sign-in credentials in the Browser panel.",
           reason: "dialogPending",
         });
-      const { accept, promptText, authChallengeId } = response;
-      await resolveDialog(tab, { accept, promptText, authChallengeId });
+      const { dialogId, accept, promptText, authChallengeId } = response;
+      await resolveDialog(tab, { dialogId, accept, promptText, authChallengeId });
       return statusWithTitle(tab, request.agentSessionId);
     }
     const agentSessionId = request.agentSessionId!;
@@ -4308,6 +4306,7 @@ const make = Effect.gen(function* () {
             ) {
               await resolveDialog(tab, {
                 accept: message.accept,
+                ...(typeof message.dialogId === "string" ? { dialogId: message.dialogId } : {}),
                 ...(typeof message.promptText === "string"
                   ? { promptText: message.promptText }
                   : {}),

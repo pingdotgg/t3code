@@ -154,6 +154,8 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  isQuietFollowup,
+  parentJoinedFollowup,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -767,6 +769,18 @@ function delegatedTaskWork(
           task.cancelledRunId === undefined ? child.messages : [],
         );
   return { childRun, progress, followupRuns, taskResultRun };
+}
+
+/** A peer's follow-up wakes the parent only once the parent or the user wrote into its runs. */
+function followupWakesParent(
+  child: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  task: OrchestrationV2Subagent,
+): boolean {
+  const runIds = new Set(delegatedTaskRuns(child, task.id).map((run) => run.id));
+  return parentJoinedFollowup(
+    child.messages.filter((message) => message.runId !== null && runIds.has(message.runId)),
+    task.threadId,
+  );
 }
 
 function hasPendingChildRuns(
@@ -2623,7 +2637,9 @@ const make = Effect.gen(function* () {
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
-      endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+      endsTaskWait(result) ||
+      task.completionDelivery?.state === "disposed" ||
+      (isQuietFollowup(task, childControls.thread) && !followupWakesParent(childControls, task))
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
@@ -4314,7 +4330,8 @@ const make = Effect.gen(function* () {
         [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status));
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
-      const unfiltered =
+      const excludeLocalSubagents = input.excludeLocalSubagents === true;
+      const canPageFromIndex =
         !archived &&
         threadId === undefined &&
         input.includeSubagents !== false &&
@@ -4340,11 +4357,12 @@ const make = Effect.gen(function* () {
                 ),
               );
       const readPage = Effect.gen(function* () {
-        if (unfiltered) {
+        if (canPageFromIndex) {
           const listing = yield* threadManagement.listActiveThreadPage({
             projectId,
             cursor,
             limit,
+            excludeLocalSubagents,
           });
           return {
             total: listing.total,
@@ -4357,6 +4375,7 @@ const make = Effect.gen(function* () {
           threadId,
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
+          excludeLocalSubagents,
           archived,
           // The index can rule out inactive threads. Shells still determine the exact status.
           liveCandidatesOnly,
@@ -4756,7 +4775,7 @@ const make = Effect.gen(function* () {
       const taskId =
         result.run?.delegatedTaskId ??
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
-      const ownedTask =
+      const timedOutTask =
         result.timedOut && status !== "waiting" && parent !== undefined && taskId !== undefined
           ? (yield* loadTasks(parent.thread.id, [taskId])).find(
               (task) =>
@@ -4768,6 +4787,17 @@ const make = Effect.gen(function* () {
                 (result.run?.delegatedTaskId !== undefined || task.result === null),
             )
           : undefined;
+      const ownedTask =
+        timedOutTask !== undefined &&
+        isQuietFollowup(timedOutTask, target.thread) &&
+        !followupWakesParent(
+          yield* threadManagement
+            .getThreadRecords(input.threadId, ["runs", "messages"], { messageRoles: ["user"] })
+            .pipe(Effect.mapError(threadManagementFailure)),
+          timedOutTask,
+        )
+          ? undefined
+          : timedOutTask;
       // A child waiting on a question or approval needs an answer, not a wake.
       const childRequests = ownedTask
         ? (yield* threadManagement

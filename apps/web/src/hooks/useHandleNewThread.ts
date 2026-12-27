@@ -161,6 +161,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       startFromOrigin?: boolean;
       replace?: boolean;
       preserveEnvironment?: boolean;
+      /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
+      environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -175,6 +177,8 @@ export function createNewThreadHandler(router: AnyRouter) {
     const localEnvironmentId = readLocalEnvironmentIdFromRegistry();
     const sandboxEnvironmentIds = readSandboxEnvironmentIds(localEnvironmentId);
     const lastUsedNonSandboxEnvironmentId = readLastUsedNonSandboxEnvironmentId();
+    const preserveEnvironment =
+      options?.preserveEnvironment === true || options?.environmentSelection === "manual";
     const targetProjectRef = preferPrimaryEnvironmentProjectRef({
       projectRef,
       projects,
@@ -183,13 +187,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       sandboxEnvironmentIds,
       lastUsedNonSandboxEnvironmentId,
       groupingSettings: projectGroupingSettings,
-      preserveEnvironment: options?.preserveEnvironment,
+      preserveEnvironment,
     });
     const normalizedOptions =
       options && targetProjectRef.environmentId !== projectRef.environmentId && options.worktreePath
         ? { ...options, worktreePath: null }
         : options;
-    const shouldResetSandboxTarget = options?.preserveEnvironment !== true;
+    const shouldResetSandboxTarget = !preserveEnvironment;
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
     const targetServerSettings =
@@ -347,6 +351,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasEnvModeOption = normalizedOptions?.envMode !== undefined;
     const hasStartFromOriginOption = normalizedOptions?.startFromOrigin !== undefined;
     const group = normalizedOptions?.group;
+    const environmentOverride = options?.environmentSelection
+      ? { environmentSelection: options.environmentSelection }
+      : {};
     const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey, group?.id);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
@@ -447,6 +454,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           {
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
+            ...environmentOverride,
             ...(!isDraftAlreadyOpen || targetEnvironmentChanged
               ? { runtimeMode: defaultRuntimeMode }
               : {}),
@@ -521,6 +529,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           createdAt: latestActiveDraftThread.createdAt,
           runtimeMode: latestActiveDraftThread.runtimeMode,
           interactionMode: latestActiveDraftThread.interactionMode,
+          ...environmentOverride,
           ...pickExplicitWorkspaceOptions(normalizedOptions),
           ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
         },
@@ -551,6 +560,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           ? { workspaceExplicit: true }
           : {}),
         runtimeMode: defaultRuntimeMode,
+        ...environmentOverride,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(shouldResetSandboxTarget ? { sandboxTarget: null } : {}),
         ...(group ? { group } : {}),

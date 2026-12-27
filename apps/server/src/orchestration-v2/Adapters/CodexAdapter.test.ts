@@ -51,6 +51,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -2617,6 +2618,103 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #66532
+  it.effect("stops holding an MCP startup failure once its thread is no longer loaded", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const sessionScope = yield* Scope.make();
+      let rejectResume = false;
+      const startupStatus = (threadId: string, status: "failed" | "ready") => ({
+        threadId,
+        name: "docs",
+        status,
+        error: status === "failed" ? "MCP client for `docs` failed to start" : null,
+        failureReason: null,
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "mcp-startup-unload",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            if (method === "thread/archive") return Effect.succeed({});
+            if (method === "thread/resume" && rejectResume) {
+              return ctrl
+                .emitNotification(
+                  "mcpServer/startupStatus/updated",
+                  startupStatus((params as { readonly threadId: string }).threadId, "failed"),
+                )
+                .pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32603, "required MCP server failed")),
+                  ),
+                );
+            }
+            return fallback();
+          },
+        },
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const sibling = yield* harness.ensureThread({
+        threadId: ThreadId.make("thread-mcp-startup-unload-sibling"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const native = nativeThreadId();
+      const siblingNative = sibling.currentProviderThread().nativeThreadRef!.nativeId!;
+      for (const threadId of [thread.threadId, sibling.threadId]) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId,
+          providerSessionId: `provider-session-${threadId}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        });
+      }
+      const report = (threadId: string, status: "failed" | "ready") =>
+        controller.emitNotification(
+          "mcpServer/startupStatus/updated",
+          startupStatus(threadId, status),
+        );
+      const failuresAfterSiblingReady = report(siblingNative, "ready").pipe(
+        Effect.andThen(sessions.startupFailures),
+        Effect.map((rows) => rows.map((row) => row.name)),
+      );
+      const unload = (archive: boolean) =>
+        harness.session.unloadThread!({ providerThread: thread.currentProviderThread(), archive });
+
+      yield* report(native, "failed");
+      yield* unload(false);
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* controller.emitNotification("thread/closed", { threadId: native });
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map((row) => row.name),
+        ["docs"],
+      );
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      yield* report(native, "failed");
+      assert.deepEqual(yield* sessions.startupFailures, []);
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* unload(true);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+
+      rejectResume = true;
+      yield* Effect.flip(thread.resume());
+      assert.lengthOf(yield* sessions.startupFailures, 1);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      rejectResume = false;
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      yield* Scope.close(sessionScope, Exit.void);
+      yield* sessions.reportStartup(sibling.threadId, CODEX_DEFAULT_INSTANCE_ID, "docs", null);
+      assert.deepEqual(yield* sessions.startupFailures, []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops asking for commands the user allowed for the session", () =>

@@ -32,7 +32,7 @@ export function matchComposerModelItems(input: {
     ...(option.subProvider ? { subProvider: option.subProvider } : {}),
     driverKind: entry.driverKind,
     providerDisplayName: entry.displayName,
-  })).map(({ entry, option }) => ({
+  })).map(({ candidate: { entry, option }, searchText }) => ({
     id: `model:${entry.instanceId}:${option.slug}`,
     type: "model",
     instanceId: entry.instanceId,
@@ -43,5 +43,6 @@ export function matchComposerModelItems(input: {
     acpRegistryIconUrl: entry.acpRegistryIconUrl,
     label: getDisplayModelName(option),
     description: option.subProvider ?? entry.displayName,
+    modelSearchText: searchText,
   }));
 }
