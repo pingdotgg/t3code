@@ -3019,7 +3019,7 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..87274cd5febad2e55415d29ad109416a
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fac67a065c 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..b956678dfd89c3e0e0b37335d8612cbd118f30a2 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,64 @@
@@ -3473,7 +3473,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +647,58 @@ class HybridListView private constructor(
+@@ -335,24 +647,69 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3498,9 +3498,10 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
 +        adapterChanged = true
 +      }
        val hasAnchor = width > 0 && height > 0 && anchorPosition != RecyclerView.NO_POSITION
-+      val shouldPinToEnd =
++      val restsAtEnd =
 +        !hasAnchor && _anchorsToEnd && pinnedToEnd && !horizontal && width > 0 && height > 0 &&
-+          items.isNotEmpty() && snapshot != null
++          items.isNotEmpty()
++      val shouldPinToEnd = restsAtEnd && snapshot != null
        // An offscreen self-sizing cell must be attached before its alignment is known.
        if (hasAnchor && layoutManager.findViewByPosition(anchorPosition) == null) {
          layoutManager.scrollToPositionWithOffset(anchorPosition, 0)
@@ -3508,11 +3509,15 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
 +      } else if (shouldPinToEnd) {
 +        layoutManager.scrollToPositionWithOffset(items.lastIndex, -1_000_000)
 +        needsContentLayout = true
-+      }
-+      if (needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested) {
-+        val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-+        val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
-+        val content = refreshLayout ?: recyclerView
+       }
++      val laysOutContent =
++        needsContentLayout || hasAnchor || (refreshLayout ?: recyclerView).isLayoutRequested
+       val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+       val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+       val content = refreshLayout ?: recyclerView
+-      content.measure(widthSpec, heightSpec)
+-      content.layout(0, 0, width, height)
++      if (laysOutContent) {
 +        // A fixed-size RecyclerView requests no layout for adapter changes: it binds on the next
 +        // frame, and not at all while a layout request is pending. The snapshot's completion
 +        // releases every cell that is not bound to it, so the cells must be bound by then.
@@ -3522,18 +3527,21 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
 +        }
 +        content.measure(widthSpec, heightSpec)
 +        content.layout(0, 0, width, height)
-       }
--      val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
--      val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
--      val content = refreshLayout ?: recyclerView
--      content.measure(widthSpec, heightSpec)
--      content.layout(0, 0, width, height)
++      }
        // Take in what the layout moved before aligning the anchor, which scrolls from there.
        updateScrollOffset(0, 0)
 -      if (hasAnchor) positionMeasuredAnchor()
 +      if (hasAnchor) {
 +        positionMeasuredAnchor()
-+      } else if (shouldPinToEnd) {
++      } else if (restsAtEnd && laysOutContent) {
++        // A row can grow after its snapshot, when a poster loads or a late row is measured. Every
++        // layout pass of a list resting at its end puts the end back, as on iOS.
++        if (layoutManager.findViewByPosition(items.lastIndex) == null) {
++          layoutManager.scrollToPositionWithOffset(items.lastIndex, -1_000_000)
++          content.measure(widthSpec, heightSpec)
++          content.layout(0, 0, width, height)
++          updateScrollOffset(0, 0)
++        }
 +        val remaining = computeDistanceFromEndPx()
 +        if (remaining > 0 && layoutManager.findViewByPosition(items.lastIndex) != null) {
 +          recyclerView.scrollBy(0, remaining)
@@ -3542,7 +3550,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +706,7 @@ class HybridListView private constructor(
+@@ -360,6 +717,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3550,7 +3558,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      } finally {
        isApplying = false
-@@ -369,6 +716,7 @@ class HybridListView private constructor(
+@@ -369,6 +727,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3558,7 +3566,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +728,46 @@ class HybridListView private constructor(
+@@ -380,14 +739,46 @@ class HybridListView private constructor(
      }
    }
  
@@ -3606,7 +3614,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +781,8 @@ class HybridListView private constructor(
+@@ -401,7 +792,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3616,7 +3624,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +809,13 @@ class HybridListView private constructor(
+@@ -428,9 +820,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3630,7 +3638,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +881,52 @@ class HybridListView private constructor(
+@@ -496,6 +892,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3683,7 +3691,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +974,12 @@ class HybridListView private constructor(
+@@ -543,9 +985,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3697,7 +3705,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..769d651f856e40d9852a0b647228d3fa
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +988,23 @@ class HybridListView private constructor(
+@@ -554,12 +999,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
