@@ -1444,11 +1444,11 @@ export function createServerEnvironmentAtoms<R, E>(
         ),
       ),
   });
-  /** The update waiting for a connected server's threads, or whose restart failed. */
+  /** The update waiting for a connected server's threads, or whose restart failed; not while this client restarts it. */
   const scheduledUpdateAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ServerScheduledUpdate | null =>
       get(configValueAtom(environmentId))?.environment.capabilities.serverUpdateWaitsForWork ===
-      true
+        true && get(updateStateValueAtom(environmentId)).status !== "running"
         ? AsyncResult.getOrElse(get(scheduledUpdate({ environmentId, input: {} })), () => null)
         : null,
     ).pipe(Atom.withLabel(`environment-data:server:scheduled-update-value:${environmentId}`)),

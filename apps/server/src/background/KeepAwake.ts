@@ -295,6 +295,9 @@ export const restartBlockers = Effect.gen(function* () {
         SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
         WHERE request.status = 'pending'
           AND request.kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+          -- An agent works past a question it gets the answer to as a message.
+          AND CASE WHEN json_valid(request.payload_json)
+              THEN json_extract(request.payload_json, '$.responseCapability.type') END IS NOT 'message'
           AND (request.thread_id = blocked.thread_id OR request.thread_id IN (
             -- A Codex subagent asks in its own thread.
             SELECT child_thread_id FROM orchestration_v2_projection_subagents

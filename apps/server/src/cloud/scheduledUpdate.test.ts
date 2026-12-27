@@ -51,6 +51,7 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
   /** What a client's own commit ends with; it returns only on failure. */
   const clientCommit = yield* Deferred.make<never, ServerSelfUpdateError>();
   const released: string[] = [];
+  let tokens = 0;
 
   let events = 0;
   /** Stores a run as the projection would, then publishes the event that announces it. */
@@ -109,7 +110,8 @@ const makeHarness = Effect.fn("test.makeScheduledUpdateHarness")(function* (
             yield* duringPrepare;
             yield* reportProgress("installing");
             if (mode === "desktop") {
-              return { ...input, method: "desktop-app" as const, desktopUpdateToken: "token" };
+              const desktopUpdateToken = `token-${++tokens}`;
+              return { ...input, method: "desktop-app" as const, desktopUpdateToken };
             }
             yield* options.handOff ?? Effect.void;
             yield* onHandoffAccepted();
@@ -321,30 +323,42 @@ it.effect("restarts the desktop app on the server's word, never the client's", (
     const asked = yield* service.update(whenIdle);
     expect(asked).toEqual({ ...request, method: "desktop-app", scheduled: true });
     // The desktop app reserves a prepared update; one that waits must not block another version.
-    expect(released).toEqual(["token"]);
+    expect(released).toEqual(["token-1"]);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 0 });
     yield* setRun("thread-1", "running");
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
     yield* TestClock.adjust("1 minute");
     expect(yield* Queue.size(handoffs)).toBe(0);
     // Its client commits "restart now", and may disconnect first. The update waits until then.
-    expect((yield* service.update(request)).desktopUpdateToken).toBe("token");
-    expect(yield* Queue.take(states)).toBeNull();
-    expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
-    // Once someone cancels, that client is too late.
+    const restartNow = Effect.gen(function* () {
+      const { desktopUpdateToken = "" } = yield* service.update(request);
+      expect(yield* Queue.take(states)).toBeNull();
+      expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
+      return desktopUpdateToken;
+    });
+    const cancelled = yield* restartNow;
     yield* service.cancel;
-    expect(released).toEqual(["token", "token"]);
+    expect(released).toEqual(["token-1", cancelled]);
     expect(yield* Queue.take(states)).toBeNull();
     yield* service.update(whenIdle);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
-    // Once that client commits, it is too late to cancel. The update waits again if that fails.
-    const committed = yield* service
-      .commitDesktopUpdate("token")
-      .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+    // The client whose restart was cancelled commits late, and does not disturb the newer one.
+    const token = yield* restartNow;
+    const commit = (value: string) => service.commitDesktopUpdate(value).pipe(Effect.flip);
+    expect((yield* commit(cancelled)).reason).toBe("This desktop update is no longer prepared.");
+    expect(released).not.toContain(token);
+    // From its commit on it is too late to cancel, and a client that reconnects commits it again.
+    const commits = yield* Effect.all([commit(token), commit(token)], {
+      concurrency: "unbounded",
+    }).pipe(Effect.forkScoped({ startImmediately: true }));
     expect(yield* Queue.take(states)).toBeNull();
     yield* service.cancel.pipe(Effect.flip);
+    // If the restart fails, the update waits again.
     yield* Deferred.fail(clientCommit, new ServerSelfUpdateError({ reason: "Not installed." }));
-    yield* Fiber.join(committed);
+    expect((yield* Fiber.join(commits)).map(({ reason }) => reason)).toEqual([
+      "Not installed.",
+      "Not installed.",
+    ]);
     expect(yield* Queue.take(states)).toMatchObject({ threads: 1 });
 
     yield* setRun("thread-1", "completed");

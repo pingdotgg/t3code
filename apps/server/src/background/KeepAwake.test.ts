@@ -305,10 +305,11 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
         updated_at, payload_json
       ) VALUES (${`subagent-${thread}`}, ${thread}, 'node-1', 'codex', 'provider_native',
         'running', ${`${thread}-child`}, ${at}, '{}')`;
-    const insertApproval = (thread: string) =>
+    const insertRequest = (thread: string, answeredBy: "live" | "message" = "live") =>
       sql`INSERT INTO orchestration_v2_projection_runtime_requests (
         runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
-      ) VALUES (${`request-${thread}`}, ${thread}, 'node-1', 'command', 'pending', ${at}, '{}')`;
+      ) VALUES (${`request-${thread}`}, ${thread}, 'node-1', 'command', 'pending', ${at},
+        ${JSON.stringify({ responseCapability: { type: answeredBy } })})`;
 
     // A restart cuts none of these: they ended, do not start by themselves, or nobody waits on them.
     yield* insertRun("finished", "completed");
@@ -323,6 +324,8 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
     yield* insertRun("running", "running");
     // The same thread's background work does not count twice.
     yield* insertTasks("running", { kind: "subagent", taskId: "task-1" });
+    // It works past this question.
+    yield* insertRequest("running", "message");
     expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 2, needsInput: 0 });
 
     // The turn ended, and its provider reports the subagent only as a subagent.
@@ -330,11 +333,11 @@ it.effect("a restart waits for what it would cut off, and says how much of it ne
     yield* insertSubagent("subagent");
     expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 0 });
     // A Codex subagent asks in its own thread.
-    yield* insertApproval("subagent-child");
+    yield* insertRequest("subagent-child");
     expect(yield* KeepAwake.restartBlockers).toEqual({ threads: 3, needsInput: 1 });
 
     yield* insertRun("approval", "running");
-    yield* insertApproval("approval");
+    yield* insertRequest("approval");
     yield* insertTasks("sign-in", {
       kind: "command",
       taskId: "task-2",

@@ -277,22 +277,39 @@ export const make = Effect.fn("cloud.scheduled_server_update.make")(function* ()
     );
   }, requests.withPermits(1));
 
-  const commitDesktopUpdate = Effect.fnUntraced(function* (token: string) {
-    // One at a time with Cancel, so the desktop app gets this or the revoked token, never both.
-    const putBack = yield* Effect.suspend(() => {
-      if (clientToken === token) clientToken = undefined;
-      return takeOver;
-    }).pipe(
-      Effect.tap(() => Effect.sync(() => (restarting = true))),
-      requests.withPermits(1),
-    );
-    return yield* selfUpdate.commitDesktopUpdate(token).pipe(
-      Effect.onError(() => {
-        restarting = false;
-        return putBack;
-      }),
-    );
-  });
+  /** The desktop restart a client committed. */
+  let committed:
+    | { readonly token: string; readonly result: Fiber.Fiber<never, ServerSelfUpdateError> }
+    | undefined;
+  const commitDesktopUpdate = Effect.fnUntraced(
+    function* (token: string) {
+      // A client that reconnects before the app quits asks again.
+      if (committed?.token === token) return committed.result;
+      // Refused here: the desktop app can read this before the message that revoked it.
+      if (clientToken !== token) {
+        return yield* new ServerSelfUpdateError({
+          reason: "This desktop update is no longer prepared.",
+        });
+      }
+      clientToken = undefined;
+      const putBack = yield* takeOver;
+      restarting = true;
+      const result = yield* selfUpdate.commitDesktopUpdate(token).pipe(
+        Effect.tapError(() =>
+          Effect.suspend(() => {
+            restarting = false;
+            committed = undefined;
+            return putBack;
+          }).pipe(requests.withPermits(1)),
+        ),
+        Effect.forkIn(serverScope),
+      );
+      committed = { token, result };
+      return result;
+    },
+    requests.withPermits(1),
+    Effect.flatMap(Fiber.join),
+  );
 
   // A client that goes away must not interrupt a restart, or calling one off, halfway.
   const outliveClient = <A, E>(effect: Effect.Effect<A, E>) =>
