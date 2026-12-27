@@ -172,6 +172,7 @@ export function composerAttachmentInlineUri(
 }
 
 const OWNED_PASTED_IMAGE_DIRECTORY = "t3-composer-paste";
+const ATTACHMENT_COPY_CHUNK_BYTES = 64 * 1024;
 
 // Android's java.net.URI rejects characters expo-file-system leaves unencoded, such as `[` and `]`.
 function safeComposerAttachmentName(name: string): string {
@@ -184,7 +185,7 @@ export async function persistComposerAttachmentFile(
   maxBytes?: number,
 ): Promise<string> {
   const m = await getMessages();
-  const { Directory, File, Paths } = await import("expo-file-system");
+  const { Directory, File, FileMode, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
   const prefix = `${uuidv4()}-`;
@@ -201,6 +202,55 @@ export async function persistComposerAttachmentFile(
     throw new ComposerFileValidationError({
       message: fileAttachmentTooLargeMessage(name, maxBytes, m),
     });
+  }
+  if (
+    maxBytes !== undefined &&
+    (sourceSize === null || (sourceSize === 0 && uri.startsWith("content:")))
+  ) {
+    let reader: ReturnType<typeof source.open> | undefined;
+    try {
+      reader = source.open(FileMode.ReadOnly);
+    } catch {
+      // Some Android content providers only offer a stream; copy() falls back to openInputStream.
+    }
+    if (reader !== undefined) {
+      try {
+        destination.create();
+        const writer = destination.open(FileMode.WriteOnly);
+        try {
+          let copiedBytes = 0;
+          while (true) {
+            const chunk = await reader.readBytes(
+              Math.min(ATTACHMENT_COPY_CHUNK_BYTES, maxBytes - copiedBytes + 1),
+            );
+            if (chunk.byteLength === 0) {
+              break;
+            }
+            copiedBytes += chunk.byteLength;
+            if (copiedBytes > maxBytes) {
+              throw new ComposerFileValidationError({
+                message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+              });
+            }
+            await writer.writeBytes(chunk);
+          }
+        } finally {
+          writer.close();
+        }
+      } catch (error) {
+        try {
+          if (destination.exists) {
+            destination.delete();
+          }
+        } catch (cleanupError) {
+          console.warn("[composer-attachments] could not remove a partial copy", cleanupError);
+        }
+        throw error;
+      } finally {
+        reader.close();
+      }
+      return destination.uri;
+    }
   }
   try {
     await source.copy(destination);
