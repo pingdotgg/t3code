@@ -1419,24 +1419,26 @@ function usageLimitOnDelegatedResult(
   providerInstanceId: ModelSelection["instanceId"],
   now: DateTime.Utc,
 ): "waits" | "free" | null {
-  if (
-    limited?.status !== "failed" ||
-    limited.providerInstanceId !== providerInstanceId ||
-    latestRootProviderFailure(limited, projection.turnItems)?.class !== "usage_limit"
-  ) {
+  if (limited?.status !== "failed" || limited.providerInstanceId !== providerInstanceId) {
     return null;
   }
-  // A refused continuation keeps the arm of the run it continued until the next sweep.
+  const failure = latestRootProviderFailure(limited, projection.turnItems);
+  if (failure?.class !== "usage_limit") return null;
+  const resetAt = usageLimitRecoveryResetAt(limited, projection.runs, projection.turnItems);
   const recovery = projection.thread.limitRecovery;
+  // As the recovery worker: the arm is for this run, or for the run a continuation refused
+  // without a new reset retried. With no retry left, or a new reset, an older arm is spent.
   if (
     recovery?.autoResume === true &&
-    usageLimitContinuationChain(limited, projection.runs).some((run) => run.id === recovery.runId)
+    resetAt !== null &&
+    (recovery.runId === limited.id ||
+      (resetAt !== failure.resetAt && recovery.runId === limited.usageLimitContinuationOfRunId))
   ) {
     return "waits";
   }
   if (isDelegatedAppThread(projection.thread)) return "free";
-  const resetAt = usageLimitRecoveryResetAt(limited, projection.runs, projection.turnItems);
-  if (resetAt === null) return null;
+  // Recovery gave up on a refused continuation: nothing resumes the thread any more.
+  if (resetAt === null) return limited.usageLimitContinuationOfRunId === undefined ? null : "free";
   return Date.parse(resetAt) > DateTime.toEpochMillis(now) ? "waits" : "free";
 }
 

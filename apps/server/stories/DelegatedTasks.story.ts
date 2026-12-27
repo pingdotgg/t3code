@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  latestExecutedRun,
+  usageLimitRecoveryResetAt,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -600,11 +604,22 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       label: autoResume ? "arm resume at reset" : "resume at reset",
       threadId: thread,
       build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
-        const shell = ProjectionStore.threadShellFromProjection(
-          yield* projectionOf(ctx.orchestrator, threadId),
-        );
+        const projection = yield* projectionOf(ctx.orchestrator, threadId);
+        const latest = latestExecutedRun(projection.runs);
+        // The worker's query adds a refused continuation's retry time and the run it retried.
+        const candidate = {
+          ...ProjectionStore.threadShellFromProjection(projection),
+          usageLimitResetAt: usageLimitRecoveryResetAt(
+            latest,
+            projection.runs,
+            projection.turnItems,
+          ),
+          ...(latest?.usageLimitContinuationOfRunId === undefined
+            ? {}
+            : { refusedContinuationOfRunId: latest.usageLimitContinuationOfRunId }),
+        };
         const now = DateTime.toEpochMillis(yield* DateTime.now);
-        const command = limitRecoveryCommand(shell, autoResume, now);
+        const command = limitRecoveryCommand(candidate, autoResume, now);
         assert.isNotNull(command);
         return command;
       }),
@@ -705,6 +720,72 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(parent, ["failed", "failed", "queued"]),
+
+        recover(parent, true),
+        Story.advance("3 minutes"),
+        recover(parent, false),
+        Story.turnStarts(parent, /Continue where you left off/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /CHILD_DONE/),
+      );
+    },
+  );
+
+  it.effect.each([
+    { limited: "parent", refusal: "with a new reset that has passed" },
+    { limited: "parent", refusal: "until recovery gave up" },
+    { limited: "delegated parent", refusal: "until recovery gave up" },
+  ] as const)(
+    "[#41583] a $limited takes a result once its armed resume was refused $refusal",
+    ({ limited, refusal }) => {
+      const outer = Thread.ref("spent-arm-outer");
+      const parent = Thread.ref("spent-arm-parent");
+      const child = Thread.ref("spent-arm-child");
+      const noReset = { message: "Usage limit reached", class: "usage_limit" as const };
+      return noContinueStory(
+        ...(limited === "parent"
+          ? [Story.runningTurn(parent, "Delegate the work")]
+          : [
+              Story.runningTurn(outer, "Delegate the parent"),
+              Story.when(
+                Thread.delegate(outer, "Delegate the work", {
+                  as: parent,
+                  completionWake: "always",
+                }),
+              ),
+              Story.turnStarts(parent),
+              Story.emit(Provider.turnCompleted(outer)),
+            ]),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        recover(parent, true),
+        Story.advance("61 minutes"),
+        recover(parent, false),
+        Story.turnStarts(parent, /Continue where you left off/),
+        ...(refusal === "with a new reset that has passed"
+          ? [Story.emit(Provider.turnFailed(parent, usageLimit))]
+          : [
+              Story.emit(Provider.turnFailed(parent, noReset)),
+              // The 2, 5 and 15 minute retries are refused too; nothing is armed after the last.
+              ...[1, 2, 3].flatMap(() => [
+                recover(parent, true),
+                Story.advance("16 minutes"),
+                recover(parent, false),
+                ...Story.turnStarts(parent, /Continue where you left off/),
+                Story.emit(Provider.turnFailed(parent, noReset)),
+              ]),
+            ]),
+        Story.advance("2 hours"),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /CHILD_DONE/),
+        ...(limited === "parent"
+          ? []
+          : [
+              Story.emit(Provider.turnFailed(parent, noReset)),
+              ...Story.turnStarts(outer, /Usage limit reached/),
+            ]),
       );
     },
   );
