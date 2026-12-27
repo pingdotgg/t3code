@@ -252,8 +252,7 @@ const CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES = [
 /**
  * The SDK's own spawn forks the whole server on Linux and hands libuv the workspace as cwd, so a
  * mount that stops answering freezes the server. The server's spawner launches the CLI from the
- * process launcher and enters the cwd in the child. On macOS the same SDK hook lets the probe
- * own a process group.
+ * process launcher and enters the cwd in the child.
  */
 function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSignal: AbortSignal) {
   return ({ command, args, cwd, env, signal }: ClaudeSpawnOptions) => {
@@ -277,13 +276,12 @@ function spawnClaudeProbeThroughLauncher(launch: LaunchedChild.Spawn, probeSigna
   };
 }
 
-// The SDK stops the CLI, but macOS security helpers can outlive it waiting for Keychain access.
+// The SDK stops only the CLI; a `security` helper waiting for Keychain access would outlive it.
 const spawnMacClaudeProbe: LaunchedChild.Spawn = (command, args, options) => {
   const child = LaunchedChild.spawnNative(command, args, { ...options, detached: true });
   child.once("exit", () => {
-    if (child.pid === undefined) return;
     try {
-      signalProcessGroup(child.pid, "SIGKILL");
+      signalProcessGroup(child.pid ?? 0, "SIGKILL");
     } catch {}
   });
   return child;
