@@ -119,7 +119,7 @@ function TimelineRow(props: {
   const verbTone = props.verbTone ?? "working";
   const verbColor =
     verbTone === "working"
-      ? theme.primary
+      ? theme.primaryText
       : verbTone === "input"
         ? theme.warningForeground
         : theme.muted;

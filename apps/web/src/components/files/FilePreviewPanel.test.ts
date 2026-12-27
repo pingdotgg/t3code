@@ -555,6 +555,19 @@ describe("document preview contents", () => {
                     "text/markdown": "a".repeat(256_001),
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Math object>",
+                    "text/latex": ["$\\displaystyle ", "x^2$"],
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Latex object>",
+                    "text/latex": "$y$",
+                  },
+                },
+                { data: { "text/plain": "x**2", "text/latex": "$x^{2}$" } },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -616,6 +629,9 @@ describe("document preview contents", () => {
             { kind: "text", text: "**saved markdown**" },
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
+            { kind: "text", text: "$\\displaystyle x^2$" },
+            { kind: "text", text: "$y$" },
+            { kind: "text", text: "x**2" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
@@ -1303,7 +1319,7 @@ describe("document preview contents", () => {
         "one.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="${ops}" xmlns:ops="${ops}"><body>
           <epub:switch>
-            <epub:case required-namespace="${math}"><math xmlns="${math}"><mi>x</mi></math></epub:case>
+            <epub:case required-namespace="${math}"><math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math></epub:case>
             <epub:case required-namespace="${svg}">skip second match</epub:case>
             <epub:default>skip math fallback</epub:default>
           </epub:switch>
@@ -1318,7 +1334,9 @@ describe("document preview contents", () => {
         </body></html>`,
       );
     const page = await (await openEpub(archive)).page(0);
-    expect(page.html).toContain(`<math xmlns="${math}"><mi>x</mi></math>`);
+    expect(page.html).toContain(
+      `<math xmlns="${math}"><mpadded voffset="6pt"><mi>x</mi></mpadded></math>`,
+    );
     expect(page.html).toContain(
       `<svg xmlns="${svg}"><switch><text>SVG switch</text></switch></svg>`,
     );
@@ -1738,8 +1756,9 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
-  it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
+  it("keeps the SVG attributes Inkscape and Cairo text needs in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
+    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1751,12 +1770,14 @@ describe("document preview contents", () => {
       )
       .file(
         "a.xhtml",
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text></svg></body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text xml:space="preserve" x="0" y="15"><tspan x="0" y="15">Total:    42</tspan></text><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 0 Z"/></symbol></svg></body></html>`,
       );
     const book = await openEpub(archive);
-    expect((await book.page(0)).html).toContain(
+    const { html } = await book.page(0);
+    expect(html).toContain(
       '<text x="0" y="15" xml:space="preserve"><tspan x="0" y="15">Total:    42</tspan></text>',
     );
+    expect(html).toContain('<symbol id="glyph0-1" overflow="visible">');
   });
 
   it("names an EPUB chapter from the alt text of an image heading", async () => {
