@@ -1245,7 +1245,10 @@ export function createDeviceStreamClient(
       ),
     );
     if (request.signal.aborted) return;
-    iosApp = Option.isSome(foreground) ? `${deviceId} ${foreground.value.pid}` : null;
+    // The device's own URL, because hosts can have the same device and process IDs.
+    iosApp = Option.isSome(foreground)
+      ? `${access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
+      : null;
     unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
@@ -1256,6 +1259,8 @@ export function createDeviceStreamClient(
         unconfirmedIosApp = iosApp;
       }
     }
+    // Apps share a layout unless the user switched keyboards, so after a failed lookup the last one
+    // is a better guess than key positions.
     iosKeyboardLayout = layout === undefined ? (iosKeyboardLayout ?? null) : layout;
     iosKeyboardRequest = null;
     runWaitingInput();
@@ -1584,15 +1589,23 @@ export function createDeviceStreamClient(
     return true;
   };
 
+  const tapByPosition = (event: KeyboardEvent) => {
+    const usage = hidUsageForCode(event.code);
+    iosKeyboard.keyDown(event, usage, event.key, null);
+    iosKeyboard.keyUp(event, usage);
+  };
+
   // A Mac browser can leave the accent out of the typed text. A dead key the simulator has in the
   // same place then adds it there.
   const tapSimulatorDeadKey = (event: KeyboardEvent | null, character: string) => {
-    if (!event || platform !== "ios" || !isMacPlatform(navigator.platform)) return;
+    if (!event || platform !== "ios") return;
+    // The dead key went down before its app turned out to have no known layout.
+    if (iosKeyboardLayout === null) return tapByPosition(event);
+    if (!isMacPlatform(navigator.platform)) return;
     const usage = hidUsageForCode(event.code);
     const key = usage !== null && { usage, shift: event.shiftKey, option: event.altKey };
     if (!key || !/^[a-z ]$/i.test(character) || !iosKeyboardLayout?.isDeadKey(key)) return;
-    iosKeyboard.keyDown(event, usage, event.key, null);
-    iosKeyboard.keyUp(event, usage);
+    tapByPosition(event);
   };
 
   const sendKeyDown = (event: KeyboardEvent, character: string) => {
@@ -1718,12 +1731,17 @@ export function createDeviceStreamClient(
     },
     typeText: (text) => {
       if (!avcc) sendText(text);
-      else
+      else {
+        const keys = [deadKeyBefore, accentedKey];
         runInOrder(() => {
-          if (!iosKeyboardLayout) return;
+          if (!iosKeyboardLayout) {
+            for (const key of keys) if (key) tapByPosition(key);
+            return;
+          }
           iosKeyboard.typeText(text, iosKeyboardLayout);
           void confirmIosKeyboardLayout();
         }, true);
+      }
     },
     releaseKeys: () =>
       runInOrder(() => {

@@ -283,7 +283,7 @@ describe("iOS key protocol", () => {
       foregroundPid = app;
       client.sendTouch("begin", 0, 0);
     };
-    const setKeys = (changed: DeviceKeyboardKeys) => {
+    const setKeys = (changed: DeviceKeyboardKeys | null) => {
       keys = changed;
     };
     return { client, key, tap, readPackets, setInputAvailable, openApp, setKeys, pid };
@@ -468,11 +468,30 @@ describe("iOS key protocol", () => {
   });
 
   it("keeps key positions for a simulator whose layout is not known", async () => {
-    const { client, key, tap } = await connectKeyboard(null);
+    const { client, key, tap, readPackets, openApp, setKeys } = await connectKeyboard(null);
     try {
       expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
       expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
       expect(key("down", "KeyE", "e")).toEqual(["+8"]);
+      key("up", "KeyE", "e");
+
+      for (const typeAccent of [
+        () => key("press", "KeyE", "\u00ea"),
+        () => client.typeText("\u00ea"),
+      ]) {
+        setKeys(US_KEYS);
+        openApp((lastPid += 1));
+        tap("KeyQ", "a");
+        await vi.waitFor(() => expect(readPackets()).toEqual(["+4", "-4"]));
+        // This key goes down before the app's layout is asked for.
+        setKeys(null);
+        openApp((lastPid += 1));
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        expect(key("down", "KeyE", "e")).toEqual([]);
+        typeAccent();
+        key("up", "KeyE", "e");
+        await vi.waitFor(() => expect(readPackets()).toEqual(["+2f", "-2f", "+8", "-8"]));
+      }
     } finally {
       client.stop();
     }
