@@ -6,7 +6,7 @@ import { apiKey } from "@better-auth/api-key";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2";
 import { oauthDeviceAuthorization, oauthProvider } from "@better-auth/oauth-provider";
 import { betterAuth, type BetterAuthPlugin, type GenericEndpointContext } from "better-auth";
-import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { admin, bearer, jwt, organization } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 import { defaultRoles, memberAc } from "better-auth/plugins/organization/access";
@@ -75,7 +75,7 @@ export const findPendingInvitation = async (db: CloudDatabase, id: string) => {
 const auditedRequest = new NodeAsyncHooks.AsyncLocalStorage<{
   readonly headers: Headers;
   readonly path: string;
-  actorUserId?: string | undefined;
+  readonly actorUserId: string | undefined;
   /** The instance admin invited this address, which vouches that it belongs to the invitee. */
   invitedByAdmin?: boolean;
 }>();
@@ -135,11 +135,8 @@ export const makeAuth = (
     },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        const request = auditedRequest.getStore();
-        if (request && ctx.path.startsWith("/organization/")) {
-          request.actorUserId = (await getSessionFromCtx(ctx))?.user.id;
-        }
         if (ctx.path !== "/sign-up/email") return;
+        const request = auditedRequest.getStore();
         const invitationId = ctx.headers?.get(INVITATION_HEADER);
         const invitation = invitationId ? await findPendingInvitation(db, invitationId) : undefined;
         const email = typeof ctx.body?.email === "string" ? ctx.body.email : "";
@@ -394,10 +391,17 @@ export const makeAuth = (
   });
   return {
     ...auth,
-    handler: (request: Request) =>
-      auditedRequest.run({ headers: request.headers, path: new URL(request.url).pathname }, () =>
+    handler: async (request: Request) => {
+      const { headers } = request;
+      const path = new URL(request.url).pathname;
+      // Asked here because our own hooks run before the plugin that reads bearer tokens.
+      const session = path.startsWith("/api/auth/organization/")
+        ? await auth.api.getSession({ headers, query: { disableRefresh: true } })
+        : null;
+      return auditedRequest.run({ headers, path, actorUserId: session?.user.id }, () =>
         auth.handler(request),
-      ),
+      );
+    },
   };
 };
 export type CloudAuth = ReturnType<typeof makeAuth>;
