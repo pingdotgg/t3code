@@ -917,7 +917,7 @@ export function UsageLimitsPooled({
                     className="flex justify-between gap-3 text-sm text-muted-foreground"
                   >
                     <span>{window.label}</span>
-                    <span className="text-end">
+                    <span className="shrink-9999 text-end wrap-normal">
                       <span className="whitespace-nowrap">
                         {showUsed
                           ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
