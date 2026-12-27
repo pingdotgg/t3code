@@ -1,3 +1,4 @@
+import { agentActivitySummary } from "@t3tools/client-runtime/state/agent-activity-summary";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
@@ -358,11 +359,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
         const { aggregate } = snapshot;
         const props = {
           text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), m),
-          title: aggregate.title,
-          subtitle: aggregate.subtitle,
-          activeCount: aggregate.activeCount,
-          updatedAt: aggregate.updatedAt,
-          activities: aggregate.activities,
+          ...agentActivitySummary(aggregate),
         };
         const startedId = await platform
           .startAgentLiveActivity(
@@ -415,6 +412,7 @@ export function armLiveActivityForLocalWork(input: {
         title: "T3 Code",
         subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
+        attentionCount: 0,
         updatedAt: nowIso,
         activities: [
           {

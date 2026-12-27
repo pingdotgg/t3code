@@ -67,6 +67,7 @@ struct AgentActivityRow: Codable, Hashable, Sendable, Identifiable {
   var deepLink: String
 
   var id: String { "\(environmentId):\(threadId):\(phase):\(status)" }
+  var needsAttention: Bool { phase == "waiting_for_approval" || phase == "waiting_for_input" }
 }
 
 struct AgentActivityText: Codable, Hashable, Sendable {
@@ -90,8 +91,31 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
   var title: String?
   var subtitle: String?
   var activeCount: Int?
+  var attentionCount: Int?
   var updatedAt: String?
   var activities: [AgentActivityRow]?
+
+  var effectiveAttentionCount: Int {
+    let visible = (activities ?? []).filter(\.needsAttention).count
+    let active = max(0, activeCount ?? visible)
+    guard let total = attentionCount, total >= visible, total <= active,
+      total <= 9_007_199_254_740_991 else { return min(visible, active) }
+    return total
+  }
+}
+
+extension AgentActivityPayload {
+  // A malformed optional count must not discard the rest of a cached or APNs snapshot.
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    text = try fields.decodeIfPresent(AgentActivityText.self, forKey: .text)
+    title = try fields.decodeIfPresent(String.self, forKey: .title)
+    subtitle = try fields.decodeIfPresent(String.self, forKey: .subtitle)
+    activeCount = try fields.decodeIfPresent(Int.self, forKey: .activeCount)
+    attentionCount = try? fields.decode(Int.self, forKey: .attentionCount)
+    updatedAt = try fields.decodeIfPresent(String.self, forKey: .updatedAt)
+    activities = try fields.decodeIfPresent([AgentActivityRow].self, forKey: .activities)
+  }
 }
 
 enum AgentPhaseStyle {

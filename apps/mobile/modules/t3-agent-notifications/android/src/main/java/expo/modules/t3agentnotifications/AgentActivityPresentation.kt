@@ -92,8 +92,9 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
   val phase = activityPhase(data, rows)
   private val activeCount = data["activity_active_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { ActivityPhase.forStatus(it.status)?.finished != true }
-  private val attentionCount = data["activity_attention_count"]?.toIntOrNull()?.coerceAtLeast(0)
-    ?: rows.count { ActivityPhase.forStatus(it.status)?.needsUser == true }
+  private val visibleAttention = rows.count { ActivityPhase.forStatus(it.status)?.needsUser == true }
+  private val attentionCount = data["activity_attention_count"]?.toIntOrNull()
+    ?.takeIf { it in visibleAttention..activeCount } ?: minOf(visibleAttention, activeCount)
   private val failedCount = rows.count { it.status == ActivityPhase.FAILED.status }
   val threadCount =
     activeCount + rows.count { ActivityPhase.forStatus(it.status)?.finished == true }

@@ -12,7 +12,7 @@ function makeAggregate(
   return {
     title: "T3 Code",
     subtitle: "Agent activity",
-    activeCount: activities.filter((r) => r.phase === "running" || r.phase === "starting").length,
+    activeCount: activities.filter((r) => r.phase !== "completed" && r.phase !== "failed").length,
     updatedAt: "2026-12-01T10:00:00.000Z",
     activities,
   };
@@ -44,6 +44,14 @@ describe("agentActivityWidget", () => {
     expect(result.props.activeCount).toBe(1);
     expect(result.props.text?.active["1"]).toBe("1 active");
     expect(result.expiries).toEqual([now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS]);
+
+    const trimmed = buildAgentActivityWidgetPayload(
+      { kind: "snapshot", aggregate: { ...makeAggregate([]), activeCount: 8, attentionCount: 8 } },
+      now,
+    );
+    expect(trimmed.props.attentionCount).toBe(8);
+    expect(trimmed.props.text?.needYou["8"]).toBe("8 need you");
+    expect(trimmed.expiries).toEqual(result.expiries);
   });
 
   it("omits staleness expiry when all rows are terminal", () => {

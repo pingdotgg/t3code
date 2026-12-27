@@ -2,6 +2,7 @@ import type {
   RelayAgentActivityAggregateState,
   RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
+import { isAttentionPhase } from "@t3tools/shared/agentActivity";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
@@ -51,6 +52,7 @@ function terminalAggregateState(state: RelayAgentActivityState): RelayAgentActiv
     title: "T3 Code",
     subtitle: state.phase === "failed" ? "Agent work failed" : "Agent work completed",
     activeCount: 0,
+    attentionCount: 0,
     updatedAt: state.updatedAt,
     activities: [aggregateRowForState(state)],
   });
@@ -108,10 +110,12 @@ export function makeAggregateState(input: {
       title: "T3 Code",
       subtitle: newest.phase === "failed" ? "Agent work failed" : "Agent work completed",
       activeCount: 0,
+      attentionCount: 0,
       updatedAt: newest.updatedAt,
       activities: recentTerminal.slice(0, MAX_ACTIVITY_ROWS).map(aggregateRowForState),
     });
   }
+  const attentionCount = activeStates.filter((state) => isAttentionPhase(state.phase)).length;
   const recentTerminalStates = input.activeStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -128,14 +132,55 @@ export function makeAggregateState(input: {
     title: "T3 Code",
     subtitle: "Agent work in progress",
     activeCount: activeStates.length,
+    attentionCount,
     updatedAt,
     activities: displayedStates.map(aggregateRowForState),
   });
 }
 
 export function activityPhasePriority(phase: RelayAgentActivityState["phase"]): number {
-  if (phase === "waiting_for_approval" || phase === "waiting_for_input") return 0;
+  if (isAttentionPhase(phase)) return 0;
   if (phase === "failed") return 1;
   if (phase === "starting" || phase === "running") return 2;
   return 3;
+}
+
+type ActivityIdentity = Pick<
+  RelayAgentActivityState,
+  "environmentId" | "threadId" | "phase" | "updatedAt"
+>;
+
+function sameActivity(left: ActivityIdentity, right: ActivityIdentity): boolean {
+  return (
+    left.environmentId === right.environmentId &&
+    left.threadId === right.threadId &&
+    left.phase === right.phase &&
+    left.updatedAt === right.updatedAt
+  );
+}
+
+// Hidden rows may expire or lose access in the queue. Refresh the counts only while
+// the preview that determined the queued alert still applies.
+export function currentQueuedAggregate(
+  queued: RelayAgentActivityAggregateState,
+  states: ReadonlyArray<RelayAgentActivityState>,
+  nowMs: number,
+): RelayAgentActivityAggregateState | null {
+  // A terminal publish can show its result alone even when other recent results exist.
+  const result =
+    queued.activeCount === 0 && queued.activities.length === 1 ? queued.activities[0] : null;
+  const current = makeAggregateState({
+    activeStates: states,
+    terminalState: result
+      ? (states.find(
+          (state) => sameActivity(state, result) && isRecentTerminalState(state, nowMs),
+        ) ?? null)
+      : null,
+    nowMs,
+  });
+  return current &&
+    current.activities.length === queued.activities.length &&
+    current.activities.every((row, index) => sameActivity(row, queued.activities[index]!))
+    ? current
+    : null;
 }

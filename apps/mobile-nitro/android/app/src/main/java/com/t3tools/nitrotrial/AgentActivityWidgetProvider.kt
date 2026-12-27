@@ -85,11 +85,19 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
     }
     rows.sortBy { phasePriority(it.phase) }
 
-    val attentionCount = rows.count {
+    val visibleAttention = rows.count {
       it.phase == "waiting_for_approval" || it.phase == "waiting_for_input"
     }
     val workingCount = rows.count { it.phase == "running" || it.phase == "starting" }
-    val activeCount = payload?.optInt("activeCount", workingCount) ?: workingCount
+    val activeCount = payload?.optInt("activeCount", workingCount + visibleAttention)
+      ?.coerceAtLeast(0) ?: 0
+    val total = (payload?.opt("attentionCount") as? Number)?.toDouble()
+    val attentionCount = when {
+      stale -> 0
+      total != null && total % 1 == 0.0 && total >= visibleAttention && total <= activeCount ->
+        total.toInt()
+      else -> minOf(visibleAttention, activeCount)
+    }
 
     val summary = when {
       attentionCount > 0 ->
@@ -130,7 +138,9 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
         views.addView(R.id.activity_widget_rows, rowView)
       }
     } else {
-      val emptyMsg = if (payload != null) {
+      val emptyMsg = if (stale && activeCount > 0) {
+        outOfDateLabel
+      } else if (payload != null) {
         payload.optString("subtitle").takeIf { it.isNotBlank() }
           ?: textObj?.optString("noActiveAgents")?.takeIf { it.isNotBlank() }
           ?: "No active agents"

@@ -138,6 +138,7 @@
     "./relay": "./src/relay/index.ts",
     "./state/revisionedQuery": "./src/state/revisionedQuery.ts",
     "./state/auth": "./src/state/auth.ts",
+    "./state/agent-activity-summary": "./src/state/agentActivitySummary.ts",
     "./state/asset-image-cache-key": "./src/state/assetImageCacheKey.ts",
     "./state/assets": "./src/state/assets.ts",
     "./state/attachments": "./src/state/attachments.ts",

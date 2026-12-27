@@ -10,6 +10,7 @@ import {
   RelayAgentAwarenessPreferences as RelayAgentAwarenessPreferencesSchema,
   RelayDeliveryKind as RelayDeliveryKindSchema,
 } from "@t3tools/contracts/relay";
+import { agentActivityAttentionCount } from "@t3tools/shared/agentActivity";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,10 +25,13 @@ import * as Stream from "effect/Stream";
 import {
   isExpiredAgentActivityState,
   notificationForActivity,
-  sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  currentQueuedAggregate,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -149,12 +153,6 @@ function parsePreferences(value: string): RelayAgentAwarenessPreferences | null 
   return Option.getOrNull(decodeRelayAgentAwarenessPreferencesJson(value));
 }
 
-function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
-  return aggregate.activities.some(
-    (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
-  );
-}
-
 function shouldUpdateLiveActivity(input: {
   readonly previousAggregate: RelayAgentActivityAggregateState | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
@@ -170,7 +168,11 @@ function shouldUpdateLiveActivity(input: {
   if (input.previousAggregate.activeCount !== input.nextAggregate.activeCount) {
     return true;
   }
-  if (aggregateNeedsAttention(input.nextAggregate)) {
+  const attentionCount = agentActivityAttentionCount(input.nextAggregate);
+  if (
+    attentionCount !== agentActivityAttentionCount(input.previousAggregate) ||
+    attentionCount > 0
+  ) {
     return true;
   }
   // Phase and row changes may be the last update until the next transition.
@@ -579,32 +581,18 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
+  const recheckAggregate = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly nowMs: number;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
-      Effect.map((currentStates) => {
-        const currentByThread = new Map(
-          currentStates.map((current) => [
-            `${current.environmentId}\u0000${current.threadId}`,
-            current,
-          ]),
-        );
-        return input.aggregate.activities.every((row) => {
-          const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
-          return (
-            current !== undefined &&
-            current.phase === row.phase &&
-            current.updatedAt === row.updatedAt
-          );
-        });
-      }),
+      Effect.map((states) => currentQueuedAggregate(input.aggregate, states, input.nowMs)),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
           cause,
           userId: input.userId,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -661,8 +649,6 @@ const make = Effect.gen(function* () {
     });
     let deliveryTarget = input.target;
     const now = yield* DateTime.now;
-    const aggregate =
-      input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
     const recoverTransportError = (cause: Apns.ApnsError) =>
       recoverApnsDeliveryTransportError(
@@ -709,9 +695,25 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const preferences = parsePreferences(currentTarget.preferences_json);
+    const aggregate =
+      input.aggregate === null
+        ? null
+        : yield* recheckAggregate({
+            userId: input.target.user_id,
+            aggregate: input.aggregate,
+            nowMs: now.epochMilliseconds,
+          });
+    if (
+      (input.aggregate !== null && aggregate === null) ||
+      (input.kind === "live_activity_update" && preferences?.liveActivitiesEnabled === false) ||
+      (input.kind === "live_activity_end" && aggregate !== null && aggregate.activeCount > 0)
+    ) {
+      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
     if (alert) {
       const queuedAlert = alert;
-      const preferences = parsePreferences(currentTarget.preferences_json);
       const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
@@ -743,22 +745,12 @@ const make = Effect.gen(function* () {
                 })
               : null));
     }
-    if (
-      aggregate !== null &&
-      !(yield* aggregateRowsAreCurrent({
-        userId: input.target.user_id,
-        aggregate,
-      }))
-    ) {
-      yield* completeJob({ apnsReason: "Stale agent activity state skipped." });
-      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
-    }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
     if (
       input.kind === "live_activity_end" &&
       aggregate === null &&
-      parsePreferences(currentTarget.preferences_json)?.liveActivitiesEnabled !== false &&
+      preferences?.liveActivitiesEnabled !== false &&
       (yield* userHasContentToShow(input.target.user_id))
     ) {
       yield* completeJob({ apnsReason: "Stale APNs end job skipped." });

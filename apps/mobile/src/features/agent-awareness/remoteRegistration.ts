@@ -17,6 +17,7 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
+import { agentActivitySummary } from "@t3tools/client-runtime/state/agent-activity-summary";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
@@ -550,6 +551,7 @@ async function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
         title: "T3 Code",
         subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
+        attentionCount: 0,
         updatedAt: nowIso,
         activities: [
           {
@@ -1173,11 +1175,7 @@ export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
                   Math.max(aggregate.activeCount, aggregate.activities.length),
                   m,
                 ),
-                title: aggregate.title,
-                subtitle: aggregate.subtitle,
-                activeCount: aggregate.activeCount,
-                updatedAt: aggregate.updatedAt,
-                activities: aggregate.activities,
+                ...agentActivitySummary(aggregate),
               },
               liveActivityStaleDate(),
             ),

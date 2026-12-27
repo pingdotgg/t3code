@@ -16,6 +16,7 @@ struct AgentActivityTimelineProvider: TimelineProvider {
         title: "T3 Code",
         subtitle: "No active agents",
         activeCount: 0,
+        attentionCount: 0,
         updatedAt: nil,
         activities: []
       )
@@ -23,8 +24,9 @@ struct AgentActivityTimelineProvider: TimelineProvider {
   }
 
   func getSnapshot(in context: Context, completion: @escaping (AgentActivityEntry) -> Void) {
-    let payload = WidgetAppGroup.readJSON(AgentActivityPayload.self, forKind: "AgentActivity")
-    completion(AgentActivityEntry(date: Date(), payload: payload))
+    getTimeline(in: context) { timeline in
+      completion(timeline.entries.first ?? placeholder(in: context))
+    }
   }
 
   func getTimeline(
@@ -39,7 +41,8 @@ struct AgentActivityTimelineProvider: TimelineProvider {
     }
 
     let rows = payload.activities ?? []
-    let hasInFlight = rows.contains { $0.phase != "completed" && $0.phase != "failed" }
+    let hasInFlight = (payload.activeCount ?? 0) > 0 ||
+      rows.contains { $0.phase != "completed" && $0.phase != "failed" }
     guard hasInFlight else {
       completion(
         Timeline(entries: [AgentActivityEntry(date: now, payload: payload)], policy: .never)
@@ -47,9 +50,11 @@ struct AgentActivityTimelineProvider: TimelineProvider {
       return
     }
 
-    let updatedDate = payload.updatedAt.flatMap { ISO8601DateFormatter().date(from: $0) } ?? now
+    let updatedDate = payload.updatedAt.flatMap(HomeWidgetDates.parse) ?? now
     let staleAt = updatedDate.addingTimeInterval(agentActivityStaleAfterSeconds)
     var stalePayload = payload
+    stalePayload.attentionCount = 0
+    stalePayload.subtitle = payload.text?.outOfDate ?? "Out of date"
     stalePayload.activities = AgentPhaseStyle.staleRows(
       rows,
       outOfDateLabel: payload.text?.outOfDate ?? "Out of date"
@@ -106,9 +111,7 @@ private struct AgentActivityWidgetView: View {
       AgentPhaseStyle.priority($0.phase) < AgentPhaseStyle.priority($1.phase)
     }
     let shown = Array(rows.prefix(accessory || small ? 2 : 4))
-    let attentionCount = rows.filter {
-      $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
-    }.count
+    let attentionCount = props?.effectiveAttentionCount ?? 0
     let workingCount = rows.filter { $0.phase == "running" || $0.phase == "starting" }.count
     let activeCount = props?.activeCount ?? workingCount
 

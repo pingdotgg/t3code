@@ -44,6 +44,7 @@ describe("shared agent activity policy", () => {
       const next = aggregate([...running, waiting]);
       expect(next.activities[0]?.threadId).toBe(state.threadId);
       expect(next.activeCount).toBe(6);
+      expect(next.attentionCount).toBe(1);
       expect(next.activities).toHaveLength(5);
       expect(
         attentionTransitionRows({
@@ -121,7 +122,7 @@ describe("shared agent activity policy", () => {
       terminalState,
       nowMs: 3 * hourMs,
     });
-    expect(next?.activeCount).toBe(0);
+    expect(next).toMatchObject({ activeCount: 0, attentionCount: 0 });
     expect(next?.activities).toMatchObject([{ phase: "completed" }]);
   });
 
@@ -164,6 +165,7 @@ describe("shared agent activity policy", () => {
     });
     expect(next).toMatchObject({
       activeCount: 0,
+      attentionCount: 0,
       subtitle: "Agent work completed",
       activities: [{ phase: "completed", status: "Done" }],
     });
@@ -201,7 +203,12 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
 
     const doneRow = { ...base.activities[0]!, phase: "completed" as const, status: "Done" };
-    const next = { ...base, activeCount: 0, activities: [attentionRow, doneRow] };
+    const next = {
+      ...base,
+      activeCount: 1,
+      attentionCount: 1,
+      activities: [attentionRow, doneRow],
+    };
     expect(
       AgentActivityAlerts.alertForNewlyTerminal({
         previousAggregate: base,
@@ -220,18 +227,21 @@ describe("shared agent activity policy", () => {
     ).toBeNull();
   });
 
-  it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {
+  it("keeps full totals for eight waiting agents while fitting five Unicode rows and an alert in FCM", () => {
     const longTitle = '🤖漢字"\\'.repeat(30);
-    const fiveRows = aggregate(
-      Array.from({ length: 5 }, (_, i) => ({
+    const summary = aggregate(
+      Array.from({ length: 8 }, (_, i) => ({
         ...state,
         threadId: ThreadId.make(`thread-${i}`),
+        phase: i % 2 ? "waiting_for_approval" : "waiting_for_input",
         threadTitle: longTitle,
         projectTitle: longTitle,
       })),
     );
+    expect(summary).toMatchObject({ activeCount: 8, attentionCount: 8 });
+    expect(summary.activities).toHaveLength(5);
     const data = fitFcmData({
-      ...androidActivityData(fiveRows),
+      ...androidActivityData(summary),
       t3_kind: "agent_activity",
       device_id: "d".repeat(128),
       user_id: "u".repeat(128),
@@ -245,7 +255,11 @@ describe("shared agent activity policy", () => {
     expect(data.alert_path).toBe("/threads/env/thread");
     expect(data.activity_path).toBe("/threads/env/thread");
     expect(data.alert_id).toBe("a".repeat(64));
-    expect(data.activity_line_4).toContain("Working\t");
+    expect(data.activity_line_4).toContain("Input\t");
+    expect(data.activity_line_5).toBeUndefined();
+    expect(data.activity_attention_count).toBe("8");
+    expect(data.activity_chip).toBe("Review");
+    expect(data.activity_title).toBe("8 active agents · 8 need attention");
     for (const value of Object.values(data)) {
       expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
     }

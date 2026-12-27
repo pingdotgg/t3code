@@ -69,6 +69,7 @@ export interface AgentActivityProps {
   readonly title: string;
   readonly subtitle: string;
   readonly activeCount: number;
+  readonly attentionCount?: number;
   readonly updatedAt: string;
   readonly activities: ReadonlyArray<AgentActivityRowProps>;
 }
@@ -139,6 +140,16 @@ function AgentActivity(
   const attentionRows = activities.filter(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
   );
+  // APNs and legacy cached layouts can bypass the app's snapshot mapper.
+  const total = props.attentionCount;
+  const attentionCount = environment.isStale
+    ? 0
+    : total !== undefined &&
+        Number.isSafeInteger(total) &&
+        total >= attentionRows.length &&
+        total <= props.activeCount
+      ? total
+      : Math.min(attentionRows.length, props.activeCount);
   const attentionRow = attentionRows[0];
   const failedRow = activities.find((row) => row.phase === "failed");
   const heroRow = attentionRow ?? failedRow ?? row0;
@@ -163,17 +174,33 @@ function AgentActivity(
       : (text?.activeAgents[String(props.activeCount)] ??
         `${props.activeCount} active ${agentWord}`);
   const attentionSuffix =
-    attentionRows.length > 0
-      ? (text?.needAttention[String(attentionRows.length)] ??
-        `${attentionRows.length} need${attentionRows.length === 1 ? "s" : ""} attention`)
+    attentionCount > 0
+      ? (text?.needAttention[String(attentionCount)] ??
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`)
       : "";
   const activeLabel = allDone
     ? doneLabel
     : environment.isStale
       ? (text?.outOfDate ?? "Out of date")
       : (text?.active[String(props.activeCount)] ?? `${props.activeCount} active`);
-  const showCompactGlyph = !attentionRow && !failedRow && !allDone && !environment.isStale;
+  const showCompactGlyph = attentionCount === 0 && !failedRow && !allDone && !environment.isStale;
   const summary = attentionSuffix || activeLabel;
+  const compactLabel = () => {
+    if (attentionCount === 1 && attentionRow) {
+      return attentionRow.phase === "waiting_for_approval"
+        ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
+          (text?.approval ?? "Approval")
+        : // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
+          (text?.input ?? "Input");
+    }
+    if (attentionCount > 0) {
+      return (
+        text?.needYou[String(attentionCount)] ??
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} you`
+      );
+    }
+    return failedRow && !environment.isStale ? doneLabel : activeLabel;
+  };
 
   // Widget taps target the containing app, so its production scheme is safe in every build.
   const rowDeepLink = (row: AgentActivityRowProps | undefined): string | null =>
@@ -335,7 +362,7 @@ function AgentActivity(
               lineLimit(1),
             ]}
           >
-            {attentionRows.length > 0 ? summary : activeLabel}
+            {summary}
           </Text>
           <Spacer minLength={6} />
         </HStack>
@@ -382,16 +409,7 @@ function AgentActivity(
           ...linkModifiers,
         ]}
       >
-        {attentionRow
-          ? attentionRow.phase === "waiting_for_approval"
-            ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.approval ?? "Approval")
-            : // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.input ?? "Input")
-          : failedRow
-            ? // oxlint-disable-next-line t3code/no-untranslated-copy -- fallback for a Live Activity without translated text
-              (text?.failed ?? "Failed")
-            : activeLabel}
+        {compactLabel()}
       </Text>
     ),
     minimal: heroRow

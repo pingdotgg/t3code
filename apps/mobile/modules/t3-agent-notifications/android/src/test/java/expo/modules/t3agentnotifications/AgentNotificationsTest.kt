@@ -357,6 +357,11 @@ class AgentNotificationsTest : AgentNotificationsFixture() {
       shadowOf(next.actions[0].actionIntent).savedIntent.dataString
     )
     assertEquals("Answer", next.extras.getString(NotificationCompat.EXTRA_SHORT_CRITICAL_TEXT))
+
+    val preview = data + (0..4).associate { "activity_line_$it" to "Input\tTask $it\tProject" }
+    val full = preview + ("activity_attention_count" to "8")
+    assertEquals("8 need you", ActivityPresentation(full, true).summary)
+    assertEquals("5 need you", ActivityPresentation(preview, true).summary)
   }
 
   @Test

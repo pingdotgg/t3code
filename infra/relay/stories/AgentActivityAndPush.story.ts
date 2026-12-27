@@ -293,6 +293,71 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     },
   );
 
+  it.effect(
+    "silently refreshes hidden waits and removes revoked rows from queued APNs totals",
+    () => {
+      const user = Story.User.ref("user_counts");
+      const box = Story.Host.ref("env-visible");
+      const other = Story.Host.ref("env-hidden");
+      const phone = Story.Device.ios("ios-counts", { label: "iPhone", pushToken: "push-counts" });
+      const older = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME - 60_000));
+      const hidden = (phase: "running" | "waiting_for_input") =>
+        Story.Host.publishActivity(other, "thread-0", { phase, updatedAt: older });
+      const expectCounts = (activeCount: number, attentionCount: number) => [
+        Story.drainApns(),
+        Story.expect(
+          `card and delivery baseline show ${attentionCount} of ${activeCount}`,
+          ({ ctx }) =>
+            Effect.gen(function* () {
+              expect(ctx.http.apnsRequests).toHaveLength(1);
+              const aps = decodeJson(ctx.http.apnsRequests[0]!.bodyText).aps as {
+                readonly "content-state": { readonly props: string };
+              };
+              expect(aps).not.toHaveProperty("alert");
+              const sent = decodeJson(aps["content-state"].props);
+              expect(sent).toMatchObject({ activeCount, attentionCount });
+              expect(sent.activities).toHaveLength(5);
+              const [card] = yield* Effect.promise(() =>
+                ctx.db.select().from(RelaySchema.relayLiveActivities),
+              );
+              expect(card?.lastAggregateJson).toEqual(sent);
+            }),
+        ),
+        Story.External.clearRecorded("apns"),
+      ];
+
+      return story(
+        Story.User.link(user, box, { managedTunnelsEnabled: false }),
+        Story.User.link(user, other, { managedTunnelsEnabled: false }),
+        Array.from({ length: 5 }, (_, i) =>
+          Story.Host.publishActivity(box, `thread-${i}`, { phase: "waiting_for_input" }),
+        ),
+        hidden("running"),
+        Story.User.registerDevice(user, phone),
+        Story.User.registerLiveActivity(user, phone, "la-counts"),
+        expectCounts(6, 5),
+        hidden("running"),
+        Story.expect("an unchanged snapshot queues nothing", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs).toHaveLength(0);
+        }),
+        hidden("waiting_for_input"),
+        expectCounts(6, 6),
+        hidden("running"),
+        expectCounts(6, 5),
+        hidden("waiting_for_input"),
+        Story.User.unlink(user, other),
+        expectCounts(5, 5),
+        Story.Host.publishActivity(box, "thread-0", { phase: "running" }),
+        Story.User.unlink(user, box),
+        Story.drainApns(),
+        Story.expect("a revoked preview is discarded", ({ ctx, lastApnsBatch }) => {
+          expect(lastApnsBatch).toHaveLength(1);
+          expect(ctx.http.apnsRequests).toHaveLength(0);
+        }),
+      );
+    },
+  );
+
   it.effect("alerts once for a result that is a Live Activity's first content", () => {
     const alice = Story.User.ref("user_first_result");
     const box = Story.Host.ref("env-first-result");

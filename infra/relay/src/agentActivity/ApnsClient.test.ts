@@ -144,10 +144,13 @@ describe("ApnsClient", () => {
       const apns = yield* ApnsClient.ApnsClient;
       const longState = sanitizeAgentActivityAggregateState({
         ...state,
-        activeCount: 5,
+        activeCount: 8,
+        attentionCount: 8,
         activities: ["a", "b", "c", "d", "e"].map((id) => ({
           ...state.activities[0]!,
           threadId: ThreadId.make(id),
+          phase: "waiting_for_input",
+          status: "Input",
           projectTitle: "界".repeat(200),
           threadTitle: "界".repeat(200),
         })),
@@ -168,6 +171,26 @@ describe("ApnsClient", () => {
       const sent = JSON.parse(payload.aps["content-state"].props) as typeof longState;
       expect(sent.activities.map((row) => row.threadId)).toEqual(["a", "b", "c", "d", "e"]);
       expect(sent.activities[0]?.threadTitle).toMatch(/^界+\.\.\.$/);
+      const trimmed = apns.makeLiveActivityRequest({
+        event: "update",
+        token: "token",
+        state: {
+          ...longState,
+          activities: longState.activities.map((row) => ({
+            ...row,
+            deepLink: "/" + "界".repeat(500),
+          })),
+        },
+        nowEpochSeconds: 0,
+        nowIso: DateTime.formatIso(now),
+      });
+      expect(
+        new TextEncoder().encode(JSON.stringify(trimmed.payload)).byteLength,
+      ).toBeLessThanOrEqual(4096);
+      const content = (trimmed.payload as typeof payload).aps["content-state"];
+      const preview = JSON.parse(content.props) as typeof longState;
+      expect(preview.activities.length).toBeLessThan(5);
+      expect(preview).toMatchObject({ activeCount: 8, attentionCount: 8 });
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -1,3 +1,4 @@
+import { agentActivitySummary } from "@t3tools/client-runtime/state/agent-activity-summary";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { msg, part, plural } from "gt-i18n";
 
@@ -47,6 +48,7 @@ export interface AgentActivityProps {
   readonly title: string;
   readonly subtitle: string;
   readonly activeCount: number;
+  readonly attentionCount?: number;
   readonly updatedAt: string;
   readonly activities: ReadonlyArray<AgentActivityRowProps>;
 }
@@ -145,6 +147,7 @@ export function buildAgentActivityWidgetPayload(
                 ? resolve(msg("Loading agents…"))
                 : resolve(msg("No active agents")),
         activeCount: 0,
+        attentionCount: 0,
         updatedAt,
         activities: [],
       },
@@ -155,17 +158,10 @@ export function buildAgentActivityWidgetPayload(
   const { aggregate } = source;
   const props: AgentActivityProps = {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
+    ...agentActivitySummary(aggregate),
   };
-  const hasInFlight = props.activities.some(
-    (row) => row.phase !== "completed" && row.phase !== "failed",
-  );
   return {
     props,
-    expiries: hasInFlight ? [now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS] : [],
+    expiries: props.activeCount > 0 ? [now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS] : [],
   };
 }

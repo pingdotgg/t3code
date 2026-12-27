@@ -1,3 +1,4 @@
+import { agentActivitySummary } from "@t3tools/client-runtime/state/agent-activity-summary";
 import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
 import { mSource, msg, plural, part } from "gt-react-native";
 
@@ -102,6 +103,7 @@ export function agentActivityWidgetTimeline(
               ? resolve(msg("Loading agents…"))
               : resolve(msg("No active agents")),
       activeCount: 0,
+      attentionCount: 0,
       updatedAt,
       activities: [],
     };
@@ -111,25 +113,14 @@ export function agentActivityWidgetTimeline(
   const { aggregate } = source;
   const props: AgentActivityProps = {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    title: aggregate.title,
-    subtitle: aggregate.subtitle,
-    activeCount: aggregate.activeCount,
-    updatedAt: aggregate.updatedAt,
-    activities: aggregate.activities,
+    ...agentActivitySummary(aggregate),
   };
-  const hasInFlightRows = props.activities.some(
-    (row) => row.phase !== "completed" && row.phase !== "failed",
-  );
-  if (!hasInFlightRows) {
+  if (props.activeCount === 0) {
     return [{ date: new Date(now), props }];
   }
   const staleProps: AgentActivityProps = {
     ...props,
-    activities: props.activities.map((row) =>
-      row.phase === "completed" || row.phase === "failed"
-        ? row
-        : { ...row, phase: "stale", status: resolve(msg("Out of date")) },
-    ),
+    ...agentActivitySummary(aggregate, resolve(msg("Out of date"))),
   };
   return [
     { date: new Date(now), props },

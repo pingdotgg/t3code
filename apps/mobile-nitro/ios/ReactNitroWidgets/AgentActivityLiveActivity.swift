@@ -88,7 +88,7 @@ private extension WidgetConfiguration {
 private struct AgentActivityLiveModel {
   let payload: AgentActivityPayload
   let ordered: [AgentActivityRow]
-  let attentionRows: [AgentActivityRow]
+  let attentionCount: Int
   let attentionRow: AgentActivityRow?
   let failedRow: AgentActivityRow?
   let heroRow: AgentActivityRow?
@@ -110,18 +110,17 @@ private struct AgentActivityLiveModel {
     self.ordered = activities.sorted {
       AgentPhaseStyle.priority($0.phase) < AgentPhaseStyle.priority($1.phase)
     }
-    self.attentionRows = activities.filter {
-      $0.phase == "waiting_for_approval" || $0.phase == "waiting_for_input"
-    }
-    self.attentionRow = attentionRows.first
+    self.attentionCount = context.isStale ? 0 : decoded.effectiveAttentionCount
+    self.attentionRow = activities.first(where: \.needsAttention)
     self.failedRow = activities.first { $0.phase == "failed" }
     self.heroRow = attentionRow ?? failedRow ?? ordered.first
     self.activeCount = decoded.activeCount ?? 0
     self.allDone = activeCount == 0
 
     let linkRow = attentionRow ?? ordered.first
-    self.deepLinkURL = WidgetAppGroup.deepLinkURL(from: linkRow?.deepLink)
-      ?? context.attributes.url.flatMap(URL.init(string:))
+    self.deepLinkURL = linkRow.flatMap {
+      WidgetAppGroup.deepLinkURL(from: $0.deepLink) ?? context.attributes.url.flatMap(URL.init(string:))
+    }
   }
 
   var text: AgentActivityText? { payload.text }
@@ -144,9 +143,9 @@ private struct AgentActivityLiveModel {
   }
 
   var attentionSuffix: String {
-    guard !attentionRows.isEmpty else { return "" }
-    return text?.needAttention?[String(attentionRows.count)]
-      ?? "\(attentionRows.count) need\(attentionRows.count == 1 ? "s" : "") attention"
+    guard attentionCount > 0 else { return "" }
+    return text?.needAttention?[String(attentionCount)]
+      ?? "\(attentionCount) need\(attentionCount == 1 ? "s" : "") attention"
   }
 
   var activeLabel: String {
@@ -156,7 +155,7 @@ private struct AgentActivityLiveModel {
   }
 
   var showCompactGlyph: Bool {
-    attentionRow == nil && failedRow == nil && !allDone && !isStale
+    attentionCount == 0 && failedRow == nil && !allDone && !isStale
   }
 
   var summary: String {
@@ -164,12 +163,16 @@ private struct AgentActivityLiveModel {
   }
 
   var compactTrailingLabel: String {
-    if let attentionRow {
+    if attentionCount == 1, let attentionRow {
       return attentionRow.phase == "waiting_for_approval"
         ? (text?.approval ?? "Approval")
         : (text?.input ?? "Input")
     }
-    if failedRow != nil {
+    if attentionCount > 0 {
+      return text?.needYou?[String(attentionCount)]
+        ?? "\(attentionCount) need\(attentionCount == 1 ? "s" : "") you"
+    }
+    if failedRow != nil && !isStale {
       return text?.failed ?? "Failed"
     }
     return activeLabel
@@ -322,7 +325,7 @@ private struct AgentActivitySmallBanner: View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 7) {
         T3MarkLogo(height: 14, color: .primary)
-        Text(model.attentionRows.isEmpty ? model.activeLabel : model.summary)
+        Text(model.summary)
           .font(.system(size: 13, weight: .bold))
           .foregroundStyle(headerColor)
           .lineLimit(1)

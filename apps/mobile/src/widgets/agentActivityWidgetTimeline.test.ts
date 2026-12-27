@@ -30,13 +30,30 @@ function aggregate(activities: ReadonlyArray<Row>): RelayAgentActivityAggregateS
   return {
     title: "T3 Code",
     subtitle: "Agent work in progress",
-    activeCount: activities.length,
+    activeCount: activities.filter((row) => row.phase !== "completed" && row.phase !== "failed")
+      .length,
     updatedAt: "2026-10-18T09:59:00.000Z",
     activities,
   };
 }
 
 describe("agentActivityWidgetTimeline", () => {
+  it("carries the full waiting count until expiry and falls back to the preview for legacy snapshots", () => {
+    const preview = Array.from({ length: 5 }, (_, index) => ({
+      ...row("waiting_for_input", "Input"),
+      threadId: `thread-${index}` as ThreadId,
+    }));
+    const snapshot = { ...aggregate(preview), activeCount: 8 };
+    const timeline = agentActivityWidgetTimeline(
+      { kind: "snapshot", aggregate: { ...snapshot, attentionCount: 8 } },
+      now,
+    );
+    expect(timeline.map(({ props }) => props.attentionCount)).toEqual([8, 0]);
+    expect(timeline[0]?.props.text?.needAttention["8"]).toBe("8 need attention");
+    const legacy = agentActivityWidgetTimeline({ kind: "snapshot", aggregate: snapshot }, now);
+    expect(legacy[0]?.props.attentionCount).toBe(5);
+  });
+
   it("marks unfinished rows out of date once the widget can no longer vouch for them", () => {
     const timeline = agentActivityWidgetTimeline(
       {
