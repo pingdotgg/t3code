@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ServerSettings, UsageLimitSourceConfig } from "@t3tools/contracts/settings";
 import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { parseUrl } from "@t3tools/shared/url";
@@ -15,23 +14,35 @@ import {
   type EnvironmentWriteOutcome,
   type MatrixRow,
   type MatrixState,
+  type RefusedWrite,
   sortMatrixRows,
   writeToEnvironments,
 } from "./environmentMatrix.ts";
-import type { ProvidersEnvironment } from "./providersMatrix.ts";
+import { type ProvidersEnvironment, providerSettingLock } from "./providersMatrix.ts";
 import {
   isBlankSecretDraft,
+  type SecretForUrl,
+  secretForUrlOrSaved,
   type SecretSettingDraft,
+  secretSettingDraft,
   secretSettingDraftValue,
   settingSecretSources,
 } from "./secretRequest.ts";
+import type { SwitchTarget } from "./scopedSwitch.ts";
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 type UsageSources = ServerSettings["usageLimitSources"];
 export type UsageSourceKind = UsageLimitSourceConfig["kind"];
 
 export const usageSourceKindLabel = (kind: UsageSourceKind, resolve: M = mSource): string =>
-  kind === "http" ? resolve(msg("HTTP quota source")) : "CLI Proxy";
+  kind === "http" ? resolve(msg("HTTP quota source")) : resolve(msg("CLIProxyAPI hub"));
+
+/** The name given to a source, or the host it is read from. */
+export const usageSourceName = ({
+  label,
+  url,
+}: Pick<UsageLimitSourceConfig, "label" | "url">): string =>
+  label?.trim() || parseUrl(url)?.host || url;
 
 /** The ID to save a source under: that of the same one, or one no other source uses. */
 export function usageSourceId(
@@ -56,17 +67,60 @@ export function usageSourceId(
   return UsageLimitSourceId.make(id);
 }
 
-/** Whether a source can be saved with this address. A hub's is checked when it is first read. */
-export function isUsageSourceUrl(kind: UsageSourceKind, url: string): boolean {
-  if (kind !== "http") return url !== "";
+/** Why a source can't be saved with this address, or null when it can. */
+export function usageSourceUrlProblem(url: string, resolve: M = mSource): string | null {
+  if (url === "") return resolve(msg("Enter the address."));
   const endpoint = parseUrl(url);
-  return (
-    endpoint !== null &&
+  return endpoint !== null &&
     /^https?:$/.test(endpoint.protocol) &&
     !endpoint.username &&
     !endpoint.password
-  );
+    ? null
+    : resolve(msg("Enter an http:// or https:// URL without a user name or password."));
 }
+
+/** The other source an environment reads from this address, which can't be saved twice. */
+export const usageSourceWithUrl = (
+  sources: UsageSources,
+  { kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">,
+  /** The one being edited. */
+  except: UsageLimitSourceId | undefined,
+): UsageLimitSourceConfig | undefined =>
+  Object.entries(sources).find(
+    ([id, source]) => id !== except && source.kind === kind && source.url === url,
+  )?.[1];
+
+export const usageSourceUrlTaken = (
+  source: Pick<UsageLimitSourceConfig, "label" | "url">,
+  resolve: M = mSource,
+): string => resolve(msg`${{ name: usageSourceName(source) }} already uses this URL.`);
+
+/** Why a source can't be saved with this key, or null when it can. */
+export function usageSourceKeyProblem(
+  kind: UsageSourceKind,
+  key: SecretForUrl,
+  resolve: M = mSource,
+): string | null {
+  if (key.refused) {
+    return resolve(
+      msg(
+        "This secret was saved for the old URL. Pick another one, or remove this source and add it again.",
+      ),
+    );
+  }
+  if (kind === "http" || key.value !== "") return null;
+  return key.leftBehind
+    ? usageSourceKeyNote(kind, resolve)
+    : resolve(msg("Enter the management key."));
+}
+
+/** Said while a new address leaves the saved key behind and none is entered. */
+export const usageSourceKeyNote = (kind: UsageSourceKind, resolve: M = mSource): string =>
+  kind === "http"
+    ? resolve(
+        msg("The saved token isn't sent to a new URL. Enter it again if the new URL needs it."),
+      )
+    : resolve(msg("The saved key isn't sent to a new URL. Enter it again."));
 
 export interface UsageSourceCell {
   readonly environment: ProvidersEnvironment;
@@ -80,6 +134,12 @@ export interface UsageSourceRow extends MatrixRow {
   readonly url: string;
   readonly cells: ReadonlyArray<UsageSourceCell>;
 }
+
+/** Why an environment couldn't read a source it has turned on. */
+export const usageSourceError = ({ environment, id, source }: UsageSourceCell) =>
+  source.enabled
+    ? environment.config?.usageLimitSources?.find((reading) => reading.id === id)?.error
+    : undefined;
 
 const usageSourceKey = ({ kind, url }: Pick<UsageLimitSourceConfig, "kind" | "url">) =>
   `${kind}:${url}`;
@@ -106,18 +166,24 @@ export function buildUsageSourceRows(
   return sortMatrixRows(
     [...found].map(([key, cells]): UsageSourceRow => {
       const { kind, url } = cells[0]!.source;
+      const label = cells.map(({ source }) => source.label?.trim()).find(Boolean);
+      const name = usageSourceName({ label, url });
       return {
         key,
         kind,
         url,
         cells,
-        name: cells.map(({ source }) => source.label?.trim()).find(Boolean) ?? url,
+        name,
+        // Two unnamed sources on one host only differ in their address.
+        grid: { name, detail: url },
         states: new Map<EnvironmentId, MatrixState>([
           ...unread,
-          ...cells.map(
-            ({ environment, source }) =>
-              [environment.environmentId, { kind: source.enabled ? "on" : "off" }] as const,
-          ),
+          ...cells.map((cell): readonly [EnvironmentId, MatrixState] => [
+            cell.environment.environmentId,
+            usageSourceError(cell) !== undefined
+              ? { kind: "failed", text: msg("Couldn't read limits") }
+              : { kind: cell.source.enabled ? "on" : "off" },
+          ]),
         ]),
         added: new Set(cells.map(({ environment }) => environment.environmentId)),
       };
@@ -125,28 +191,33 @@ export function buildUsageSourceRows(
   );
 }
 
+/** The second line of a plain row: why its limits can't be read, or what it is. */
+export function usageSourceRowNote(
+  { kind, url, cells }: UsageSourceRow,
+  resolve: M = mSource,
+): { readonly tone: "danger" | "muted"; readonly text: string } {
+  const error = cells.map(usageSourceError).find((text) => text !== undefined);
+  return error === undefined
+    ? { tone: "muted", text: `${usageSourceKindLabel(kind, resolve)} · ${url}` }
+    : { tone: "danger", text: error };
+}
+
 /** Why a session can't change an environment's sources, in one short line, or null when it can. */
-export function usageSourceLock(
-  { canManage, config }: ProvidersEnvironment,
+export const usageSourceLock = (
+  environment: ProvidersEnvironment,
   /** One of them, or all when left out. */
   id = "",
-) {
-  if (!canManage) {
-    return msg("View only");
-  }
-  const policy: ManagedPolicySummary | undefined = config?.managedPolicy;
-  return policy !== undefined && isManagedSettingPath(policy, `usageLimitSources.${id}`)
-    ? msg`Managed by ${{ organization: policy.organization }}.`
-    : null;
-}
+) => providerSettingLock(environment, `usageLimitSources.${id}`);
 
 interface SentUsageSource {
   readonly source: UsageLimitSourceConfig;
-  /** Where it replaces one with the same address, so finding it there later proves nothing. */
-  readonly replaces: ReadonlyArray<EnvironmentId>;
+  /** Where the same one was before, so finding it there later proves nothing. */
+  readonly had: ReadonlyArray<EnvironmentId>;
 }
 
 export interface UsageSourceForm {
+  /** Null while adding one. */
+  readonly editing: UsageSourceRow | null;
   readonly kind: UsageSourceKind;
   readonly url: string;
   readonly label: string;
@@ -155,18 +226,34 @@ export interface UsageSourceForm {
   readonly choice: EnvironmentFormChoice<ProvidersEnvironment, SentUsageSource>;
 }
 
-const NO_KEY: SecretSettingDraft = { sourceId: null, text: "" };
+const NO_KEY = secretSettingDraft(undefined);
 
-export const usageSourceForm = (
+export function usageSourceForm(
   environments: ReadonlyArray<ProvidersEnvironment>,
-): UsageSourceForm => ({
-  kind: "cliproxy",
-  url: "",
-  label: "",
-  key: NO_KEY,
-  attempted: false,
-  choice: environmentFormChoice(environments.length === 1 ? [environments[0]!.environmentId] : []),
-});
+  editing: UsageSourceRow | null,
+): UsageSourceForm {
+  const cells = editing?.cells ?? [];
+  const [only, ...others] = cells;
+  return {
+    editing,
+    kind: editing?.kind ?? "cliproxy",
+    url: editing?.url ?? "",
+    label: cells.map(({ source }) => source.label).find(Boolean) ?? "",
+    // A reference names a secret of one environment.
+    key:
+      only === undefined || others.length > 0
+        ? NO_KEY
+        : secretSettingDraft(only.source.managementKey),
+    attempted: false,
+    choice: environmentFormChoice(
+      editing !== null
+        ? cells.map(({ environment }) => environment.environmentId)
+        : environments.length === 1
+          ? [environments[0]!.environmentId]
+          : [],
+    ),
+  };
+}
 
 /** A reference names a secret of one environment, so it goes once the environments change. */
 export const toggleUsageSourceEnvironment = (
@@ -178,8 +265,16 @@ export const toggleUsageSourceEnvironment = (
   choice: toggleFormEnvironment(form.choice, environmentId),
 });
 
-export const hasUsageSourceInput = ({ url, label, key }: UsageSourceForm): boolean =>
-  url.trim() !== "" || label.trim() !== "" || !isBlankSecretDraft(key);
+export function hasUsageSourceInput({ editing, url, label, key }: UsageSourceForm): boolean {
+  const opened = usageSourceForm([], editing);
+  return (
+    url.trim() !== opened.url ||
+    label.trim() !== opened.label ||
+    (key.sourceId === null
+      ? !isBlankSecretDraft(key)
+      : key.sourceId !== opened.key.sourceId || key.text !== opened.key.text)
+  );
+}
 
 export type UsageSourceProblem = "url" | "key";
 
@@ -192,15 +287,18 @@ export function usageSourceView(
   environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M = mSource,
 ) {
+  const { editing } = form;
   const { attempt } = form.choice;
+  const cellOn = ({ environmentId }: ProvidersEnvironment) =>
+    editing?.cells.find(({ environment }) => environment.environmentId === environmentId);
   const targets = environmentFormTargets({
     environments,
     choice: form.choice,
     // A reply can get lost after the write landed.
     landed: (attempt?.outcome.failed ?? []).flatMap(({ environment: { environmentId } }) => {
       const now = environments.find((entry) => entry.environmentId === environmentId);
-      const { source, replaces } = attempt!.draft;
-      return !replaces.includes(environmentId) &&
+      const { source, had } = attempt!.draft;
+      return !had.includes(environmentId) &&
         Object.values(now?.config?.settings.usageLimitSources ?? {}).some((held) =>
           sameSource(held, source),
         )
@@ -208,38 +306,66 @@ export function usageSourceView(
         : [];
     }),
     ready: ({ config }) => config !== null,
-    lock: (environment) => usageSourceLock(environment),
-    lists: () => true,
+    lock: (environment) => usageSourceLock(environment, cellOn(environment)?.id),
+    lists: (environment) => editing === null || cellOn(environment) !== undefined,
   });
   const picked = targets.listed.flatMap((entry) => (entry.picked ? [entry.environment] : []));
+  // As they are now, or as they were when the form opened while an environment is offline.
+  const saved = picked.flatMap((environment) => {
+    const cell = cellOn(environment);
+    return cell === undefined
+      ? []
+      : [readSource(environment.config?.settings.usageLimitSources ?? {}, cell.id) ?? cell.source];
+  });
   const secretSources =
-    picked.length === 1 ? settingSecretSources(picked[0]!.config, undefined, resolve) : [];
+    picked.length === 1
+      ? settingSecretSources(picked[0]!.config, saved[0]?.managementKey, resolve)
+      : [];
   const url = form.url.trim();
   const label = form.label.trim();
   const key = secretSettingDraftValue(form.key, secretSources);
   const managementKey = typeof key === "string" ? key.trim() : key;
   const problems = new Map<UsageSourceProblem, string>();
-  if (!isUsageSourceUrl(form.kind, url)) {
-    problems.set(
-      "url",
-      url === ""
-        ? resolve(msg("Enter the address."))
-        : resolve(msg("Enter an http:// or https:// URL without a user name or password.")),
-    );
-  }
+  const taken = targets.chosen.flatMap(
+    (environment) =>
+      usageSourceWithUrl(
+        environment.config?.settings.usageLimitSources ?? {},
+        { kind: form.kind, url },
+        cellOn(environment)?.id,
+      ) ?? [],
+  )[0];
+  const urlProblem =
+    usageSourceUrlProblem(url, resolve) ?? (taken && usageSourceUrlTaken(taken, resolve));
+  if (urlProblem !== undefined) problems.set("url", urlProblem);
+  const keys = (saved.length === 0 ? [null] : saved).map((held) =>
+    secretForUrlOrSaved(
+      held && { url: held.url, secret: held.managementKey },
+      url,
+      managementKey ?? "",
+    ),
+  );
   if (managementKey === undefined) {
     problems.set(
       "key",
       secretSources.find(({ id }) => id === form.key.sourceId)?.invalidReferenceMessage ??
         resolve(msg("Enter a valid secret reference.")),
     );
-  } else if (form.kind !== "http" && managementKey === "") {
-    problems.set("key", resolve(msg("Enter the management key.")));
+  } else {
+    const keyProblem = keys
+      .map((entry) => usageSourceKeyProblem(form.kind, entry, resolve))
+      .find((problem) => problem !== null);
+    if (keyProblem !== undefined) problems.set("key", keyProblem);
   }
   return {
     targets,
     secretSources,
     problems,
+    /** Whether a key is saved for this address, which stays unless another is typed. */
+    storedKey: keys.some(({ stored }) => stored),
+    keyNote:
+      managementKey === "" && keys.some(({ leftBehind }) => leftBehind)
+        ? usageSourceKeyNote(form.kind, resolve)
+        : null,
     source:
       problems.size > 0 || managementKey === undefined
         ? null
@@ -263,47 +389,97 @@ type UpdateUsageSources = (
 export const sameSentUsageSource = (left: SentUsageSource, right: SentUsageSource) =>
   JSON.stringify(left.source) === JSON.stringify(right.source);
 
-/** Adds the source to each environment, or replaces the one there with the same address. */
-export async function addUsageSourceTo(
+const readSource = (sources: UsageSources, id: UsageLimitSourceId) =>
+  Object.hasOwn(sources, id) ? sources[id] : undefined;
+
+const REMOVED: RefusedWrite = { refused: msg("This usage source no longer exists.") };
+
+/** Adds the source to each environment, or saves the edited one there. */
+export async function saveUsageSource(
   environments: ReadonlyArray<ProvidersEnvironment>,
+  { editing, choice }: UsageSourceForm,
   source: UsageLimitSourceConfig,
   /** The environment's sources now, not when the form last rendered. */
   currentSources: (environmentId: EnvironmentId) => UsageSources | undefined,
   update: UpdateUsageSources,
-  /** The form's last try, which can have failed on an environment this one leaves out. */
-  earlier: SentUsageSource | undefined,
 ): Promise<{
   readonly sent: SentUsageSource;
   readonly outcome: EnvironmentWriteOutcome<ProvidersEnvironment>;
 }> {
-  const ids = new Map(
-    environments.map(({ environmentId }) => {
-      const current = currentSources(environmentId) ?? {};
-      const id = usageSourceId(source.url, current, source.kind);
-      return [environmentId, { id, replaces: Object.hasOwn(current, id) }] as const;
-    }),
-  );
-  const replaced = [...ids].flatMap(([environmentId, { replaces }]) =>
-    replaces ? [environmentId] : [],
-  );
-  return {
-    sent: {
-      source,
-      replaces: [
-        ...new Set([
-          // Another source's replacements say nothing about this one.
-          ...(earlier && sameSentUsageSource(earlier, { source, replaces: [] })
-            ? earlier.replaces
-            : []),
-          ...replaced,
-        ]),
-      ],
-    },
-    outcome: await writeToEnvironments(environments, ({ environmentId }) =>
-      update(environmentId, { usageLimitSources: { [ids.get(environmentId)!.id]: source } }),
-    ),
+  const sent: SentUsageSource = {
+    source,
+    // The last try can have failed on an environment this one leaves out.
+    had: [
+      ...new Set([
+        ...(choice.attempt && sameSource(choice.attempt.draft.source, source)
+          ? choice.attempt.draft.had
+          : []),
+        ...environments.flatMap(({ environmentId }) =>
+          Object.values(currentSources(environmentId) ?? {}).some((held) =>
+            sameSource(held, source),
+          )
+            ? [environmentId]
+            : [],
+        ),
+      ]),
+    ],
   };
+  const outcome = await writeToEnvironments(environments, async ({ environmentId }) => {
+    const current = currentSources(environmentId) ?? {};
+    const id =
+      editing === null
+        ? usageSourceId(source.url, current, source.kind)
+        : editing.cells.find(({ environment }) => environment.environmentId === environmentId)?.id;
+    const saved = id === undefined ? undefined : readSource(current, id);
+    // Saving would add back one that was removed meanwhile.
+    if (id === undefined || (editing !== null && saved === undefined)) return REMOVED;
+    return update(environmentId, {
+      usageLimitSources: {
+        [id]: {
+          ...source,
+          managementKey: secretForUrlOrSaved(
+            saved === undefined ? null : { url: saved.url, secret: saved.managementKey },
+            source.url,
+            source.managementKey,
+          ).value,
+          enabled: editing === null || (saved?.enabled ?? true),
+        },
+      },
+    });
+  });
+  return { sent, outcome };
 }
+
+/** One per environment, which can have the same address twice. */
+export const usageSourceSwitchTargets = ({
+  cells,
+}: UsageSourceRow): ReadonlyArray<SwitchTarget<ProvidersEnvironment>> => [
+  ...new Map(
+    cells
+      .filter(({ environment }) => environment.online)
+      .map(({ environment, id, source }) => {
+        const lock = usageSourceLock(environment, id);
+        return [
+          environment.environmentId,
+          { environment, on: source.enabled, blocked: { on: lock, off: lock } },
+        ] as const;
+      }),
+  ).values(),
+];
+
+export const setUsageSourceEnabled = (
+  { cells }: UsageSourceRow,
+  { environmentId }: ProvidersEnvironment,
+  enabled: boolean,
+  update: UpdateUsageSources,
+) =>
+  update(environmentId, {
+    usageLimitSources: Object.fromEntries(
+      cells.flatMap(({ environment, id, source }) =>
+        environment.environmentId === environmentId ? [[id, { ...source, enabled }]] : [],
+      ),
+    ),
+  });
 
 export const removeUsageSource = (
   cells: ReadonlyArray<UsageSourceCell>,

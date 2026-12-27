@@ -4,6 +4,7 @@ import {
   type ProviderAccountRow,
   providerCellKey,
   providerRowNote,
+  providerRowVersion,
   providersReadOnlyNote,
 } from "@t3tools/client-runtime/providers-matrix";
 import { useNavigation } from "@react-navigation/native";
@@ -18,6 +19,8 @@ import { EnvironmentMatrix } from "./components/EnvironmentMatrix";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { AddProviderSheet } from "./AddProviderSheet";
+import { TextGeneratorsSection } from "./TextGeneratorsSection";
+import { ProvidersAdvancedSection } from "./ProvidersAdvancedSection";
 import { UpdateAllProviders } from "./UpdateAllProviders";
 import { UsageSourcesSection } from "./UsageSourcesSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -82,7 +85,8 @@ export function SettingsProviderAccountsRouteScreen() {
               rows={rows}
               environments={online}
               renderIcon={(row) => <ProviderAccountIcon row={row} />}
-              note={(row) => providerRowNote(row, online, m)}
+              aside={(row) => providerRowVersion(row, m)}
+              note={(row) => providerRowNote(row, m)}
               onOpen={open}
               {...(readOnly === undefined ? {} : { footer: m(readOnly) })}
             >
@@ -108,6 +112,12 @@ export function SettingsProviderAccountsRouteScreen() {
           online={online}
           hidden={online.length === 0 || projectSelected}
         />
+        <TextGeneratorsSection
+          environments={environments}
+          online={online}
+          hidden={online.length === 0 || projectSelected}
+        />
+        {projectSelected ? null : <ProvidersAdvancedSection online={online} />}
       </ScreenScrollView>
       {adding ? (
         <AddProviderSheet

@@ -89,8 +89,9 @@ public final class T3NativeControlsModule: Module {
     }.runOnQueue(.main)
 
     AsyncFunction("presentFile") { (url: URL, title: String, sourceIdentifier: String, identifier: String, webLink: Bool, promise: Promise) in
-      try self.presentFile(url: url, title: title, sourceIdentifier: sourceIdentifier,
-                           identifier: identifier, webLink: webLink, promise: promise)
+      let file = try self.makeFilePresentation(
+        sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
+      self.presentFile(file, url: url, title: title, webLink: webLink)
     }.runOnQueue(.main)
 
     // A nil URL is still resolving in JS and arrives later through updateFile.
@@ -352,9 +353,7 @@ public final class T3NativeControlsModule: Module {
     filePreviewActivity.withLock { finishedFilePreview = identifier }
   }
 
-  private func presentFile(url: URL, title: String, sourceIdentifier: String,
-                           identifier: String, webLink: Bool, promise: Promise) throws {
-    let file = try makeFilePresentation(sourceIdentifier: sourceIdentifier, identifier: identifier, promise: promise)
+  private func presentFile(_ file: T3NativeFilePresentation, url: URL, title: String, webLink: Bool) {
     guard let presenter = appContext?.utilities?.currentViewController() else { file.dismiss(); return }
     file.present(url: url, title: title, webLink: webLink, from: presenter)
   }

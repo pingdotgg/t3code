@@ -65,7 +65,11 @@ import {
   STREAMED_TOOL_JSON_SCAN_LIMIT,
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
+import {
+  parsePiCompactCommand,
+  parsePiDiscoveredCommands,
+  type PiCompactCommand,
+} from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -119,6 +123,7 @@ const PI_INHERIT_MODEL_SLUG = "default";
 
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
+const PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS = 5_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -414,7 +419,6 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
-  readonly delegated?: boolean;
 }
 
 interface PiThreadState {
@@ -2624,9 +2628,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               // Waking an idle Pi can start the custom message before the command returns.
               const pending = pendingPromptResponses.find(
                 (prompt) =>
-                  prompt.delegated &&
+                  prompt.steer?.delegatedCompletion !== undefined &&
                   prompt.providerTurnId === turn.providerTurn.id &&
-                  prompt.steer?.messageId === delegatedId,
+                  prompt.steer.messageId === delegatedId,
               );
               if (
                 pending?.steer?.messageId !== undefined &&
@@ -3028,6 +3032,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               responseTurn !== null
             ) {
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
+              if (
+                pendingPrompt.steer !== undefined &&
+                !responseTurn.delegatedReceipts.has(pendingPrompt.steer.messageId)
+              )
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
               return;
             }
             const disposition = recordString(event["data"], "disposition");
@@ -3052,19 +3061,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
               );
             if (event["success"] === true) {
-              const disposition = recordString(recordField(event, "data"), "disposition");
-              const delegated = pendingPrompt?.delegated === true;
-              const steer = pendingPrompt?.steer;
-              if (
-                steer !== undefined &&
-                responseTurn !== null &&
-                (disposition === "queued" || (delegated && disposition === "handled"))
-              ) {
-                const { messageId } = steer;
+              if (pendingPrompt?.steer !== undefined && responseTurn !== null) {
+                const { messageId, delegatedCompletion } = pendingPrompt.steer;
+                const delegated = delegatedCompletion !== undefined;
+                // Pi acknowledges the extension command before it reads the custom message.
+                const unread = disposition === "queued" || (delegated && disposition === "handled");
                 if (!delegated || !responseTurn.delegatedReceipts.has(messageId)) {
                   if (delegated) responseTurn.delegatedReceipts.add(messageId);
-                  responseTurn.unreadSteers.push({ messageId, delegated });
-                  yield* emitSteerStatus(responseTurn, messageId, "pending");
+                  if (unread) responseTurn.unreadSteers.push({ messageId, delegated });
+                  yield* emitSteerStatus(responseTurn, messageId, unread ? "pending" : "completed");
                 }
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
@@ -4410,10 +4415,27 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
+            // The offer came from a cached list; Pi's own list says whether the command still exists.
+            const bareCommand =
+              continuation || compactCommand !== null ? undefined : turnInput.bareCommand;
+            const bareCommandName = /^\s*\/(\S+)/u.exec(bareCommand?.text ?? "")?.[1];
+            const runsBareCommand =
+              bareCommand !== undefined &&
+              bareCommandName !== undefined &&
+              parsePiDiscoveredCommands(
+                yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                ),
+              ).slashCommands.some((command) => command.name === bareCommandName);
             const payload =
-              !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
-                : null;
+              continuation || compactCommand !== null
+                ? null
+                : runsBareCommand
+                  ? yield* resolvePromptPayload(bareCommand.text, [])
+                  : yield* resolvePromptPayload(
+                      turnInput.message.text,
+                      turnInput.message.attachments,
+                    );
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {
@@ -4432,6 +4454,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               status: "running",
               startedAt,
               completedAt: null,
+              ...(runsBareCommand ? { contextDeferred: true as const } : {}),
             };
             const activeTurn: ActivePiTurn = {
               turnInput,
@@ -4472,7 +4495,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {
               if (pendingPromptResponsesDrained === null) {
-                yield* turnInput.onPromptOffer ?? Effect.void;
+                yield* runsBareCommand
+                  ? bareCommand.onSend
+                  : (turnInput.onPromptOffer ?? Effect.void);
               }
               const pendingAck = yield* Effect.gen(function* () {
                 if (
@@ -4613,6 +4638,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     kind: "steer",
                   });
                 } else if (payload !== null) {
+                  // Only this process holds the prompt until the compaction ends.
+                  if (nativeCompacting && !turn.delegatedReceipts.has(steerInput.message.messageId))
+                    yield* emitSteerStatus(turn, steerInput.message.messageId, "pending");
                   const message =
                     delegatedCompletion === undefined
                       ? payload.message
@@ -4625,7 +4653,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",
                     steer: steerInput.message,
-                    delegated: delegatedCompletion !== undefined,
                     record: {
                       type: "prompt",
                       message,
