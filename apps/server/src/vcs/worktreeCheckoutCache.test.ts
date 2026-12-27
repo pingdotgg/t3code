@@ -219,7 +219,8 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect.each([false, true])(
+  // Early worktrees run with hooks at /dev/null, where Git only resolves hook paths on Windows.
+  it.effect.each(windows ? [false, true] : [false])(
     "adopts the early worktree and runs the hook once (warm cache %s)",
     (warm) =>
       Effect.gen(function* () {
