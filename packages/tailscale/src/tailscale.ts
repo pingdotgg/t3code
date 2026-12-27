@@ -570,15 +570,6 @@ const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(TailscaleServeStatusJson)),
 );
 
-/** `tailscale serve` ends Funnel for every path on the port it publishes to. */
-const hasFunnelOn = (
-  config: typeof TailscaleServeConfigJson.Type | null | undefined,
-  servePort: number,
-): boolean =>
-  Object.entries(config?.AllowFunnel ?? {}).some(
-    ([hostPort, allowed]) => allowed && hostPort.endsWith(`:${String(servePort)}`),
-  );
-
 /**
  * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
  * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
@@ -742,10 +733,15 @@ export const parseTailscaleServeRootHolders = (
       ];
     },
   );
-  // An app on Funnel holds the whole port, whatever path it is on.
-  const funnel: ReadonlyArray<TailscaleServeRootHolder> = hasFunnelOn(config, servePort)
-    ? [{ ours: false }]
-    : [];
+  // Publishing at the root ends Funnel for every path on the port, so an app on another path holds it.
+  const funnel = Object.entries(config?.Web ?? {}).flatMap(
+    ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> =>
+      hostPort.endsWith(`:${String(servePort)}`) &&
+      config?.AllowFunnel?.[hostPort] === true &&
+      Object.keys(site.Handlers ?? {}).some((mount) => mount !== "/")
+        ? [{ ours: false }]
+        : [],
+  );
   return [...tcp, ...web, ...funnel];
 };
 
@@ -783,7 +779,7 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
 
 /**
  * Whether Serve itself answers HTTP on `servePort`, outside any Tailscale Service, and a handler can
- * be added there without ending another app's Funnel.
+ * be added there: `tailscale serve` ends Funnel for every path on the port it publishes to.
  */
 export const readTailscaleServePortIsShareable = Effect.fn(
   "tailscale.readTailscaleServePortIsShareable",
@@ -795,7 +791,12 @@ export const readTailscaleServePortIsShareable = Effect.fn(
     return yield* new TailscaleStatusParseError({ cause: "unreadable serve status" });
   }
   const onPort = (hostPort: string) => hostPort.endsWith(`:${String(servePort)}`);
-  return Object.keys(status.value?.Web ?? {}).some(onPort) && !hasFunnelOn(status.value, servePort);
+  return (
+    Object.keys(status.value?.Web ?? {}).some(onPort) &&
+    !Object.entries(status.value?.AllowFunnel ?? {}).some(
+      ([hostPort, allowed]) => allowed && onPort(hostPort),
+    )
+  );
 });
 
 const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);

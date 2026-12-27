@@ -246,7 +246,11 @@ describe("tailscale", () => {
   it("finds what holds a Serve port's root", () => {
     const target = { host: "127.0.0.1", port: 3773 };
     const status = JSON.stringify({
-      AllowFunnel: { "box.tailnet.ts.net:10003": true, "box.tailnet.ts.net:10004": false },
+      AllowFunnel: {
+        "box.tailnet.ts.net:10000": true,
+        "box.tailnet.ts.net:10003": true,
+        "box.tailnet.ts.net:10004": false,
+      },
       TCP: { "8443": { TCPForward: "127.0.0.1:22" } },
       Web: {
         "box.tailnet.ts.net:443": {
@@ -269,6 +273,7 @@ describe("tailscale", () => {
       { ours: true },
       { ours: false, loopback: { host: "::1", port: 4000 } },
     ]);
+    // Funnel on the root alone leaves a dead root free to take over.
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10000, target), [
       { ours: false, loopback: { host: "127.0.0.1", port: 4001 } },
     ]);
