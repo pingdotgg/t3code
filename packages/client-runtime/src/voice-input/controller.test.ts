@@ -267,6 +267,12 @@ describe("resolveTranscriptCommit", () => {
       kind: "commit",
       text: "Now Alpha and beta later.",
     });
+    // Deleting the first letter and typing it again at the end restores the text, not the place.
+    const same = draft({ text: "aa", selection: { start: 1, end: 1 } });
+    expect(resolveTranscriptCommit(same, { ...same, dictationAt: 0 }, "and", "en")).toMatchObject({
+      kind: "commit",
+      text: "and aa",
+    });
   });
 
   it.each([

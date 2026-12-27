@@ -270,14 +270,15 @@ export function resolveTranscriptCommit(
     keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
-  const end = unchanged
+  const selected = unchanged && captured.selection.start !== captured.selection.end;
+  const end = selected
     ? captured.selection.end
     : (current.dictationAt ??
       Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
       ));
-  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+  const start = selected && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   let insertion = replacement;

@@ -738,6 +738,7 @@ it("keeps the spoken words on screen until the cleaned ones are committed", asyn
   await using _screen = await render(<Probe />);
   await act(() => mocks.voice.start());
   await act(async () => mocks.onText?.({ committed: "", tentative: "dic", locale: "en" }));
+  await vi.waitFor(() => expect(mocks.voice.preview).toMatchObject({ tentative: "dic" }));
   await act(async () => void mocks.voice.stop());
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("post-processing"));
   expect(mocks.voice.preview).toMatchObject({ committed: "dictated", tentative: "" });
