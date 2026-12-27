@@ -20,6 +20,7 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { isForkBuild, releaseRefusal } from "./forkBuild.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
@@ -38,7 +39,7 @@ import {
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   type PinnedRuntimePaths,
-  type PinnedRuntimePreflightBlockedError,
+  PinnedRuntimePreflightBlockedError,
   type PinnedRuntimeProgress,
 } from "./pinnedRuntime.ts";
 import {
@@ -1588,6 +1589,15 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
+    const reason = isForkBuild(input.cliVersion)
+      ? undefined
+      : yield* releaseRefusal(input.baseDir).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+    if (reason !== undefined) {
+      return yield* new PinnedRuntimePreflightBlockedError({ version: input.cliVersion, reason });
+    }
     yield* fs
       .makeDirectory(path.dirname(logPath), { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));

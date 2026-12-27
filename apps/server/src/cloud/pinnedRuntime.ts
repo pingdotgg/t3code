@@ -123,7 +123,7 @@ export type PinnedRuntimeProgress =
 
 /** Tar writes the executable before native packages; only a validated install gets a sentinel. */
 
-interface PinnedRuntimeInstallInput {
+interface PinnedRuntimeInstallInput<E = unknown> {
   readonly baseDir: string;
   readonly version: string;
   readonly fs: FileSystem.FileSystem;
@@ -137,6 +137,8 @@ interface PinnedRuntimeInstallInput {
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
   readonly githubToken?: string | undefined;
+  /** Makes the archive on this machine, as a fork's build does, instead of downloading a release. */
+  readonly archive?: Effect.Effect<Uint8Array, E> | undefined;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -571,8 +573,8 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
-const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
-  input: PinnedRuntimeInstallInput,
+const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* <E>(
+  input: PinnedRuntimeInstallInput<E>,
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
@@ -635,7 +637,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input);
+  const archive = yield* input.archive ?? downloadArchive(input);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -705,7 +707,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
 });
 
-export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =>
+export const ensurePinnedRuntimeInstalled = <E = never>(input: PinnedRuntimeInstallInput<E>) =>
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
 
 const PINNED_RUNTIME_STAGING_PREFIX = ".staging-";

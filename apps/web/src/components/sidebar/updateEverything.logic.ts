@@ -2,7 +2,11 @@ import {
   managedNightlyDeniedMessage,
   managedUpdatesDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { refusedUpdateReason, type ServerUpdateState } from "@t3tools/client-runtime/state/server";
+import {
+  refusedUpdateReason,
+  refusesEveryUpdate,
+  type ServerUpdateState,
+} from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import type { DesktopUpdateChannel } from "@t3tools/contracts/ipc";
@@ -161,7 +165,7 @@ export function collectServerUpdateTargets(
     const refusal = refusedUpdateReason(config, targetVersion);
     if (refusal !== null) {
       skip(refusal);
-      hasRefusal = true;
+      hasRefusal ||= !refusesEveryUpdate(config);
       continue;
     }
     const target: ServerUpdateTarget = {

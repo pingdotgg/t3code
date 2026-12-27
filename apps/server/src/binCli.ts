@@ -24,6 +24,7 @@ import type { mcpCommand } from "./cli/connect.ts";
 import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
+import type { forkCommand } from "./cli/fork.ts";
 import type { installCommand } from "./cli/install.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
@@ -139,6 +140,7 @@ type LoadedCliSubcommand =
   | typeof statusCommand
   | typeof serviceCommand
   | typeof updateCommand
+  | typeof forkCommand
   | typeof installCommand
   | typeof uninstallCommand
   | typeof serviceLauncherCommand
@@ -273,6 +275,12 @@ function makeSubcommandEntries(
       description:
         "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
       load: () => import("./cli/update.ts").then((m) => m.updateCommand),
+    },
+    {
+      name: "fork",
+      description:
+        "Build your own fork of T3 Code on this machine and switch to it. `t3 update` then moves to the fork's newest commit.",
+      load: () => import("./cli/fork.ts").then((m) => m.forkCommand),
     },
     {
       name: "install",

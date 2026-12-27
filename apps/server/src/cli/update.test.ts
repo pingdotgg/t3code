@@ -17,6 +17,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as BootService from "../cloud/bootService.ts";
+import { followRepository, readForkRepository } from "../cloud/forkBuild.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
   pinnedRuntimePaths,
@@ -672,6 +673,8 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
       const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
       const preflightArgs: Array<ReadonlyArray<string>> = [];
+      // A home that runs a fork stays on it until the release accepts its database.
+      yield* followRepository(baseDir, "https://example.com/you/t3code");
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) => {
           if (input.args?.includes("__service-preflight") === true) {
@@ -692,6 +695,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
         channel: undefined,
         requestedVersion: targetVersion,
+        beforeSwitch: followRepository(baseDir, undefined),
         allowDowngrade: true,
         assumeYes: true,
       }).pipe(
@@ -713,6 +717,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const error = Option.getOrUndefined(Exit.findErrorOption(exit));
       assert.equal(error?.message, failure);
       assert.equal(Exit.isSuccess(exit), failure === undefined);
+      assert.equal((yield* readForkRepository(baseDir)) === undefined, failure === undefined);
       assert.deepEqual(preflightArgs, [
         [
           "__service-preflight",

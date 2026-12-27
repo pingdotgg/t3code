@@ -30,6 +30,13 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
+  fetchFork,
+  followRepository,
+  type ForkBuildError,
+  readForkRepository,
+  RELEASE_REFUSAL,
+} from "../cloud/forkBuild.ts";
+import {
   ensurePinnedRuntimeInstalled,
   findPosixLaunchers,
   generatedWindowsShimTarget,
@@ -51,6 +58,7 @@ import {
   isExactServiceVersion,
 } from "../cloud/serviceProtocol.ts";
 import { runStagedServicePreflight } from "../cloud/servicePreflight.ts";
+import type * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { managedUpdateMirror, managedUpdateRefusal } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -393,23 +401,57 @@ export const updateCommand = Command.make("update", {
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel);
+      const repository = yield* readForkRepository(config.baseDir);
+      if (repository !== undefined) {
+        if (Option.isSome(flags.version) || Option.isSome(flags.channel)) {
+          return yield* new CliUpdateError({ reason: RELEASE_REFUSAL });
+        }
+        return yield* runForkUpdate({ config, repository, assumeYes: flags.yes });
+      }
       return yield* runUpdate({
-        baseDir: config.baseDir,
-        logsDir: config.logsDir,
-        databasePath: config.dbPath,
-        serverRuntimeStatePath: config.serverRuntimeStatePath,
+        ...updatePaths(config),
         channel: Option.getOrUndefined(flags.channel),
         requestedVersion: Option.getOrUndefined(flags.version),
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
         githubToken: Option.getOrUndefined(flags.githubToken),
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
-        ),
-      );
+      }).pipe(Effect.provide(layerUpdate(config)));
     }),
   ),
+);
+
+export const updatePaths = (config: ServerConfig.ServerConfig["Service"]) => ({
+  baseDir: config.baseDir,
+  logsDir: config.logsDir,
+  databasePath: config.dbPath,
+  serverRuntimeStatePath: config.serverRuntimeStatePath,
+});
+
+export const layerUpdate = (config: ServerConfig.ServerConfig["Service"]) =>
+  Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer);
+
+/** Builds the repository's newest commit on this machine and switches to it. */
+export const runForkUpdate = Effect.fn("cli.update.run_fork")(
+  function* (input: {
+    readonly config: ServerConfig.ServerConfig["Service"];
+    readonly repository: string;
+    readonly assumeYes: boolean;
+  }) {
+    const { baseDir } = input.config;
+    const fork = yield* fetchFork({ baseDir, repository: input.repository });
+    yield* runUpdate({
+      ...updatePaths(input.config),
+      channel: undefined,
+      requestedVersion: fork.version,
+      archive: fork.archive,
+      beforeSwitch: followRepository(baseDir, fork.repository),
+      // The branch decides what runs, also after a force push to an older commit.
+      allowDowngrade: true,
+      assumeYes: input.assumeYes,
+    });
+  },
+  Effect.scoped,
+  (effect, { config }) => effect.pipe(Effect.provide(layerUpdate(config))),
 );
 
 const findForegroundServer = Effect.fn("cli.update.find_foreground_server")(function* (input: {
@@ -465,6 +507,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
+  /** Builds `requestedVersion` on this machine; without it a release is downloaded. */
+  readonly archive?: Effect.Effect<Uint8Array, ForkBuildError>;
+  /** Runs once the target passed its checks, before anything points at it. */
+  readonly beforeSwitch?: ReturnType<typeof followRepository>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -487,6 +533,11 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
+  if (input.archive !== undefined && mirror !== undefined) {
+    return yield* new CliUpdateError({
+      reason: `${mirror.organization} sends updates from its own mirror, so this machine cannot run a fork.`,
+    });
+  }
   if (input.requestedVersion !== undefined && !isExactServiceVersion(input.requestedVersion)) {
     return yield* new CliUpdateError({
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
@@ -507,7 +558,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel, githubToken, retryCommand)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
-  const targetChannel = cliReleaseChannelOf(targetVersion);
+  const targetChannel = input.archive === undefined ? cliReleaseChannelOf(targetVersion) : "fork";
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
   if (targetChannel === "preview" && currentChannel !== "preview") {
@@ -555,6 +606,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : currentVersion;
 
   if (executableCurrent && serviceCurrent) {
+    yield* input.beforeSwitch ?? Effect.void;
     yield* Console.log(
       serviceVersion !== undefined
         ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
@@ -597,7 +649,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     } else if (process.stdin.isTTY && process.stdout.isTTY) {
       restartService = yield* Prompt.run(
         Prompt.Confirm({
-          message: "Restart the background service once the download is verified?",
+          message: `Restart the background service once the ${input.archive === undefined ? "download" : "build"} is verified?`,
           initial: true,
         }),
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
@@ -622,6 +674,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     arch,
     releaseBaseUrl,
     githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
+    archive: input.archive,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
@@ -687,6 +740,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     }),
   );
 
+  yield* input.beforeSwitch ?? Effect.void;
   const launchedAs = (yield* HostProcess.IsExecutable) ? yield* resolveLauncherPath : undefined;
   const repointed = yield* repointLauncher({
     launchedAs,
