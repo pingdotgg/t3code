@@ -3287,8 +3287,15 @@ it.effect("a tab showing a data: page reports its URL without the content", () =
       });
       expect(event.snapshot.navStatus).toMatchObject({ url: "data:text/html,…" });
       expect(status.url).toBe("data:text/html,…");
-      const page = contexts[0]!.page;
-      page.title.mockClear();
+      expect(status.tabs?.find((entry) => entry.tabId === tabId)?.url).toBe("data:text/html,…");
+      expect(status.tabs?.find((entry) => entry.tabId === sibling.tabId)?.url).toBe(
+        "data:text/html,…",
+      );
+      expect(JSON.stringify([event, status])).not.toContain("SECRET-KEY");
+      expect(JSON.stringify([event, status])).not.toContain("SIBLING-SECRET");
+
+      const { title } = contexts[0]!.page;
+      title.mockClear();
       const icon = yield* broker.invoke({
         scope,
         tabId,
@@ -3296,14 +3303,8 @@ it.effect("a tab showing a data: page reports its URL without the content", () =
         input: { urlOnly: true },
         updateCurrentTab: false,
       });
-      expect(icon).toEqual({ url: status.url });
-      expect(page.title).not.toHaveBeenCalled();
-      expect(status.tabs?.find((entry) => entry.tabId === tabId)?.url).toBe("data:text/html,…");
-      expect(status.tabs?.find((entry) => entry.tabId === sibling.tabId)?.url).toBe(
-        "data:text/html,…",
-      );
-      expect(JSON.stringify([event, status])).not.toContain("SECRET-KEY");
-      expect(JSON.stringify([event, status])).not.toContain("SIBLING-SECRET");
+      expect(icon).toEqual({ url: "data:text/html,…" });
+      expect(title).not.toHaveBeenCalled();
     }),
   ).pipe(Effect.provide(layer)),
 );
