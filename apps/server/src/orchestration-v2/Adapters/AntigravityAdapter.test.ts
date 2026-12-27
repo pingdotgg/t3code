@@ -3699,10 +3699,18 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           appRunOrdinal: 0,
         },
       });
-      yield* agy.harness.ensureThread({ threadId: agy.threadId });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
 
       assert.equal(agy.spawnCount(), 1);
       assert.equal(agy.controller().cancels(), 0);
+      // The command's open prompt still keeps the process from being released.
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      // The dropped session's prompt returns while the edited message is being answered.
+      const edited = yield* fresh.startTurn("turn 1, edited", { runOrdinal: 2 });
+      yield* agy.releaseSteer;
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal(agy.prompts.length, 2);
     }).pipe(Effect.provide(layerSession)),
   );
 
