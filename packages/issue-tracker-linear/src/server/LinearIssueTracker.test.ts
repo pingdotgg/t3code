@@ -461,7 +461,7 @@ describe("LinearIssueTracker", () => {
       }),
     );
 
-    it.effect("fails a whole read, not a brief one, when a later history page fails", () =>
+    it.effect("needs a later history page only for a whole read", () =>
       Effect.gen(function* () {
         const { tracker, requests } = fakeLinear({
           T3Viewer: viewer,
@@ -478,6 +478,15 @@ describe("LinearIssueTracker", () => {
               },
             },
           }),
+          T3IssueSummary: ({ id }) =>
+            id === "ENG-404"
+              ? Response.json({ errors: [{ message: "Entity not found: Issue" }] })
+              : {
+                  issue: {
+                    ...issue("OPS-3"),
+                    comments: { nodes: [{ id: "cmt_1" }, { id: "cmt_2" }] },
+                  },
+                },
           T3IssueAttachments: ({ after }) => {
             expect(after).toBe("a_50");
             return { issue: { attachments: { nodes: pulls(51, 53), pageInfo: LAST_PAGE } } };
@@ -488,6 +497,18 @@ describe("LinearIssueTracker", () => {
           },
         });
         const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const [link, summaries] = yield* Effect.all([
+          api.getIssueLink!(ref),
+          api.getIssueSummaries!({ ...target, keys: ["ENG-7", "ENG-404"] }),
+        ]);
+        expect(link).toMatchObject({ displayKey: "OPS-3" });
+        // Known by the key it was asked for, though the issue has moved to another team.
+        expect(summaries).toMatchObject([{ key: "ENG-7", displayKey: "OPS-3", commentCount: 2 }]);
+        expect(new Set(requests.map((request) => request.operation))).toEqual(
+          new Set(["T3IssueSummary"]),
+        );
+
         const brief = yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
         expect(brief.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 53));
         expect(requests.map((request) => request.operation)).not.toContain("T3IssueHistory");

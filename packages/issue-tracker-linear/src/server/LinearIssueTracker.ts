@@ -511,6 +511,34 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           );
       }),
 
+      // One read per key, not a filtered listing: a listing misses archived and moved issues.
+      getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
+        const items = yield* Effect.forEach(
+          input.keys,
+          (key) => {
+            const identifier = parseIdentifier(key);
+            return identifier === null
+              ? Effect.succeed([])
+              : linear.getIssueSummary(identifier, COMMENTS_PAGE).pipe(
+                  Effect.map((read) =>
+                    // A moved issue answers with its new identifier; the caller knows it by `key`.
+                    read === null ? [] : [{ ...toSummary(read.issue, read.commentCount), key }],
+                  ),
+                );
+          },
+          { concurrency: "unbounded" },
+        );
+        return items.flat();
+      }),
+
+      getIssueLink: Effect.fn("LinearIssueTracker.getIssueLink")(function* (input) {
+        const identifier = yield* requireIdentifier("getIssueLink", input.key);
+        const read = yield* linear.getIssueSummary(identifier, 1);
+        if (read === null) return yield* notFound("getIssueLink");
+        const { title, url, displayKey } = toSummary(read.issue);
+        return { title, url, displayKey };
+      }),
+
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.

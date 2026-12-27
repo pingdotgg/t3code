@@ -690,7 +690,7 @@ describe("IssueService with a standalone tracker", () => {
           "https://linear.app/other-workspace/issue/ENG-1/old-title",
           "work" as ProjectId,
         ),
-      ).toMatchObject({ projectId: "home", issue: { title: "second" } });
+      ).toMatchObject({ projectId: "home", link: { title: "second" } });
 
       // One refused key leaves the group usable, even on a continuation that skips the other.
       const refusing = (refused: ReadonlyArray<string>) =>
@@ -730,6 +730,22 @@ describe("IssueService with a standalone tracker", () => {
           ),
         ),
       ).toMatchObject({ reason: "rate-limited", retryAt: 60 });
+
+      // Naming a link must not depend on the detail, whose later pages can fail.
+      const linking = yield* twoAccounts({
+        getIssueLink: (input) =>
+          Effect.succeed({
+            title: "Linked",
+            url: `https://linear.app/acme/issue/${input.key}/canonical-title`,
+            displayKey: input.key,
+          }),
+        getIssue: () => Effect.fail(fail("rate-limited", 60)),
+      });
+      const linkUrl = "https://linear.app/acme/issue/ENG-1/old-title";
+      expect(yield* linking.resolveUrl(linkUrl, "work" as ProjectId)).toMatchObject({
+        projectId: "work",
+        link: { title: "Linked" },
+      });
 
       // Two users of one workspace: the account bound to the link's exact team serves it.
       const sameWorkspace = yield* makeService({

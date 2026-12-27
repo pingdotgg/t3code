@@ -4,6 +4,7 @@ import {
   createMergedIssueListAtoms,
   type IssueCandidatesTarget,
   type IssueListTarget,
+  linkedIssueMode,
   type MergedIssueList,
 } from "@t3tools/client-runtime/state/issues";
 import { useAtomValue } from "@effect/atom-react";
@@ -26,7 +27,7 @@ function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) 
     if (!enabled) return null;
     const capabilities = configs.get(environmentId)?.environment.capabilities;
     if (capabilities?.issues !== true) return null;
-    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+    return linkedIssueMode(capabilities);
   });
 }
 

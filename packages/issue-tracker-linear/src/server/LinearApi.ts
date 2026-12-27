@@ -123,6 +123,14 @@ export class LinearApi extends Context.Service<
       identifier: string,
       comments: number,
     ) => Effect.Effect<LinearIssueDetail | null, IssueTrackerError>;
+    /** The issue as a listing shows it, with its comments counted up to `comments`. Null as above. */
+    readonly getIssueSummary: (
+      identifier: string,
+      comments: number,
+    ) => Effect.Effect<
+      { readonly issue: LinearIssue; readonly commentCount: number } | null,
+      IssueTrackerError
+    >;
     readonly getComments: (input: {
       readonly identifier: string;
       readonly first: number;
@@ -250,6 +258,14 @@ export const nextCursor = (pageInfo: {
   readonly endCursor: string | null;
 }) => (pageInfo.hasNextPage ? pageInfo.endCursor : null);
 
+/** Linear answers an unknown identifier with an error and no data, not with null. */
+const orNullWhenMissing = <A>(read: Effect.Effect<A, IssueTrackerError>) =>
+  Effect.catchIf(
+    read,
+    (error) => error.reason === "failed" && /not found/i.test(error.detail),
+    () => Effect.succeed(null),
+  );
+
 export const make = Effect.gen(function* () {
   // Only a default-carrying string: nothing in the environment can make it fail.
   const config = yield* LinearApiConfig.pipe(Effect.orDie);
@@ -338,11 +354,16 @@ export const make = Effect.gen(function* () {
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
       // Label edits replace the whole set, so the detail carries every label, not the first 50.
       Effect.map(({ issue: { allLabels, ...issue } }) => ({ ...issue, labels: allLabels })),
-      // Linear answers an unknown identifier with an error and no data, not with null.
-      Effect.catchIf(
-        (error) => error.reason === "failed" && /not found/i.test(error.detail),
-        () => Effect.succeed(null),
-      ),
+      orNullWhenMissing,
+    );
+
+  const getIssueSummary: LinearApi["Service"]["getIssueSummary"] = (identifier, comments) =>
+    call("getIssueSummary", (linear) => linear.T3IssueSummary({ id: identifier, comments })).pipe(
+      Effect.map(({ issue: { comments, ...issue } }) => ({
+        issue,
+        commentCount: comments.nodes.length,
+      })),
+      orNullWhenMissing,
     );
 
   const getComments: LinearApi["Service"]["getComments"] = (input) =>
@@ -464,6 +485,7 @@ export const make = Effect.gen(function* () {
     viewer,
     listIssues,
     getIssue,
+    getIssueSummary,
     getComments,
     getAttachments,
     getHistory,

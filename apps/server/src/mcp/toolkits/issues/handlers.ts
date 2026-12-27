@@ -14,6 +14,7 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
+import type { TrackerIssueLink } from "@t3tools/source-control-core/server/IssueTracker";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -33,7 +34,8 @@ interface ResolvedTarget extends IssueRef {
   readonly host: string;
   readonly url: string | null;
   readonly writable: boolean;
-  /** Present when resolving the URL already read the issue. */
+  /** Present when resolving the URL already read them; `issue` only when asked for. */
+  readonly link?: TrackerIssueLink;
   readonly issue?: IssueDetail;
 }
 
@@ -111,11 +113,12 @@ const make = Effect.gen(function* () {
    */
   const resolveTarget = Effect.fn("IssuesToolkit.resolveTarget")(function* (
     input: IssueTargetInput,
+    options?: { readonly detail?: boolean },
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      const resolved = yield* issues.resolveUrl(input.url, preferred, options);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
@@ -223,7 +226,7 @@ const make = Effect.gen(function* () {
     ),
     read_issue: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
+        const target = yield* resolveTarget(input, { detail: true });
         const detail = yield* readIssue(target);
         return {
           ...identityOf(target),
@@ -312,7 +315,7 @@ const make = Effect.gen(function* () {
           return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
         }
         // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        const issue = target.link ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({
