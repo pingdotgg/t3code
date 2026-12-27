@@ -6,7 +6,11 @@ import {
 } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
+import {
+  formatHostForUrl,
+  isWildcardHost,
+  namesReachingBindHost,
+} from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
@@ -248,21 +252,29 @@ const isDevServerNotProxiableError = Schema.is(DevServerNotProxiableError);
 /** Publish the single-origin web dev port, which proxies the backend. Serve requires HTTP targets. */
 const resolveTailscaleLocalTarget = (
   state: PersistedServerRuntimeState,
-): { readonly localPort: number; readonly localHost?: string } | DevServerNotProxiableError => {
+):
+  | {
+      readonly localPort: number;
+      readonly localHost?: string;
+      readonly names: ReadonlyArray<string>;
+    }
+  | DevServerNotProxiableError => {
   if (state.devUrl !== undefined) {
     const devUrl = new URL(state.devUrl);
     if (devUrl.protocol !== "http:") {
       return new DevServerNotProxiableError({ devUrl: state.devUrl });
     }
     const localPort = devUrl.port.length > 0 ? Number.parseInt(devUrl.port, 10) : 80;
+    const names = [devUrl.hostname];
     return devUrl.hostname !== "[::1]" && isLoopbackHost(devUrl.hostname)
-      ? { localPort }
-      : { localPort, localHost: devUrl.hostname };
+      ? { localPort, names }
+      : { localPort, localHost: devUrl.hostname, names };
   }
+  const names = namesReachingBindHost(state.host);
   if (state.host !== undefined && !isWildcardHost(state.host)) {
-    return { localPort: state.port, localHost: formatHostForUrl(state.host) };
+    return { localPort: state.port, localHost: formatHostForUrl(state.host), names };
   }
-  return { localPort: state.port };
+  return { localPort: state.port, names };
 };
 
 const formatPairOutput = (input: {
@@ -518,6 +530,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     const holder = yield* readTailscaleServeRootHolder(input.servePort, {
       host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
       port: localTarget.localPort,
+      names: localTarget.names,
     }).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
     if (holder === "other") {
       return yield* new ServePortOccupiedError({ servePort: input.servePort });

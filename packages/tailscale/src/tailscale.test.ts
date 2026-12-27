@@ -279,9 +279,18 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10006, target), [
       { ours: true, rival: { host: "::1", port: 3773 } },
     ]);
-    // A server bound to `localhost` is published under that name, so the route is its own.
+    // Bound to `::`, this server is the listener at the other loopback address.
     assert.deepEqual(
-      parseTailscaleServeRootHolders(status, 10006, { host: "localhost", port: 3773 }),
+      parseTailscaleServeRootHolders(status, 10006, { ...target, names: ["localhost"] }),
+      [{ ours: true }],
+    );
+    // `t3 pair` publishes a named bind host by name; startup looks it up by address.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10005, {
+        host: "10.0.0.5",
+        port: 3773,
+        names: ["nas.lan"],
+      }),
       [{ ours: true }],
     );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);

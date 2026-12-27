@@ -189,5 +189,15 @@ export const isWildcardHost = (host: string | undefined): boolean =>
 export const listensOnLoopback = (host: string | undefined): boolean =>
   host === undefined || host === "" || isWildcardHost(host) || isLocalLoopbackHost(host);
 
+/**
+ * The names that reach a server started with `host`. `::` holds both loopback addresses; an unset
+ * host or `0.0.0.0` leaves `::1`, and so `localhost`, open to another app.
+ */
+export const namesReachingBindHost = (host: string | undefined): ReadonlyArray<string> => {
+  if (host === undefined) return [];
+  if (host === "" || normalizeHostname(host) === "::") return ["localhost"];
+  return isWildcardHost(host) ? [] : [host];
+};
+
 export const formatHostForUrl = (host: string): string =>
   host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;

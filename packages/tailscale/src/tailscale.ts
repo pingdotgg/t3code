@@ -697,6 +697,9 @@ export const readTailscaleServeRoutesTo = (target: {
 
 type LoopbackListener = { readonly host: string; readonly port: number };
 
+/** A server's bound address, and the host names known to reach it there. */
+type ServeRootTarget = LoopbackListener & { readonly names?: ReadonlyArray<string> };
+
 /**
  * A handler at the root of a Serve port: this server's, or another with the loopback port it dials.
  * One that dials `localhost` is this server's only while nothing listens at `rival`, the other
@@ -713,10 +716,12 @@ export type TailscaleServeRootHolder =
 export const parseTailscaleServeRootHolders = (
   rawServeStatusJson: string,
   servePort: number,
-  target: { readonly host: string; readonly port: number },
+  target: ServeRootTarget,
 ): ReadonlyArray<TailscaleServeRootHolder> | undefined => {
   const status = decodeTailscaleServeStatusJson(rawServeStatusJson);
   if (Option.isNone(status)) return undefined;
+  const ownNames = [target.host, ...(target.names ?? [])].map(normalizeHostname);
+  const rivalHost = { "127.0.0.1": "::1", "::1": "127.0.0.1" }[target.host];
   const config = status.value ?? undefined;
   const tcp: ReadonlyArray<TailscaleServeRootHolder> =
     config?.TCP?.[String(servePort)]?.TCPForward === undefined ? [] : [{ ours: false }];
@@ -728,18 +733,16 @@ export const parseTailscaleServeRootHolders = (
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
       const found = reachesTarget(url, target);
-      // Under the very name this server binds, publishing would write the same route again.
-      const sameName = found !== undefined && normalizeHostname(found.hostname) === target.host;
-      if (found?.reach === "exact" || sameName) return [{ ours: true }];
-      const dialed = dialedHostPort(url);
-      const rivalHost = { "127.0.0.1": "::1", "::1": "127.0.0.1" }[target.host];
-      if (
-        found !== undefined &&
-        rivalHost !== undefined &&
-        ["localhost", "::"].includes(normalizeHostname(found.hostname))
-      ) {
-        return [{ ours: true, rival: { host: rivalHost, port: target.port } }];
+      if (found !== undefined) {
+        const hostname = normalizeHostname(found.hostname);
+        // Go dials either loopback address for `::`, as it does for `localhost`.
+        const name = hostname === "::" ? "localhost" : hostname;
+        if (found.reach === "exact" || ownNames.includes(name)) return [{ ours: true }];
+        if (name === "localhost" && rivalHost !== undefined) {
+          return [{ ours: true, rival: { host: rivalHost, port: target.port } }];
+        }
       }
+      const dialed = dialedHostPort(url);
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
           ? {
@@ -753,10 +756,7 @@ export const parseTailscaleServeRootHolders = (
   return [...tcp, ...web];
 };
 
-const readTailscaleServeRootHolders = (
-  servePort: number,
-  target: { readonly host: string; readonly port: number },
-) =>
+const readTailscaleServeRootHolders = (servePort: number, target: ServeRootTarget) =>
   readTailscaleOutput("serve", ["serve", "status", "--json"], TAILSCALE_SERVE_TIMEOUT).pipe(
     Effect.flatMap((status) => {
       const holders = parseTailscaleServeRootHolders(status, servePort, target);
@@ -771,7 +771,7 @@ const readTailscaleServeRootHolders = (
  * unclean exit leaves one), or another live server or app, whose route must be left alone.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: { readonly host: string; readonly port: number }) {
+  function* (servePort: number, target: ServeRootTarget) {
     const net = yield* NetService.NetService;
     const isLive = ({ host, port }: LoopbackListener) => net.hasListenerOnHost(port, host);
     const holders = yield* Effect.forEach(
@@ -821,6 +821,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  /** Host names known to reach this server, whose routes are therefore its own. */
+  readonly names?: ReadonlyArray<string>;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -839,7 +841,10 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
+  const readHolder = readTailscaleServeRootHolder(route.servePort, {
+    ...target,
+    ...(input.names === undefined ? {} : { names: input.names }),
+  }).pipe(
     Effect.tap((holder) =>
       Effect.sync(() => {
         if (holder !== "other") mayOwnRoute = true;
