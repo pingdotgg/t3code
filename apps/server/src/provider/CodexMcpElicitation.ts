@@ -366,6 +366,27 @@ function choiceDecision(
   return once ? "accept" : undefined;
 }
 
+// Outside a persistence field, distinguish grant IDs and phrases from prose
+// like a commit message that happens to mention "allow" and "session".
+function isStandaloneGrant(value: string): boolean {
+  if (!/\s/.test(value.trim())) return true;
+  const words = choiceWords(value);
+  if (
+    /^(always )?(accept|allow|approve|grant|permit|trust) (this|these|the|all) /.test(
+      words.join(" "),
+    )
+  ) {
+    return true;
+  }
+  return words.every(
+    (word) =>
+      APPROVING_CHOICE_WORDS.has(word) ||
+      SESSION_SCOPE_WORDS.has(word) ||
+      mcpElicitationPersistenceDecision(word) !== null ||
+      /^(and|all|future|it|tool|do|dont|not|ask|again)$/.test(word),
+  );
+}
+
 function isApprovingSessionChoice(value: string): boolean {
   if (mcpElicitationPersistenceDecision(value) !== "acceptForSession") return false;
   const words = choiceWords(value);
@@ -422,13 +443,12 @@ export function toMcpElicitationResponse(
       }
       if (typeof field.default === "string") {
         const scope = mcpElicitationPersistenceDecision(field.default);
-        // A name like sessionNotes is only a hint. Explicit persistence fields set the scope.
         if (
           scope &&
           scope !== decision &&
           (/^(persist|persistence|remember)$/i.test(key) ||
-            (isMcpElicitationPersistenceField(key, field) &&
-              choiceDecision(field.default) === scope))
+            (choiceDecision(field.default) === scope &&
+              (isMcpElicitationPersistenceField(key, field) || isStandaloneGrant(field.default))))
         ) {
           return { action: "cancel" };
         }
