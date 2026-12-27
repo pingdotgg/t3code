@@ -2,6 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
+  pastedHtmlToMarkdown,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
   serializeTableElementForChat,
@@ -118,6 +119,25 @@ describe("restoring pasted Markdown links", () => {
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
+  });
+});
+
+describe("reading pasted formatting", () => {
+  it.each([
+    {
+      case: "Google Docs, which writes styles for bold and nests lists beside items",
+      plain: "Some bold\none\ndeep\ntwo",
+      html: '<b style="font-weight:normal"><p><span style="font-weight:400">Some </span><span style="font-weight:700">bold</span></p><ul>\n<li><p>one</p></li>\n<ul><li><p>deep</p></li></ul><li><p>two</p></li></ul></b>',
+      expected: "Some **bold**\n\n- one\n  - deep\n- two",
+    },
+    {
+      case: "plain text that is already Markdown",
+      plain: "**bold** and $x$",
+      html: "<p><strong>bold</strong> and <i>x</i></p>",
+      expected: null,
+    },
+  ])("handles $case", ({ plain, html, expected }) => {
+    expect(pastedHtmlToMarkdown(plain, html)).toBe(expected);
   });
 });
 

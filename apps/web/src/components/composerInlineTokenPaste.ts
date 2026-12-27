@@ -13,7 +13,10 @@ import {
   threadLinkContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
-import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
+import {
+  pastedHtmlToMarkdown,
+  restorePastedMarkdownLinks,
+} from "@t3tools/shared/markdownClipboard";
 import { readThreadShell } from "~/state/entities";
 
 const threadTitle = (ref: ScopedThreadRef) => readThreadShell(ref)?.title;
@@ -34,10 +37,12 @@ export function readPastedComposerClipboard(
   const plain = readPastedPlainText(clipboardData);
   if (plainTextOnly || !plain) return { text: plain, context: null, hasCopiedContext: false };
   const html = clipboardData.getData("text/html");
-  const text = restorePastedMarkdownLinks(plain, html);
   const copied =
     decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME)) ??
     decodeComposerContextClipboardHtml(html);
+  // Text copied with context is already Markdown.
+  const text =
+    (copied ? null : pastedHtmlToMarkdown(plain, html)) ?? restorePastedMarkdownLinks(plain, html);
   const threads = threadLinkContextReferences(text, copied?.records ?? [], threadTitle);
   const source =
     copied?.source ??
