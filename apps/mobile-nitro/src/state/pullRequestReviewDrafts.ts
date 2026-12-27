@@ -1,6 +1,7 @@
 import {
   decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
+  mergeRestoredReviewDrafts,
   pullRequestReviewKey,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
@@ -38,7 +39,7 @@ function load() {
     .then((raw) => {
       saved = decodeReviewDrafts(raw);
       const typed = appAtomRegistry.get(state).drafts;
-      const drafts = Object.keys(typed).length ? { ...typed, ...saved } : saved;
+      const drafts = mergeRestoredReviewDrafts(saved, typed);
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
       // Saves text typed during a slow load; without any there is nothing to write.
       void flush();
