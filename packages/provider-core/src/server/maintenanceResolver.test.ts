@@ -698,6 +698,71 @@ it.layer(
     }),
   );
 
+  it.effect("limits NVM for Windows updates to the npm package its proxy runs", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir("t3-nvm-windows");
+      const shim = NodePath.join(root, "data", ".shim");
+      const proxy = NodePath.join(root, "data", "proxy.exe");
+      const cli = NodePath.join(shim, "package-tool.exe");
+      const prefix = NodePath.join(root, "versions", "v26.13.1");
+      const pkg = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+      const wrapper = NodePath.join(prefix, "package-tool.cmd");
+      const node = NodePath.join(shim, "node.exe");
+      writeExecutable(proxy);
+      writeExecutable(node);
+      NodeFS.linkSync(proxy, cli);
+      writeExecutable(NodePath.join(prefix, "node.exe"));
+      writeExecutable(NodePath.join(prefix, "npm.cmd"));
+      writeExecutable(NodePath.join(pkg, "bin", "tool.exe"));
+      NodeFS.writeFileSync(
+        NodePath.join(pkg, "package.json"),
+        JSON.stringify({ name: "@example/package-tool", bin: { "package-tool": "bin/tool.exe" } }),
+      );
+      const launch = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe"   %*\r\n';
+      NodeFS.writeFileSync(wrapper, launch);
+      const resolve = () =>
+        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: cli,
+          env: { PATH: shim },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((command, args) => {
+              expect(command).toBe(node);
+              if (args[0] === "--nvm-shim-version") return "2.1.0\r\n";
+              expect(args).toEqual(["-p", "process.execPath"]);
+              return NodePath.join(prefix, "node.exe") + "\r\n";
+            }),
+          ),
+        );
+
+      expect((yield* resolve()).update).toMatchObject({
+        executable: NodePath.join(prefix, "npm.cmd"),
+        args: [
+          "install",
+          "-g",
+          "--prefix",
+          prefix,
+          expect.any(String),
+          "@example/package-tool@latest",
+        ],
+      });
+      const shadow = NodePath.join(prefix, "package-tool.exe");
+      writeExecutable(shadow);
+      expect((yield* resolve()).update).toBeNull();
+      NodeFS.unlinkSync(shadow);
+      NodeFS.writeFileSync(wrapper, launch.replace("package-tool", "another-tool"));
+      expect((yield* resolve()).update).toBeNull();
+      NodeFS.writeFileSync(wrapper, "  rem " + launch);
+      expect((yield* resolve()).update).toBeNull();
+      NodeFS.writeFileSync(wrapper, launch);
+      NodeFS.unlinkSync(cli);
+      NodeFS.copyFileSync(proxy, cli);
+      expect((yield* resolve()).update).toBeNull();
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "switches to pnpm updates when the real path lives in pnpm's global store",
     () =>
