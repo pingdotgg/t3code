@@ -551,6 +551,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "agent-usage-limits",
+    title: msg("Agents see usage limits"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit remaining delegate subagent")],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",
@@ -599,6 +605,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
+  },
+  {
+    id: "fold-background-updates",
+    title: msg("Fold background updates"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
   },
 
   {
