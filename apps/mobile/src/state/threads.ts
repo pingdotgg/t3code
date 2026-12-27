@@ -58,6 +58,8 @@ export const foregroundReturnsAtom = Atom.make(0).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile-foreground-returns"),
 );
+/** False while the app is in the background; `App.tsx` sets it. */
+export const appOpenAtom = Atom.make(true).pipe(Atom.keepAlive, Atom.withLabel("mobile-app-open"));
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -84,6 +86,7 @@ const steadyShells = createSteadyShellAtoms({
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   foregroundAtom: foregroundReturnsAtom,
+  appOpenAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 /**

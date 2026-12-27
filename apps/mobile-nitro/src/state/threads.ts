@@ -141,6 +141,11 @@ const foregroundReturnsAtom = Atom.make((get) => {
   return foregroundReturns;
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:foreground-returns"));
 
+const appOpenAtom = Atom.make((get) => {
+  get.addFinalizer(onAppStateChange((state) => get.setSelf(state !== "background")));
+  return currentAppState() !== "background";
+}).pipe(Atom.withLabel("nitro:app-open"));
+
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -168,6 +173,7 @@ const steadyShells = createSteadyShellAtoms({
   connectionStateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   foregroundAtom: foregroundReturnsAtom,
+  appOpenAtom,
   onScreenAtom: Atom.make((get) => get(threadListOnScreen.flag) && !get(liveThreadRowView.flag)),
 });
 

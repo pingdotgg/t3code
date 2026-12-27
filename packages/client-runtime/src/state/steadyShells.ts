@@ -471,6 +471,8 @@ export function createSteadyShellAtoms<E>(input: {
   readonly serverConfigValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
   /** Counts returns of the app from the background. Without it, there are none. */
   readonly foregroundAtom?: Atom.Atom<number>;
+  /** False while the app is closed. Without it, the app is always open. */
+  readonly appOpenAtom?: Atom.Atom<boolean>;
   /** Whether a list shows the rows. Without it, one always does. */
   readonly onScreenAtom?: Atom.Atom<boolean>;
 }) {
@@ -580,7 +582,7 @@ export function createSteadyShellAtoms<E>(input: {
 
   /**
    * The enabled environments `matches` picks, each once it has matched for
-   * `SYNCING_SHOW_DELAY_MS`, so a quick resume shows nothing.
+   * `SYNCING_SHOW_DELAY_MS` in the open app, so a quick resume shows nothing.
    */
   const delayedEnvironmentIdsAtom = (
     label: string,
@@ -589,6 +591,10 @@ export function createSteadyShellAtoms<E>(input: {
     // Kept outside the atom, like `state`: when each environment's current run of matches began.
     const since = new Map<EnvironmentId, number>();
     return Atom.make((get): ReadonlySet<EnvironmentId> => {
+      if (input.appOpenAtom !== undefined && !get(input.appOpenAtom)) {
+        since.clear();
+        return NO_ENVIRONMENTS;
+      }
       const at = now();
       const matched = new Set<EnvironmentId>();
       const ids = new Set<EnvironmentId>();
