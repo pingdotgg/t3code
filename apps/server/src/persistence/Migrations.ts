@@ -543,6 +543,7 @@ const migrationEntries = [
   ],
   [189, "PairingLinkRemainingUses", () => import("./Migrations/189_PairingLinkRemainingUses.ts")],
   [190, "TailscalePairingWindow", () => import("./Migrations/190_TailscalePairingWindow.ts")],
+  [191, "ScheduledTaskWatchGate", () => import("./Migrations/191_ScheduledTaskWatchGate.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

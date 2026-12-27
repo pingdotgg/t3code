@@ -1,3 +1,10 @@
+import {
+  gateHint,
+  gateKinds,
+  gateLabels,
+  gateInput,
+  gateStatus,
+} from "@t3tools/client-runtime/watch-gate";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -590,6 +597,7 @@ function ScheduledTaskEditor(props: {
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersWatchGates = config?.environment.capabilities.scheduledTaskWatchGates === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
 
   const updateDraft = (update: (current: ScheduledTaskDraft) => ScheduledTaskDraft) =>
@@ -656,6 +664,14 @@ function ScheduledTaskEditor(props: {
         m(
           msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
+      );
+      return;
+    }
+    const watchGate = gateInput(currentDraft.watchGate, currentDraft.schedule.mode);
+    if (offersWatchGates && watchGate === undefined) {
+      void showAlert(
+        m(msg("Invalid watch gate")),
+        m(msg("Enter a target and a daily wake limit from 1 to 1440.")),
       );
       return;
     }
@@ -746,6 +762,7 @@ function ScheduledTaskEditor(props: {
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
       interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...(offersWatchGates ? { watchGate } : {}),
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
@@ -1319,6 +1336,56 @@ function ScheduledTaskEditor(props: {
             </View>
           </>
         )}
+        {offersWatchGates && draft.schedule.mode !== "once" && draft.schedule.mode !== "webhook" ? (
+          <View key="watch-gate">
+            <Hairline />
+            <Caption>{m(msg("Watch gate"))}</Caption>
+            <View layout={{ paddingLeft: 14, paddingRight: 14, paddingBottom: 12 }}>
+              <SegmentedControl
+                compact
+                options={gateKinds.map((value) => ({ value, label: m(gateLabels[value]) }))}
+                selected={draft.watchGate.kind}
+                onSelect={(kind) => {
+                  if (!disabled)
+                    updateDraft((current) => ({
+                      ...current,
+                      watchGate: { ...current.watchGate, kind },
+                    }));
+                }}
+              />
+            </View>
+            {draft.watchGate.kind !== "none" ? (
+              <>
+                <FormField
+                  label={m(msg("Target"))}
+                  placeholder={gateHint[draft.watchGate.kind]}
+                  key={base.watchGate.target}
+                  defaultValue={draft.watchGate.target}
+                  disabled={disabled}
+                  onChange={(target) =>
+                    updateDraft((current) => ({
+                      ...current,
+                      watchGate: { ...current.watchGate, target },
+                    }))
+                  }
+                />
+                <FormField
+                  label={m(msg("Daily wake limit"))}
+                  key={base.watchGate.cap}
+                  defaultValue={draft.watchGate.cap}
+                  disabled={disabled}
+                  onChange={(cap) =>
+                    updateDraft((current) => ({
+                      ...current,
+                      watchGate: { ...current.watchGate, cap },
+                    }))
+                  }
+                />
+                <Caption>{m(gateStatus(task?.watchGateState))}</Caption>
+              </>
+            ) : null}
+          </View>
+        ) : null}
         {offersGateScripts && draft.schedule.mode !== "webhook" ? (
           <View key="gate">
             <Hairline />

@@ -1,3 +1,4 @@
+import { gateDraft, type GateDraft } from "@t3tools/client-runtime/watch-gate";
 import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -181,6 +182,7 @@ export type ScheduledTaskDraft = {
   readonly runtimeMode: RuntimeMode;
   readonly sendMode: ScheduledTaskSendMode;
   readonly gateScript: string;
+  readonly watchGate: GateDraft;
 };
 
 function draftSignature(draft: ScheduledTaskDraft): string {
@@ -213,6 +215,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.runtimeMode,
     draft.sendMode,
     draft.gateScript,
+    draft.watchGate,
   ]);
 }
 
@@ -285,6 +288,7 @@ export function createDraft(
     runtimeMode: "full-access",
     sendMode: "queue",
     gateScript: "",
+    watchGate: gateDraft(),
   };
 }
 
@@ -304,5 +308,6 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     runtimeMode: task.runtimeMode,
     sendMode: task.sendMode,
     gateScript: task.gateScript ?? "",
+    watchGate: gateDraft(task.watchGate),
   };
 }

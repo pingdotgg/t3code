@@ -1,3 +1,4 @@
+import { gateDraft, type GateDraft } from "@t3tools/client-runtime/watch-gate";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { EnvironmentId, ScheduledTaskId, type ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -143,6 +144,7 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly gateScript: string;
+  readonly watchGate: GateDraft;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
@@ -350,6 +352,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
     gateScript: task.gateScript ?? "",
+    watchGate: gateDraft(task.watchGate),
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {
           signatureEnabled: true,

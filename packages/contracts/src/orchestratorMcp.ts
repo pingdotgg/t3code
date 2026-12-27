@@ -23,6 +23,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import {
+  WatchGate,
   ScheduledTask,
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
@@ -1064,6 +1065,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
       description: "Runs share one thread, each in a fresh session.",
     }),
   ),
+  watchGate: Schema.optional(Schema.NullOr(WatchGate)),
   sendMode: Schema.optional(
     Schema.Literals(["queue", "auto"]).annotate({
       description: "Use `auto` when the bound thread's agent waits in one long turn.",
@@ -1093,6 +1095,8 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   projectId: ProjectId,
   boundThreadId: Schema.NullOr(ThreadId),
   freshSession: Schema.Boolean,
+  watchGate: ScheduledTask.fields.watchGate,
+  watchGateState: ScheduledTask.fields.watchGateState,
   sendMode: ScheduledTask.fields.sendMode,
   schedule: ScheduledTaskSchedule,
   nextRunAt: Schema.NullOr(IsoDateTime),
@@ -1139,6 +1143,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
+  watchGate: OrchestratorMcpScheduleTaskInput.fields.watchGate,
   sendMode: OrchestratorMcpScheduleTaskInput.fields.sendMode,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =

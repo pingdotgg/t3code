@@ -455,7 +455,7 @@ export function pullRequestWatchWillWake(
   link: Pick<ThreadPullRequestLink, "source" | "snapshot" | "watch">,
 ): boolean {
   const { watch, snapshot } = link;
-  if (watch === undefined || link.source === "stack-dismissed") return false;
+  if (watch === undefined || watch.autoFix || link.source === "stack-dismissed") return false;
   // The agent gets no wake for a merge or close it made itself. Until a read shows it here,
   // AgentPullRequestEnds has it.
   if (snapshot !== null && snapshot.state !== "open") return false;

@@ -1,3 +1,4 @@
+import { gateDraft, type GateDraft } from "@t3tools/client-runtime/watch-gate";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -38,6 +39,7 @@ export type ScheduledTaskDraft = {
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly gateScript: string;
+  readonly watchGate: GateDraft;
 };
 
 export type ScheduledTaskEditorSession = {
@@ -130,6 +132,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.startFromOrigin,
     draft.runtimeMode,
     draft.gateScript,
+    draft.watchGate,
   ]);
 }
 
@@ -202,6 +205,7 @@ export function createDraft(
     startFromOrigin: true,
     runtimeMode: "full-access",
     gateScript: "",
+    watchGate: gateDraft(),
   };
 }
 
@@ -221,6 +225,7 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     enabled: task.enabled,
     runtimeMode: task.runtimeMode,
     gateScript: task.gateScript ?? "",
+    watchGate: gateDraft(task.watchGate),
   };
 }
 
@@ -233,6 +238,7 @@ const DRAFT_FIELD_GROUPS: FieldGroups<ScheduledTaskDraft> = [
   ["runtimeMode"],
   ["sendMode"],
   ["gateScript"],
+  ["watchGate"],
   ["modelSelection", "modelSelectionIsExplicit"],
 ];
 const DESTINATION_FIELDS = ["projectId", "threadId", "threadMode"] as const;

@@ -129,6 +129,7 @@ import {
   turnItemsSinceContextBoundary,
 } from "./contextBoundary.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
+import { canAutoFix, initialAutoFix } from "../pullRequestAutoFix/pullRequestAutoFixDecision.ts";
 import {
   combinePullRequestWatchWakes,
   pullRequestWatchChecksRunning,
@@ -5386,6 +5387,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
         );
+      if (command.wake && command.watch?.autoFix) {
+        const shell = yield* projectionStore
+          .getThreadShell(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (!canAutoFix(shell))
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread is busy or unavailable for auto-fix.",
+          });
+      }
       const { others = [], wake, ...primary } = command;
       const entries = [
         { ...primary, includesRemarks: wake?.includesRemarks },
@@ -6941,6 +6953,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     },
                     command.until,
                   );
+          if (
+            command.type === "thread.pull-request.watch" &&
+            command.watching &&
+            watch &&
+            command.autoFix !== undefined &&
+            Boolean(watch.autoFix) !== command.autoFix
+          ) {
+            // A different start stamp invalidates a normal watch read racing the mode change.
+            const { autoFix: _, ...rest } = watch;
+            const changed = {
+              ...rest,
+              startedAt,
+              ...(command.autoFix ? { autoFix: initialAutoFix } : {}),
+            };
+            return {
+              ...thread,
+              pullRequests: links.map((link) =>
+                link === existing ? withPullRequestWatch(link, changed) : link,
+              ),
+              updatedAt: now,
+            };
+          }
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
@@ -7132,7 +7166,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
-    if (command.type === "thread.pull-request.watch" && command.watching) {
+    if (command.type === "thread.pull-request.watch" && command.watching && !command.autoFix) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }
     // Archiving ends the guest share, so its waiting files go too.

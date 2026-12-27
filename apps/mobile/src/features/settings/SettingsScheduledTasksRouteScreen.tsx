@@ -1,3 +1,10 @@
+import {
+  gateHint,
+  gateKinds,
+  gateLabels,
+  gateInput,
+  gateStatus,
+} from "@t3tools/client-runtime/watch-gate";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -778,6 +785,7 @@ function TaskForm({
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersWatchGates = config?.environment.capabilities.scheduledTaskWatchGates === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
     const current = readEditor();
@@ -794,6 +802,14 @@ function TaskForm({
     )
       return;
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
+    const watchGate = gateInput(draft.watchGate, draft.schedule.mode);
+    if (offersWatchGates && watchGate === undefined) {
+      Dialog.alert(
+        gt`Invalid watch gate`,
+        gt`Enter a target and a daily wake limit from 1 to 1440.`,
+      );
+      return;
+    }
     const sendWebhookSettings = cannotInheritWebhookSettings(
       draft.task?.schedule.type,
       liveTask?.schedule.type,
@@ -884,6 +900,7 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
+      ...(offersWatchGates ? { watchGate } : {}),
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
@@ -1466,6 +1483,65 @@ function TaskForm({
               ) : null}
             </>
           )}
+          {offersWatchGates &&
+          draft.schedule.mode !== "once" &&
+          draft.schedule.mode !== "webhook" ? (
+            <View className="border-t border-border-subtle">
+              <Text className="px-4 pt-3 text-sm text-foreground-muted">
+                <T>Watch gate</T>
+              </Text>
+              <View className="px-4 py-3">
+                <SegmentedControl
+                  variant="card"
+                  options={gateKinds.map((value) => ({ value, label: m(gateLabels[value]) }))}
+                  selected={draft.watchGate.kind}
+                  onSelect={(kind) => {
+                    if (!saving)
+                      setDraft((current) => ({
+                        ...current,
+                        watchGate: { ...current.watchGate, kind },
+                      }));
+                  }}
+                />
+              </View>
+              {draft.watchGate.kind !== "none" ? (
+                <>
+                  <FormField
+                    label={m(msg("Target"))}
+                    placeholder={gateHint[draft.watchGate.kind]}
+                    value={draft.watchGate.target}
+                    disabled={saving}
+                    onChange={(target) =>
+                      setDraft((current) => ({
+                        ...current,
+                        watchGate: { ...current.watchGate, target },
+                      }))
+                    }
+                  />
+                  <FormField
+                    label={m(msg("Daily wake limit"))}
+                    keyboardType="number-pad"
+                    value={draft.watchGate.cap}
+                    disabled={saving}
+                    onChange={(cap) =>
+                      setDraft((current) => ({
+                        ...current,
+                        watchGate: { ...current.watchGate, cap },
+                      }))
+                    }
+                  />
+                  <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                    {m(
+                      gateStatus(
+                        tasks.data?.tasks.find((entry) => entry.id === draft.task?.id)
+                          ?.watchGateState,
+                      ),
+                    )}
+                  </Text>
+                </>
+              ) : null}
+            </View>
+          ) : null}
           {offersGateScripts && draft.schedule.mode !== "webhook" ? (
             <>
               <FormField

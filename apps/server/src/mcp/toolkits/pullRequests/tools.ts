@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts/pullRequestReviewGuide";
 import { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
 import {
+  PullRequestAutoFixState,
   PullRequestWatchUntil,
   ThreadPullRequestLinkSource,
 } from "@t3tools/contracts/threadPullRequest";
@@ -355,6 +356,7 @@ export const WatchPullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
   watching: Schema.Boolean,
   wasWatching: Schema.Boolean,
+  autoFix: Schema.optional(PullRequestAutoFixState),
   state: Schema.optional(
     Schema.Literals(["merged", "closed"]).annotate({
       description: "The PR already ended, so nothing was watched.",
@@ -502,6 +504,12 @@ const UnwatchPullRequestInput = Schema.Struct({
 
 const WatchPullRequestInput = Schema.Struct({
   ...UnwatchPullRequestInput.fields,
+  autoFix: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Only when the user opts in, watch CI and push verified fixes from a clean matching checkout. False restores normal watching.",
+    }),
+  ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:

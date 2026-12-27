@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import {
@@ -312,6 +313,57 @@ it.effect("keeps a one-time task due when an edited-out gate skips the run", () 
       yield* TestClock.adjust("15 seconds");
       expect(yield* Ref.get(prompts)).toEqual(["Updated"]);
     }).pipe(Effect.provide(gatedLayer));
+  }),
+);
+
+it.effect("persists the silent branch baseline and charges only a changed scheduled run", () =>
+  Effect.gen(function* () {
+    const at = "2026-11-01T08:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(at));
+    const sha = yield* Ref.make("a".repeat(40));
+    const layer = failingLaunchLayer.pipe(
+      Layer.provide(
+        Layer.succeed(VcsProcess.VcsProcess, {
+          run: () =>
+            Ref.get(sha).pipe(
+              Effect.map((stdout) => ({
+                exitCode: ChildProcessSpawner.ExitCode(0),
+                stdout,
+                stderr: "",
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              })),
+            ),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO projection_projects ${sql.insert({ project_id: input.projectId, title: "Project", workspace_root: "/project", scripts_json: "[]", created_at: at, updated_at: at })}`;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const saved = yield* decodeInput({
+        ...input,
+        schedule: { type: "interval", everyMs: 60000 },
+        watchGate: { kind: "branch-head", target: "main", dailyWakeCap: 1 },
+      });
+      const { task } = yield* service.upsert(saved);
+      const read = service.list().pipe(Effect.map(({ tasks }) => tasks[0]!));
+      yield* TestClock.adjust("66 seconds");
+      expect((yield* read).watchGateState?.result).toBe("baseline");
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* read).watchGateState?.result).toBe("unchanged");
+      expect((yield* read).runCount).toBe(0);
+      yield* Ref.set(sha, "b".repeat(40));
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* read).watchGateState).toMatchObject({ result: "changed", wakesOnDay: 1 });
+      expect((yield* read).runCount).toBe(1);
+      yield* service.upsert({
+        ...saved,
+        id: task.id,
+        watchGate: { kind: "branch-head", target: "other", dailyWakeCap: 1 },
+      });
+      expect((yield* read).watchGateState).toBeUndefined();
+    }).pipe(Effect.provide(layer));
   }),
 );
 

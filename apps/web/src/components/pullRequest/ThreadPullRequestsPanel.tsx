@@ -1,3 +1,5 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -18,7 +20,10 @@ import {
   sortPullRequestListLines,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { canStartThreadPullRequestWatch } from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import {
+  autoFixStatus,
+  canStartThreadPullRequestWatch,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import * as Schema from "effect/Schema";
 import {
   ArrowDownUpIcon,
@@ -140,6 +145,7 @@ function LinkRowImpl({
   speedMode,
   onUnlink,
   onSetWatching,
+  supportsAutoFix,
   onIntent,
   canStartWatch,
   showRepository,
@@ -150,7 +156,10 @@ function LinkRowImpl({
   reference: PullRequestRef | null;
   speedMode: boolean;
   onUnlink: (link: ThreadPullRequestLink) => void;
-  onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
+  supportsAutoFix: boolean;
+  onSetWatching:
+    | ((link: ThreadPullRequestLink, watching: boolean, autoFix?: boolean) => void)
+    | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
   /** Only when the links span several repositories; the number's tooltip names it either way. */
@@ -290,7 +299,11 @@ function LinkRowImpl({
           signals={
             open ? (
               <>
-                {watching ? (
+                {link.watch?.autoFix ? (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                    {resolve(autoFixStatus(link.watch.autoFix))}
+                  </span>
+                ) : watching ? (
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
@@ -460,6 +473,11 @@ function LinkRowImpl({
               <ArrowUpRightIcon className="size-3.5" />
               <T context="verb, open a link">Open</T>
             </MenuItem>
+            {onSetWatching && open && supportsAutoFix && canStartWatch ? (
+              <MenuItem onClick={() => onSetWatching(link, !link.watch?.autoFix, true)}>
+                {link.watch?.autoFix ? gt`Turn off auto-fix CI` : gt`Auto-fix CI and push`}
+              </MenuItem>
+            ) : null}
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
@@ -649,7 +667,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           },
     );
   };
-  const supportsWatch = capabilities?.threadPullRequestWatch === true;
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const supportsWatch = canOperate && capabilities?.threadPullRequestWatch === true;
+  const supportsAutoFix = capabilities?.pullRequestAutoFix === true;
   const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
@@ -662,7 +682,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
-  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+  const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean, autoFix?: boolean) => {
     void watch({
       environmentId: threadRef.environmentId,
       input: {
@@ -671,6 +691,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         repository: link.repository,
         number: link.number,
         watching,
+        ...(autoFix !== undefined && { autoFix }),
       },
     });
   };
@@ -680,6 +701,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     speedMode,
     references,
     supportsWatch,
+    supportsAutoFix,
     thread,
     opensInApp,
     primaryEnvironmentId,
@@ -784,6 +806,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               reference={references.get(line.link) ?? null}
               speedMode={speedMode}
               onUnlink={handleUnlink}
+              supportsAutoFix={supportsAutoFix}
               onSetWatching={supportsWatch ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}

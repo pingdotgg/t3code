@@ -1,6 +1,11 @@
+import { msg } from "gt-i18n";
+import {
+  PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS,
+  type PullRequestAutoFixState,
+  type ThreadPullRequestKey,
+} from "@t3tools/contracts/threadPullRequest";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
-import type { ThreadPullRequestKey } from "@t3tools/contracts/threadPullRequest";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
 
@@ -51,5 +56,19 @@ export function planThreadPullRequestMutation({
           };
     case "unsupported":
       return null;
+  }
+}
+
+export function autoFixStatus(state: PullRequestAutoFixState) {
+  const count = state.attempts + "/" + PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS;
+  switch (state.status) {
+    case "no-push":
+      return msg`Auto-fix paused · No push · ${{ count }}`;
+    case "attempt-limit":
+      return msg`Auto-fix paused · Attempt limit · ${{ count }}`;
+    case "fixing":
+      return msg`Fixing CI · ${{ count }}`;
+    case "watching":
+      return msg`Auto-fix CI · ${{ count }}`;
   }
 }

@@ -84,7 +84,18 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+export const PULL_REQUEST_AUTO_FIX_MAX_ATTEMPTS = 3;
+export const PullRequestAutoFixState = Schema.Struct({
+  status: Schema.Literals(["watching", "fixing", "no-push", "attempt-limit"]),
+  attempts: NonNegativeInt,
+  lastHandledHeadSha: Schema.NullOr(TrimmedNonEmptyString),
+  dispatchedAt: Schema.NullOr(IsoDateTime),
+});
+export type PullRequestAutoFixState = typeof PullRequestAutoFixState.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
+  autoFix: Schema.optional(PullRequestAutoFixState),
   startedAt: IsoDateTime,
   /** When the agent last asked for this watch again while it was already on. */
   requestedAt: Schema.optional(IsoDateTime),

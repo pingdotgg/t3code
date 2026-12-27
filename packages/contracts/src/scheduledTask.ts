@@ -277,6 +277,29 @@ export function scheduledTaskEffectiveSendMode(
   return scheduledTaskThreadMode(task) === "continue" ? task.sendMode : "queue";
 }
 
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+export const WatchGate = Schema.Struct({
+  kind: Schema.Literals(["pr-checks", "branch-head", "url"]),
+  target: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)).annotate({
+    description:
+      "Use owner/repo#123, a branch or remote:branch, or a public HTTPS URL without credentials.",
+  }),
+  dailyWakeCap: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1440 })),
+});
+export type WatchGate = typeof WatchGate.Type;
+
+export const WatchGateState = Schema.Struct({
+  baseline: Schema.NullOr(Schema.String),
+  result: Schema.Literals(["baseline", "unchanged", "changed", "capped", "error"]),
+  observed: Schema.NullOr(Schema.String),
+  checkedAt: IsoDateTime,
+  wakeDay: Schema.String,
+  wakesOnDay: Schema.Int,
+  consecutiveErrors: Schema.Int,
+  lastError: Schema.NullOr(Schema.String),
+});
+export type WatchGateState = typeof WatchGateState.Type;
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -311,6 +334,8 @@ export const ScheduledTask = Schema.Struct({
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
+  watchGate: Schema.optional(WatchGate),
+  watchGateState: Schema.optional(WatchGateState),
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
@@ -364,6 +389,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  watchGate: Schema.optional(Schema.NullOr(WatchGate)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   /** Kept from the save that creates the task; later saves do not change it. */

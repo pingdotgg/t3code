@@ -187,6 +187,15 @@ export function useLinkedPullRequestActions(input: {
     return [
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
+      ...(canStartWatch && capabilities?.pullRequestAutoFix && open
+        ? [
+            {
+              id: "auto-fix",
+              title: link.watch?.autoFix ? gt`Turn off auto-fix CI` : gt`Auto-fix CI and push`,
+              image: "wrench",
+            },
+          ]
+        : []),
       ...((watching ? canWatch : canStartWatch) && open
         ? [
             {
@@ -242,7 +251,7 @@ export function useLinkedPullRequestActions(input: {
           );
         }
       });
-    else if (action === "watch" && thread !== null)
+    else if ((action === "watch" || action === "auto-fix") && thread !== null)
       void run(
         gt`Couldn't change watching`,
         watch({
@@ -252,7 +261,9 @@ export function useLinkedPullRequestActions(input: {
             host: link.host,
             repository: link.repository,
             number: link.number,
-            watching: link.watch === undefined,
+            ...(action === "auto-fix"
+              ? { watching: !link.watch?.autoFix, autoFix: true }
+              : { watching: link.watch === undefined }),
           },
         }),
       );

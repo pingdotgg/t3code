@@ -1,3 +1,4 @@
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
@@ -1739,6 +1740,134 @@ const threadResumeCommand = Command.make("resume", {
   ),
 );
 
+const threadAutoFixCommand = Command.make("pr-autofix", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  number: Flag.Int("number").pipe(Flag.withDescription("Linked PR number.")),
+  repository: Flag.String("repository").pipe(Flag.optional),
+  action: Argument.Literals("action", ["on", "off", "status"]).pipe(Argument.withDefault("status")),
+}).pipe(
+  Command.withDescription("Enable CI fixes and pushes for a linked PR, stop them or show status."),
+  Command.withHandler((flags) =>
+    withServiceRpc(
+      {
+        baseDir: flags.baseDir,
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        clientLabel: "akcode thread pr-autofix",
+      },
+      Effect.fn("cli.thread.prAutoFix")(function* (client) {
+        const threadId = yield* decodeThreadId(flags.thread);
+        const config = yield* client[WS_METHODS.serverGetConfig]({});
+        if (!config.environment.capabilities.pullRequestAutoFix)
+          return yield* new ThreadUsageError({
+            detail: "Update the AK Code server to use CI auto-fix.",
+          });
+        const read = client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({
+          threadId,
+          fields: [],
+        }).pipe(
+          Effect.map(
+            (result) =>
+              result.thread.pullRequests?.filter(
+                (link) =>
+                  link.source !== "stack-dismissed" &&
+                  link.number === flags.number &&
+                  (Option.isNone(flags.repository) || flags.repository.value === link.repository),
+              ) ?? [],
+          ),
+        );
+        const matches = yield* read;
+        const link = matches[0];
+        if (!link || matches.length !== 1)
+          return yield* new ThreadUsageError({
+            detail: "Select one linked PR with --number and, if needed, --repository.",
+          });
+        if (flags.action !== "status" && Boolean(link.watch?.autoFix) !== (flags.action === "on")) {
+          const random = yield* SecureRandom.SecureRandom;
+          yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(yield* random.uuidV4()),
+            threadId,
+            host: link.host,
+            repository: link.repository,
+            number: link.number,
+            watching: flags.action === "on",
+            autoFix: true,
+          });
+        }
+        yield* printJson({
+          threadId,
+          repository: link.repository,
+          number: link.number,
+          autoFix: (yield* read)[0]?.watch?.autoFix ?? null,
+        });
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const watchGateCommand = Command.make("watch-gate", {
+  ...projectLocationFlags,
+  task: Argument.String("task"),
+  kind: Flag.Literals("kind", ["none", "pr-checks", "branch-head", "url"]).pipe(Flag.optional),
+  target: Flag.String("target").pipe(
+    Flag.withDescription("owner/repo#123, branch, remote:branch or public HTTPS URL."),
+    Flag.optional,
+  ),
+  cap: Flag.Int("daily-wake-cap").pipe(Flag.optional),
+}).pipe(
+  Command.withDescription(
+    "Read or change a scheduled task's watch gate. Use --kind none to remove it.",
+  ),
+  Command.withHandler((flags) =>
+    withServiceRpc(
+      {
+        baseDir: flags.baseDir,
+        scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+        clientLabel: "akcode thread watch-gate",
+      },
+      Effect.fn("cli.thread.watchGate")(function* (client) {
+        const config = yield* client[WS_METHODS.serverGetConfig]({});
+        if (!config.environment.capabilities.scheduledTaskWatchGates)
+          return yield* new ThreadUsageError({
+            detail: "Update the AK Code server to use watch gates.",
+          });
+        const list = yield* Stream.runHead(client[WS_METHODS.scheduledTasksSubscribe]({}));
+        const task = Option.getOrUndefined(list)?.tasks.find((entry) => entry.id === flags.task);
+        if (!task) return yield* new ThreadUsageError({ detail: "Scheduled task not found." });
+        const show = (saved: typeof task) =>
+          printJson({
+            id: saved.id,
+            watchGate: saved.watchGate ?? null,
+            watchGateState: saved.watchGateState ?? null,
+          });
+        if (Option.isNone(flags.kind) && Option.isNone(flags.cap) && Option.isNone(flags.target))
+          return yield* show(task);
+        const kind = Option.getOrUndefined(flags.kind) ?? task.watchGate?.kind;
+        if (!kind || task.schedule.type === "webhook" || task.schedule.type === "once")
+          return yield* new ThreadUsageError({
+            detail: "Choose a repeating task and a gate --kind.",
+          });
+        const target =
+          Option.getOrUndefined(flags.target) ??
+          (kind === task.watchGate?.kind ? task.watchGate.target : "");
+        const dailyWakeCap = Option.getOrUndefined(flags.cap) ?? task.watchGate?.dailyWakeCap ?? 4;
+        if (kind !== "none" && (!target.trim() || dailyWakeCap < 1 || dailyWakeCap > 1440))
+          return yield* new ThreadUsageError({
+            detail: "Enter a --target and a --daily-wake-cap from 1 to 1440.",
+          });
+        const { task: saved } = yield* client[WS_METHODS.scheduledTasksUpsert]({
+          ...task,
+          schedule: task.schedule,
+          requireExisting: true,
+          watchGate: kind === "none" ? null : { kind, target, dailyWakeCap },
+        });
+        yield* show(saved);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1748,6 +1877,8 @@ export const threadCommand = Command.make("thread").pipe(
     threadShowCommand,
     threadConfigureCommand,
     threadResumeCommand,
+    threadAutoFixCommand,
+    watchGateCommand,
     makeSettlementCommand("settle"),
     makeSettlementCommand("unsettle"),
   ]),

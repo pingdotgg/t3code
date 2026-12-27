@@ -1,3 +1,4 @@
+import { autoFixStatus } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -117,7 +118,11 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
               },
             )}`
           : undefined,
-        watching ? gt`watching` : undefined,
+        link.watch?.autoFix
+          ? messages(autoFixStatus(link.watch.autoFix))
+          : watching
+            ? gt`watching`
+            : undefined,
         checks === null
           ? undefined
           : snapshot?.checksState === "passing"
@@ -214,6 +219,11 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
             </View>
           ) : null}
         </View>
+        {link.watch?.autoFix ? (
+          <Text className="text-xs text-foreground-muted">
+            {messages(autoFixStatus(link.watch.autoFix))}
+          </Text>
+        ) : null}
         <Text
           className="text-base leading-5 font-t3-medium text-foreground"
           numberOfLines={2}

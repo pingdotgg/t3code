@@ -366,6 +366,8 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     projectId: task.projectId,
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
+    watchGate: task.watchGate,
+    watchGateState: task.watchGateState,
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
     sendMode: scheduledTaskEffectiveSendMode(task),
     schedule: task.schedule,
@@ -3034,6 +3036,7 @@ const make = Effect.gen(function* () {
         modelSelection,
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(input.watchGate === undefined ? {} : { watchGate: input.watchGate }),
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
@@ -3152,6 +3155,7 @@ const make = Effect.gen(function* () {
                   : "continue",
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
+          ...(input.watchGate === undefined ? {} : { watchGate: input.watchGate }),
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,

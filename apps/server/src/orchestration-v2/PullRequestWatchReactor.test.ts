@@ -28,6 +28,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as PullRequestAutoFixService from "../pullRequestAutoFix/PullRequestAutoFixService.ts";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -468,6 +470,91 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
       });
       assert.isFalse(yield* watched);
+    }),
+  );
+
+  it.effect("auto-fix records the attempted head atomically with a single CI wake", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("pr-auto-fix");
+      const projectId = ProjectId.make("auto-fix-project");
+      const at = "2026-10-02T12:00:00.000Z";
+      const sha = "a".repeat(40);
+      yield* seedProject({
+        projectId,
+        title: "Auto-fix",
+        workspaceRoot: "/workspace/watch",
+        defaultModelSelection: null,
+        createdAt: at,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        threadId,
+        projectId,
+        commandId: CommandId.make("auto-fix-create"),
+        createdBy: "user",
+        creationSource: "web",
+        title: "Fix CI",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: null,
+      });
+      const pr = { threadId, host: "github.com", repository: "pingdotgg/t3code", number: 15 };
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("auto-fix-start"),
+        ...pr,
+        watching: true,
+        autoFix: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/15", source: "manual" },
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeCrypto.layer,
+            NodeServices.layer,
+            layerWatchSource({
+              detail: () =>
+                Effect.succeed({
+                  ...watchedPullRequestDetail({ projectId, number: 15, at }),
+                  headSha: sha,
+                }),
+            }),
+            PullRequestAutoFixService.layer.pipe(
+              Layer.provide(
+                Layer.succeed(VcsProcess.VcsProcess, {
+                  run: () =>
+                    Effect.succeed({
+                      exitCode: ChildProcessSpawner.ExitCode(0),
+                      stdout: "# branch.oid " + sha + "\n# branch.head feature\n",
+                      stderr: "",
+                      stdoutTruncated: false,
+                      stderrTruncated: false,
+                    }),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      yield* reactor.sweep;
+      const autoFix = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch
+        ?.autoFix;
+      assert.equal(autoFix?.attempts, 1);
+      assert.equal(autoFix?.lastHandledHeadSha, sha);
+      const messages = (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages;
+      assert.lengthOf(messages, 1);
+      assert.include(messages[0]?.text, "AK Code auto-fix CI");
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("auto-fix-stop"),
+        ...pr,
+        watching: false,
+      });
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),
   );
 

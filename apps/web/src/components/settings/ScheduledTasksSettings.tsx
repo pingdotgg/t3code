@@ -1,3 +1,11 @@
+import {
+  gateDraft,
+  gateHint,
+  gateKinds,
+  gateLabels,
+  gateInput,
+  gateStatus,
+} from "@t3tools/client-runtime/watch-gate";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -252,6 +260,7 @@ const EMPTY_DRAFT: DraftState = {
   runtimeMode: "full-access",
   interactionMode: "default",
   gateScript: "",
+  watchGate: gateDraft(),
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
@@ -1713,6 +1722,8 @@ function ScheduledTaskEditorForm({
     task?.schedule.type === "once";
   const offersThreadModes =
     environment?.serverConfig?.environment.capabilities.scheduledTaskThreadModes === true;
+  const offersWatchGates =
+    environment?.serverConfig?.environment.capabilities.scheduledTaskWatchGates === true;
   const offersGateScripts =
     environment?.serverConfig?.environment.capabilities.scheduledTaskGateScripts === true;
   const connected =
@@ -1848,6 +1859,14 @@ function ScheduledTaskEditorForm({
       reportFailure(gt`Scheduled task is incomplete`, gt`Add a title, prompt, project, and model.`);
       return;
     }
+    const watchGate = gateInput(draft.watchGate, draft.scheduleMode);
+    if (offersWatchGates && watchGate === undefined) {
+      reportFailure(
+        gt`Invalid watch gate`,
+        gt`Enter a target and a daily wake limit from 1 to 1440.`,
+      );
+      return;
+    }
     const sendWebhookSettings = cannotInheritWebhookSettings(
       task?.schedule.type,
       liveTask?.schedule.type,
@@ -1925,6 +1944,7 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      ...(offersWatchGates ? { watchGate } : {}),
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
     };
@@ -2615,6 +2635,67 @@ function ScheduledTaskEditorForm({
             )}
           </div>
 
+          {offersWatchGates && draft.scheduleMode !== "once" && draft.scheduleMode !== "webhook" ? (
+            <div className="space-y-2">
+              <Label>
+                <T>Watch gate</T>
+              </Label>
+              <ToggleGroup
+                aria-label={gt`Watch gate`}
+                value={[draft.watchGate.kind]}
+                onValueChange={(values) => {
+                  const kind = gateKinds.find((value) => value === values[0]);
+                  if (kind)
+                    setDraft((current) => ({
+                      ...current,
+                      watchGate: { ...current.watchGate, kind },
+                    }));
+                }}
+              >
+                {gateKinds.map((value) => (
+                  <Toggle key={value} value={value}>
+                    {messages(gateLabels[value])}
+                  </Toggle>
+                ))}
+              </ToggleGroup>
+              {draft.watchGate.kind !== "none" ? (
+                <>
+                  <Field label={gt`Target`} htmlFor="watch-target">
+                    <Input
+                      dir="ltr"
+                      id="watch-target"
+                      placeholder={gateHint[draft.watchGate.kind]}
+                      value={draft.watchGate.target}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          watchGate: { ...current.watchGate, target: event.target.value },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <Field label={gt`Daily wake limit`} htmlFor="watch-cap">
+                    <Input
+                      id="watch-cap"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={draft.watchGate.cap}
+                      onChange={(event) =>
+                        setDraft((current) => ({
+                          ...current,
+                          watchGate: { ...current.watchGate, cap: event.target.value },
+                        }))
+                      }
+                    />
+                  </Field>
+                  <p className="break-all text-xs text-muted-foreground">
+                    {messages(gateStatus(liveTask?.watchGateState))}
+                  </p>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {offersGateScripts && draft.scheduleMode !== "webhook" ? (
             <div className="space-y-2">
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">

@@ -1,3 +1,4 @@
+import { autoFixStatus } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -115,6 +116,11 @@ function LinkedPullRequestRow(props: {
             <Icon name="eye" size={13} color={theme.muted} />
           ) : null}
         </View>
+        {link.watch?.autoFix ? (
+          <Text fontSize={12} color={theme.secondary}>
+            {m(autoFixStatus(link.watch.autoFix))}
+          </Text>
+        ) : null}
         <Text fontSize={16} fontWeight="medium" color={theme.foreground} numberOfLines={2}>
           {snapshot?.title ?? m(msg("Waiting for host state"))}
         </Text>
@@ -241,6 +247,17 @@ export function ThreadPullRequestsScreen() {
     return [
       { id: "copy", title: m(msg("Copy link")), systemImage: "link" },
       { id: "browser", title: m(msg("Open in browser")), systemImage: "safari" },
+      ...(canStartWatch && capabilities?.pullRequestAutoFix && isOpenLink(link)
+        ? [
+            {
+              id: "auto-fix",
+              title: link.watch?.autoFix
+                ? m(msg("Turn off auto-fix CI"))
+                : m(msg("Auto-fix CI and push")),
+              systemImage: "wrench",
+            },
+          ]
+        : []),
       ...((watching ? canWatch : canStartWatch) && isOpenLink(link)
         ? [
             {
@@ -270,7 +287,7 @@ export function ThreadPullRequestsScreen() {
     if (id === "copy") copyText(link.url);
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
-    else if (id === "watch" && thread !== null)
+    else if ((id === "watch" || id === "auto-fix") && thread !== null)
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
@@ -283,7 +300,9 @@ export function ThreadPullRequestsScreen() {
               host: link.host,
               repository: link.repository,
               number: link.number,
-              watching: link.watch === undefined,
+              ...(id === "auto-fix"
+                ? { watching: !link.watch?.autoFix, autoFix: true }
+                : { watching: link.watch === undefined }),
             },
           },
           { reportFailure: false },
