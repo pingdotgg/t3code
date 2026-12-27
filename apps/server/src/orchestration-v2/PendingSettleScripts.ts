@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -92,11 +92,19 @@ const make = Effect.gen(function* () {
     // Only the settlement it was queued for: a later settlement of the thread stays queued.
     settle: Effect.fn("PendingSettleScripts.settle")(function* (threadId, settledAt) {
       const iso = DateTime.formatIso(settledAt);
-      if (queued.get(threadId) === iso) queued.delete(threadId);
       yield* sql`
         DELETE FROM pending_settle_scripts
         WHERE thread_id = ${threadId} AND settled_at = ${iso}
-      `.pipe(Effect.ignore({ log: true }));
+      `.pipe(
+        Effect.retry({ times: 2 }),
+        // Keep protecting the worktree if the durable dequeue fails.
+        Effect.tap(() =>
+          Effect.sync(() => {
+            if (queued.get(threadId) === iso) queued.delete(threadId);
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
     }),
     isPersisted: Effect.fn("PendingSettleScripts.isPersisted")(function* (threadId) {
       const rows = yield* sql`SELECT 1 FROM pending_settle_scripts WHERE thread_id = ${threadId}`;

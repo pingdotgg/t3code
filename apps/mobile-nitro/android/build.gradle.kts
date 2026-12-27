@@ -4,6 +4,7 @@ plugins {
   id("org.jetbrains.kotlin.android") version "2.2.0" apply false
   // For T3Clerk's clerk-android UI; Compose's compiler plugin must match the Kotlin version.
   id("org.jetbrains.kotlin.plugin.compose") version "2.2.0" apply false
+  id("com.google.gms.google-services") version "4.4.2" apply false
 }
 
 // T3Clerk's clerk-android and its kotlinx-serialization are built with a newer Kotlin than this

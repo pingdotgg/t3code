@@ -105,15 +105,33 @@ function accountName(account: LimitAccount, resolve: MessageResolver): string {
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
+// toLocaleString builds a new ICU NSDateFormatter per call, which costs milliseconds on Hermes.
+let timeFormatter: Intl.DateTimeFormat | undefined;
+let weekdayTimeFormatter: Intl.DateTimeFormat | undefined;
+let monthDayFormatter: Intl.DateTimeFormat | undefined;
+let resetTimeFormatter: Intl.DateTimeFormat | undefined;
+
 function clockLabel(at: number, from: number): string {
-  const time = { hour: "numeric", minute: "2-digit" } as const;
-  if (new Date(at).toDateString() === new Date(from).toDateString()) {
-    return new Date(at).toLocaleTimeString(undefined, time);
+  const atDate = new Date(at);
+  const fromDate = new Date(from);
+  if (
+    atDate.getFullYear() === fromDate.getFullYear() &&
+    atDate.getMonth() === fromDate.getMonth() &&
+    atDate.getDate() === fromDate.getDate()
+  ) {
+    timeFormatter ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+    return timeFormatter.format(atDate);
   }
-  return new Date(at).toLocaleString(
-    undefined,
-    at - from < 6 * 86_400_000 ? { weekday: "short", ...time } : { month: "short", day: "numeric" },
-  );
+  if (at - from < 6 * 86_400_000) {
+    weekdayTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    return weekdayTimeFormatter.format(atDate);
+  }
+  monthDayFormatter ??= new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+  return monthDayFormatter.format(atDate);
 }
 
 function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
@@ -156,13 +174,15 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
-const resetTime = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
+const resetTime = (at: number) => {
+  resetTimeFormatter ??= new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+  return resetTimeFormatter.format(new Date(at));
+};
 
 function subscriptionUsageText(
   resolve: MessageResolver,

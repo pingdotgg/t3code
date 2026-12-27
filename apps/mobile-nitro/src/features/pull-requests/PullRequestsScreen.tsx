@@ -44,7 +44,8 @@ import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
-import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
@@ -67,6 +68,7 @@ import { PullRequestListFilters, usePullRequestListFilters } from "./PullRequest
 import {
   pullRequestRowMenu,
   pullRequestRowsWritableAtom,
+  openPullRequestReference,
   selectPullRequestRowAction,
 } from "./pullRequestListActions.ts";
 import { PullRequestListRow } from "./PullRequestListRow.tsx";
@@ -77,7 +79,6 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   notice: { readonly message: string };
@@ -110,7 +111,6 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     >
       <PullRequestListRow
         entry={entry}
-        nowMs={props.nowMs}
         selected={props.selected}
         onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
@@ -122,8 +122,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   filters: () => true,
   pullRequest: (left, right) =>
     left.data.selected === right.data.selected &&
-    pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
-    Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+    pullRequestListRowsAreEqual(left.data.entry, right.data.entry),
   notice: (left, right) => left.data.message === right.data.message,
   message: (left, right) =>
     left.data.icon === right.data.icon &&
@@ -167,7 +166,7 @@ function MoreRow(props: Rows["more"]) {
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
   pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+    <PullRequestRow entry={item.data.entry} selected={item.data.selected} />
   ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -180,7 +179,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -196,6 +195,7 @@ export function PullRequestsScreen() {
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
+  const searchField = useSearchField();
 
   const environmentId = environments.some(
     (environment) => environment.environmentId === listControls.environmentId,
@@ -364,6 +364,8 @@ export function PullRequestsScreen() {
       serving.length,
     ],
   );
+  // The notices name the projects that could not be read, so an empty list is not "no matches".
+  const readFailed = connectedIds.size > 0 && (listing?.errors.length ?? 0) > 0;
   const notices = useMemo(
     () =>
       pullRequestListNotices(
@@ -377,7 +379,6 @@ export function PullRequestsScreen() {
 
   // The native List owns its rows outside React; skip no-op snapshots and defer while scrolling.
   useEffect(() => {
-    const nowMinuteMs = Math.floor(Date.now() / 60_000) * 60_000;
     const next: Array<ListItem<Rows>> = [
       { type: "filters" as const, key: "filters", data: {} },
       ...notices.map((message) => ({
@@ -388,13 +389,14 @@ export function PullRequestsScreen() {
       ...(entries.length === 0
         ? emptyMessage === null
           ? FORGE_LIST_SKELETON_ROWS
-          : [{ type: "message" as const, key: "message", data: emptyMessage }]
+          : readFailed
+            ? []
+            : [{ type: "message" as const, key: "message", data: emptyMessage }]
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
-              nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
@@ -434,6 +436,7 @@ export function PullRequestsScreen() {
     listing,
     notices,
     rows,
+    readFailed,
     selectedPrKey,
   ]);
 
@@ -445,7 +448,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
+  const listBottomPadding = useListBottomPadding(24);
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -480,6 +483,11 @@ export function PullRequestsScreen() {
               placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
                 setQuery(text.trim());
+              },
+              field: searchField,
+              onSubmit: (text) => {
+                // Clearing the field reports the empty text, which resets the list.
+                if (openPullRequestReference(navigation, text, splitRole)) searchField.setText("");
               },
             }}
             {...(Platform.OS === "android"

@@ -13,7 +13,11 @@ import {
 } from "@t3tools/shared/relayJwt";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -23,6 +27,7 @@ import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -44,10 +49,13 @@ import * as CloudflareApiPause from "../../src/environments/CloudflareApiPause.t
 import * as EnvironmentCredentials from "../../src/environments/EnvironmentCredentials.ts";
 import * as HostRequests from "../../src/environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "../../src/environments/ManagedEndpointProvider.ts";
+import * as ManagedEndpointReleaseQueue from "../../src/environments/ManagedEndpointReleaseQueue.ts";
 import * as HookForwarder from "../../src/hooks/HookForwarder.ts";
 import * as HookInbox from "../../src/hooks/HookInbox.ts";
 import * as HookInboxStore from "../../src/hooks/HookInboxStore.ts";
 import * as Upstream from "../../src/hooks/upstream.ts";
+import * as CloudMintSigner from "../../src/auth/CloudMintSigner.ts";
+import { refreshDeliveryProof } from "../../src/hooks/deliveryProof.ts";
 import * as MobileTelemetry from "../../src/mobileTelemetry/MobileTelemetry.ts";
 import * as RelayRuntime from "../../src/runtime.ts";
 import * as PGliteRelayDb from "../PGliteRelayDb.ts";
@@ -103,10 +111,25 @@ export interface FakeDnsRecord {
   proxied: boolean;
 }
 
+/**
+ * One Cloudflare tunnel operation that takes `delay` of clock time. A call counts as in flight from
+ * its first step, before the shared pause read, so a driver can advance the clock only once every
+ * call in flight is waiting on it.
+ */
+export interface SlowTunnelOp {
+  readonly op: string;
+  readonly delay: Duration.Input;
+  inFlight: number;
+  waiting: number;
+  /** Receives a signal whenever a call starts waiting or finishes. */
+  readonly changes: Queue.Queue<void>;
+}
+
 export interface FakeCloudflareState {
   readonly tunnels: Map<string, FakeCloudflareTunnel>;
   readonly dnsRecords: Map<string, FakeDnsRecord>;
   readonly calls: Array<{ readonly op: string; readonly target?: string }>;
+  slowTunnelOp?: SlowTunnelOp | undefined;
   onTunnelOp?:
     | ((
         op: string,
@@ -138,22 +161,41 @@ const makeFakeCloudflare = (logBoundaryCall: (line: string) => void) => {
       target?: string,
       operation: ManagedEndpointProvider.ManagedEndpointTunnelClientError["operation"] = "get",
     ) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const until = yield* pause.pausedUntilMillis;
-        if (now < until) {
-          return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
-            operation,
-            ...(target === undefined ? {} : { tunnelId: target }),
-            cause: new ManagedEndpointProvider.CloudflareApiPaused({
-              retryAfterMillis: until - now,
+      Effect.suspend(() => {
+        const slow = state.slowTunnelOp?.op === op ? state.slowTunnelOp : undefined;
+        if (slow) slow.inFlight += 1;
+        return Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const until = yield* pause.pausedUntilMillis;
+          if (now < until) {
+            return yield* new ManagedEndpointProvider.ManagedEndpointTunnelClientError({
+              operation,
+              ...(target === undefined ? {} : { tunnelId: target }),
+              cause: new ManagedEndpointProvider.CloudflareApiPaused({
+                retryAfterMillis: until - now,
+              }),
+            });
+          }
+          state.calls.push(target === undefined ? { op } : { op, target });
+          logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
+          const custom = state.onTunnelOp?.(op, target);
+          if (custom !== undefined) yield* custom;
+          if (slow) {
+            slow.waiting += 1;
+            Queue.offerUnsafe(slow.changes, undefined);
+            yield* Effect.sleep(slow.delay).pipe(
+              Effect.ensuring(Effect.sync(() => (slow.waiting -= 1))),
+            );
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (!slow) return;
+              slow.inFlight -= 1;
+              Queue.offerUnsafe(slow.changes, undefined);
             }),
-          });
-        }
-        state.calls.push(target === undefined ? { op } : { op, target });
-        logBoundaryCall(`cloudflare ${op}${target ? ` ${target}` : ""}`);
-        const custom = state.onTunnelOp?.(op, target);
-        if (custom !== undefined) yield* custom;
+          ),
+        );
       });
 
     const checkDnsHook = (
@@ -409,6 +451,7 @@ export interface FakeIdentityUser {
 }
 
 const makeFakeIdentityProvider = () => {
+  const emailLookups: string[] = [];
   const users = new Map<string, IdentityProvider.IdentityUserEmails>();
   const sessionTokens = new Map<string, { readonly sub?: string; readonly aud?: unknown }>();
   const oauthTokens = new Map<string, { readonly sub: string }>();
@@ -460,6 +503,7 @@ const makeFakeIdentityProvider = () => {
           );
     },
     getUserEmails: (userId) => {
+      emailLookups.push(userId);
       const user = users.get(userId);
       return user
         ? Effect.succeed(user)
@@ -474,6 +518,7 @@ const makeFakeIdentityProvider = () => {
 
   return {
     users,
+    emailLookups,
     sessionTokens,
     oauthTokens,
     addUser,
@@ -746,7 +791,10 @@ const makeFakeExternalHttp = (
   };
 };
 
-const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
+const makeRealSqliteHookInbox = (
+  httpClient: HttpClient.HttpClient,
+  mint: CloudMintSigner.CloudMintSigner["Service"],
+) => {
   const stores = new Map<string, Context.Context<SqlClient.SqlClient>>();
   const clearedEndpoints: Array<string> = [];
   const wokenEndpoints: Array<{ readonly endpointKey: string; readonly baseUrl: string }> = [];
@@ -761,8 +809,10 @@ const makeRealSqliteHookInbox = (httpClient: HttpClient.HttpClient) => {
       return built;
     }).pipe(Effect.orDie);
 
+  // Re-signs like HookInboxObject, so stories see the proof a held delivery is sent with.
   const deliver = (baseUrl: string, hook: HookInboxStore.HeldHook) =>
-    Upstream.sendUpstream(baseUrl, hook).pipe(
+    refreshDeliveryProof(mint, hook).pipe(
+      Effect.flatMap((fresh) => Upstream.sendUpstream(baseUrl, fresh)),
       Effect.result,
       Effect.map((result): HookInboxStore.DeliveryOutcome => {
         if (Result.isFailure(result) || Option.isNone(result.success)) return "unreachable";
@@ -848,6 +898,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     },
     fcmServiceAccount: Redacted.make(keys.fcmServiceAccountJson),
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
+    managedEndpointConnectorTokenKey: Redacted.make("connector-token-story-key"),
     clerkSecretKey: Redacted.make("sk_test_story"),
     clerkPublishableKey: "pk_test_story",
     clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
@@ -869,10 +920,18 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
   const identity = makeFakeIdentityProvider();
   const cloudflare = makeFakeCloudflare(logBoundaryCall);
   const http = makeFakeExternalHttp(config.cloudMintPublicKey, logBoundaryCall);
-  const hookInbox = makeRealSqliteHookInbox(http.client);
+  const inboxMint = yield* CloudMintSigner.make(config).pipe(
+    Effect.provide(
+      Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(
+        Layer.provide(SecureRandom.layerWebCrypto),
+      ),
+    ),
+  );
+  const hookInbox = makeRealSqliteHookInbox(http.client, inboxMint);
 
   const apnsJobs: Array<unknown> = [];
   const fcmJobs: Array<unknown> = [];
+  const tunnelReleaseJobs: Array<unknown> = [];
   const sentEmails: Array<AccountEmails.AccountEmailMessage> = [];
   let emailFailNext: Error | null = null;
   const sourceMaps = new Map<string, string>();
@@ -899,7 +958,16 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
       }),
   });
 
-  const layerQueues = Layer.merge(
+  const layerQueues = Layer.mergeAll(
+    Layer.succeed(
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender,
+      ManagedEndpointReleaseQueue.ManagedEndpointReleaseQueueSender.of({
+        sendBatch: (jobs) =>
+          Effect.sync(() => {
+            tunnelReleaseJobs.push(...jobs);
+          }),
+      }),
+    ),
     Layer.succeed(
       ApnsDeliveryQueue.ApnsDeliveryQueueSender,
       ApnsDeliveryQueue.ApnsDeliveryQueueSender.of({
@@ -1057,10 +1125,33 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     return { processed: batch.length, acked, retried };
   });
 
+  /** Runs queued tunnel releases through the real consumer; retried jobs go back on the queue. */
+  const drainTunnelReleaseQueue = Effect.fn("RelayStory.drainTunnelReleaseQueue")(function* () {
+    const batch = tunnelReleaseJobs.splice(0, tunnelReleaseJobs.length);
+    let retried = 0;
+    const nowDate = DateTime.toDateUtc(yield* DateTime.now);
+    const messages: Array<Cloudflare.Queues.Message<unknown>> = batch.map((body, idx) => ({
+      id: `tunnel-release-msg-${idx + 1}`,
+      timestamp: nowDate,
+      body,
+      attempts: 1,
+      ack: () => {},
+      retry: () => {
+        retried++;
+        tunnelReleaseJobs.push(body);
+      },
+    }));
+    const result = yield* run(
+      ManagedEndpointReleaseQueue.processBatch(Stream.fromIterable(messages)),
+    );
+    return { ...result, retried };
+  });
+
   const runCron = Effect.fn("RelayStory.runCron")(function* () {
     yield* run(RelayRuntime.runRelayCronPrune);
     yield* run(RelayRuntime.runRelayCronAccountDeletions);
     yield* run(RelayRuntime.runRelayCronTunnelReaper);
+    yield* drainTunnelReleaseQueue();
     yield* run(RelayRuntime.runRelayCronIdleLiveActivities);
   });
 
@@ -1072,7 +1163,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     cloudflare: cloudflare.state,
     http,
     hookInbox,
-    queues: { apnsJobs, fcmJobs },
+    queues: { apnsJobs, fcmJobs, tunnelReleaseJobs },
     emails: {
       sent: sentEmails,
       failNext: (error: Error) => {
@@ -1089,6 +1180,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     runCron,
     drainApnsQueue,
     drainFcmQueue,
+    drainTunnelReleaseQueue,
     drainHookInbox: hookInbox.drain,
   };
 });

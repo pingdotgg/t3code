@@ -53,3 +53,34 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
     );
   },
 );
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
+  "134_RefreshLinkLabelSearchText paging",
+  (it) => {
+    it.effect("pages through every rowid, including nonpositive ones", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 133 });
+        const payload = JSON.stringify({ text: String.raw`See [v1\.2](https://release.dev/n)` });
+        for (const rowid of [-1, 0, ...Array.from({ length: 500 }, (_, index) => index + 1)]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              rowid, message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+            ) VALUES (
+              ${rowid}, ${`message:${rowid}`}, 'thread:pages', 'user', 0, ${createdAt}, ${createdAt},
+              ${payload}
+            )
+          `;
+        }
+
+        yield* runMigrations({ toMigrationInclusive: 134 });
+
+        const [stale] = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_projection_messages
+          WHERE thread_id = 'thread:pages' AND search_text IS NOT 'See v1.2'
+        `;
+        assert.strictEqual(stale!.count, 0);
+      }),
+    );
+  },
+);

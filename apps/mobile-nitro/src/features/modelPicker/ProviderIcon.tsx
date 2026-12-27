@@ -2,13 +2,14 @@ import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
+  providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
 
@@ -22,25 +23,17 @@ function boxLayout(size: number) {
   return layout;
 }
 
-const BADGE_ANCHOR_LAYOUT = {
-  position: "absolute" as const,
-  right: -3,
-  bottom: -3,
-  width: 32,
-  alignItems: "flex-end" as const,
-};
-const BADGE_PILL_LAYOUT = {
-  height: 12,
-  minWidth: 12,
-  paddingLeft: 2,
-  paddingRight: 2,
-  borderWidth: 1,
-  alignItems: "center" as const,
-  justifyContent: "center" as const,
-};
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
+
+function isSvgIconUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith(".svg");
+  } catch {
+    return false;
+  }
+}
 
 function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
   const key = opacity === undefined || opacity === 1 ? tintColor : `${tintColor}@${opacity}`;
@@ -76,9 +69,13 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
+    // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
+    const loader = isSvgIconUrl(acpIconUrl)
+      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
+      : imageLoaderFor(acpIconUrl);
     return (
       <Image
-        image={imageLoaderFor(acpIconUrl)}
+        image={loader}
         resizeMode="contain"
         layout={sizeLayout}
         style={acpImageStyle(theme.foreground, props.opacity)}
@@ -113,48 +110,62 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   readonly opacity?: number;
 }) {
   const theme = useTheme();
-  const iconOpacity = props.opacity === undefined ? 0.6 : 0.6 * props.opacity;
+  const isDarkMode = theme.appearance === "dark";
   if (!props.showBadge) {
     return (
       <ProviderIcon
         driver={props.driver}
         size={props.size}
         iconUrl={props.iconUrl}
-        opacity={iconOpacity}
+        opacity={props.opacity}
       />
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
   return (
-    <View layout={boxLayout(props.size)}>
+    <View layout={{ flexDirection: "row", alignItems: "flex-end" }}>
       <ProviderIcon
         driver={props.driver}
         size={props.size}
         iconUrl={props.iconUrl}
-        opacity={iconOpacity}
+        opacity={props.opacity}
       />
-      <View layout={BADGE_ANCHOR_LAYOUT}>
-        <View
-          layout={BADGE_PILL_LAYOUT}
-          style={{
-            background: accentColor ?? theme.card,
-            borderColor: theme.screen,
-            cornerRadius: 6,
-            ...(badgeDim ? { opacity: props.opacity } : {}),
-          }}
+      <View
+        layout={{
+          height: tab.height + tab.ring * 2,
+          paddingLeft: tab.paddingHorizontal,
+          paddingRight: tab.paddingHorizontal,
+          borderWidth: tab.ring,
+          marginLeft: -tab.overlap,
+          marginBottom: -tab.drop,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+        style={{
+          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
+          borderColor: theme.screen,
+          cornerRadius: tab.borderRadius + tab.ring,
+          ...(badgeDim ? { opacity: props.opacity } : {}),
+        }}
+      >
+        <Text
+          fontSize={tab.fontSize}
+          lineHeight={tab.height}
+          fontWeight="bold"
+          color={
+            accentColor
+              ? providerAccentForegroundColor(accentColor)
+              : isDarkMode
+                ? "#ffffff"
+                : "#171717"
+          }
+          numberOfLines={1}
+          iosRenderer="label"
         >
-          <Text
-            fontSize={7}
-            lineHeight={9}
-            fontWeight="semibold"
-            color={accentColor ? providerAccentForegroundColor(accentColor) : theme.muted}
-            numberOfLines={1}
-            iosRenderer="label"
-          >
-            {providerInstanceInitials(props.displayName)}
-          </Text>
-        </View>
+          {providerInstanceInitials(props.displayName)}
+        </Text>
       </View>
     </View>
   );

@@ -8,6 +8,7 @@ import {
   findRunRange,
   useThreadFindHighlights,
 } from "./threadFindHighlights";
+import { readThreadFindPosition } from "./threadFindPosition";
 
 function row(html: string) {
   const container = document.createElement("div");
@@ -26,6 +27,15 @@ describe("collectThreadFindRanges", () => {
       [1, "const"],
       [2, "const"],
     ]);
+  });
+
+  it("walks nested token siblings across comments but stops at ignored content", () => {
+    const container = row(
+      "<pre><code><span>con<!--gap--><i>st</i></span> <span>n</span> = 1; " +
+        "<span>con</span><span data-thread-find-ignore>skip</span>st n</code></pre>",
+    );
+    const matches = collectThreadFindRanges(container, "const n");
+    expect(matches.map((match) => match.range.toString())).toEqual(["const n"]);
   });
 
   it("highlights the matched text after a CRLF line break in a text node", () => {
@@ -92,10 +102,13 @@ const paintedIn = (element: Element) =>
 
 it("registers a row's matches only while it is near the viewport, and again after its text changes", async () => {
   using timeline = mountTimeline(
-    `<div data-timeline-row-id="near"><div data-thread-find-text>e e e</div></div>
-     <div style="height: 5000px"></div>
-     <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>`,
+    `<div data-list style="height: 100%; overflow: auto">
+       <div data-timeline-row-id="near"><div data-thread-find-text>e e e</div></div>
+       <div style="height: 5000px"></div>
+       <div data-timeline-row-id="far"><div data-thread-find-text>e e</div></div>
+     </div>`,
   );
+  const list = timeline.container.querySelector("[data-list]")!;
   const [near, far] = [...timeline.container.querySelectorAll("[data-thread-find-text]")];
   const onActiveRange = vi.fn<(range: Range | null) => void>();
   await using _screen = await render(
@@ -115,7 +128,7 @@ it("registers a row's matches only while it is near the viewport, and again afte
   near!.append(" e");
   await vi.waitFor(() => expect(paintedIn(near!)).toBe(4));
 
-  timeline.container.scrollTop = timeline.container.scrollHeight;
+  list.scrollTop = list.scrollHeight;
   await vi.waitFor(() => expect([paintedIn(near!), paintedIn(far!)]).toEqual([0, 1]));
 });
 
@@ -161,4 +174,71 @@ it("opens a folded match when find navigates to it, and leaves a fold the user c
   await screen.rerender(highlights(3, 0));
   await shown();
   expect(reveals).toBe(3);
+});
+
+it("starts at occurrence 0 when the top visible row forwards to another entry", () => {
+  using timeline = mountTimeline(
+    `<div data-timeline-row-id="work-1" style="height: 120px">
+       <div data-thread-find-text style="height: 30px">needle needle</div>
+     </div>
+     <div data-timeline-row-id="msg-2" style="height: 120px">
+       <div data-thread-find-text>needle</div>
+     </div>`,
+  );
+  timeline.container.scrollTop = 50;
+  expect(
+    readThreadFindPosition(
+      timeline.container,
+      "needle",
+      (rowId) => (rowId === "work-1" ? "msg-2" : rowId),
+      0,
+    ),
+  ).toEqual({ entryId: "msg-2", occurrence: 0 });
+});
+
+it("anchors hidden matches to their enclosing rendered box in readThreadFindPosition", () => {
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = `<div style="height: 60px"></div>`;
+  document.body.append(wrapper);
+  try {
+    const timeline = document.createElement("div");
+    timeline.style.cssText = "height: 200px; width: 300px; overflow: auto";
+    wrapper.append(timeline);
+
+    timeline.innerHTML = `<div data-timeline-row-id="folded">
+      <div style="height: 40px">Automation header</div>
+      <div class="overflow-hidden"><div hidden data-thread-find-text>needle needle</div></div>
+    </div>`;
+    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
+      entryId: "folded",
+      occurrence: 0,
+    });
+
+    timeline.innerHTML = `<div data-timeline-row-id="mermaid">
+      <div data-thread-find-text>
+        <p style="margin: 0; height: 40px">needle</p>
+        <div>
+          <div data-markdown-mermaid style="height: 120px">diagram</div>
+          <pre hidden aria-hidden>needle</pre>
+        </div>
+        <p style="margin: 0; height: 400px">needle</p>
+      </div>
+    </div>`;
+    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
+      entryId: "mermaid",
+      occurrence: 0,
+    });
+    timeline.scrollTop = 60;
+    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
+      entryId: "mermaid",
+      occurrence: 1,
+    });
+    timeline.scrollTop = 170;
+    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
+      entryId: "mermaid",
+      occurrence: 2,
+    });
+  } finally {
+    wrapper.remove();
+  }
 });

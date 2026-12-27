@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
@@ -8,7 +8,7 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;
 export const MAX_SOCKET_ACK_WINDOW = 4;
-// Byte-windowed streams enforce a 64 KiB cap and stay 1-for-1 on Ack across client and server.
+// Byte-windowed streams cap the bytes in flight and stay 1-for-1 on Ack across client and server.
 export const SOCKET_BYTE_WINDOWED_STREAMS: ReadonlySet<string> = new Set([
   WS_METHODS.terminalAttach,
   WS_METHODS.terminalObserve,
@@ -32,11 +32,22 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
-const NON_ASCII = /[^\0-\x7f]/;
+const LONG_ASCII_RUN = 16;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
 const PART_RECEIVED_FRAME = '{"_tag":"Pong"}';
+
+// Hand-scans a little further first, so a run that ends soon after the
+// threshold never pays for a regex call that would skip nothing.
+function asciiRunEnd(frame: string, index: number, nonAscii: RegExp): number {
+  const scanEnd = Math.min(frame.length, index + LONG_ASCII_RUN);
+  let end = index + 1;
+  while (end < scanEnd && frame.charCodeAt(end) < 0x80) end++;
+  if (end < scanEnd || end === frame.length) return end;
+  nonAscii.lastIndex = end;
+  return nonAscii.test(frame) ? nonAscii.lastIndex - 1 : frame.length;
+}
 
 /** Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair. */
 export function splitSocketFrame(
@@ -48,28 +59,47 @@ export function splitSocketFrame(
   const parts: Array<string> = [];
   let start = 0;
   let index = 0;
-  // Each leading ASCII code unit is one byte. Resume byte counting at the first multibyte character.
-  if (Number.isInteger(partBytes) && partBytes > PART_PREFIX.length) {
-    const first = frame.search(NON_ASCII);
-    index = first === -1 ? frame.length : first;
-    const payload = partBytes - PART_PREFIX.length;
+  const payload = partBytes - PART_PREFIX.length;
+  const nonAscii = Number.isInteger(payload) && payload > 0 ? /[^\0-\x7f]/g : null;
+  // Short ASCII runs stay in the byte loop, so dense non-Latin text never pays for a
+  // regex call. 0 (never reached by the counter) disables the skip; Infinity would
+  // turn the hot comparison into a float one.
+  const longRun = nonAscii === null ? 0 : LONG_ASCII_RUN;
+  let bytes = PART_PREFIX.length;
+  while (index < frame.length) {
+    let run = 0;
+    while (index < frame.length) {
+      const code = frame.charCodeAt(index);
+      let size = 1;
+      if (code < 0x80) {
+        if (++run === longRun) break;
+      } else {
+        run = 0;
+        size = isSurrogatePairAt(frame, index, code) ? 4 : code < 0x800 ? 2 : 3;
+      }
+      if (bytes + size > partBytes) {
+        parts.push(PART_PREFIX + frame.slice(start, index));
+        start = index;
+        bytes = PART_PREFIX.length;
+      }
+      bytes += size;
+      index += size === 4 ? 2 : 1;
+    }
+    if (nonAscii === null || index >= frame.length) break;
+    const runStart = index;
+    index = asciiRunEnd(frame, index, nonAscii);
+    const splitAt = runStart + Math.max(0, partBytes - bytes);
+    if (splitAt >= index) {
+      bytes += index - runStart;
+      continue;
+    }
+    parts.push(PART_PREFIX + frame.slice(start, splitAt));
+    start = splitAt;
     while (start + payload < index) {
       parts.push(PART_PREFIX + frame.slice(start, start + payload));
       start += payload;
     }
-  }
-  let bytes = PART_PREFIX.length + (index - start);
-  while (index < frame.length) {
-    const code = frame.charCodeAt(index);
-    const pair = isSurrogatePairAt(frame, index, code);
-    const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
-    if (bytes + size > partBytes) {
-      parts.push(PART_PREFIX + frame.slice(start, index));
-      start = index;
-      bytes = PART_PREFIX.length;
-    }
-    bytes += size;
-    index += pair ? 2 : 1;
+    bytes = PART_PREFIX.length + (index - start);
   }
   return Arr.append(parts, frame.slice(start));
 }

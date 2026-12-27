@@ -5,19 +5,19 @@ import {
   GuestShareId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -150,6 +150,52 @@ it.effect("redeems a guest link once and sends each guest message once, with its
     // A second owner device clicking Send must not start another turn.
     assert.isTrue(Exit.isFailure(yield* Effect.exit(sendGuestMessage(orchestrator, "send-2"))));
     assert.lengthOf((yield* projections.getThreadProjection(threadId)).runs, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("lists a shared thread, used or not, until its link expires or is closed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const { listGuestShares } = yield* ProjectionStore.ProjectionStoreV2;
+    const listed = { threadId, shareId, title: "Review me" };
+    assert.deepEqual(yield* listGuestShares(), [{ ...listed, guestName: null }]);
+    yield* TestClock.adjust("24 hours");
+    assert.deepEqual(yield* listGuestShares(), []);
+
+    const reopened = GuestShareId.make("share:two");
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.open",
+      commandId: CommandId.make("reopen"),
+      threadId,
+      shareId: reopened,
+      host: "env.t3.test",
+      expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 24 })),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem-reopened"),
+      threadId,
+      shareId: reopened,
+      guestName: "Sam",
+    });
+    yield* TestClock.adjust("23 hours");
+    assert.deepEqual(yield* listGuestShares(), [
+      { ...listed, shareId: reopened, guestName: "Sam" },
+    ]);
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-replaced"),
+      threadId,
+      shareId,
+    });
+    assert.lengthOf(yield* listGuestShares(), 1);
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close"),
+      threadId,
+      shareId: reopened,
+    });
+    assert.deepEqual(yield* listGuestShares(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
