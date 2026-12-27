@@ -141,21 +141,13 @@ function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
-const JSON_KEY_SCOPE =
-  "source.json meta.structure.dictionary.json string.json support.type.property-name.json";
-const NESTED_JSON_KEY_SCOPE =
-  "source.json meta.structure.dictionary.json meta.structure.dictionary.value.json meta.structure.dictionary.json string.json support.type.property-name.json";
-
 // Highlights token types and the TextMate scopes that stand for them, tried in order.
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
-// A token type with one grammar position names its parent scopes first, so that descendant
-// selectors and the parents' own styles apply to it as they do in VS Code.
 const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["comment", "comment"],
   ["string", "string.quoted"],
   ["string.escape", "constant.character.escape"],
   ["string.regex", "string.regexp"],
-  ["property.json_key", JSON_KEY_SCOPE],
   ["number", "constant.numeric"],
   ["boolean", "constant.language.boolean", "constant.language"],
   ["constant", "variable.other.constant", "constant"],
@@ -165,7 +157,6 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["operator", "keyword.operator"],
   ["function", "entity.name.function", "support.function"],
   ["type", "entity.name.type", "entity.name.class", "support.type"],
-  ["tag.component.jsx", "source.tsx meta.tag.tsx entity.name.tag.tsx support.class.component.tsx"],
   ["variable", "variable.other.readwrite", "variable"],
   ["variable.parameter", "variable.parameter"],
   ["variable.special", "variable.language"],
@@ -184,6 +175,37 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["text.literal", "markup.inline.raw"],
   ["diff.plus", "markup.inserted.diff"],
   ["diff.minus", "markup.deleted.diff"],
+];
+
+// The key of a JSON object nested `depth` objects deep; themes may color each depth differently.
+const jsonKeyScope = (depth: number) =>
+  `source.json ${Array.from({ length: depth }, () => "meta.structure.dictionary.json").join(
+    " meta.structure.dictionary.value.json ",
+  )} string.json support.type.property-name.json`;
+const JSON_KEY_DEPTHS = [2, 3, 4, 5, 6, 7, 8];
+const JSON5_KEY_SCOPE = "source.json5 meta.structure.dictionary.json5 string.quoted.json5";
+
+// Token types Highlights gives to several grammar positions. The first scope decides the style;
+// the rest are the positions, as TextMate scope paths, so that descendant selectors and a
+// parent's own style apply as they do in VS Code. The style is dropped when a position that
+// already has its VS Code style by inheritance would lose it.
+const SHARED_SYNTAX_SCOPES: ReadonlyArray<readonly [string, string, ...string[]]> = [
+  ["property.json_key", jsonKeyScope(1), ...JSON_KEY_DEPTHS.map(jsonKeyScope), JSON5_KEY_SCOPE],
+  [
+    "constant.builtin",
+    "constant.language.json",
+    "source.json meta.structure.dictionary.json meta.structure.dictionary.value.json constant.language.json",
+    "source.ts constant.language.null.ts",
+    "source.python constant.language.python",
+    "source.java constant.language.java",
+    "source.css meta.property-list.css meta.property-value.css support.constant.property-value.css",
+    "source.css meta.property-list.css meta.property-value.css support.constant.color.w3c-standard-color-name.css",
+  ],
+  [
+    "tag.component.jsx",
+    "source.tsx meta.tag.tsx entity.name.tag.tsx support.class.component.tsx",
+    "source.js.jsx meta.tag.js.jsx entity.name.tag.js.jsx support.class.component.js.jsx",
+  ],
 ];
 
 function parseTokenColors(
@@ -237,31 +259,41 @@ function parseTokenColors(
     }
     return undefined;
   };
+  const styleOf = (scope: string): ThemeSyntax[string] => {
+    const color = parseVsCodeColor(lookup(scope, "foreground"));
+    const fontStyle = lookup(scope, "fontStyle");
+    const fontStyles = typeof fontStyle === "string" ? fontStyle.split(/\s+/) : [];
+    return {
+      ...(color ? { color: flattenOver(color, canvas) } : {}),
+      ...(fontStyle === "" ? { font_style: "normal" as const, font_weight: 400 as const } : {}),
+      ...(fontStyles.includes("italic") ? { font_style: "italic" as const } : {}),
+      ...(fontStyles.includes("bold") ? { font_weight: 700 as const } : {}),
+    };
+  };
   const syntax: Record<string, ThemeSyntax[string]> = {};
   for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
     for (const scope of scopes) {
-      const color = parseVsCodeColor(lookup(scope, "foreground"));
-      const fontStyle = lookup(scope, "fontStyle");
-      const fontStyles = typeof fontStyle === "string" ? fontStyle.split(/\s+/) : [];
-      const style = {
-        ...(color ? { color: flattenOver(color, canvas) } : {}),
-        ...(fontStyle === "" ? { font_style: "normal" as const, font_weight: 400 as const } : {}),
-        ...(fontStyles.includes("italic") ? { font_style: "italic" as const } : {}),
-        ...(fontStyles.includes("bold") ? { font_weight: 700 as const } : {}),
-      };
+      const style = styleOf(scope);
       if (Object.keys(style).length === 0) continue;
       syntax[tokenType] = style;
       break;
     }
   }
-  // Highlights styles JSON keys alike at every depth, so keys a theme colors by depth keep the
-  // `property` style rather than all taking the outermost color.
-  if (
-    (["foreground", "fontStyle"] as const).some(
-      (key) => lookup(JSON_KEY_SCOPE, key) !== lookup(NESTED_JSON_KEY_SCOPE, key),
-    )
-  )
-    delete syntax["property.json_key"];
+  const look = (style: ThemeSyntax[string] | undefined) =>
+    [style?.color ?? foreground, style?.font_style === "italic", style?.font_weight === 700].join();
+  for (const [tokenType, scope, ...positions] of SHARED_SYNTAX_SCOPES) {
+    const style = styleOf(scope);
+    if (Object.keys(style).length === 0) continue;
+    let parent = tokenType;
+    do parent = parent.slice(0, Math.max(0, parent.lastIndexOf(".")));
+    while (parent && !syntax[parent]);
+    const inherited = look(syntax[parent]);
+    const harmed = positions.some((position) => {
+      const right = look(styleOf(position));
+      return right === inherited && right !== look(style);
+    });
+    if (!harmed) syntax[tokenType] = style;
+  }
   if (Object.keys(syntax).length === 0) return undefined;
   // Unscoped code takes the editor's text color, as it does in VS Code.
   return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;

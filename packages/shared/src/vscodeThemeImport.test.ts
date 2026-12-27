@@ -159,6 +159,8 @@ describe("VS Code theme import", () => {
         },
         { scope: "entity.name.tag", settings: { foreground: "#f92672" } },
         { scope: "support.class.component", settings: { foreground: "#5de4c7" } },
+        { scope: "variable.other.constant", settings: { foreground: "#4fc1ff" } },
+        { scope: "constant.language", settings: { foreground: "#569cd6" } },
       ],
     });
     expect(theme.syntax?.dark).toMatchObject({
@@ -166,6 +168,8 @@ describe("VS Code theme import", () => {
       "property.json_key": { color: "#00e8c6" },
       tag: { color: "#f92672" },
       "tag.component.jsx": { color: "#5de4c7" },
+      constant: { color: "#4fc1ff" },
+      "constant.builtin": { color: "#569cd6" },
       keyword: { color: "#ff0000" },
       operator: { color: "#ff00ff" },
       string: { color: "#00ff00" },
@@ -183,18 +187,27 @@ describe("VS Code theme import", () => {
       font_style: "normal",
       font_weight: 400,
     });
-    const keysByDepth = parseVsCodeThemeFile({
+    // Each shared token type has a position that is right by inheritance and would lose it.
+    const shared = parseVsCodeThemeFile({
       colors: { "editor.background": "#101820" },
       tokenColors: [
-        { scope: "support.type.property-name", settings: { foreground: "#d27e99" } },
+        { scope: "variable.other.property", settings: { foreground: "#e6c384" } },
+        { scope: "support.type.property-name.json", settings: { foreground: "#d27e99" } },
         {
           scope:
             "meta.structure.dictionary.value.json meta.structure.dictionary.json support.type.property-name.json",
           settings: { foreground: "#e6c384" },
         },
+        { scope: "entity.name.tag", settings: { foreground: "#ff0000" } },
+        { scope: "support.class.component.tsx", settings: { foreground: "#00ff00" } },
+        { scope: "constant.language", settings: { foreground: "#89ddff" } },
       ],
     });
-    expect(keysByDepth.syntax?.dark).toEqual({ property: { color: "#d27e99" } });
+    expect(shared.syntax?.dark).toEqual({
+      property: { color: "#e6c384" },
+      tag: { color: "#ff0000" },
+      boolean: { color: "#89ddff" },
+    });
     const file = {
       version: THEME_FILE_VERSION,
       name: theme.label,
