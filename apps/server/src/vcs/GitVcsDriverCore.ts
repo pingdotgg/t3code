@@ -5836,7 +5836,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
       // read-tree and reset drop force-added ignored files, and add -A then refuses them.
-      const checkSelectedPaths = Effect.fnUntraced(function* () {
+      const inspectSelectedPaths = Effect.fnUntraced(function* () {
         // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
         const chunks: Array<Array<string>> = [];
         let chunkLength = 0;
@@ -5851,11 +5851,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             chunkLength += pathspec.length + 1;
           }
         }
-        yield* Effect.forEach(chunks, (chunk) => checkCommitConflictMarkers(cwd, env, chunk), {
-          concurrency: 4,
-          discard: true,
-        });
-        const outputs = yield* Effect.forEach(
+        const readStagedIgnored = Effect.forEach(
           chunks,
           (chunk) =>
             runGitStdoutWithOptions(
@@ -5876,6 +5872,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           { concurrency: 4 },
         );
+        const checkConflicts = Effect.forEach(
+          chunks,
+          (chunk) => checkCommitConflictMarkers(cwd, env, chunk),
+          { concurrency: 4, discard: true },
+        );
+        // The ignored read is the slower one, so commits do not wait for the conflict check.
+        const [outputs] = yield* Effect.all([readStagedIgnored, checkConflicts], {
+          concurrency: 2,
+        });
         const entries = new Map<string, string>();
         for (const stdout of outputs) {
           for (const [filePath, record] of indexEntriesByPath(stdout)) {
@@ -5890,7 +5895,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
       let stagedIgnored: Map<string, string>;
       if (env) {
-        stagedIgnored = yield* checkSelectedPaths();
+        stagedIgnored = yield* inspectSelectedPaths();
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -5975,7 +5980,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
-        stagedIgnored = yield* checkSelectedPaths();
+        stagedIgnored = yield* inspectSelectedPaths();
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
