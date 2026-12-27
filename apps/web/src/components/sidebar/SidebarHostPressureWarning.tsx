@@ -352,18 +352,15 @@ function HostPressureAgentRow(props: {
   const links = useEnvironmentQuery(
     askable ? peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }) : null,
   ).data?.links;
-  const moveRequest =
-    askable && threadId !== null
-      ? hostPressureMoveRequest({
-          environmentId: props.environmentId,
-          threadId,
-          thread,
-          configs,
-          links,
-          pressureOf: (id) => pressures.get(id),
-          connectionPhase: (id) => presentations.get(id)?.connection.phase,
-        })
-      : null;
+  const moveRequest = askable
+    ? hostPressureMoveRequest({
+        thread,
+        configs,
+        links,
+        pressureOf: (id) => pressures.get(id),
+        connectionPhase: (id) => presentations.get(id)?.connection.phase,
+      })
+    : null;
   const name =
     thread?.title ??
     (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);

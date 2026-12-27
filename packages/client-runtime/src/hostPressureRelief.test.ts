@@ -11,6 +11,8 @@ const attic = EnvironmentId.make("attic");
 const threadId = ThreadId.make("thread-1");
 
 const working = {
+  environmentId: studio,
+  id: threadId,
   archivedAt: null,
   handoff: null,
   source: {},
@@ -39,8 +41,6 @@ const request = (
 ) => {
   const pressures = new Map([[studio, strained], ...(options.pressures ?? [])]);
   return hostPressureMoveRequest({
-    environmentId: studio,
-    threadId,
     thread: { ...working, ...options.thread } as unknown as EnvironmentThreadShell,
     configs: new Map([
       [studio, machine("Studio")],

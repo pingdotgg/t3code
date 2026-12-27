@@ -407,18 +407,15 @@ function HostPressureAgentRow(props: {
   // Listing links asks every linked machine whether it answers, so only a thread that may be asked reads them.
   const askable = movesThreads && thread !== null && threadCanBeAskedToMove(thread);
   const links = usePeerLinks(askable ? props.environmentId : null);
-  const moveRequest =
-    askable && threadId !== null
-      ? hostPressureMoveRequest({
-          environmentId: props.environmentId,
-          threadId,
-          thread,
-          configs,
-          links,
-          pressureOf: (id) => configs.get(id)?.hostPressure,
-          connectionPhase: (id) => presentations.get(id)?.connection.phase,
-        })
-      : null;
+  const moveRequest = askable
+    ? hostPressureMoveRequest({
+        thread,
+        configs,
+        links,
+        pressureOf: (id) => configs.get(id)?.hostPressure,
+        connectionPhase: (id) => presentations.get(id)?.connection.phase,
+      })
+    : null;
   const name =
     thread?.title ??
     (threadId === null ? m(msg`${{ agent: props.agent.agent }} (shared)`) : props.agent.agent);

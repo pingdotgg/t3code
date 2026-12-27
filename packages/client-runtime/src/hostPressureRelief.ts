@@ -1,4 +1,4 @@
-import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   type HostPressure,
   hostPressureCulprit,
@@ -28,8 +28,6 @@ import {
  * it now. It is sent to the agent, so it stays English.
  */
 export function hostPressureMoveRequest(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
   readonly thread: EnvironmentThreadShell | null;
   readonly configs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "managedPolicy">>;
   /** The strained machine's links, once known. */
@@ -39,11 +37,12 @@ export function hostPressureMoveRequest(input: {
     environmentId: EnvironmentId,
   ) => EnvironmentConnectionPhase | undefined;
 }): string | null {
-  const { environmentId, thread, configs, pressureOf } = input;
+  const { thread, configs, pressureOf } = input;
   if (thread === null || !threadCanBeAskedToMove(thread)) return null;
+  const { environmentId } = thread;
   const strained = configs.get(environmentId);
   const pressure = pressureOf(environmentId);
-  const agent = hostPressureCulprit(pressure, input.threadId);
+  const agent = hostPressureCulprit(pressure, thread.id);
   if (strained === undefined || pressure === undefined || agent === null) return null;
 
   const machines = [...configs].filter(([id, config]) => {
@@ -148,6 +147,8 @@ async function stopThenAsk<E>(input: AskToMoveInput<E>): Promise<AskToMoveOutcom
       message: { messageId: input.messageId, role: "user", text: input.request, attachments: [] },
       runtimeMode,
       interactionMode,
+      // Steering a retry could cut into work resumed since.
+      dispatchMode: "queue",
     },
   });
   return sent._tag === "Failure"
