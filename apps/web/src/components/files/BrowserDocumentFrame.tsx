@@ -642,6 +642,13 @@ export function HtmlRenderDocument(props: {
             menu.style.top = `${(position.y - box.top) / zoom}px`;
           }}
           citeButtonRef={citeButtonRef}
+          onKeyDownCapture={(event) => {
+            const chord = pendingCite.current?.chord;
+            if (!mac || !chord?.metaKey || event.code === chord.code) return;
+            const modifier = normalizeModifierKey(event.key);
+            // The other key's key-up may never arrive either, so its key-down cancels.
+            if (!modifier || !chord[modifier]) pendingCite.current = null;
+          }}
           onKeyUp={(event) => {
             const pending = pendingCite.current;
             if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
