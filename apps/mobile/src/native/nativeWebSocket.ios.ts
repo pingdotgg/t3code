@@ -206,8 +206,7 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
-export const supportsHeaders: boolean =
-  native === null ? true : typeof native.connectWithHeaders === "function";
+export const supportsHeaders = native === null || typeof native.connectWithHeaders === "function";
 
 // A dev client built before this module shipped still has SocketRocket, which accepts 3rd-arg headers.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
