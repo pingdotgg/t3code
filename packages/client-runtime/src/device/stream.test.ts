@@ -275,11 +275,12 @@ describe("iOS key protocol", () => {
       return sent();
     };
     const tap = (...args: Key) => [...key("down", ...args), ...key("up", ...args)];
-    return { client, key, tap, sent, touch, readLayout, layoutRequests };
+    return { client, key, tap, sent, touch, readLayout, layoutRequests, packets };
   };
 
   it("sends keys by position when the simulator's layout is unknown", async () => {
-    for (const status of [200, 404]) {
+    // 401 is expired access: the stream stays up and the keys are not lost.
+    for (const status of [200, 404, 401]) {
       const { client, tap, readLayout } = await connectKeyboard();
       try {
         // The first keys wait for the answer, in order.
@@ -307,20 +308,41 @@ describe("iOS key protocol", () => {
     }
   });
 
+  it("sends a touch made while keys wait for the layout after those keys", async () => {
+    const { client, tap, touch, readLayout, packets } = await connectKeyboard();
+    try {
+      tap("KeyB", "b");
+      touch();
+      expect(packets).toHaveLength(0);
+      await readLayout(US_KEYS);
+      expect(packets.map((packet) => packet[0] === 0x06)).toEqual([true, true, false, false]);
+    } finally {
+      client.stop();
+    }
+  });
+
   it("reads the layout again after a touch, without holding keys, when it moves keys", async () => {
+    // The first read began at a touch, which may itself have switched the simulator's keyboard.
     const { client, tap, touch, readLayout, layoutRequests } = await connectKeyboard(FRENCH_KEYS);
     try {
-      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       // A key in the same place on both layouts is no reason to read again.
-      touch();
       expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
       expect(layoutRequests).toHaveLength(0);
 
-      // The simulator was switched to the US keyboard: the next moved key asks, and is not held.
+      // A moved key asks, and is not held. This soon after the touch, the answer is asked again.
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      await readLayout(FRENCH_KEYS);
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       await readLayout(US_KEYS);
       expect(tap("KeyA", "a")).toEqual(["+4", "-4"]);
+      expect(layoutRequests).toHaveLength(0);
+
+      // Once the simulator has had time to save its keyboard, one read after a touch is enough.
+      touch();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
+      await readLayout(US_KEYS);
+      expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
       expect(layoutRequests).toHaveLength(0);
     } finally {
       client.stop();
