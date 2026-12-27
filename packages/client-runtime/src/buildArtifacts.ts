@@ -1,8 +1,8 @@
 // Cache profiles inspired by npkill (https://github.com/voidcosmos/npkill) and
 // flutterkill (https://github.com/akshaynexus/flutterkill), MIT, © 2025 Estefanía García Gallardo and Juan Torres Gómez.
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { BuildArtifactProfile } from "@t3tools/contracts/resourceTelemetry";
 import type {
-  BuildArtifactProfile,
   HostBuildArtifactEntry,
   HostCleanBuildArtifactsInput,
   HostCleanBuildArtifactsResult,
@@ -14,12 +14,13 @@ import { msg, type M } from "gt-i18n";
 import { atomCommandFailureMessage, runAtomCommand } from "./state/runtime.ts";
 import type { createServerEnvironmentAtoms } from "./state/server.ts";
 
-export const artifactProfiles = ["node", "flutter", "rust", "android", "python"] as const;
+export const artifactProfiles = BuildArtifactProfile.literals;
 export const artifactLabels = {
   node: msg("Node.js"),
   flutter: msg("Flutter"),
   rust: msg("Rust"),
   android: msg("Android"),
+  aosp: msg("Android ROM · AOSP"),
   python: msg("Python"),
 };
 export const artifactTitle = msg("Build & dependency caches (npkill · flutterkill)");

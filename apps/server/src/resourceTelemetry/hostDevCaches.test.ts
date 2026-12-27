@@ -74,6 +74,7 @@ const nativeFixture = () => {
     platform: "darwin",
     environment: {},
     volumes: [],
+    dockerEndpoint: Effect.succeed("unix:///a.sock"),
     execDocker: run,
     execSimctl: run,
     runningExecutables: Effect.succeed([]),
@@ -126,7 +127,7 @@ it.effect(
 it.effect("accepts Docker arrays and JSON lines, using only the fixed native prune commands", () =>
   Effect.gen(function* () {
     const { host, calls } = nativeFixture();
-    const entries = parseDockerDf(JSON.stringify(df));
+    const entries = parseDockerDf(JSON.stringify(df), "unix:///a.sock");
     expect(entries).toMatchObject([
       { sizeBytes: 14100000000 },
       { sizeBytes: 3500123, safety: "review" },
@@ -140,13 +141,45 @@ it.effect("accepts Docker arrays and JSON lines, using only the fixed native pru
       },
       () => Effect.die("Unexpected file deletion"),
     );
-    expect(result.failed).toHaveLength(1);
+    expect(result.failed.map((item) => item.id)).toEqual(["docker:other", "docker:builder-prune"]);
     expect(calls).toEqual([
-      ["system", "df", "--format", "json"],
-      ["builder", "prune", "-af"],
-      ["volume", "prune", "-f"],
-      ["system", "prune", "-af"],
+      ["--host", "unix:///a.sock", "system", "df", "--format", "json"],
+      ["--host", "unix:///a.sock", "builder", "prune", "-af"],
+      ["--host", "unix:///a.sock", "volume", "prune", "-f"],
+      ["--host", "unix:///a.sock", "system", "prune", "-af"],
     ]);
+  }),
+);
+
+it.effect("rejects a Docker prune after the reviewed socket changes", () =>
+  Effect.gen(function* () {
+    const { host, calls } = nativeFixture();
+    let endpoint = "unix:///a.sock";
+    host.dockerEndpoint = Effect.sync(() => endpoint);
+    const { entries } = yield* scanHostDevCaches(host, { category: "docker" });
+    expect(entries).toHaveLength(3);
+    endpoint = "unix:///b.sock";
+    const ids = entries.map((entry) => entry.id);
+    const result = yield* cleanHostDevCaches(host, { ids, mode: "permanent" }, () =>
+      Effect.die("Unexpected Trash"),
+    );
+    expect(calls.some((args) => args.includes("prune"))).toBe(false);
+    expect(result.deletedIds).toEqual([]);
+    expect(new Set(result.failed.map((failure) => failure.id))).toEqual(new Set(ids));
+    for (const failure of result.failed) {
+      expect(failure.error).toBe("Docker context changed since scan; rescan before cleaning.");
+    }
+    endpoint = "unix:///a.sock";
+    const switched = yield* cleanHostDevCaches(
+      host,
+      { ids: [entries[0]!.id], mode: "permanent" },
+      () => Effect.die("Unexpected Trash"),
+      Effect.sync(() => {
+        endpoint = "unix:///b.sock";
+      }),
+    );
+    expect(switched.failed).toHaveLength(1);
+    expect(calls.some((args) => args.includes("prune"))).toBe(false);
   }),
 );
 
@@ -162,6 +195,7 @@ const fixture = Effect.gen(function* () {
     volumes: [
       { platform: "darwin", home, mount: home, privatePaths: [], protectedRoots: [], mounts: [] },
     ],
+    dockerEndpoint: Effect.succeed("unix:///a.sock"),
     execDocker: () => Effect.succeed("[]"),
     execSimctl: () => Effect.succeed("{}"),
     runningExecutables: Effect.succeed([]),
@@ -173,6 +207,68 @@ const fixture = Effect.gen(function* () {
     });
   return { host, at, fs, write };
 });
+it.live("scans distinct ccache locations and only cleans the chosen compiler cache", () =>
+  Effect.gen(function* () {
+    const { fs, host, at, write } = yield* fixture;
+    const roots = [".cache/ccache", ".ccache", "custom/ccache"];
+    for (const root of [...roots, ".t3/private/ccache"]) yield* write(root + "/object");
+    yield* write(".ssh/config");
+    yield* write("objects/0/CACHEDIR.TAG");
+    if (symlinksSupported) yield* fs.symlink(at(".ccache"), at("alias-ccache"));
+    host.volumes = host.volumes.map((v) => ({ ...v, privatePaths: [at(".t3")] }));
+    const scan = (root: string) =>
+      scanHostDevCaches({ ...host, environment: { CCACHE_DIR: root } }, { category: "languages" });
+    const { entries } = yield* scan(at("custom/ccache"));
+    expect(entries.map((e) => e.path).sort()).toEqual(roots.map(at).sort());
+    expect(new Set(entries.map((e) => e.id)).size).toBe(3);
+    expect(entries.every((e) => e.safety === "regenerable" && e.label === "ccache")).toBe(true);
+    expect((yield* scan(at("objects"))).entries.map((e) => e.path)).toContain(at("objects"));
+    for (const duplicateOrUnsafe of [
+      at("alias-ccache"),
+      at(".ssh"),
+      at(".ccache"),
+      at(".t3/private/ccache"),
+      host.home,
+      "relative",
+    ]) {
+      expect((yield* scan(duplicateOrUnsafe)).entries.map((e) => e.path).sort()).toEqual(
+        roots.slice(0, 2).map(at).sort(),
+      );
+    }
+    const id = entries.find((e) => e.path === at("custom/ccache"))!.id;
+    const result = yield* cleanHostDevCaches(
+      { ...host, environment: { CCACHE_DIR: at("custom/ccache") } },
+      { mode: "permanent", ids: [id] },
+      () => Effect.die("Unexpected Trash"),
+    );
+    expect(result.deletedIds).toEqual([id]);
+    expect(yield* fs.exists(at("custom/ccache"))).toBe(false);
+    expect(yield* fs.exists(at(".cache/ccache/object"))).toBe(true);
+    expect(yield* fs.exists(at(".ccache/object"))).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live("refuses a replacement MobileSync backup at the reviewed path", () =>
+  Effect.gen(function* () {
+    const { fs, host, at, write } = yield* fixture;
+    const backup = "Library/Application Support/MobileSync/Backup/phone";
+    yield* write(backup + "/old");
+    const { entries } = yield* scanHostDevCaches(host, { category: "xcode" });
+    const id = entries.find((entry) => entry.path === at(backup))!.id;
+    yield* fs.rename(at(backup), at("original"));
+    yield* write(backup + "/new");
+    for (const mode of ["permanent", "trash"] as const) {
+      const result = yield* cleanHostDevCaches(host, { mode, ids: [id] }, () =>
+        Effect.die("Unexpected Trash"),
+      );
+      expect(result.failed).toEqual([
+        { id, error: "Directory changed since scan; rescan before cleaning." },
+      ]);
+      expect(yield* fs.exists(at(backup + "/new"))).toBe(true);
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.live("measures unavailable devices without trusting a simctl-supplied data path", () =>
   Effect.gen(function* () {
     const { host, write } = yield* fixture;
@@ -266,7 +362,10 @@ it.live(
       const clean = (v: string, before?: Effect.Effect<void>) =>
         cleanHostDevCaches(
           host,
-          { mode: "permanent", ids: ["claude:version:" + v] },
+          {
+            mode: "permanent",
+            ids: [entries.find((entry) => entry.detail === v)?.id ?? "claude:version:" + v],
+          },
           () => Effect.die("Unexpected Trash"),
           before,
         );

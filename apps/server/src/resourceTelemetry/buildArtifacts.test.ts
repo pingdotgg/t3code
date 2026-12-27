@@ -42,7 +42,7 @@ const fixture = Effect.gen(function* () {
   return { mount, at, volume, fs, write, scan, clean };
 });
 
-it.live("only matches Flutter targets within three ancestors and the selected root", () =>
+it.live("only matches generated Flutter paths below a project within the selected root", () =>
   Effect.gen(function* () {
     const { at, write, scan, clean, fs } = yield* fixture;
     const targets = [
@@ -50,7 +50,12 @@ it.live("only matches Flutter targets within three ancestors and the selected ro
       ".dart_tool",
       "ios/Pods",
       "macos/Pods",
+      "ios/.symlinks",
+      "macos/.symlinks",
       "android/.gradle",
+      "android/build",
+      "android/app/build",
+      "android/.cxx",
       "android/app/.cxx",
       "linux/flutter/ephemeral",
       "windows/flutter/ephemeral",
@@ -89,6 +94,49 @@ it.live("only matches Flutter targets within three ancestors and the selected ro
       "protected/build",
     ].map(at);
     expect((yield* clean(refused)).failed.map((f) => f.path)).toEqual(refused);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("keeps source directories named build inside Dart and Flutter projects", () =>
+  Effect.gen(function* () {
+    const { at, write, scan, clean, fs } = yield* fixture;
+    yield* write("mobile/pubspec.yaml");
+    const sources = ["mobile/tool/build/main.dart", "mobile/scripts/build/index.ts"];
+    for (const source of sources) yield* write(source);
+    expect((yield* scan()).entries).toEqual([]);
+    const paths = [at("mobile/tool/build"), at("mobile/scripts/build")];
+    expect((yield* clean(paths)).failed.map((item) => item.path)).toEqual(paths);
+    for (const source of sources) expect(yield* fs.exists(at(source))).toBe(true);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live("only cleans direct out folders of Android ROM and kernel source trees", () =>
+  Effect.gen(function* () {
+    const { at, write, scan, clean, fs } = yield* fixture;
+    for (const marker of [
+      "rom/build/envsetup.sh",
+      "soong/build/soong/soong_ui.bash",
+      "manifest/.repo/manifest.xml",
+      "kernel/Makefile",
+      "kernel/Kconfig",
+      "kernel/arch/arm64/Kconfig",
+      "partial/Makefile",
+      "partial/Kconfig",
+    ])
+      yield* write(marker);
+    const valid = ["rom", "soong", "manifest", "kernel"];
+    const protectedProjects = ["plain", "rom/tool", "partial"];
+    for (const root of [...valid, ...protectedProjects]) yield* write(root + "/out/data");
+    const paths = valid.map((root) => at(root + "/out"));
+    const rejected = protectedProjects.map((root) => at(root + "/out"));
+    const result = yield* scan({ profiles: ["aosp"] });
+    expect(result.entries.map((entry) => entry.path).sort()).toEqual([...paths].sort());
+    const cleaned = yield* clean([...paths, ...rejected]);
+    expect(cleaned.deletedPaths).toEqual(paths);
+    expect(cleaned.failed.map((item) => item.path)).toEqual(rejected);
+    for (const path of paths) expect(yield* fs.exists(path)).toBe(false);
+    for (const root of protectedProjects)
+      expect(yield* fs.exists(at(root + "/out/data"))).toBe(true);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
@@ -157,12 +205,17 @@ it.live.skipIf(!symlinksSupported)(
       yield* fs.symlink(at("app/.next"), at("app/node_modules"));
       yield* fs.symlink(at("app"), at("alias"));
       yield* fs.symlink(at("app/package.json"), at("other/pubspec.yaml"));
-      expect((yield* scan()).entries.map((e) => e.path)).toEqual([at("app/.next")]);
+      yield* write("sources/envsetup.sh");
+      yield* write("plain/out/data");
+      yield* fs.symlink(at("sources"), at("plain/build"));
+      const report = yield* scan({ profiles: ["node", "flutter", "aosp"] });
+      expect(report.entries.map((e) => e.path)).toEqual([at("app/.next")]);
       const paths = [
         at("app/node_modules"),
         at("alias/.next"),
         at("app/package.json"),
         at("other/build"),
+        at("plain/out"),
         "app/.next",
         at("app") + "/../app/.next",
       ];

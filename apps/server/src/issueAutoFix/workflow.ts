@@ -482,7 +482,11 @@ export const makeWorkflow = Effect.gen(function* () {
       )
         return { ...next, error: "Could not verify the pull request source before merging." };
       if (fresh.state === "merged") return yield* finishMerge(fresh);
-      if (fresh.headSha === pr.headSha && mergeReady(fresh, method))
+      if (
+        fresh.headSha === pr.headSha &&
+        (pr.checks.length === 0 || fresh.checks.length > 0) &&
+        mergeReady(fresh, method)
+      )
         yield* prs.runAction({
           ...ref,
           action: "merge",

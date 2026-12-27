@@ -278,14 +278,16 @@ const make = Effect.gen(function* () {
       );
   const cacheHost = Effect.gen(function* () {
     const { volumes } = yield* storage();
-    // Pin the same local daemon for inventory and deletion, even if the active context changes.
-    const dockerEndpoint = yield* Effect.cached(
-      run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).pipe(
-        Effect.map((output) => output.trim()),
-        Effect.filterOrFail(
-          (endpoint) => /^(unix|npipe):\/\//.test(endpoint),
-          () => new HostStorageError({ message: "Docker is not using a local socket." }),
-        ),
+    const dockerEndpoint = run("docker", [
+      "context",
+      "inspect",
+      "--format",
+      "{{.Endpoints.docker.Host}}",
+    ]).pipe(
+      Effect.map((output) => output.trim()),
+      Effect.filterOrFail(
+        (endpoint) => /^(unix|npipe):\/\//.test(endpoint),
+        () => new HostStorageError({ message: "Docker is not using a local socket." }),
       ),
     );
     const runningExecutables = (
@@ -305,12 +307,8 @@ const make = Effect.gen(function* () {
       home: volumes[0]?.home ?? home,
       runningExecutables,
       execSimctl: (args) => run("/usr/bin/xcrun", ["simctl", ...args], args.includes("delete")),
-      execDocker: (args) =>
-        dockerEndpoint.pipe(
-          Effect.flatMap((endpoint) =>
-            run("docker", ["--host", endpoint, ...args], args.includes("prune")),
-          ),
-        ),
+      dockerEndpoint,
+      execDocker: (args) => run("docker", args, args.includes("prune")),
     } satisfies DevCaches.CacheHost;
   });
   const scanHostDevCaches: HostStorage["Service"]["scanHostDevCaches"] = Effect.fn(

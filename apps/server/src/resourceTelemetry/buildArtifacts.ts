@@ -23,8 +23,27 @@ import {
   type Volume,
 } from "./storageFiles.ts";
 
+const flutterPaths = new Set(
+  [
+    "build",
+    ".dart_tool",
+    "ios/Pods",
+    "macos/Pods",
+    "ios/.symlinks",
+    "macos/.symlinks",
+    "android/.gradle",
+    "android/build",
+    "android/app/build",
+    "android/.cxx",
+    "android/app/.cxx",
+    "linux/flutter/ephemeral",
+    "windows/flutter/ephemeral",
+    "macos/Flutter/ephemeral",
+    "ios/Flutter/ephemeral",
+  ].map((path) => NodePath.normalize(path)),
+);
 const targets = {
-  flutter: ["build", ".dart_tool", "Pods", ".gradle", ".cxx", "ephemeral"],
+  flutter: [...flutterPaths].map((path) => NodePath.basename(path)),
   node: [
     "node_modules",
     ".next",
@@ -47,6 +66,7 @@ const targets = {
   ],
   rust: ["target"],
   android: [".gradle", ".cxx", "externalNativeBuild"],
+  aosp: ["out"],
   python: [".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"],
 } satisfies Record<BuildArtifactProfile, string[]>;
 const markers = {
@@ -69,7 +89,7 @@ const profiles = Object.keys(targets) as BuildArtifactProfile[];
 const names = new Set(Object.values(targets).flat());
 const MAX_ROOTS = 500;
 const MAX_RESULTS = 500;
-const excluded = /^(?:\.git|\.Trash(?:-\d+)?|\$recycle\.bin)$/i;
+const excluded = /^(?:\.git|\.repo|\.Trash(?:-\d+)?|\$recycle\.bin)$/i;
 
 function allowed(file: string) {
   return (
@@ -80,16 +100,35 @@ function allowed(file: string) {
   );
 }
 
+async function isAndroidSourceTree(root: string) {
+  const file = async (path: string) => (await metadata(NodePath.join(root, path)))?.isFile();
+  const dir = async (path: string) => (await metadata(NodePath.join(root, path)))?.isDirectory();
+  return (
+    ((await dir("build")) &&
+      ((await file("build/envsetup.sh")) ||
+        ((await dir("build/soong")) && (await file("build/soong/soong_ui.bash"))))) ||
+    ((await dir(".repo")) && (await file(".repo/manifest.xml"))) ||
+    ((await file("Makefile")) && (await file("Kconfig")) && (await dir("arch")))
+  );
+}
+
 async function match(file: string, root: string, enabled = profiles) {
   const name = NodePath.basename(file);
   for (const profile of enabled) {
     if (!targets[profile].includes(name)) continue;
     let projectPath = NodePath.dirname(file);
+    if (profile === "aosp") {
+      if (within(root, projectPath) && (await isAndroidSourceTree(projectPath)))
+        return { profile, projectPath };
+      continue;
+    }
     const files = name === "node_modules" ? [...markers.node, ...lockfiles] : markers[profile];
     for (let level = 1; level <= levels[profile] && within(root, projectPath); level++) {
-      for (const marker of files) {
-        if ((await metadata(NodePath.join(projectPath, marker)))?.isFile()) {
-          return { profile, projectPath };
+      if (profile !== "flutter" || flutterPaths.has(NodePath.relative(projectPath, file))) {
+        for (const marker of files) {
+          if ((await metadata(NodePath.join(projectPath, marker)))?.isFile()) {
+            return { profile, projectPath };
+          }
         }
       }
       if (projectPath === root || NodePath.dirname(projectPath) === projectPath) break;
@@ -164,6 +203,8 @@ export async function scanBuildArtifacts(
     boundaries: Set<string>,
   ) {
     try {
+      // A single AOSP source subtree can exhaust the scan budget before we reach its sibling out/.
+      const children: string[] = [];
       for await (const entry of await NodeFSP.opendir(dir)) {
         if (done()) return;
         remaining--;
@@ -205,10 +246,14 @@ export async function scanBuildArtifacts(
             truncated = true;
             continue;
           }
-          await visit(volume, root, file, depth + 1, boundaries);
+          children.push(file);
         } catch {
           skippedCount++;
         }
+      }
+      for (const child of children) {
+        if (done()) return;
+        await visit(volume, root, child, depth + 1, boundaries);
       }
     } catch {
       skippedCount++;

@@ -148,6 +148,7 @@ export const BuildArtifactProfile = Schema.Literals([
   "flutter",
   "rust",
   "android",
+  "aosp",
   "python",
 ]);
 export type BuildArtifactProfile = typeof BuildArtifactProfile.Type;
@@ -167,7 +168,9 @@ export type HostBuildArtifactEntry = typeof HostBuildArtifactEntry.Type;
 const artifactPaths = Schema.Array(NonBlankString).check(Schema.isMaxLength(500));
 export const HostScanBuildArtifactsInput = Schema.Struct({
   roots: Schema.optionalKey(artifactPaths),
-  profiles: Schema.Array(BuildArtifactProfile).check(Schema.isMaxLength(5)),
+  profiles: Schema.Array(BuildArtifactProfile).check(
+    Schema.isMaxLength(BuildArtifactProfile.literals.length),
+  ),
   maxDepth: Schema.optionalKey(NonNegativeInt),
 });
 export type HostScanBuildArtifactsInput = typeof HostScanBuildArtifactsInput.Type;

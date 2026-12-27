@@ -86,12 +86,17 @@ it.live(
         ),
       ).toBe(true);
       expect(yield* Effect.isFailure(run(["run", "--yes"]))).toBe(true);
-      yield* run(["scan", "--artifacts", "--profile", "node", "--profile", "flutter"]);
+      yield* run(["scan", "--artifacts", "--profile", "node", "--profile", "aosp"]);
+      yield* run(["scan", "--artifacts"]);
       yield* run(["scan", "--caches", "--category", "docker"]);
       yield* run(["run", "--id", "cache:npm-cache", "--id", "cache:go-build", "--yes"]);
       yield* run(["run", "--path", "/app/build", "--permanent", "--yes"]);
       expect(requests).toMatchObject([
-        { tag: "server.scanBuildArtifacts", payload: { profiles: ["node", "flutter"] } },
+        { tag: "server.scanBuildArtifacts", payload: { profiles: ["node", "aosp"] } },
+        {
+          tag: "server.scanBuildArtifacts",
+          payload: { profiles: ["node", "flutter", "rust", "android", "aosp", "python"] },
+        },
         { tag: "server.scanHostDevCaches", payload: { category: "docker" } },
         {
           tag: "server.cleanHostDevCaches",
