@@ -2010,21 +2010,26 @@ it.live("restores a worktree whose Git registration was pruned", () =>
       // Two checkouts on one branch would move each other's HEAD.
       const other = path.join(tmp, "other");
       yield* run(subrepo, "worktree", "add", other, "feature");
-      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderLinkLostError");
       yield* run(subrepo, "worktree", "remove", other);
 
       // The files a sparse checkout left out would come back as deletions.
       for (const setting of ["extensions.worktreeConfig", "core.sparseCheckout"]) {
         yield* run(subrepo, "config", setting, "true");
-        assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
+        assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderLinkLostError");
         yield* run(subrepo, "config", "--unset", setting);
       }
       assert.equal(yield* worktreeCount(subrepo), 1);
 
+      // The next thread's worktree takes the freed slot, which the old checkout still points at.
+      const next = path.join((yield* create("second")).taskFolder.root, "subrepo");
+      assert.equal(yield* run(next, "rev-parse", "--absolute-git-dir"), adminDir);
+
       yield* restore;
+      assert.equal(yield* run(next, "status", "--porcelain", "--branch"), "## second");
       assert.equal(yield* run(checkout, "symbolic-ref", "--short", "HEAD"), "feature");
       assert.equal(yield* run(checkout, "status", "--porcelain"), "M README.md\n?? draft.md");
-      assert.equal(yield* worktreeCount(subrepo), 2);
+      assert.equal(yield* worktreeCount(subrepo), 3);
       assert.deepEqual(yield* fileSystem.readDirectory(taskFolder.root), entries);
     }),
   ),

@@ -287,7 +287,10 @@ export class TaskFolders extends Context.Service<
       /** The thread's branch, for a project that lays its folder out with its own command. */
       readonly branch: string;
       readonly recreate: (checkout: TaskFolderCheckout) => Effect.Effect<void, E>;
-    }) => Effect.Effect<void, TaskFolderError | TaskFolderCheckoutBlockedError | E>;
+    }) => Effect.Effect<
+      void,
+      TaskFolderError | TaskFolderCheckoutBlockedError | TaskFolderLinkLostError | E
+    >;
     /** The project's layout commands as its `t3.json` holds them now, and whether each is approved. */
     readonly layoutCommands: (
       projectId: ProjectId,
@@ -309,6 +312,17 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
   override get message(): string {
     const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
     return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+  }
+}
+
+/** The thread's own checkout, which Git no longer has registered and could not be relinked. */
+export class TaskFolderLinkLostError extends Schema.TaggedError<TaskFolderLinkLostError>()(
+  "TaskFolderLinkLostError",
+  { worktreePath: Schema.String, folder: Schema.String },
+) {
+  override get message(): string {
+    const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
+    return `${folder} lost its link to its Git repository, and it could not be restored. Your files are still there. Move the folder somewhere safe and try again.`;
   }
 }
 
@@ -714,21 +728,37 @@ const make = Effect.gen(function* () {
 
   /**
    * `git worktree prune` can drop a live worktree's registration, as from a sandbox that cannot
-   * see the checkout. Git registers an empty folder beside it on the thread's branch, and the
-   * checkout then takes that registration over with its files untouched. False when it cannot.
+   * see the checkout. A newer worktree can then take the same slot, so its branch is not the
+   * thread's. A slot still on the thread's branch belongs to a checkout this one is a copy of.
+   */
+  const lostLink = Effect.fn("TaskFolders.lostLink")(function* (
+    checkout: TaskFolderCheckout,
+    branch: string,
+  ) {
+    const pointer = yield* gitDirPointer(checkout.worktreePath);
+    if (pointer === null) return false;
+    const worktrees = path.dirname(pointer);
+    const common = yield* commonGitDir(checkout.repositoryPath);
+    if (
+      path.basename(worktrees) !== "worktrees" ||
+      (yield* comparable(path.dirname(worktrees))) !== (yield* comparable(common))
+    )
+      return false;
+    const slotBranch = yield* git
+      .currentBranch(checkout.worktreePath)
+      .pipe(Effect.orElseSucceed(() => null));
+    return slotBranch !== branch;
+  });
+  /**
+   * Gives a checkout that lost its link a registration of its own again: Git registers an empty
+   * folder beside it on the thread's branch, and the checkout then takes that registration over
+   * with its files untouched. False when it cannot.
    */
   const relinkPrunedWorktree = Effect.fn("TaskFolders.relinkPrunedWorktree")(
     function* (checkout: TaskFolderCheckout, branch: string) {
-      const pointer = yield* gitDirPointer(checkout.worktreePath);
-      // A registration that exists belongs to another checkout, which this one may be a copy of.
-      if (pointer === null || (yield* fileSystem.exists(pointer))) return false;
-      const worktrees = path.dirname(pointer);
-      const common = yield* commonGitDir(checkout.repositoryPath);
-      if (
-        path.basename(worktrees) !== "worktrees" ||
-        (yield* comparable(path.dirname(worktrees))) !== (yield* comparable(common))
-      )
-        return false;
+      const slot = yield* gitDirPointer(checkout.worktreePath);
+      // Its submodules would work on those of the newer worktree in its old slot.
+      if (slot === null || (yield* fileSystem.exists(path.join(slot, "modules")))) return false;
       const run = (cwd: string, args: ReadonlyArray<string>, allowNonZeroExit = false) =>
         gitDriver.execute({
           operation: "TaskFolders.relinkPrunedWorktree",
@@ -2262,13 +2292,17 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
-        if (yield* relinkPrunedWorktree(checkout, branch)) return;
-        return yield* new TaskFolderCheckoutBlockedError({
+        const lost = yield* lostLink(checkout, branch);
+        if (lost && (yield* relinkPrunedWorktree(checkout, branch))) return;
+        const blocked = {
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
             ? path.relative(taskFolder.projectPath, checkout.worktreePath)
             : checkout.worktreePath,
-        });
+        };
+        return yield* lost
+          ? new TaskFolderLinkLostError(blocked)
+          : new TaskFolderCheckoutBlockedError(blocked);
       }
       // A parent it cannot make fails `recreate` too, which reports the checkout it was for.
       yield* fileSystem
