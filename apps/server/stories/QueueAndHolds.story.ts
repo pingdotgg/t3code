@@ -444,19 +444,20 @@ describe("Spec: Queue and Holds", () => {
     const t1 = Thread.ref("held-command");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "/compact")),
+      Story.when(Thread.queue(t1, "/compact"), Thread.queue(t1, "still held")),
       Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
-      Story.runs(t1, ["failed", "queued:held"]),
+      Story.runs(t1, ["failed", "queued:held", "queued:held"]),
 
       Story.when(Thread.send(t1, "agent work", { createdBy: "agent", creationSource: "mcp" })),
       Story.turnStarts(t1, /agent work/),
       Story.when(Thread.promoteQueued(t1, 0)),
+      Story.runs(t1, ["failed", "queued", "queued:held", "running"]),
       Story.emit(Provider.turnCompleted(t1)),
       Story.call(Provider.compactThread, { threadId: t1 }),
       Story.succeed(Provider.compactThread),
       Story.emit(Provider.turnRunning(t1)),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["failed", "completed", "completed"]),
+      Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
   });
 
