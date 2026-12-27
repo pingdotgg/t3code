@@ -17,6 +17,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { linuxTrayIconRegistered } from "./LinuxTrayHost.ts";
 
 export class DesktopTray extends Context.Service<
   DesktopTray,
@@ -102,6 +103,7 @@ export const make = Effect.gen(function* () {
       return image.isEmpty() ? null : new Electron.Tray(image);
     });
     if (created === null) {
+      yield* Ref.set(state.closeToTray, false);
       yield* logWarning("no tray icon image is available; close to tray stays off");
       return;
     }
@@ -124,6 +126,23 @@ export const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  // Electron looks for a tray host only when it creates the icon, so an icon older than the host
+  // never shows up there.
+  const restoreIcon = Effect.gen(function* () {
+    if (tray === null || (yield* linuxTrayIconRegistered)) return;
+    yield* destroyTray;
+    yield* applyEnabled;
+  }).pipe(
+    configureMutex.withPermits(1),
+    Effect.catchCause((cause) =>
+      Ref.set(state.closeToTray, false).pipe(
+        Effect.andThen(logWarning("failed to restore the tray icon", { cause })),
+      ),
+    ),
+    Effect.withSpan("desktop.tray.restoreIcon"),
+  );
+  yield* Ref.set(state.restoreTrayIcon, restoreIcon);
 
   const applyDisabled = Effect.gen(function* () {
     if (tray === null) return;
