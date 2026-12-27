@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { compareSemverVersions } from "./semver.ts";
+import { compareSemverVersions, parseSemver } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = "akshaynexus/akcode";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
@@ -27,6 +27,7 @@ export function isAkCodeReleaseVersion(version: string | null | undefined): bool
   if (!trimmed) return false;
   const bare = trimmed.replace(/^(?:personal-|v)(?=\d)/, "");
   if (isAkCodeForkVersion(bare)) return true;
+  if (parseSemver(bare) === null) return false;
   if (cliReleaseChannelOf(bare) !== "stable") return false;
   return compareSemverVersions(bare, "1.0.0") >= 0;
 }
