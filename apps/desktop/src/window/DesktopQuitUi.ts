@@ -17,7 +17,8 @@ import { watchMacKeyHold } from "./MacKeyHold.ts";
 import quitDialogTemplate from "./quitDialog.html?raw";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 
-const DIALOG_SIZE = { width: 340, height: 240 } as const;
+// The height fits the usual text, so the dialog does not grow after it shows.
+const DIALOG_SIZE = { width: 340, height: 251 } as const;
 // Buttons submit to this host; will-navigate cancels the load and reads the answer.
 const ACTION_ORIGIN = "https://quit.invalid";
 const LEAVE_FULL_SCREEN_TIMEOUT = "3 seconds";
@@ -75,8 +76,8 @@ function dialogHtml(agents: number, platform: NodeJS.Platform, canHide: boolean)
       !canHide
         ? m(msg("T3 Code can't finish in the background because this desktop has no system tray."))
         : platform === "darwin"
-          ? m(msg("T3 Code can move to the menu bar and quit when they are done."))
-          : m(msg("T3 Code can move to the system tray and quit when they are done.")),
+          ? m(msg("T3 Code can move to the menu bar and quit when the work is done."))
+          : m(msg("T3 Code can move to the system tray and quit when the work is done.")),
     ),
     buttons: [
       ...(canHide
