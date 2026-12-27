@@ -192,13 +192,15 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     }
     const parent = input.laneId
       ? previous
-        ? {
-            ...previous,
-            // Clear stale build-level completion/percentage so lane rollups reflect restarted work.
-            state: previous.state === "completed" ? ("normal" as const) : previous.state,
-            percent: null,
-            etaSeconds: null,
-          }
+        ? previous.state === "completed"
+          ? {
+              ...previous,
+              // Clear stale build-level completion/percentage only when restarting a completed build.
+              state: "normal" as const,
+              percent: null,
+              etaSeconds: null,
+            }
+          : previous
         : update({ id: input.id, label: input.label }, undefined, build, true)
       : update(input, previous, build, nextLanes.length > 0);
     const snapshot: ProgressTaskSnapshot = {

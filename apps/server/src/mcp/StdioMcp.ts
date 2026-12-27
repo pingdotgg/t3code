@@ -70,15 +70,8 @@ function handshakeRequestFingerprint(message: Message): string {
 
 function catalogMatchesHandshake(catalog: Catalog, message: Message): boolean {
   if (message.method !== "initialize") return true;
-  if (catalog.requestFingerprint !== undefined) {
-    return catalog.requestFingerprint === handshakeRequestFingerprint(message);
-  }
-  const requested = message.params?.protocolVersion;
-  const cached = catalog.handshake.protocolVersion;
-  if (typeof requested === "string" && typeof cached === "string") {
-    return requested === cached;
-  }
-  return requested === undefined;
+  if (catalog.requestFingerprint === undefined) return false;
+  return catalog.requestFingerprint === handshakeRequestFingerprint(message);
 }
 
 export function connectStdio(
@@ -488,12 +481,13 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       if (message.method === "server/discover" || message.method === "initialize") {
         const discover = message.method === "server/discover";
         if (catalog && !discover && !catalogMatchesHandshake(catalog, message)) {
-          // Persisted handshake was negotiated for a different protocol version or capability set;
-          // negotiate live without reusing or clobbering the incompatible cached catalog.
+          // Persisted handshake is legacy (no fingerprint) or negotiated for a different protocol
+          // version / capability set; negotiate live without serving incompatible cached data.
+          const isLegacy = catalog.requestFingerprint === undefined;
           catalog = undefined;
           lastHandshake = undefined;
           stateless = false;
-          learning = undefined;
+          if (!isLegacy) learning = undefined;
         }
         if (catalog || (discover && hello)) {
           if (discover !== stateless)

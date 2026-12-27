@@ -99,4 +99,7 @@ it("keeps sibling lanes, weights determinate totals, and rolls up concurrent wor
     resources: lane.resources,
   });
   expect(summarizeProgress([...both, { ...lane, percent: null, total: null }]).percent).toBe(50);
+  const almost = parseTerminalProgressChunk("[9999/10000] Building framework");
+  expect(almost?.state).toBe("normal");
+  expect(almost?.percent).toBe(99.9);
 });

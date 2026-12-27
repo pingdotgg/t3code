@@ -370,5 +370,34 @@ it.live(
       assert.equal(body2.result.protocolVersion, "2024-11-05");
       assert.equal(upstreams, 2);
       route2.close();
+
+      // Legacy persisted catalog without requestFingerprint must also bypass cache so clients with
+      // different capabilities (e.g. { sampling: {} }) negotiate live instead of reusing cached tools.
+      const files = yield* fs.readDirectory(dir);
+      for (const name of files) {
+        if (name.endsWith(".stale")) continue;
+        const raw = JSON.parse(yield* fs.readFileString(`${dir}/${name}`)) as {
+          catalog: { requestFingerprint?: string };
+        };
+        delete raw.catalog.requestFingerprint;
+        yield* fs.writeFileString(`${dir}/${name}`, JSON.stringify(raw));
+      }
+      const route3 = yield* openCatalogRoute({
+        server,
+        session,
+        directory: dir,
+        environment: {},
+        key: ["codex", "proj"],
+        connect,
+      });
+      const init3 = yield* route3.handle(
+        "POST",
+        undefined,
+        rpc("initialize", { protocolVersion: "2025-11-25", capabilities: { sampling: {} } }),
+      );
+      const body3 = JSON.parse(yield* text(init3)) as { result: { protocolVersion: string } };
+      assert.equal(body3.result.protocolVersion, "2025-11-25");
+      assert.equal(upstreams, 3);
+      route3.close();
     }).pipe(Effect.provide(NodeServices.layer)),
 );

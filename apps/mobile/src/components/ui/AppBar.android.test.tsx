@@ -55,6 +55,7 @@ vi.mock("./useToolbarLayout", () => ({
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 const toggle = vi.hoisted(() => vi.fn());
 vi.mock("../../features/layout/useSidebarToggle", () => ({
+  useCompactBackAttention: () => null,
   useSidebarToggle: () => ({
     count: 102,
     accessibilityLabel: "Show sidebar, 102 finished",

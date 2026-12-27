@@ -19,7 +19,7 @@ import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspace
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/AdaptiveWorkspaceLayout";
-import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
+import { useCompactBackAttention, useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import {
   createNativeMailSearchToolbarItem,
@@ -109,6 +109,26 @@ export function AppBar(props: AppBarProps) {
         : props.guardBack && props.onBack
           ? props.onBack
           : null;
+  const compactBackAction =
+    !props.onClose && !props.sheet && !sidebarToggle && !splitBack && !layout.usesSplitView
+      ? (rootBack ??
+        props.onBack ??
+        props.onBackToList ??
+        (navigation?.canGoBack() ? () => navigation.goBack() : undefined))
+      : undefined;
+  const compactBackAttention = useCompactBackAttention(
+    compactBackAction !== undefined &&
+      (props.onBackToList !== undefined || route?.name === "Thread"),
+  );
+  const compactBackBadge =
+    compactBackAttention && compactBackAction
+      ? {
+          count: compactBackAttention.count,
+          accessibilityLabel: compactBackAttention.accessibilityLabel,
+          icon: "chevron.left" as const,
+          onPress: compactBackAction,
+        }
+      : null;
   const { themeVariables } = useAppearancePreferences();
   const { colors } = useControlTheme();
   const usesNativeMailSearchToolbar = useNativeMailSearchToolbar();
@@ -195,6 +215,7 @@ export function AppBar(props: AppBarProps) {
             props.onClose === undefined &&
             splitBack === null &&
             !listBeside &&
+            compactBackBadge === null &&
             !(props.guardBack && props.onBack),
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
@@ -266,9 +287,13 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle ? (
+      ) : rootBack || splitBack || sidebarToggle || compactBackBadge ? (
         <Toolbar placement="left">
-          {rootBack ? (
+          {compactBackBadge ? (
+            <Toolbar.Custom>
+              <SidebarAttentionButton toggle={compactBackBadge} />
+            </Toolbar.Custom>
+          ) : rootBack ? (
             <ScreenHeaderButton
               accessibilityLabel={gt`Back`}
               icon="chevron.left"

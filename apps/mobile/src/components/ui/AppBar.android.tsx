@@ -7,7 +7,7 @@ import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
+import { useCompactBackAttention, useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
@@ -90,6 +90,20 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { themeVariables } = useAppearancePreferences();
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
+  const compactBackAction =
+    !props.onClose && !props.leading && !props.sheet && !sidebarToggle
+      ? (props.onBack ?? props.onBackToList)
+      : undefined;
+  const compactBackAttention = useCompactBackAttention(compactBackAction !== undefined);
+  const compactBackBadge =
+    compactBackAttention && compactBackAction
+      ? {
+          count: compactBackAttention.count,
+          accessibilityLabel: compactBackAttention.accessibilityLabel,
+          icon: "chevron.left" as const,
+          onPress: compactBackAction,
+        }
+      : null;
   const closeInspector = use(InspectorCloseContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
@@ -230,7 +244,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       titleContent={titleContent}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
-      onBack={props.onClose ? undefined : props.onBack}
+      onBack={props.onClose || compactBackBadge ? undefined : props.onBack}
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
@@ -240,6 +254,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           />
         ) : undefined) ??
         props.leading ??
+        (compactBackBadge ? <SidebarAttentionButton toggle={compactBackBadge} /> : undefined) ??
         // Only a real button: any leading content takes the bar's navigation slot.
         (sidebarToggle && !props.sheet ? (
           sidebarToggle.count > 0 ? (

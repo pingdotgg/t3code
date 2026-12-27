@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 const header = vi.hoisted(() => ({
   options: {} as Record<string, unknown>,
   visible: false,
+  compact: false,
   toggle: vi.fn(),
 }));
 
@@ -60,11 +61,11 @@ vi.mock("../../features/layout/AdaptiveWorkspaceLayout", () => ({
 vi.mock("./Pane", () => ({ usePaneRole: () => "content" }));
 vi.mock("../../features/layout/adaptive-workspace-context", () => ({
   useAdaptiveWorkspaceLayout: () => ({
-    layout: { variant: "expanded" },
+    layout: { variant: header.compact ? "compact" : "expanded", usesSplitView: !header.compact },
     togglePrimarySidebar: header.toggle,
   }),
   useWorkspacePaneState: () => ({
-    sidebarToggleable: true,
+    sidebarToggleable: !header.compact,
     panes: { primarySidebarVisible: header.visible },
   }),
 }));
@@ -98,6 +99,7 @@ afterEach(() => {
   root = null;
   header.options = {};
   header.visible = false;
+  header.compact = false;
   header.toggle.mockClear();
 });
 
@@ -133,4 +135,19 @@ it("announces attention on the collapsed sidebar and clears the badge when opene
   render();
   expect(container.textContent).toBe("");
   expect(container.querySelector("button")?.getAttribute("aria-label")).toBe("Maximize content");
+});
+
+it("shows the attention badge on the Back button on compact phones", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  header.compact = true;
+  const onBackToList = vi.fn();
+  const container = document.createElement("div");
+  const appBarRoot = createRoot(container);
+  root = appBarRoot;
+  act(() => appBarRoot.render(<AppBar title="Thread" onBackToList={onBackToList} />));
+  const button = container.querySelector("button");
+  expect(button?.getAttribute("aria-label")).toBe("Back, Awaiting your attention: 1");
+  expect(button?.textContent).toBe("1");
+  act(() => button?.click());
+  expect(onBackToList).toHaveBeenCalledOnce();
 });

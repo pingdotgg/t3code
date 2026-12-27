@@ -133,7 +133,7 @@ export function parseTerminalProgressChunk(chunk: string): ParsedProgressSignal 
         best = {
           source: "terminal",
           state: current >= total ? "completed" : "normal",
-          percent: clampPercent((current / total) * 100),
+          percent: current >= total ? 100 : Math.min(99.9, clampPercent((current / total) * 100)),
           label: "Build",
           detail: ninjaPct[4]!.trim().slice(0, 120),
           current,
@@ -152,7 +152,7 @@ export function parseTerminalProgressChunk(chunk: string): ParsedProgressSignal 
         best = {
           source: "terminal",
           state: current >= total ? "completed" : "normal",
-          percent: clampPercent((current / total) * 100),
+          percent: current >= total ? 100 : Math.min(99.9, clampPercent((current / total) * 100)),
           label: "Build",
           detail: ninjaStep[3]!.trim().slice(0, 120),
           current,

@@ -38,6 +38,17 @@ function timeLabel(seconds: number | null, m: M) {
   return seconds && eta ? m(msg`ETA ${{ eta }}`) : "";
 }
 
+function formatDisplayPercent(
+  percent: number | null,
+  state: ProgressTaskSnapshot["state"],
+): string {
+  if (percent == null) return "";
+  if (state === "completed") return "100%";
+  const rounded = Math.round(percent);
+  if (rounded >= 100) return "99.9%";
+  return `${rounded}%`;
+}
+
 export function progressRow(row: ProgressLaneSnapshot, m: M) {
   const count = row.current != null && row.total != null ? `${row.current}/${row.total}` : "";
   const rate = formatProgressRate(row.rate, row.rateUnit ?? row.unit);
@@ -50,7 +61,7 @@ export function progressRow(row: ProgressLaneSnapshot, m: M) {
           ? m(msg("Error"))
           : timeLabel(row.etaSeconds, m);
   return {
-    percent: row.percent == null ? "" : `${Math.round(row.percent)}%`,
+    percent: formatDisplayPercent(row.percent, row.state),
     width: `${row.percent ?? 35}%` as const,
     rate: [count, rate].filter(Boolean).join(" · "),
     status,
@@ -79,7 +90,7 @@ export function progressOverview(tasks: readonly ProgressTaskSnapshot[], m: M, t
         msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
       )
     : "";
-  const percent = summary.percent == null ? "" : `${Math.round(summary.percent)}%`;
+  const percent = formatDisplayPercent(summary.percent, count > 0 ? "normal" : "completed");
   const compact = [buildsLabel, lanesLabel, percent].filter(Boolean).join(" · ");
   const title = count
     ? [

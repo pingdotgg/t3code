@@ -1,13 +1,15 @@
 import { Pressable, View } from "react-native";
-import type { useSidebarToggle } from "../../features/layout/useSidebarToggle";
-import { SymbolView } from "./AppSymbol";
+import { type AppSymbolName, SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 
-export function SidebarAttentionButton({
-  toggle,
-}: {
-  toggle: NonNullable<ReturnType<typeof useSidebarToggle>>;
-}) {
+export interface AttentionButtonConfig {
+  readonly accessibilityLabel: string;
+  readonly icon: AppSymbolName;
+  readonly count: number;
+  readonly onPress: () => void;
+}
+
+export function SidebarAttentionButton({ toggle }: { toggle: AttentionButtonConfig }) {
   return (
     <Pressable
       accessibilityRole="button"

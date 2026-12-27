@@ -210,5 +210,24 @@ it.effect(
       });
       assert.strictEqual(failed.state, "error");
       assert.isBelow(failed.percent ?? 0, 100);
+
+      // 4. Individual lane updates must NOT discard explicit parent progress & ETA on an active build
+      yield* svc.reportHttp({
+        id: "build-parent",
+        label: "Parent Build",
+        percent: 70,
+        etaSeconds: 12,
+        lanes: [{ id: "lane-a", label: "Lane A", percent: 55, etaSeconds: 95 }],
+      });
+      const updatedLane = yield* svc.reportHttp({
+        id: "build-parent",
+        label: "Parent Build",
+        laneId: "lane-a",
+        laneLabel: "Lane A",
+        percent: 56,
+        etaSeconds: 95,
+      });
+      assert.strictEqual(updatedLane.percent, 70);
+      assert.strictEqual(updatedLane.etaSeconds, 12);
     }).pipe(Effect.provide(testLayer)),
 );
