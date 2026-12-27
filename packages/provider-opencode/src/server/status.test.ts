@@ -97,7 +97,10 @@ it.effect("reads Go limits with the instance's XDG credentials and preserves res
       "aba48e85c981a8edc1c9fb4575121accc7235fa55d0f8689f66f153de5566a37",
     );
     NodeAssert.equal(limits.openCodeGo?.workspaceId, "wrk_one");
-    NodeAssert.match(limits.openCodeGo?.memberFingerprint ?? "", /^[a-f0-9]{64}$/);
+    NodeAssert.equal(
+      limits.openCodeGo?.memberFingerprint,
+      "08093a4d67dbe9ff6492e4c2973b99fde37c82b07a6e5f8b75db49456a839284",
+    );
     NodeAssert.deepEqual(
       limits.windows.map(({ kind, usedPercent, resetsAt: reset }) => ({
         kind,
