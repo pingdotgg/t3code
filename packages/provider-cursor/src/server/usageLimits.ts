@@ -4,7 +4,11 @@ import { CURSOR_USAGE_WINDOWS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -62,11 +66,41 @@ export function cursorUsageResponseToLimits(
     : makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
 }
 
+// Each browser sign-in mints a distinct API key, so the key itself cannot
+// identify the account across environments. The exchanged access token's
+// JWT `sub` is the account, so hash it — as accountUsage does — to let
+// environments reporting the same account merge in the Limits panel.
+const decodeJwtClaims = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.optionalKey(Schema.String) })),
+);
+
+const cursorCredentialFingerprint = Effect.fn("cursorCredentialFingerprint")(function* (
+  token: string,
+) {
+  const payload = Base64Url.decodeString(token.split(".")[1] ?? "");
+  if (Result.isFailure(payload)) return undefined;
+  const claims = yield* decodeJwtClaims(payload.success).pipe(Effect.option);
+  const sub = Option.isSome(claims) ? claims.value.sub : undefined;
+  if (!sub?.trim()) return undefined;
+  const digest = yield* Digest.Digest.pipe(Effect.provide(Digest.layerWebCrypto));
+  return yield* digest
+    .digest(Digest.sha256, new TextEncoder().encode(`cursor\0${sub}`))
+    .pipe(Effect.map(Hex.encode), Effect.orDie);
+});
+
+const withCredentialFingerprint = <T extends object>(
+  limits: T,
+  credentialFingerprint: string | undefined,
+): T & { readonly credentialFingerprint?: string } =>
+  credentialFingerprint === undefined ? limits : { ...limits, credentialFingerprint };
+
 export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function* (
   settings: Pick<CursorSettings, "apiEndpoint">,
   environment: NodeJS.ProcessEnv = process.env,
 ) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  // Set before the usage request, so a failed probe still carries the identity.
+  let credentialFingerprint: string | undefined;
   return yield* Effect.gen(function* () {
     const endpoint = (
       settings.apiEndpoint?.trim() ||
@@ -86,6 +120,7 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
       token = yield* exchangeCursorApiKey(apiKey);
     }
     if (!token) return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    credentialFingerprint = yield* cursorCredentialFingerprint(token);
     const client = yield* HttpClient.HttpClient;
     const response = yield* client.execute(
       HttpClientRequest.post(`${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`).pipe(
@@ -100,15 +135,21 @@ export const readCursorUsageLimits = Effect.fn("readCursorUsageLimits")(function
     const body = yield* HttpClientResponse.schemaBodyJson(CursorUsageResponse)(
       yield* HttpClientResponse.filterStatusOk(response),
     );
-    return cursorUsageResponseToLimits(body, checkedAt);
+    return withCredentialFingerprint(
+      cursorUsageResponseToLimits(body, checkedAt),
+      credentialFingerprint,
+    );
   }).pipe(
     Effect.timeout("10 seconds"),
     Effect.orElseSucceed(() =>
-      makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Grok Build could not read usage limits.",
-      }),
+      withCredentialFingerprint(
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Grok Build could not read usage limits.",
+        }),
+        credentialFingerprint,
+      ),
     ),
   );
 });

@@ -4,6 +4,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { cursorUsageResponseToLimits, readCursorUsageLimits } from "./usageLimits.ts";
 
+const jwtForSub = (sub: string) =>
+  `header.${Buffer.from(JSON.stringify({ sub }), "utf8").toString("base64url")}.signature`;
+// sha256("cursor\0user-123")
+const USER_123_FINGERPRINT = "c622d55241ca518d985da83450a6d287302878e1fb531d787308682efd7e1310";
+
 describe("Cursor usage limits", () => {
   const checkedAt = "2026-09-16T00:00:00.000Z";
 
@@ -73,6 +78,59 @@ describe("Cursor usage limits", () => {
           "Bearer api-key-access-token",
         ],
       ]);
+      expect(limits.windows[0]?.usedPercent).toBe(37);
+    }),
+  );
+
+  it.effect("fingerprints the account, not the per-machine API key", () =>
+    Effect.gen(function* () {
+      const read = (environment: NodeJS.ProcessEnv) =>
+        readCursorUsageLimits({ apiEndpoint: "" }, environment).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    request.url.endsWith("/auth/exchange_user_api_key")
+                      ? { accessToken: jwtForSub("user-123") }
+                      : { planUsage: { totalPercentUsed: 37 } },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      // Each environment signs in separately, so its API key differs.
+      const first = yield* read({ CURSOR_API_KEY: "machine-a-api-key" });
+      const second = yield* read({ CURSOR_API_KEY: "machine-b-api-key" });
+      const direct = yield* read({ CURSOR_AUTH_TOKEN: jwtForSub("user-123") });
+      expect(first.credentialFingerprint).toBe(USER_123_FINGERPRINT);
+      expect(second.credentialFingerprint).toBe(first.credentialFingerprint);
+      expect(direct.credentialFingerprint).toBe(first.credentialFingerprint);
+    }),
+  );
+
+  it.effect("does not fingerprint an opaque token", () =>
+    Effect.gen(function* () {
+      const limits = yield* readCursorUsageLimits(
+        { apiEndpoint: "" },
+        { CURSOR_AUTH_TOKEN: "opaque-token" },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({ planUsage: { totalPercentUsed: 37 } }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(limits.credentialFingerprint).toBeUndefined();
       expect(limits.windows[0]?.usedPercent).toBe(37);
     }),
   );
