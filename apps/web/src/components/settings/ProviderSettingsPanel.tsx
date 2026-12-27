@@ -98,7 +98,7 @@ import { useEnvironmentSessionState } from "../../state/session";
 import { useProjects } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
-import { ProviderUpdatesAction } from "../ProviderUpdatesAction";
+import { ProviderUpdatesAction, UncheckedProvidersNote } from "../ProviderUpdatesAction";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -811,6 +811,7 @@ export function EnvironmentProviderSettings({
         {...searchableSetting("providers")}
         hideTitle
         variant="plain"
+        description={<UncheckedProvidersNote />}
         onBlur={(event) => {
           if (heldPlacements.size === 0 || event.currentTarget.contains(event.relatedTarget))
             return;

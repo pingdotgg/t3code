@@ -44,6 +44,7 @@ import type {
   ReviewDiffFileContentsResult,
 } from "@t3tools/contracts/review";
 import {
+  VcsCheckpointSizeLimitError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -70,6 +71,7 @@ import {
 } from "./gitIndexStat.ts";
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
+import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import type { PreparedCheckout } from "./worktreeCheckoutCache.ts";
@@ -673,6 +675,7 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
+const CHECKPOINT_NEW_OBJECTS_MAX_BYTES = 256 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
@@ -842,7 +845,11 @@ const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 36);
 };
 
-export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* () {
+export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (options?: {
+  readonly checkpointNewObjectsMaxBytes?: number;
+}) {
+  const checkpointNewObjectsMaxBytes =
+    options?.checkpointNewObjectsMaxBytes ?? CHECKPOINT_NEW_OBJECTS_MAX_BYTES;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const vcsProcess = yield* VcsProcess.VcsProcess;
@@ -1308,12 +1315,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // Checkpoints must handle existing paths beyond Windows MAX_PATH, even when
   // core.longpaths is disabled in the user's Git configuration.
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
-  // `> NUL` in a POSIX shell creates a real file on Windows that Git can neither open nor remove,
-  // which fails all of `git add` and `git clean`. Git matches a pathspec against every path, so
-  // only folders where staging has failed on such a file pay for one.
+  // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
   const nulFileFolders = new Set<string>();
-  // Keep the wildcard: add fails on an ignored path that a literal pathspec names, even to exclude it.
-  const excludeNulFiles = ":(exclude,icase,glob)**/nul";
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -1706,6 +1709,62 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
     }
   });
+
+  const findSavedRef = (cwd: string, checkpointRef: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        checkpointRef.slice(0, checkpointRef.lastIndexOf("/")),
+      ],
+    }).pipe(Effect.map((refs) => refs.stdout.trim() || null));
+
+  // Git skips objects the repository already has, so this measures only content no checkpoint holds.
+  const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
+    function* (input: {
+      readonly cwd: string;
+      readonly privateObjects: string;
+      readonly checkpointRef: string;
+    }) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const totalBytes = yield* Effect.gen(function* () {
+        const directories = (yield* fileSystem.readDirectory(input.privateObjects)).filter(
+          (directory) => directory === "pack" || /^[0-9a-f]{2}$/.test(directory),
+        );
+        let bytes = 0;
+        for (const directory of directories) {
+          const source = path.join(input.privateObjects, directory);
+          const stats = yield* Effect.forEach(
+            yield* fileSystem.readDirectory(source),
+            (name) => fileSystem.lstat(path.join(source, name)),
+            { concurrency: 16 },
+          );
+          for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
+          if (bytes > checkpointNewObjectsMaxBytes) break;
+        }
+        return bytes;
+      }).pipe(
+        // An object that cannot be measured must not slip past the limit.
+        Effect.mapError(
+          (cause) =>
+            new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
+        ),
+      );
+      if (totalBytes <= checkpointNewObjectsMaxBytes) return;
+      // A scope's first checkpoint records the workspace as it is, so a large but stable file
+      // costs one copy instead of disabling checkpoints; later captures are budgeted.
+      if ((yield* findSavedRef(input.cwd, input.checkpointRef)) === null) return;
+      return yield* new VcsCheckpointSizeLimitError({
+        operation,
+        cwd: input.cwd,
+        limit: checkpointNewObjectsMaxBytes,
+        observed: totalBytes,
+      });
+    },
+  );
 
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {
     readonly rebuildIndex?: true;
@@ -2449,15 +2508,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...exclusionPathspecs,
-              ...(nulFileFolders.has(input.cwd) ? [excludeNulFiles] : []),
+              ...(nulFileFolders.has(input.cwd) ? [EXCLUDE_NUL_FILES] : []),
               ...exclusions,
             ],
             {
               env: commitEnv,
               ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
               classifyFailure: (stderr) => {
-                if (hostPlatform === "win32" && /["'/]nul["']/i.test(stderr))
-                  nulFileFolders.add(input.cwd);
+                if (isNulFileFailure(stderr, hostPlatform)) nulFileFolders.add(input.cwd);
                 return null;
               },
             },
@@ -2573,6 +2631,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ),
           }),
         );
+
+        // Also before preparing publishes: a later capture finds those stored and measures nothing.
+        if (!input.anySize) {
+          yield* checkNewObjectsBudget({
+            cwd: input.cwd,
+            privateObjects,
+            checkpointRef: input.checkpointRef,
+          });
+        }
 
         // Files can change while preparing. Only a new capture at a turn boundary may
         // write a tree, a kept index or a ref. LFS runs its own filter again on that capture.
@@ -2864,7 +2931,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             submodules,
             (cwd) =>
               checkpoints
-                .captureCheckpoint({ cwd, checkpointRef: input.checkpointRef })
+                .captureCheckpoint({
+                  cwd,
+                  checkpointRef: input.checkpointRef,
+                  ...(input.anySize ? { anySize: true } : {}),
+                })
                 .pipe(
                   Effect.catch((cause) =>
                     Effect.logWarning("submodule checkpoint capture failed", { cwd, cause }).pipe(
@@ -3051,6 +3122,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "status",
           "--porcelain=v2",
           "--branch",
+          "--no-ahead-behind",
           "--untracked-files=normal",
           "--ignore-submodules=none",
         ],
@@ -3106,6 +3178,18 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: [...durableWrite, ...updateRef, input.checkpointRef, commit.stdout.trim()],
         });
         forgetCapturedRefTree(input.cwd, input.checkpointRef);
+      },
+    ),
+
+    markCheckpointScope: Effect.fn("GitVcsDriver.checkpoints.markCheckpointScope")(
+      function* (input) {
+        const savedRef = yield* findSavedRef(input.cwd, input.checkpointRef);
+        if (savedRef === null) return;
+        yield* execute({
+          operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+          cwd: input.cwd,
+          args: [...durableWrite, ...updateRef, input.markRef, savedRef],
+        });
       },
     ),
 
