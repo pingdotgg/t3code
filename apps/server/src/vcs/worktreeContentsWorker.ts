@@ -9,23 +9,25 @@ const unpatchedFs = () =>
 
 /**
  * Electron 44's rmSync on Windows stops at a read-only file, such as a Git object of a repository
- * cloned into the worktree. Node 26's does not.
+ * cloned into the worktree. Node 26's does not. Such files are unlinked, not made writable: that
+ * would reach their other hard links, which a local clone shares with the original.
  */
 function deleteTree(folder: string) {
   const fs = unpatchedFs();
   const remove = () => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
-  const makeWritable = (path: string) => {
+  const clearReadOnly = (path: string) => {
     const stat = fs.lstatSync(path);
-    if (stat.isSymbolicLink()) return;
-    if (!(stat.mode & 0o200)) fs.chmodSync(path, stat.mode | 0o200);
-    if (stat.isDirectory())
-      for (const name of fs.readdirSync(path)) makeWritable(NodePath.join(path, name));
+    const readOnly = !(stat.mode & 0o200);
+    if (stat.isDirectory()) {
+      if (readOnly) fs.chmodSync(path, stat.mode | 0o200);
+      for (const name of fs.readdirSync(path)) clearReadOnly(NodePath.join(path, name));
+    } else if (readOnly) fs.unlinkSync(path);
   };
   try {
     remove();
   } catch (cause) {
     if ((cause as NodeJS.ErrnoException).code !== "EPERM") throw cause;
-    makeWritable(folder);
+    clearReadOnly(folder);
     remove();
   }
   if (fs.existsSync(folder)) throw new Error(`'${folder}' is still there after deleting it`);
