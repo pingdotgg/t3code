@@ -3066,11 +3066,11 @@ it.effect(
 );
 
 it.effect.each([
-  { link: "newer", checkpointDate: "@946684800 +0000" },
-  { link: "older", checkpointDate: "@4102444800 +0000" },
+  { link: "newer", capturedAt: 946_684_800_000 },
+  { link: "older", capturedAt: 4_102_444_800_000 },
 ])(
   "prepared restore treats a folder link $link than the checkpoint by its age",
-  ({ link, checkpointDate }) =>
+  ({ link, capturedAt }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -3082,9 +3082,6 @@ it.effect.each([
               ...input,
               // Git for Windows looks through a junction here. Git elsewhere refuses to.
               ...(input.args.includes("check-ignore") ? { stdin: "./not-ignored\0" } : {}),
-              ...(input.args.includes("commit-tree")
-                ? { env: { ...input.env, GIT_COMMITTER_DATE: checkpointDate } }
-                : {}),
             }),
         }),
       );
@@ -3099,6 +3096,7 @@ it.effect.each([
       const preRewindRef = CheckpointRef.make(
         "refs/t3/orchestration-v2/checkpoints/link/pre-rewind",
       );
+      yield* TestClock.setTime(capturedAt);
       // Git outside Windows would replace an older link to write a file below it.
       if (link === "newer") {
         yield* fileSystem.writeFileString(path.join(skills, "review.md"), "project");

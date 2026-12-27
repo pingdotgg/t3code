@@ -838,6 +838,10 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
+// Epoch milliseconds. The commit's own date has only seconds, and links made just before and just
+// after a snapshot have to be told apart.
+const CAPTURED_AT_TRAILER = "T3-Captured-At";
+const CAPTURED_AT_TRAILER_PATTERN = new RegExp(`^${CAPTURED_AT_TRAILER}: (\\d+)$`, "m");
 
 // Parses "git version 2.34.1" or "git version 2.45.1.windows.1".
 const gitSupportsRemergeDiff = (versionOutput: string): boolean => {
@@ -2714,6 +2718,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             detail: "git write-tree returned an empty tree oid.",
           });
         }
+        const treeWrittenAt = yield* Clock.currentTimeMillis;
         // Git converts a file whose stat is unchanged by the rules it was first hashed under.
         if (
           previousTree !== undefined &&
@@ -2884,8 +2889,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
+        const message = `t3 checkpoint ref=${input.checkpointRef}\n\n${CAPTURED_AT_TRAILER}: ${treeWrittenAt}${
+          headMark === undefined ? "" : `\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
         const parentHead =
@@ -3148,13 +3153,22 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       { concurrency: 32 },
     )).flat();
     if (links.length === 0) return false;
-    const { stdout: capturedAt } = yield* execute({
+    const { stdout: commit } = yield* execute({
       operation,
       cwd,
-      args: ["-c", "log.showSignature=false", "log", "--no-walk", "--format=%ct", targetCommitOid],
+      args: [
+        "-c",
+        "log.showSignature=false",
+        "log",
+        "--no-walk",
+        "--format=%ct%n%B",
+        targetCommitOid,
+      ],
     });
-    // Whole seconds. A setup script can finish within the capture's; a turn cannot link that soon.
-    const since = (Number(capturedAt) + 1) * 1000;
+    // Without the exact time, the start of the second: a link kept by mistake loses its files.
+    const since = Number(
+      CAPTURED_AT_TRAILER_PATTERN.exec(commit)?.[1] ?? `${commit.split("\n", 1)[0]}000`,
+    );
     // Inside an older link too: the full restore goes through that one to undo the turn's edits.
     for (const { folder, birthtime } of links) {
       if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
