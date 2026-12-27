@@ -632,6 +632,35 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("unlinks a PR linked by URL when named by its Bitbucket web path", () =>
+      Effect.gen(function* () {
+        const url = "https://acme.test/bitbucket/projects/WEB/repos/shop/pull-requests/7";
+        const project = makeProject({
+          canonicalKey: "acme.test/web/shop",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://acme.test/bitbucket/scm/web/shop.git",
+          },
+          provider: SourceControlProviderKind.make("bitbucket-data-center"),
+          displayName: "WEB/shop",
+          webUrl: "https://acme.test/bitbucket/projects/WEB/repos/shop",
+        });
+        const linking = yield* makeHarness({ project });
+        const { host, repository } = yield* linking.call("link_pull_request", { url });
+        const harness = yield* makeHarness({
+          project,
+          thread: makeThread([{ ...makeLink(7), host, repository, url }]),
+        });
+        expect(
+          yield* harness.call("unlink_pull_request", {
+            repository: "bitbucket/projects/WEB/repos/shop",
+            number: 7,
+          }),
+        ).toMatchObject({ host: "acme.test", repository: "web/shop", wasLinked: true });
+      }),
+    );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
