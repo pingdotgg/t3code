@@ -1,4 +1,6 @@
+import { excludeOverlappingRanges } from "@t3tools/shared/composerInlineTokens";
 import { foldSearchText } from "@t3tools/shared/path";
+import { composerCodeBlockRanges } from "./composerEditor/codeFence.ts";
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
 const COMPOSER_MODEL_MENTION_LIMIT = 8;
@@ -14,20 +16,31 @@ function mentionSearchQueries(query: string): ReadonlyArray<string> {
   return unhyphenated === spaced ? [spaced] : [spaced, unhyphenated];
 }
 
+// Every word must start a word of the model's names. Fuzzy hits would push files out of the `@` menu.
+function everyWordMatcher(words: string): (searchText: string) => boolean {
+  const tokens = words
+    .split(/\s+/u)
+    .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
+  return (searchText) => tokens.every((token) => token.test(searchText));
+}
+
+/** Tests a match's `searchText` against another query by the rule `rankComposerModelMentions` uses. */
+export function composerModelMentionMatcher(query: string): (searchText: string) => boolean {
+  const matchers = mentionSearchQueries(query).map(everyWordMatcher);
+  return (searchText) => matchers.some((matches) => matches(searchText));
+}
+
 /** Returns the models matching an `@` mention, best first. A bare `@` matches none. */
 export function rankComposerModelMentions<T>(
   candidates: ReadonlyArray<T>,
   query: string,
   toSearchable: (candidate: T) => ModelPickerSearchableModel,
-): T[] {
+): Array<{ readonly candidate: T; readonly searchText: string }> {
   for (const words of mentionSearchQueries(query)) {
-    // Every word must start a word of the model's names. Fuzzy hits would push files out of the `@` menu.
-    const tokens = words
-      .split(/\s+/u)
-      .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
-    const literal = candidates.filter((candidate) => {
+    const matches = everyWordMatcher(words);
+    const literal = candidates.flatMap((candidate) => {
       const model = toSearchable(candidate);
-      const haystack = foldSearchText(
+      const searchText = foldSearchText(
         [
           model.name,
           model.shortName,
@@ -37,9 +50,11 @@ export function rankComposerModelMentions<T>(
           model.providerDisplayName,
         ].join(" "),
       );
-      return tokens.every((token) => token.test(haystack));
+      return matches(searchText) ? [{ candidate, searchText }] : [];
     });
-    const ranked = rankModelPickerSearch(literal, words, toSearchable);
+    const ranked = rankModelPickerSearch(literal, words, ({ candidate }) =>
+      toSearchable(candidate),
+    );
     if (ranked.length > 0) return ranked.slice(0, COMPOSER_MODEL_MENTION_LIMIT);
   }
   return [];
@@ -94,6 +109,15 @@ export function collectComposerModelMentions(
   return occurrences;
 }
 
+/** Leaves out mentions in fenced code blocks, where the web composer and sent messages show plain code. */
+export function collectModelMentionsOutsideCodeBlocks(
+  text: string,
+): ReadonlyArray<ComposerModelMentionOccurrence> {
+  const mentions = collectComposerModelMentions(text);
+  if (mentions.length === 0) return mentions;
+  return excludeOverlappingRanges(mentions, composerCodeBlockRanges(text));
+}
+
 /** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
 export function composerModelMentionsToPlainText(
   text: string,
@@ -101,7 +125,7 @@ export function composerModelMentionsToPlainText(
 ): string {
   let result = "";
   let cursor = 0;
-  for (const mention of collectComposerModelMentions(text)) {
+  for (const mention of collectModelMentionsOutsideCodeBlocks(text)) {
     const label = labelFor(mention.source, mention);
     if (label === undefined) continue;
     result += text.slice(cursor, mention.start) + label;
