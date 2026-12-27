@@ -2093,20 +2093,30 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("2 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
-        // A stalled socket that answers before its replacement connects keeps the session.
+        // A busy server that answers after 4 seconds opens no second socket.
+        Connection.remember(mobileBox),
+        Connection.setEndpoint(mobileBox, { suppressPong: true }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
-        Connection.setEndpoint(mobileBox, { socketOpenDelay: "10 seconds" }),
         Connection.sendPendingRpc(mobileBox),
         Story.advance("5 seconds"),
+        Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
-        Story.advance("12 seconds"),
+
+        // A stalled socket that answers before its replacement connects keeps the session.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "12 seconds" }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: "6 seconds" }),
+        Connection.sendPendingRpc(mobileBox),
+        Story.advance("8 seconds"),
+        Story.settle(5),
+        Connection.expectTransport(mobileBox, { minSocketCount: 2 }),
+        Story.advance("13 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
         // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
-        Connection.setEndpoint(mobileBox, { socketOpenDelay: null, suppressPong: true }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: null }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Connection.sendPendingRpc(mobileBox),
-        Story.advance("4 seconds"),
+        Story.advance("8 seconds"),
         Story.Client.awaitConnected(mobileBox, { minGeneration: 2 }),
         Story.Client.expectConnected(mobileBox, { generation: 2 }),
       );
