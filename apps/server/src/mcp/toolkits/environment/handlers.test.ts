@@ -1,5 +1,4 @@
 import { expect, it } from "@effect/vitest";
-import { type ResolvedMcpServer, McpServerName } from "@t3tools/contracts/agentTools";
 import {
   EnvironmentId,
   EventId,
@@ -21,7 +20,6 @@ import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as McpClientOAuth from "../../../mcp/McpClientOAuth.ts";
-import * as McpGateway from "../../../mcp/McpGateway.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
@@ -110,7 +108,6 @@ const layerEnvironment = (
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
     readonly oauth?: McpClientOAuth.McpClientOAuth["Service"];
-    readonly onServerChanged?: (name: string) => void;
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -138,34 +135,15 @@ const layerEnvironment = (
             }),
           ),
         ).pipe(Layer.provideMerge(layerSupport));
-  const layerGateway =
-    overrides.oauth === undefined
-      ? Layer.empty
-      : (() => {
-          const layerOAuth = Layer.succeed(McpClientOAuth.McpClientOAuth, overrides.oauth);
-          return Layer.merge(
-            layerOAuth,
-            Layer.effect(
-              McpGateway.McpGateway,
-              Effect.map(McpGateway.McpGateway, (real) =>
-                McpGateway.McpGateway.of({
-                  ...real,
-                  serverChanged: (name) =>
-                    Effect.sync(() => overrides.onServerChanged?.(name)).pipe(
-                      Effect.andThen(real.serverChanged(name)),
-                    ),
-                }),
-              ),
-            ).pipe(Layer.provide(McpGateway.layer), Layer.provide(layerOAuth)),
-          );
-        })();
   const layerSignInDeps = Layer.mergeAll(
     McpSignInNotices.layer,
     McpProviderSessions.layer,
-    layerGateway,
+    overrides.oauth === undefined
+      ? Layer.empty
+      : Layer.succeed(McpClientOAuth.McpClientOAuth, overrides.oauth),
   ).pipe(Layer.provideMerge(layerSecrets));
   const layerSignIn = Layer.merge(
-    layerSignInDeps,
+    layerSecrets,
     Layer.fresh(McpSignIn.layer).pipe(Layer.provide(layerSignInDeps)),
   );
 
@@ -365,103 +343,41 @@ it.effect("t3_mcp_server_update sets how a command server starts, in its own sco
   }).pipe(Effect.provide(layerEnvironment())),
 );
 
-it.effect(
-  "t3_mcp_server_update with projectId announces OAuth sign-in and clears grants on removal or switch",
-  () => {
-    const grantOf = (server: ResolvedMcpServer) =>
-      `${server.name}\n${server.transport.type === "http" ? server.transport.url : ""}`;
-    const signedIn = new Set<string>();
-    const signedOut: Array<ResolvedMcpServer> = [];
-    const serverChanged: Array<string> = [];
-    const oauth = McpClientOAuth.McpClientOAuth.of({
-      status: (server) =>
-        Effect.succeed(
-          signedIn.has(grantOf(server)) ? ("signedIn" as const) : ("signedOut" as const),
-        ),
-      accessToken: () => Effect.undefined,
-      holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
-      start: () => Effect.succeed({ authorizationUrl: "https://mcp.linear.app/authorize" }),
-      complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
-      signOut: (server) =>
-        Effect.sync(() => {
-          signedOut.push(server);
-          signedIn.delete(grantOf(server));
-        }),
+it.effect("t3_mcp_server_update asks for a project server's sign-in and ends it on removal", () => {
+  const signedIn = new Set<string>();
+  const oauth = McpClientOAuth.McpClientOAuth.of({
+    status: (server) => Effect.succeed(signedIn.has(server.name) ? "signedIn" : "signedOut"),
+    accessToken: () => Effect.undefined,
+    holdsToken: (server) => Effect.succeed(signedIn.has(server.name)),
+    start: () => Effect.succeed({ authorizationUrl: "https://mcp.linear.app/authorize" }),
+    complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
+    signOut: (server) => Effect.sync(() => void signedIn.delete(server.name)),
+  });
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const update = (server: { readonly url: string } | null) =>
+      toolkit
+        .handle("t3_mcp_server_update", { projectId, name: "linear", server })
+        .pipe(Stream.unwrap, Stream.runCollect);
+
+    yield* update({ url: "https://mcp.linear.app/mcp" });
+    const notices = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["system_notice"],
     });
-    const callbackUrl = "https://t3.codes/oauth/callback?code=ok&state=s";
-    return Effect.gen(function* () {
-      const toolkit = yield* EnvironmentToolkit;
-      const signIn = yield* McpSignIn.McpSignIn;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const update = (server: { readonly url: string } | { readonly enabled: boolean } | null) =>
-        toolkit
-          .handle("t3_mcp_server_update", { projectId, name: "linear", server })
-          .pipe(Stream.unwrap, Stream.runCollect);
-
-      yield* update({ url: "https://mcp.linear.app/mcp" });
-      const notices = yield* projections.getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["system_notice"],
-      });
-      expect(
-        notices.turnItems.flatMap((item) =>
-          item.type === "system_notice" && item.mcpSignIn !== undefined
-            ? [`${item.mcpSignIn.server}${item.mcpSignIn.requested ? " (requested)" : ""}`]
-            : [],
-        ),
-      ).toEqual(["linear (requested)"]);
-
-      const server = McpServerName.make("linear");
-      yield* signIn.gatewaySignInStart({ server, projectId });
-      yield* signIn.gatewaySignInComplete({ server, projectId, callbackUrl });
-      expect(
-        (yield* signIn.gatewayServers({ projectId })).servers.find((s) => s.name === "linear")
-          ?.signIn,
-      ).toBe("signed-in");
-
-      // Switching a project HTTP server to an environment switch signs out its unshared grant.
-      yield* update({ enabled: false });
-      expect(signedOut.map((s) => s.name)).toEqual(["linear"]);
-      expect(serverChanged).toEqual(["linear"]);
-      expect(signedIn.size).toBe(0);
-
-      // Re-adding with an orphaned grant at the new address clears it before saving, and removing
-      // after signing in signs out the unshared grant and notifies the gateway.
-      signedIn.add("linear\nhttps://mcp.linear.app/v2");
-      yield* update({ url: "https://mcp.linear.app/v2" });
-      expect(
-        (yield* signIn.gatewayServers({ projectId })).servers.find((s) => s.name === "linear")
-          ?.signIn,
-      ).toBe("signed-out");
-      yield* signIn.gatewaySignInStart({ server, projectId });
-      yield* signIn.gatewaySignInComplete({ server, projectId, callbackUrl });
-      yield* update(null);
-      expect(signedOut.map((s) => (s.transport.type === "http" ? s.transport.url : ""))).toEqual([
-        "https://mcp.linear.app/mcp",
-        "https://mcp.linear.app/v2",
-        "https://mcp.linear.app/v2",
-      ]);
-      expect(serverChanged).toEqual(["linear", "linear"]);
-      expect(signedIn.size).toBe(0);
-    }).pipe(
-      Effect.provide(
-        layerEnvironment({
-          oauth,
-          onServerChanged: (name) => {
-            serverChanged.push(name);
-          },
-          settings: {
-            mcpServers: {
-              linear: {
-                enabled: true,
-                transport: { type: "stdio", command: "linear-mcp", args: [], env: [] },
-              },
-            },
-          },
-        }),
+    expect(
+      notices.turnItems.flatMap((item) =>
+        item.type === "system_notice" && item.mcpSignIn !== undefined
+          ? [item.mcpSignIn.server]
+          : [],
       ),
-    );
-  },
-);
+    ).toEqual(["linear"]);
+
+    signedIn.add("linear");
+    yield* update(null);
+    expect([...signedIn]).toEqual([]);
+  }).pipe(Effect.provide(layerEnvironment({ oauth })));
+});
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>

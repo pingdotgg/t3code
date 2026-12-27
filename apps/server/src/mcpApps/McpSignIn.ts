@@ -803,7 +803,7 @@ const make = Effect.gen(function* () {
     if (added === undefined) return;
     yield* settings.value.withSettingsSnapshot((latest) =>
       Effect.gen(function* () {
-        // Any server still configured at this address shares the grant, which is in use, not left over.
+        // A server configured there now shares the grant, which is in use, not left over.
         if (yield* otherConfigUses(latest, input.name, after)) return;
         if (!(yield* oauth.value.holdsToken(added))) return;
         yield* oauth.value.signOut(added).pipe(
@@ -834,7 +834,7 @@ const make = Effect.gen(function* () {
       if (previous !== undefined) {
         yield* settings.value.withSettingsSnapshot((latest) =>
           Effect.gen(function* () {
-            // Any server still configured at the old address (including a concurrent restore) still uses the grant.
+            // A server configured there now, one restored since the save included, uses the grant.
             if (yield* otherConfigUses(latest, input.name, before)) return;
             yield* oauth.value.signOut(previous).pipe(
               Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
