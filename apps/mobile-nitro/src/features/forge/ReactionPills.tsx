@@ -39,6 +39,8 @@ const PILL = {
 export function ReactionPills(props: {
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
+  /** The subject reacted to, for lists that recycle rows. */
+  readonly subjectKey: string;
   readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
 }) {
   const m = useMessages();
@@ -90,6 +92,7 @@ export function ReactionPills(props: {
           <Icon name="face.smiling" size={15} color={theme.iconMuted} />
           <MenuOverlay
             accessibilityTitle={m(msg("Add a reaction"))}
+            resetKey={props.subjectKey}
             items={PULL_REQUEST_REACTION_ORDER.map((content) => ({
               id: content,
               title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, m)}`,

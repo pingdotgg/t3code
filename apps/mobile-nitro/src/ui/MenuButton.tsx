@@ -8,6 +8,7 @@ interface NativeProps extends SharedViewProps {
   items?: ReadonlyArray<NavigationFilter>;
   accessibilityTitle?: string;
   opensOnLongPress?: boolean;
+  resetKey?: string;
 }
 
 declare module "nitro-ui-renderer" {
@@ -27,19 +28,24 @@ const NativeMenuButton = registerView("MenuButton", () => new MenuButton(), {
   opensOnLongPress: (view, value) => {
     view.opensOnLongPress = value ?? false;
   },
+  resetKey: (view, value) => {
+    view.resetKey = value ?? "";
+  },
 });
 
 export type MenuItem = NavigationFilter;
 
 /**
  * A native menu over its parent's frame: lay it last inside a view drawn in JS. It opens on tap,
- * or with `onPress` set, on long press while a tap calls `onPress`.
+ * or with `onPress` set, on long press while a tap calls `onPress`. `resetKey` closes the menu of a
+ * recycled row, like ContextMenu's.
  */
 export function MenuOverlay(props: {
   readonly items: ReadonlyArray<MenuItem>;
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
   readonly accessibilityTitle?: string;
+  readonly resetKey?: string;
 }) {
   const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
   useLayoutEffect(() => {
@@ -59,6 +65,7 @@ export function MenuOverlay(props: {
       items={props.items}
       accessibilityTitle={props.accessibilityTitle ?? ""}
       opensOnLongPress={props.onPress !== undefined}
+      resetKey={props.resetKey ?? ""}
       layout={OVERLAY_LAYOUT}
       ref={ref}
     />

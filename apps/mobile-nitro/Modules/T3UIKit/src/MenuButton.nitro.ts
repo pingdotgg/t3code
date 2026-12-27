@@ -17,6 +17,8 @@ export declare class MenuButton extends View {
   items: NavigationFilter[];
   accessibilityTitle: string;
   opensOnLongPress: boolean;
+  /** A change closes an open menu, e.g. a recycled cell showing another item. */
+  resetKey: string;
   setOnSelect(listener: ((id: string) => void) | undefined): void;
   setOnPress(listener: (() => void) | undefined): void;
 }

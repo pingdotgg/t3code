@@ -59,6 +59,7 @@ export function TreeRowDeleteMenu(props: {
       {...props.accessibility}
       shouldOpenOnLongPress
       title={props.title}
+      resetKey={onDelete.key}
       actions={[
         { id: "delete", title: onDelete.label, image: "trash", attributes: { destructive: true } },
       ]}

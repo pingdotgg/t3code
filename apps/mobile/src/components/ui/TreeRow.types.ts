@@ -9,6 +9,8 @@ export interface TreeRowStop {
 }
 
 export interface TreeRowDelete {
+  /** Identifies what the row deletes, for lists that recycle rows. */
+  readonly key: string;
   readonly label: string;
   readonly onPress: () => void;
 }

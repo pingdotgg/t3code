@@ -231,6 +231,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       shouldOpenOnLongPress
       title={`#${link.number} · ${link.repository}`}
       actions={actions.menuActions(link)}
+      resetKey={linkedPullRequestKey(props.line)}
       onPressAction={({ nativeEvent }) => actions.onMenuAction(link, nativeEvent.event)}
     >
       {row}

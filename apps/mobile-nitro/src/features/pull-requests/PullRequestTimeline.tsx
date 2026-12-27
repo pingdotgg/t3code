@@ -152,7 +152,14 @@ export function PullRequestReactionPills(props: {
     appAtomRegistry.refresh(pullRequests.activity(target));
     return true;
   };
-  return <ReactionPills reactions={props.reactions} canReact={props.canReact} onReact={onReact} />;
+  return (
+    <ReactionPills
+      reactions={props.reactions}
+      canReact={props.canReact}
+      subjectKey={props.subjectId ?? ""}
+      onReact={onReact}
+    />
+  );
 }
 
 /** Reactions and the edit button under a comment, like apps/mobile's PullRequestCommentFooter. */

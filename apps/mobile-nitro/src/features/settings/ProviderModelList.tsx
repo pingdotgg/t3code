@@ -315,6 +315,7 @@ function ModelRowContent(props: ModelListProps & { readonly place: Place }) {
               on: false,
             }))}
             accessibilityTitle={m(msg`Move ${{ name: model.name }}`)}
+            resetKey={model.slug}
             onSelect={move}
           />
         </View>

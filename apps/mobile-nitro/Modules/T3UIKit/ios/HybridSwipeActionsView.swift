@@ -217,6 +217,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     actionsStale = true
     accessibilityActionsDirty = true
     guard reveal != 0 || dismissed || animator != nil else { return }
+    for button in buttons { button.contextMenuInteraction?.dismissMenu() }
     animator?.stopAnimation(true)
     animator = nil
     dismissed = false

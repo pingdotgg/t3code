@@ -25,6 +25,13 @@ private constructor(
 
   override var opensOnLongPress: Boolean = false
 
+  override var resetKey: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      openMenu?.dismiss()
+    }
+
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
 

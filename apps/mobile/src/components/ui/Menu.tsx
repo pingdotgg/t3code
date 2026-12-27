@@ -53,12 +53,13 @@ export function Menu(props: MenuProps) {
   const [generation, setGeneration] = useState(0);
   const { resetKey } = props;
   const openedFor = useRef(resetKey);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit keeps an open menu up when a recycled row changes item; remounting the native view dismisses it
-  useLayoutEffect(() => {
+  const dismissStaleMenu = () => {
     if (!menuPress.current.isOpen || openedFor.current === resetKey) return;
     menuPress.current = { isPreparing: false, isOpen: false, suppressPress: true };
     setGeneration((current) => current + 1);
-  }, [resetKey]);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- UIKit keeps an open menu up when a recycled row changes item; remounting the native view dismisses it
+  useLayoutEffect(dismissStaleMenu, [resetKey]);
 
   const { className: _className, resetKey: _resetKey, ...menuProps } = props;
   let children = menuProps.children;
@@ -91,14 +92,15 @@ export function Menu(props: MenuProps) {
     /* oxlint-enable react/refs */
     menuProps.onMenuInteractionStart = () => {
       menuPress.current.isPreparing = true;
+      openedFor.current = resetKey;
       props.onMenuInteractionStart?.();
     };
     menuProps.onOpenMenu = () => {
       menuPress.current.isPreparing = false;
       menuPress.current.isOpen = true;
-      openedFor.current = resetKey;
       menuPress.current.suppressPress = true;
       pendingPress.current = null;
+      dismissStaleMenu();
       props.onOpenMenu?.();
     };
     menuProps.onCloseMenu = () => {
@@ -113,9 +115,13 @@ export function Menu(props: MenuProps) {
       }
     };
   } else if (resetKey !== undefined) {
+    menuProps.onMenuInteractionStart = () => {
+      openedFor.current = resetKey;
+      props.onMenuInteractionStart?.();
+    };
     menuProps.onOpenMenu = () => {
       menuPress.current.isOpen = true;
-      openedFor.current = resetKey;
+      dismissStaleMenu();
       props.onOpenMenu?.();
     };
     menuProps.onCloseMenu = () => {

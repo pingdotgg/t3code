@@ -725,6 +725,7 @@ function AgentRowBody(props: {
         childShell === null || row.subtreeActive
           ? null
           : {
+              key: childShell.id,
               label: gt({ context: "verb, thread action" })`Delete`,
               onPress: () => tree.onDelete(childShell),
             }

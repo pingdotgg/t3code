@@ -22,6 +22,10 @@ final class HybridMenuButton: HybridMenuButtonSpec {
     didSet { view.showsMenuAsPrimaryAction = !opensOnLongPress }
   }
 
+  var resetKey: String = "" {
+    didSet { if resetKey != oldValue { view.contextMenuInteraction?.dismissMenu() } }
+  }
+
   func setOnSelect(listener: (any Callback<(String), Void>)?) throws {
     view.onSelect = listener
   }

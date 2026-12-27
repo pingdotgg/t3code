@@ -195,6 +195,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     if (offset < 0f) resolvedActions.getOrNull(0) else if (offset > 0f) resolvedActions.getOrNull(1) else null
 
   fun resetSnap() {
+    openMenu?.dismiss()
     gone = false
     // The rows below keep sliding: this view may be reused for another row as the list updates.
     gapClose = null
@@ -557,13 +558,17 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   }
 
+  private var openMenu: T3Menu? = null
+
   private fun showMenu(action: SwipeAction, gravity: Int) {
-    T3Menu.show(
-      this,
-      contextMenuSections(action.menu.toList()),
-      title = action.menuTitle,
-      gravity = gravity,
-    ) { id -> onAction?.callAndForget(id) }
+    openMenu =
+      T3Menu.show(
+        this,
+        contextMenuSections(action.menu.toList()),
+        title = action.menuTitle,
+        gravity = gravity,
+        onDismiss = { openMenu = null },
+      ) { id -> onAction?.callAndForget(id) }
   }
 
   // Swiping is the shortcut; TalkBack reaches the same actions from the row's action list. It reads
