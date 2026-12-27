@@ -690,8 +690,6 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
         readonly server: string;
         machine: (WatchedCatalog & { readonly activated: Effect.Effect<void> }) | undefined;
         readonly directories: Map<string, WatchedCatalog>;
-        /** Locations whose plugins this server has activated; they stay active while it runs. */
-        readonly activated: Set<string>;
       }
     | undefined;
   const reread = (
@@ -721,23 +719,6 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     /** Directories whose catalog no longer matches the one their scan was given. */
     rescans: Stream.fromQueue(rescans),
     /**
-     * Runs `check` only until it first passes for a location of the followed server, so a
-     * location known to be active costs its later reads nothing.
-     */
-    activated: (server: string, directory: string | undefined, check: Effect.Effect<void>) =>
-      Effect.suspend(() => {
-        const location = directory ?? "";
-        return following?.server === server && following.activated.has(location)
-          ? Effect.void
-          : check.pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (following?.server === server) following.activated.add(location);
-                }),
-              ),
-            );
-      }),
-    /**
      * Call beside each catalog read. `read` must not borrow the server. A `directory` read
      * reports the catalog its scan settled on, if any, and is rescanned once that changes.
      * `activated` gates the machine catalog a new server is settled on.
@@ -752,12 +733,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
       Effect.suspend(() => {
         const started = following?.server !== server;
         const watching = started
-          ? {
-              server,
-              machine: undefined,
-              directories: new Map<string, WatchedCatalog>(),
-              activated: new Set<string>(),
-            }
+          ? { server, machine: undefined, directories: new Map<string, WatchedCatalog>() }
           : following!;
         following = watching;
         if (directory === undefined) {

@@ -441,17 +441,13 @@ export const OpenCodeDriver: ProviderDriver<
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
       connection.external ? undefined : host.paths.cwd;
-    const pluginsActivated = (
-      { url, client }: Pick<OpenCode2Server.OpenCode2Connection, "url" | "client">,
-      directory: string | undefined,
-    ) => catalogWatch.activated(url, directory, awaitOpenCode2Plugins(client, directory));
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,
         connection.events,
         loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
         undefined,
-        pluginsActivated(connection, machineDirectory(connection)),
+        awaitOpenCode2Plugins(connection.client, machineDirectory(connection)),
       );
     // Locations whose scan T3 saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
@@ -525,7 +521,9 @@ export const OpenCodeDriver: ProviderDriver<
       ),
       processEnv,
       openCode2Server
-        .withConnection((connection) => pluginsActivated(connection, machineDirectory(connection)))
+        .withConnection((connection) =>
+          awaitOpenCode2Plugins(connection.client, machineDirectory(connection)),
+        )
         .pipe(Effect.ignore),
     );
     const listOpenCode2Workspace = (cwd: string) =>
@@ -934,7 +932,7 @@ export const OpenCodeDriver: ProviderDriver<
                           return readSettledOpenCode2Catalog(
                             read,
                             processEnv,
-                            pluginsActivated({ url, client }, cwd),
+                            awaitOpenCode2Plugins(client, cwd),
                           ).pipe(
                             Effect.tap((settled) =>
                               catalogWatch.follow(url, events, read, {

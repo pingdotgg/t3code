@@ -188,11 +188,24 @@ describe("readSettledOpenCode2Catalog", () => {
           {
             "/api/model": MODELS_BODY,
             "/api/provider": PROVIDERS_BODY,
-            "/api/plugin": Effect.as(Effect.sleep("3900 millis"), PLUGINS_BODY),
+            "/api/plugin": Effect.as(Effect.sleep("2900 millis"), PLUGINS_BODY),
           },
           // Each read then lasts the default model's 1 second timeout.
           ["/api/model/default"],
         ),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(fiber)).length, 2);
+    }),
+  );
+
+  it.effect("settles a project catalog while OpenCode never answers its plugin list", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        settleProjectCatalog({ "/api/model": MODELS_BODY, "/api/provider": PROVIDERS_BODY }, [
+          "/api/plugin",
+        ]),
       );
       yield* TestClock.adjust("10 seconds");
 

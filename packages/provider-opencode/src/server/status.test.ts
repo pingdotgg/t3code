@@ -887,31 +887,6 @@ it.effect("keeps the last listed catalog once its server has stopped", () =>
   }),
 );
 
-it.effect("checks a location's plugins once per server, so warm reads skip the check", () =>
-  Effect.gen(function* () {
-    const events = yield* Queue.unbounded<{ readonly type: string }, "closed">();
-    const watch = yield* makeOpenCode2CatalogWatch();
-    const read = Effect.succeed([model("live-only")]);
-    let checks = 0;
-    const activated = watch.activated(
-      "server",
-      "/project",
-      Effect.sync(() => void checks++),
-    );
-    yield* watch.follow("server", Effect.succeed(Stream.fromQueue(events)), read);
-    yield* activated;
-    yield* activated;
-    NodeAssert.equal(checks, 1);
-
-    // A restarted server is cold again, and its ended event stream is what says so.
-    yield* Queue.fail(events, "closed");
-    yield* TestClock.adjust("1 second");
-    yield* watch.follow("server", Effect.succeed(Stream.never), read);
-    yield* activated;
-    NodeAssert.equal(checks, 2);
-  }),
-);
-
 it("marks a default OpenCode 2 model so clients do not take the alphabetically first one", () => {
   // OpenCode Go's Beam Contributor sorts first by name, is free, and trains on request data.
   const catalog: ReadonlyArray<OpenCode2Model> = [
