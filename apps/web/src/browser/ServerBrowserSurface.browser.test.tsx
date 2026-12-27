@@ -178,10 +178,12 @@ describe("ServerBrowserSurface frames", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("pauses frame streaming while document.hidden is true without detaching the viewer", async () => {
+  it("pauses frame streaming while the window is hidden without detaching the viewer", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _hidden = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const onNoFrames = vi.fn();
     const container = document.createElement("div");
     container.style.cssText = "width: 400px; height: 300px; display: flex;";
@@ -231,7 +233,9 @@ describe("ServerBrowserSurface frames", () => {
   it("releases held mouse buttons and keys before pausing when document becomes hidden", async () => {
     setup();
     let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    using _hidden = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockImplementation(() => (hidden ? "hidden" : "visible"));
     const { screen, input, canvas } = await renderSurface("you");
     await using _screen = screen;
     canvas.width = 400;

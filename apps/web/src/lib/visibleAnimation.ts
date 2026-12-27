@@ -1,5 +1,18 @@
 import { isWindowInView, subscribeWindowInView } from "./documentActivity";
 
+/**
+ * Lets index.css stop looping animations while the desktop window is hidden but its page still
+ * reads visible. The flag is on the body because thread pop-outs copy the root's attributes.
+ */
+export function syncDocumentWindowHiddenAttribute(): () => void {
+  return subscribeWindowInView(() => {
+    document.body.toggleAttribute(
+      "data-window-hidden",
+      document.visibilityState === "visible" && !isWindowInView(window),
+    );
+  }, window);
+}
+
 interface ObservedAnimation {
   element: HTMLElement | SVGElement;
   document: Document;
@@ -7,15 +20,15 @@ interface ObservedAnimation {
 }
 
 const animations = new Map<Element, ObservedAnimation>();
-const documentVisibility = new Map<Document, { count: number; stop: (() => void) | undefined }>();
+const visibilityCounts = new Map<Document, number>();
 let observer: IntersectionObserver | null = null;
 let reducedMotion: MediaQueryList | null = null;
 
 function updateAnimation(animation: ObservedAnimation) {
-  // Null once a pop-out's window has closed.
-  const view = animation.document.defaultView;
   const running =
-    animation.intersecting && view !== null && isWindowInView(view) && !reducedMotion?.matches;
+    animation.intersecting &&
+    animation.document.visibilityState === "visible" &&
+    !reducedMotion?.matches;
   animation.element.style.setProperty("--visible-animation-state", running ? "running" : "paused");
   animation.element.style.setProperty(
     "--visible-animation-will-change",
@@ -27,31 +40,14 @@ function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
-function retainVisibility(ownerDocument: Document) {
-  const visibility = documentVisibility.get(ownerDocument);
-  if (visibility) {
-    visibility.count += 1;
+function releaseVisibility(ownerDocument: Document) {
+  const remaining = (visibilityCounts.get(ownerDocument) ?? 1) - 1;
+  if (remaining > 0) {
+    visibilityCounts.set(ownerDocument, remaining);
     return;
   }
-  const view = ownerDocument.defaultView;
-  // One callback per document: windows share a Set of listeners, so releasing a pop-out would
-  // also drop the main window's subscription if they passed the same function.
-  const update = () => {
-    for (const animation of animations.values()) {
-      if (animation.document === ownerDocument) updateAnimation(animation);
-    }
-  };
-  documentVisibility.set(ownerDocument, {
-    count: 1,
-    stop: view ? subscribeWindowInView(update, view) : undefined,
-  });
-}
-
-function releaseVisibility(ownerDocument: Document) {
-  const visibility = documentVisibility.get(ownerDocument);
-  if (!visibility || --visibility.count > 0) return;
-  documentVisibility.delete(ownerDocument);
-  visibility.stop?.();
+  visibilityCounts.delete(ownerDocument);
+  ownerDocument.removeEventListener("visibilitychange", updateAnimations);
 }
 
 export function observeVisibleAnimation(element: HTMLElement | SVGElement | null) {
@@ -78,7 +74,9 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   const previous = animations.get(element);
   if (previous?.document !== ownerDocument) {
     if (previous) releaseVisibility(previous.document);
-    retainVisibility(ownerDocument);
+    const count = visibilityCounts.get(ownerDocument) ?? 0;
+    if (count === 0) ownerDocument.addEventListener("visibilitychange", updateAnimations);
+    visibilityCounts.set(ownerDocument, count + 1);
   }
   const animation = { element, document: ownerDocument, intersecting: false };
   animations.set(element, animation);
