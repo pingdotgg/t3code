@@ -759,15 +759,6 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
-                {toggle(
-                  "agentUsageLimitsVisible",
-                  m(msg("Agents see usage limits")),
-                  m(
-                    msg(
-                      "Let agents check how much usage each provider has left. They also get a warning when they delegate to a used-up account.",
-                    ),
-                  ),
-                )}
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (
