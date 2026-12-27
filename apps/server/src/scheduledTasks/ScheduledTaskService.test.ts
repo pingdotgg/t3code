@@ -1139,18 +1139,47 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time task is removed once its turn completes", () =>
+it.effect.each(["direct", "failed", "stop", "retryable"])("removes a spent task (%s)", (setup) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
     const threadId = ThreadId.make("thread:once");
-    const layer = makeScheduledTaskServiceLayer({ sql });
+    const dispatch =
+      yield* Deferred.make<
+        ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
+      >();
+    const layer = makeScheduledTaskServiceLayer({
+      sql,
+      decorateLaunch: (real) => ({
+        ...real,
+        isNonGitProject: () => Effect.succeed(false),
+        launch: (input) =>
+          Effect.gen(function* () {
+            const send = yield* Deferred.await(dispatch);
+            const message = input.initialMessage!;
+            yield* send({
+              type: "message.dispatch",
+              commandId: input.commandId,
+              threadId,
+              messageId: message.messageId!,
+              scheduledTaskId: message.scheduledTaskId!,
+              text: message.text,
+              attachments: [],
+              createdBy: input.createdBy,
+              creationSource: input.creationSource,
+              dispatchMode: { type: "defer_start", workspaceStrategy: input.workspaceStrategy },
+            }).pipe(Effect.orDie);
+            return makeStubLaunchResult(threadId, input);
+          }),
+      }),
+    });
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       yield* seedThread(threadId, projectId);
+      yield* Deferred.succeed(dispatch, threadManagement.dispatch);
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:once"),
         title: "Release notes",
@@ -1158,8 +1187,10 @@ it.effect("a one-time task is removed once its turn completes", () =>
         enabled: true,
         schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
         projectId,
-        threadId,
-        workspaceStrategy: { type: "root" },
+        threadId: setup === "direct" ? threadId : null,
+        threadMode: setup === "direct" ? "continue" : "new_thread",
+        workspaceStrategy:
+          setup === "direct" ? { type: "root" } : { type: "worktree", baseRef: "main" },
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -1180,6 +1211,55 @@ it.effect("a one-time task is removed once its turn completes", () =>
       assert.isNull(Option.getOrThrow(yield* Fiber.join(recorded))?.nextRunAt);
       const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
       const run = runs[0]!;
+      if (setup !== "direct") {
+        const target = { threadId, runId: run.id, commandId: CommandId.make("setup:stop") };
+        yield* threadManagement.dispatch(
+          setup === "stop"
+            ? { ...target, type: "run.interrupt" }
+            : {
+                ...target,
+                type: "prepared-run.fail",
+                failure: {
+                  class: "validation_error",
+                  message: "Setup failed",
+                  code: null,
+                  retryable: setup === "retryable",
+                },
+              },
+        );
+        const failed = yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.lastRunStatus === "failed"),
+          Stream.runHead,
+        );
+        if (setup === "retryable") {
+          assert.isNotNull(Option.getOrThrow(failed).tasks[0]?.nextRunAt);
+        }
+        yield* threadManagement.dispatch({
+          ...target,
+          type: "prepared-run.retry",
+          commandId: CommandId.make("setup:retry"),
+        });
+        // Wait for the retry to be observed or the watch to end, whichever happens first.
+        const retry = yield* service.subscribeList().pipe(
+          Stream.filterEffect(({ tasks }) =>
+            tasks[0]?.lastRunInProgress
+              ? Effect.succeed(true)
+              : sql`SELECT 1 FROM scheduled_tasks
+                  WHERE task_id = ${task.id} AND pending_outcome_message_id IS NULL`.pipe(
+                  Effect.map((rows) => rows.length > 0),
+                ),
+          ),
+          Stream.runHead,
+        );
+        const current = Option.getOrThrow(retry).tasks[0];
+        assert.isTrue(current?.lastRunInProgress);
+        assert.isNull(current?.nextRunAt);
+        yield* threadManagement.dispatch({
+          ...target,
+          type: "prepared-run.release",
+          commandId: CommandId.make("setup:release"),
+        });
+      }
       const completedAt = yield* DateTime.now;
       yield* eventSink.write({
         events: [
