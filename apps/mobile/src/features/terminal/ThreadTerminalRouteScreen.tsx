@@ -638,6 +638,9 @@ function ThreadTerminal(props: {
       ? !isAccessoryDismissed &&
         (!SHOWCASE_ENABLED || keyboardFocusRequest > 0 || isKeyboardVisible)
       : !SHOWCASE_ENABLED;
+  // Android reports a floating or hardware keyboard as visible at height 0. The accessory then
+  // rests above the navigation bar, as the composer does.
+  const accessoryRestInset = Platform.OS === "android" ? insets.bottom : 0;
   const terminalBottomInset =
     (isKeyboardVisible ? keyboardHeight : 0) + (isAccessoryVisible ? TERMINAL_ACCESSORY_HEIGHT : 0);
 
@@ -922,7 +925,6 @@ function ThreadTerminal(props: {
                 : terminalTheme.background,
             // Measured top reservation is zero when UIKit already inset the body or moved the bar.
             paddingTop: contentTopInset,
-            // A floating or hardware keyboard is visible at height 0 and leaves the navigation bar uncovered.
             paddingBottom: Platform.OS === "android" && keyboardHeight === 0 ? insets.bottom : 0,
           }}
         >
@@ -1062,8 +1064,8 @@ function ThreadTerminal(props: {
               ) : null}
               {isAccessoryVisible ? (
                 <KeyboardStickyView
-                  style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
-                  offset={{ closed: 0, opened: 0 }}
+                  style={{ position: "absolute", bottom: accessoryRestInset, left: 0, right: 0 }}
+                  offset={{ closed: 0, opened: accessoryRestInset }}
                 >
                   <View
                     className="border-t"
