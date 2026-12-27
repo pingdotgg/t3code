@@ -4071,6 +4071,81 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
+      // With nothing ahead of a differently named upstream, only a branch known to be cut from
+      // it is published; an upstream that is the branch's own head keeps its pull request.
+      const upstreamPr = {
+        number: 91,
+        title: "Open PR",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/91",
+        baseRefName: "main",
+        headRefName: "feature/unpushed",
+        state: "open" as const,
+      };
+      const cut = (branch: string) => [
+        "checkout",
+        "--track",
+        "-b",
+        branch,
+        "origin/feature/unpushed",
+      ];
+      for (const { branch, setup, publishes } of [
+        { branch: "release-fix", setup: [cut("release-fix")], publishes: true },
+        {
+          branch: "recorded",
+          setup: [
+            cut("recorded"),
+            ["commit", "--allow-empty", "-m", "Shared"],
+            ["push", "origin", "HEAD:feature/unpushed"],
+            ["config", "branch.recorded.t3-merge-base", "feature/unpushed"],
+          ],
+          publishes: true,
+        },
+        // A same-name checkout stays the upstream's own branch after a rename.
+        {
+          branch: "local-review",
+          setup: [
+            ["checkout", "main"],
+            ["branch", "-D", "feature/unpushed"],
+            ["checkout", "feature/unpushed"],
+            ["branch", "-m", "local-review"],
+            ["push", "-u", "origin", "HEAD:feature/unpushed"],
+          ],
+          publishes: false,
+        },
+        {
+          branch: "pushed-there",
+          setup: [
+            cut("pushed-there"),
+            ["commit", "--allow-empty", "-m", "Review fix"],
+            ["push", "origin", "HEAD:feature/unpushed"],
+          ],
+          publishes: false,
+        },
+      ]) {
+        for (const args of setup) yield* runGit(repoDir, args);
+        const { manager, providerCalls } = yield* makeManager({
+          providerScenario: publishes
+            ? { prListSequence: [[], []] }
+            : { prListByHeadSelector: { "feature/unpushed": [upstreamPr] } },
+        });
+        const result = yield* manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          headBranch: branch,
+          baseBranch: "main",
+          title: "Level",
+          body: "Body",
+        });
+        if (publishes) {
+          expect(created(providerCalls)).toMatchObject([{ headSelector: branch }]);
+          expect(yield* remoteHead(branch)).toBe(yield* localHead());
+        } else {
+          expect(result).toMatchObject({ status: "opened_existing", number: 91 });
+          expect(yield* remoteHead(branch)).toBe("");
+        }
+      }
+      yield* runGit(repoDir, ["checkout", "-B", "feature/unpushed", "origin/feature/unpushed"]);
+
       // A rejected push fails with git's reason and opens nothing; it never forces.
       const otherDir = yield* makeTempDir("t3code-git-manager-other-");
       yield* runGit(otherDir, ["clone", "--branch", "feature/unpushed", remoteDir, "."]);

@@ -126,6 +126,10 @@ const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`
  * CLI's key, which branches cut before then still carry instead.
  */
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
+export const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
+// Both names T3 gives a fork pull request's local branch.
+export const isPullRequestWorktreeLocalBranchName = (branch: string) =>
+  /^t3code[/-]pr-\d+[/-]/u.test(branch);
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
 export const isAliasOfUpstreamHead = (
   branch: string,
@@ -6825,17 +6829,65 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // A differently named upstream with nothing ahead of it is the branch's base, or its own head
+  // under another name: a pull request's checkout, a rename, a push to another name. Publishing
+  // a head again would open a second pull request, so only positive evidence makes it a base.
+  const tracksBase = Effect.fn("GitVcsDriver.tracksBase")(function* (
+    cwd: string,
+    branch: string,
+    upstream: {
+      readonly remoteName: string;
+      readonly branchName: string;
+      readonly upstreamRef: string;
+    },
+  ) {
+    if (upstream.remoteName === ".") return true;
+    if (isPullRequestWorktreeLocalBranchName(branch)) return false;
+    const recordedBase = yield* readBranchBase(cwd, branch);
+    if (recordedBase !== null) return recordedBase === upstream.branchName;
+    if ((yield* readConfigValue(cwd, checkedOutPullRequestKey(branch))) !== null) return false;
+    // Without a record, the reflog must show a branch still where it was cut from the upstream,
+    // so it has pushed nothing there, and never named like it, which a rename does not erase.
+    const reflog = yield* executeGit(
+      "GitVcsDriver.tracksBase.reflog",
+      cwd,
+      ["log", "--walk-reflogs", "-n", "9", "--format=%gs", `refs/heads/${branch}`, "--"],
+      { allowNonZeroExit: true },
+    );
+    if (reflog.exitCode !== 0) return false;
+    const entries = reflog.stdout.split("\n").filter((entry) => entry.length > 0);
+    const start = /^branch: Created from (?:refs\/)?(?:remotes\/)?(.+)$/u.exec(entries.pop() ?? "");
+    if (start?.[1] !== upstream.upstreamRef) return false;
+    const firstRename = entries.at(-1);
+    const firstName =
+      firstRename === undefined
+        ? branch
+        : /^Branch: renamed refs\/heads\/(.+) to refs\/heads\//u.exec(firstRename)?.[1];
+    return (
+      firstName !== undefined &&
+      entries.every((entry) => entry.startsWith("Branch: renamed ")) &&
+      !isAliasOfUpstreamHead(firstName, upstream.branchName, upstream.upstreamRef)
+    );
+  });
+
   const resolvePushTarget: GitVcsDriver.GitVcsDriver["Service"]["resolvePushTarget"] = Effect.fn(
     "resolvePushTarget",
   )(function* (cwd, current) {
     const destination = yield* resolvePushDestination(cwd, current.branch, current.hasUpstream);
-    return destination
-      ? {
-          remoteName: destination.remoteName,
-          branchName: destination.branchName,
-          viaPushRemote: destination.pushRemote !== null,
-        }
-      : null;
+    if (!destination) return null;
+    const { upstream } = destination;
+    return {
+      remoteName: destination.remoteName,
+      branchName: destination.branchName,
+      viaPushRemote: destination.pushRemote !== null,
+      baseBranch:
+        current.findBase === true &&
+        destination.publishes &&
+        upstream !== null &&
+        (yield* tracksBase(cwd, current.branch, upstream))
+          ? upstream.branchName
+          : null,
+    };
   });
 
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
@@ -6893,6 +6945,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (
           !destination ||
           (destination.upstream?.remoteName !== "." &&
+            !(options?.publishOnBase === true && destination.publishes) &&
             (yield* pushesOnlyToFetchUrl(cwd, destination.remoteName)) &&
             // A branch that tracks a base has no remote branch of its own yet: nothing was deleted.
             (destination.publishes ||
@@ -6999,11 +7052,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
         { timeoutMs: null, pushes: true },
       );
+      const setUpstream = yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch);
       return {
         status: "pushed" as const,
         branch,
         upstreamBranch: `${remoteName}/${publishBranch}`,
-        setUpstream: yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch),
+        setUpstream,
+        // The upstream is then still the base, so only this names the published head.
+        ...(!setUpstream && upstream ? { pushRemote: remoteName } : {}),
       };
     }
 

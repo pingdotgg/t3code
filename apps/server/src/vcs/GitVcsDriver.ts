@@ -253,7 +253,7 @@ export interface GitPushResult {
   status: "pushed" | "skipped_up_to_date";
   branch: string;
   upstreamBranch?: string | undefined;
-  /** Set when `upstreamBranch` is on a configured push remote instead of the tracked upstream. */
+  /** The remote of `upstreamBranch` when the tracked upstream does not name the pushed head. */
   pushRemote?: string | undefined;
   setUpstream?: boolean | undefined;
 }
@@ -263,6 +263,8 @@ export interface GitPushTarget {
   branchName: string;
   /** The tracked upstream is current, yet pushes go to this configured push remote. */
   viaPushRemote: boolean;
+  /** The upstream's branch when it is known to be the base the branch was cut from; only looked up on request. */
+  baseBranch: string | null;
 }
 
 export interface GitRangeContext {
@@ -513,6 +515,8 @@ export class GitVcsDriver extends Context.Service<
         readonly remoteName?: string | null;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
+        /** Publishes a branch with nothing ahead of the base it tracks, which is otherwise left alone. */
+        readonly publishOnBase?: boolean | undefined;
       },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
@@ -520,7 +524,12 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        /** Also looks up `baseBranch`, which costs extra Git reads. */
+        readonly findBase?: boolean;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,
