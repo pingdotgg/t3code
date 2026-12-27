@@ -1,7 +1,7 @@
 import type { SubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT, plural, part } from "gt-react-native";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
@@ -59,8 +59,28 @@ function settleWidth(next: number) {
 
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
+/** How far the message navigation moves up to clear the status capsule. */
+export const MESSAGE_NAVIGATION_ROW_HEIGHT = CONTROL_HEIGHT + 8;
+
+/** Where the reader is among their own messages, for the message navigation pill. */
+export interface OwnMessagePosition {
+  readonly threadKey: string;
+  readonly current: number;
+  readonly total: number;
+  readonly hasPrevious: boolean;
+  readonly hasNext: boolean;
+}
+
+/** Moves the thread feed between the user's own messages. */
+export interface OwnMessageNavigation {
+  readonly jump: (direction: "previous" | "next") => void;
+  readonly openPicker: () => void;
+}
 
 export function FloatingWorkingControl(props: {
+  /** Null without messages of the user's own; only the scroll-to-end button shows then. */
+  readonly ownMessagePosition: OwnMessagePosition | null;
+  readonly ownMessageNavigationRef: RefObject<OwnMessageNavigation | null>;
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -95,9 +115,11 @@ export function FloatingWorkingControl(props: {
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
   const [previewWidth, setPreviewWidth] = useState(0);
   const agents = props.agents;
+  // The message navigation has its own scroll-to-end action and never shares the status row.
+  const showScrollButton = props.showScrollToEnd && props.ownMessagePosition === null;
   const hasAgents = agents !== null;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
-  const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
+  const reservedWidth = showScrollButton ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
   const availableLabelWidth = Math.max(
     0,
     Math.min(overlayWidth, windowWidth) -
@@ -111,12 +133,12 @@ export function FloatingWorkingControl(props: {
     0,
     availableLabelWidth - (extensionStatus === null ? 0 : extensionWidth),
   );
-  const separationProgress = useSharedValue(props.showScrollToEnd ? 1 : 0);
+  const separationProgress = useSharedValue(showScrollButton ? 1 : 0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
   useEffect(() => {
-    separationProgress.set(withTiming(props.showScrollToEnd ? 1 : 0, CONTROL_TIMING));
-  }, [props.showScrollToEnd, separationProgress]);
+    separationProgress.set(withTiming(showScrollButton ? 1 : 0, CONTROL_TIMING));
+  }, [showScrollButton, separationProgress]);
 
   const lift = props.lift;
   const liftStyle = useAnimatedStyle(() => ({
@@ -315,7 +337,14 @@ export function FloatingWorkingControl(props: {
     <Animated.View
       pointerEvents="box-none"
       className="absolute left-0 right-0 z-20 items-center"
-      style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
+      style={[
+        {
+          top: -CONTROL_OVERLAY_OFFSET - MESSAGE_NAVIGATION_ROW_HEIGHT,
+          paddingTop: MESSAGE_NAVIGATION_ROW_HEIGHT,
+          minHeight: MESSAGE_NAVIGATION_ROW_HEIGHT + CONTROL_HEIGHT,
+        },
+        liftStyle,
+      ]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
       entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
@@ -340,16 +369,16 @@ export function FloatingWorkingControl(props: {
 
           <AnimatedGlassView
             colorScheme={props.colorScheme}
-            glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
+            glassEffectStyle={{ style: showScrollButton ? "regular" : "none", animate: true }}
             isInteractive
-            pointerEvents={props.showScrollToEnd ? "auto" : "none"}
-            accessibilityElementsHidden={!props.showScrollToEnd}
-            importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+            pointerEvents={showScrollButton ? "auto" : "none"}
+            accessibilityElementsHidden={!showScrollButton}
+            importantForAccessibility={showScrollButton ? "auto" : "no-hide-descendants"}
             className="h-11 w-11 items-center justify-center rounded-full"
             style={arrowTransformStyle}
           >
             <Animated.View style={arrowContentStyle}>
-              <ScrollToEndButton disabled={!props.showScrollToEnd} onPress={props.onScrollToEnd} />
+              <ScrollToEndButton disabled={!showScrollButton} onPress={props.onScrollToEnd} />
             </Animated.View>
           </AnimatedGlassView>
         </UniwindGlassContainer>
@@ -364,21 +393,21 @@ export function FloatingWorkingControl(props: {
           </Animated.View>
 
           <Animated.View
-            pointerEvents={props.showScrollToEnd ? "auto" : "none"}
-            accessibilityElementsHidden={!props.showScrollToEnd}
-            importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
+            pointerEvents={showScrollButton ? "auto" : "none"}
+            accessibilityElementsHidden={!showScrollButton}
+            importantForAccessibility={showScrollButton ? "auto" : "no-hide-descendants"}
             style={[arrowTransformStyle, arrowContentStyle]}
           >
             <ControlPill
               accessibilityLabel={gt`Scroll to end`}
               className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
-              disabled={!props.showScrollToEnd}
+              disabled={!showScrollButton}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
             />
           </Animated.View>
         </View>
-      ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
+      ) : !showScrollButton ? null : NATIVE_LIQUID_GLASS_SUPPORTED ? (
         <UniwindGlassView
           colorScheme={props.colorScheme}
           glassEffectStyle="regular"
@@ -395,7 +424,130 @@ export function FloatingWorkingControl(props: {
           onPress={props.onScrollToEnd}
         />
       )}
+      {props.showScrollToEnd && props.ownMessagePosition !== null ? (
+        <MessageNavigationPill
+          colorScheme={props.colorScheme}
+          position={props.ownMessagePosition}
+          navigationRef={props.ownMessageNavigationRef}
+          aboveStatus={hasCapsule}
+          onScrollToEnd={props.onScrollToEnd}
+        />
+      ) : null}
     </Animated.View>
+  );
+}
+
+/** Previous, next, the message picker and scroll to end, centered over the feed. */
+function MessageNavigationPill(props: {
+  readonly colorScheme: "light" | "dark";
+  readonly position: OwnMessagePosition;
+  readonly navigationRef: RefObject<OwnMessageNavigation | null>;
+  readonly aboveStatus: boolean;
+  readonly onScrollToEnd: () => void;
+}) {
+  const gt = useGT();
+  const { aboveStatus, position } = props;
+  const rowStyle = useAnimatedStyle(
+    () => ({
+      transform: [
+        {
+          translateY: withTiming(aboveStatus ? -MESSAGE_NAVIGATION_ROW_HEIGHT : 0, CONTROL_TIMING),
+        },
+      ],
+    }),
+    [aboveStatus],
+  );
+  const openPicker = () => props.navigationRef.current?.openPicker();
+  const counter = `${position.current}/${position.total}`;
+  const content = (
+    <>
+      <MessageNavigationButton
+        accessibilityLabel={gt`Previous turn`}
+        icon="arrow.up"
+        disabled={!position.hasPrevious}
+        onPress={() => props.navigationRef.current?.jump("previous")}
+        onOpenPicker={openPicker}
+      />
+      <MessageNavigationButton
+        accessibilityLabel={gt`Next turn`}
+        icon="arrow.down"
+        disabled={!position.hasNext}
+        onPress={() => props.navigationRef.current?.jump("next")}
+        onOpenPicker={openPicker}
+      />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Your messages`}
+        accessibilityValue={{ text: counter }}
+        onPress={openPicker}
+        className="h-11 min-w-11 items-center justify-center px-2 active:opacity-70"
+      >
+        {/* Holds the widest count, so the arrows stay under the finger while it changes. */}
+        <Text className="font-t3-medium text-xs tabular-nums opacity-0" numberOfLines={1}>
+          {`${position.total}/${position.total}`}
+        </Text>
+        <Text className="absolute font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+          {counter}
+        </Text>
+      </Pressable>
+      <MessageNavigationButton
+        accessibilityLabel={gt`Scroll to end`}
+        icon="arrow.down.to.line"
+        onPress={props.onScrollToEnd}
+      />
+    </>
+  );
+  return (
+    <Animated.View
+      pointerEvents="box-none"
+      className="absolute bottom-0 left-0 right-0 items-center"
+      style={rowStyle}
+      // Glass loses its material under an animated opacity; alone, the whole control fades instead.
+      entering={NATIVE_LIQUID_GLASS_SUPPORTED || !aboveStatus ? undefined : CONTROL_ENTERING}
+      exiting={NATIVE_LIQUID_GLASS_SUPPORTED || !aboveStatus ? undefined : CONTROL_EXITING}
+    >
+      {NATIVE_LIQUID_GLASS_SUPPORTED ? (
+        <UniwindGlassView
+          colorScheme={props.colorScheme}
+          glassEffectStyle="regular"
+          isInteractive
+          className="h-11 flex-row items-center rounded-full"
+        >
+          {content}
+        </UniwindGlassView>
+      ) : (
+        <View className="h-11 flex-row items-center rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10">
+          {content}
+        </View>
+      )}
+    </Animated.View>
+  );
+}
+
+function MessageNavigationButton(props: {
+  readonly accessibilityLabel: string;
+  readonly icon: "arrow.up" | "arrow.down" | "arrow.down.to.line";
+  readonly disabled?: boolean;
+  readonly onPress: () => void;
+  readonly onOpenPicker?: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityState={{ disabled: props.disabled }}
+      accessibilityActions={
+        props.onOpenPicker ? [{ name: "longpress", label: gt`Your messages` }] : undefined
+      }
+      onAccessibilityAction={props.onOpenPicker}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      onLongPress={props.onOpenPicker}
+      className={`h-11 w-11 items-center justify-center active:opacity-70 ${props.disabled ? "opacity-30" : ""}`}
+    >
+      <SymbolView name={props.icon} size={17} tintColorClassName="accent-foreground" />
+    </Pressable>
   );
 }
 

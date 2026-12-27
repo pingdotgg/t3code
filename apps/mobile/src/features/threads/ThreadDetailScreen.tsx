@@ -239,6 +239,9 @@ import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
+  MESSAGE_NAVIGATION_ROW_HEIGHT,
+  type OwnMessageNavigation,
+  type OwnMessagePosition,
 } from "./floating-working-control";
 import {
   connectionFloatingStatus,
@@ -704,6 +707,8 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  const ownMessageNavigationRef = useRef<OwnMessageNavigation>(null);
+  const [ownMessagePosition, setOwnMessagePosition] = useState<OwnMessagePosition | null>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1900,6 +1905,8 @@ function ThreadDetailBody(
     usesAutomaticContentInsets: props.usesAutomaticContentInsets,
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
+    ownMessageNavigationRef,
+    onOwnMessagePositionChange: setOwnMessagePosition,
     skills: selectedProviderSkills,
     canCiteInThread,
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
@@ -1989,6 +1996,9 @@ function ThreadDetailBody(
           style={
             questionInFlow
               ? {
+                  // Reaches over the feed so TalkBack can find the message navigation.
+                  marginTop: -MESSAGE_NAVIGATION_ROW_HEIGHT,
+                  paddingTop: MESSAGE_NAVIGATION_ROW_HEIGHT,
                   marginLeft: controlInsets.left,
                   marginRight: controlInsets.right,
                   marginBottom: controlInsets.bottom,
@@ -2016,7 +2026,8 @@ function ThreadDetailBody(
                           position: "absolute",
                           bottom: controlInsets.bottom,
                           left: controlInsets.left,
-                          paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
+                          paddingTop:
+                            FLOATING_WORKING_CONTROL_COVERAGE + MESSAGE_NAVIGATION_ROW_HEIGHT,
                         },
                         columnComposerWidthStyle,
                       ]
@@ -2026,7 +2037,8 @@ function ThreadDetailBody(
                           bottom: controlInsets.bottom,
                           left: controlInsets.left,
                           right: controlInsets.right,
-                          paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
+                          paddingTop:
+                            FLOATING_WORKING_CONTROL_COVERAGE + MESSAGE_NAVIGATION_ROW_HEIGHT,
                         },
                         composerWidthStyle,
                       ]
@@ -2067,6 +2079,12 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    ownMessageNavigationRef={ownMessageNavigationRef}
+                    ownMessagePosition={
+                      ownMessagePosition?.threadKey === selectedThreadKey
+                        ? ownMessagePosition
+                        : null
+                    }
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();

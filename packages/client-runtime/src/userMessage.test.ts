@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveOwnMessageTitle,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -90,5 +94,22 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("resolveOwnMessageTitle", () => {
+  it("titles only messages the user wrote, with references as their labels", () => {
+    const own = { role: "user", createdBy: "user", text: "Fix it" } as const;
+    expect(
+      resolveOwnMessageTitle({ ...own, text: "Read\n[a.pdf](t3-context://v1/file/a) first" }),
+    ).toBe("Read a.pdf first");
+    for (const other of [
+      { ...own, role: "assistant" },
+      { ...own, createdBy: "system" as const },
+      { ...own, createdBy: "agent" as const },
+      { ...own, text: "/compact" },
+    ]) {
+      expect(resolveOwnMessageTitle(other)).toBeNull();
+    }
   });
 });
