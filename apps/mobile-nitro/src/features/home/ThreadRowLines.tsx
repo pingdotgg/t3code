@@ -24,6 +24,7 @@ import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
 const PROJECT_ICON_SIZE = 20;
+const BELOW_TITLE_INSET_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 8 } as const;
 
 const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -607,7 +608,11 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? props.belowTitle : null}
+            {isTitleLine && props.belowTitle ? (
+              <View layout={hasLeadingProjectIcon ? BELOW_TITLE_INSET_LAYOUT : undefined}>
+                {props.belowTitle}
+              </View>
+            ) : null}
           </View>
         );
       })}

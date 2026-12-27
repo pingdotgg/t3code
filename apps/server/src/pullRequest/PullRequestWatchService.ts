@@ -156,7 +156,11 @@ const make = Effect.gen(function* () {
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
       );
     if (watching && thread.lineage.relationshipToParent === "subagent") {
-      return yield* new PullRequestWatchFromSubagentError();
+      const child = yield* engine
+        .getThreadRecords(thread.id, [])
+        .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
+      // A thread a captain took over goes on with what it watched, so it may start a watch too.
+      if (child.thread.takenOver == null) return yield* new PullRequestWatchFromSubagentError();
     }
     const wasWatching = before?.watch !== undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.

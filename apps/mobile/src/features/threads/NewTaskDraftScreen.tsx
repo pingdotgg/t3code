@@ -1,3 +1,4 @@
+import { parseCaptainCommand } from "@t3tools/shared/composerTrigger";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -62,6 +63,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import {
   clearComposerDraftContent,
   getComposerDraftSnapshot,
+  setComposerDraftText,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
 } from "../../state/use-composer-drafts";
@@ -629,8 +631,15 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
-    const draft = getComposerDraftSnapshot(draftKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+    const captainCommand = selectedEnvironmentServerConfig?.settings.captainModeEnabled
+      ? parseCaptainCommand(getComposerDraftSnapshot(draftKey).text)
+      : null;
+    if (captainCommand) {
+      updateComposerDraftSettings(draftKey, { captain: true });
+      setComposerDraftText(draftKey, captainCommand.prompt);
+    }
+    const draft = getComposerDraftSnapshot(draftKey);
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
@@ -736,6 +745,7 @@ export function NewTaskDraftScreen(props: {
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
     });
+    updateComposerDraftSettings(draftKey, { captain: undefined });
     scheduleUnusedComposerAttachmentCleanup(draftSnapshot.attachments);
     return message.messageId;
   }

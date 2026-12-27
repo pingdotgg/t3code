@@ -30,6 +30,12 @@ export interface TreeRowProps {
   readonly accessibilityHint?: string;
   readonly accessibilityState?: { readonly expanded?: boolean };
   readonly stop?: TreeRowStop | null;
+  /** The one entry of the menu a long press opens. Only rows with `onPress` have it. */
+  readonly menuAction?: {
+    readonly label: string;
+    readonly image: string;
+    readonly run: () => void;
+  } | null;
   /** Precomputed ancestor vertical trunk lines for flattened virtualized rows. */
   readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
 }

@@ -99,6 +99,10 @@ type EffectCancellation = Omit<
   "threadId"
 >;
 
+type RunField = "delegatedCompletion" | "delegatedTaskId";
+/** Commands change these fields of runs whose provider can write the rest at the same time. */
+export type RunFieldUpdates = ReadonlyMap<RunId, RunField>;
+
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
@@ -235,6 +239,8 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
+    /** The same for each run listed here, replacing the field it names. */
+    readonly runFieldUpdates?: RunFieldUpdates;
   }) => Effect.Effect<
     {
       readonly receipt: CommandReceiptStore.CommandReceiptV2;
@@ -632,13 +638,15 @@ const layerBase: Layer.Layer<
       });
 
     // The enclosing write or commit span already traces this per-event projection merge.
-    const updateDelegatedCompletionOnly = Effect.fnUntraced(function* (
+    const updateRunFieldOnly = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
-      includesRun: (runId: RunId) => boolean,
+      fieldOf: (runId: RunId) => RunField | undefined,
     ) {
       return yield* Effect.forEach(events, (event) =>
         Effect.gen(function* () {
-          if (event.type !== "run.updated" || !includesRun(event.payload.id)) return event;
+          if (event.type !== "run.updated") return event;
+          const field = fieldOf(event.payload.id);
+          if (field === undefined) return event;
           const { runs } = yield* projectionStore.getThreadRecords(event.threadId, ["runs"], {
             runIds: [event.payload.id],
           });
@@ -647,7 +655,7 @@ const layerBase: Layer.Layer<
             ? event
             : {
                 ...event,
-                payload: { ...current, delegatedCompletion: event.payload.delegatedCompletion },
+                payload: { ...current, [field]: event.payload[field] },
               };
         }),
       );
@@ -856,7 +864,7 @@ const layerBase: Layer.Layer<
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
           const events = input.updateDelegatedCompletionOnly
-            ? yield* updateDelegatedCompletionOnly(input.events, () => true)
+            ? yield* updateRunFieldOnly(input.events, () => "delegatedCompletion")
             : input.events;
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
@@ -1226,9 +1234,11 @@ const layerBase: Layer.Layer<
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
-            runId === undefined
+            runId === undefined && input.runFieldUpdates === undefined
               ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              : yield* updateRunFieldOnly(input.events, (id) =>
+                  id === runId ? "delegatedCompletion" : input.runFieldUpdates?.get(id),
+                ),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

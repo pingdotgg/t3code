@@ -882,7 +882,16 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
 
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  captain = false,
 ) {
+  // Codex always offers `apply_patch`; only the sandbox keeps a captain from editing.
+  if (captain) {
+    return {
+      approvalPolicy: "never" as const,
+      approvalsReviewer: "user" as const,
+      sandboxPolicy: { type: "readOnly" as const },
+    };
+  }
   const runtimeModeDefaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
   const approvalPolicy =
     runtimePolicy.approvalPolicy === undefined
@@ -915,9 +924,12 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
  */
 const codexLoadPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  captain: boolean,
 ) {
-  const { approvalPolicy, approvalsReviewer, sandboxPolicy } =
-    yield* codexTurnPermissions(runtimePolicy);
+  const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
+    runtimePolicy,
+    captain,
+  );
   return {
     approvalsReviewer,
     // A null policy leaves the choice to Codex, on a turn and on a load alike.
@@ -984,6 +996,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
     readonly hasT3Mcp?: boolean;
+    readonly captain?: boolean;
     readonly agentFeedback?: AgentFeedbackMode;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
@@ -997,6 +1010,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
+      input.captain,
     );
     const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
     const effort =
@@ -1034,6 +1048,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
+              captain: input.captain === true,
             },
           )
         : undefined;
@@ -1781,6 +1796,19 @@ type CodexSubAgentActivityItem = Extract<
   { readonly type: "subAgentActivity" }
 >;
 
+/** Codex still offers `apply_patch` and its subagents, which run without a shell and read-only. */
+const CODEX_CAPTAIN_CONFIG = {
+  "features.shell_tool": false,
+  "features.unified_exec": false,
+  "features.view_image": false,
+  "features.image_generation": false,
+  "features.multi_agent": false,
+  "features.multi_agent_v2": false,
+  "features.apps": false,
+  "features.plugins": false,
+  web_search: "disabled",
+} as const;
+
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
@@ -1919,6 +1947,7 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession, threadId } = input;
+  const captain = McpProviderSession.isCaptainSession(mcpSession);
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1926,6 +1955,8 @@ function codexThreadRuntimeParams(input: {
           url: mcpSession.endpoint,
           tool_timeout_sec: CODEX_T3_MCP_TOOL_TIMEOUT_SEC,
           http_headers: { Authorization: mcpSession.authorizationHeader },
+          // Nothing else can approve a captain's calls: its turns never ask.
+          ...(captain ? { default_tools_approval_mode: "approve" } : {}),
         };
   const tools = mcpSession?.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
   const mcpServerConfig: Record<string, Schema.Json> =
@@ -1956,6 +1987,7 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(captain ? CODEX_CAPTAIN_CONFIG : {}),
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
@@ -1997,7 +2029,7 @@ function codexThreadRuntimeParams(input: {
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(
-        (tools.disabledAgentMcpServers ?? [])
+        (captain ? (input.mcpServerNames?.all ?? []) : (tools.disabledAgentMcpServers ?? []))
           .filter(
             (name) =>
               (input.mcpServerNames?.all ?? []).includes(name) &&
@@ -2801,7 +2833,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            captain: boolean;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -2810,6 +2847,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
+          captain: boolean,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
@@ -2817,6 +2855,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            captain: previous?.captain ?? captain,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -9122,6 +9161,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  Object.hasOwn(params.config, "features.shell_tool"),
                 );
               }),
             ),
@@ -9217,9 +9257,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
+                pinned.captain !== McpProviderSession.isCaptainSession(mcpSession) ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load drops the removed server's override or changes async compaction
+              // and what a captain goes without.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
@@ -9243,6 +9285,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
               hasT3Mcp: mcpSession !== undefined,
+              captain: McpProviderSession.isCaptainSession(mcpSession),
               agentFeedback: turnInput.agentFeedback ?? "off",
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
@@ -9911,6 +9954,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           mcpServerNames,
                           backgroundCompaction,
                           mcpSession !== undefined,
+                          McpProviderSession.isCaptainSession(mcpSession),
                         );
                       }),
                     ),
@@ -9975,7 +10019,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...(threadInput.restartContinuationRunId === undefined ||
                 threadInput.runtimePolicy === undefined
                   ? {}
-                  : yield* codexLoadPermissions(threadInput.runtimePolicy)),
+                  : yield* codexLoadPermissions(
+                      threadInput.runtimePolicy,
+                      McpProviderSession.isCaptainSession(yield* readMcpSession(appThreadId)),
+                    )),
               });
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
@@ -11410,6 +11457,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 mcpServerNames,
                 forkBackgroundCompaction,
                 mcpSession !== undefined,
+                McpProviderSession.isCaptainSession(mcpSession),
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

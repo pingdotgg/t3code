@@ -71,6 +71,27 @@ function groupDragOver(
   return crossed.findLast(valid) ?? heading.key;
 }
 
+/** Where a row rests in the list, without the offset sorting gives it. */
+export function restingBox(row: Element, box: DOMRect) {
+  const shift = new DOMMatrixReadOnly(getComputedStyle(row).transform).m42;
+  return { top: box.top - shift, height: box.height };
+}
+
+/**
+ * Whether a drag at `y` drops into a row rather than beside it. `from` is where the dragged row
+ * rests. The far end of the row keeps its place in the order: past it, the drag sorts again.
+ */
+export function isOverMoveTarget(
+  y: number,
+  { top, height }: { readonly top: number; readonly height: number },
+  from: number | null,
+) {
+  const sorts = from === null ? 0 : height * 0.3;
+  return from !== null && from > top
+    ? y >= top + sorts && y <= top + height
+    : y >= top && y <= top + height - sorts;
+}
+
 export function restrictBelowSidebarLabel(
   { transform, containerNodeRect, draggingNodeRect }: Parameters<Modifier>[0],
   offset: number,

@@ -59,6 +59,8 @@ const HALO_LAYOUT = {
 
 export function toneColor(theme: Theme, tone: SubagentRowTone): string {
   switch (tone) {
+    case "needsYou":
+      return theme.warningForeground;
     case "working":
       return theme.working;
     case "completed":

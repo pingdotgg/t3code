@@ -244,6 +244,7 @@ import {
   makeClaudeEnvironment,
   mergeClaudeProcessEnvironment,
   resolveClaudeHomePath,
+  hasClaudeManagedMcpConfig,
 } from "../../provider/Drivers/ClaudeHome.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
@@ -2912,6 +2913,10 @@ export function makeClaudeQueryOptions(input: {
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly homeWidgetsAvailable?: boolean;
+  /** A captain only gets T3 Code's tools, and its brief comes with its messages. */
+  readonly captain?: boolean;
+  /** `hasClaudeManagedMcpConfig`: it already keeps other servers out and forbids the strict flag. */
+  readonly managedMcpConfig?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2961,13 +2966,19 @@ export function makeClaudeQueryOptions(input: {
     extraArgs["thinking-display"] = "summarized";
   }
   const pluginDirectories =
-    input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+    input.settings === undefined || input.captain
+      ? []
+      : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
   if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
+  // Launch arguments would give a captain back what it goes without.
+  if (input.captain) {
+    for (const flag of ["tools", "mcp-config", "plugin-dir"]) delete extraArgs[flag];
+  }
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
     ? { resume: input.nativeThreadId }
     : { sessionId: input.nativeThreadId };
-  const selectedTools = input.tools ?? CLAUDE_CODE_PRESET_TOOLS;
+  const selectedTools = input.captain ? [] : (input.tools ?? CLAUDE_CODE_PRESET_TOOLS);
   const selectionSettings =
     Object.keys(compiledSelection.settings).length === 0
       ? undefined
@@ -3025,7 +3036,10 @@ export function makeClaudeQueryOptions(input: {
   const environment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
-      : input.environment;
+      : input.captain === true
+        ? // Claude finds the account's own servers outside its MCP config.
+          { ...input.environment, ENABLE_CLAUDEAI_MCP_SERVERS: "false" }
+        : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
@@ -3076,6 +3090,7 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(environment === undefined ? {} : { env: environment }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+    ...(input.captain && input.managedMcpConfig !== true ? { strictMcpConfig: true } : {}),
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
@@ -3084,9 +3099,10 @@ export function makeClaudeQueryOptions(input: {
           harness: "Claude Code",
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          pullRequestLinking: input.captain !== true,
         }) +
-          CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
-          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+          (input.captain ? "" : CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS) +
+          (input.captain || input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
@@ -3204,6 +3220,8 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",
   "mcp__t3-code__send_to_user",
+  "mcp__t3-code__message_user",
+  "mcp__t3-code__user_status_update",
   "mcp__t3-code__t3_submit_output",
 ];
 
@@ -16268,6 +16286,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const captain = McpProviderSession.isCaptainSession(mcpSession);
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -16295,6 +16314,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 : undefined,
               shouldResume,
             ),
+            captain,
+            managedMcpConfig:
+              captain &&
+              (yield* hasClaudeManagedMcpConfig().pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+              )),
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}

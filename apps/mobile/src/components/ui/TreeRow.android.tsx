@@ -11,6 +11,7 @@ import {
   TreeRowBody,
   TreeRowControls,
   TreeRowDisclosure,
+  TreeRowMenu,
 } from "./TreeRow.shared";
 import type { TreeRowProps, TreeRowStop } from "./TreeRow.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
@@ -51,16 +52,24 @@ export function TreeRow(props: TreeRowProps) {
   );
 
   const mainRow = onPress ? (
-    <RowPressable
-      accessibilityRole={props.accessibilityRole ?? "link"}
-      accessibilityLabel={props.accessibilityLabel}
-      accessibilityHint={props.accessibilityHint}
-      accessibilityState={props.accessibilityState}
-      onPress={onPress}
-      className="active:opacity-70"
-    >
-      {body}
-    </RowPressable>
+    <TreeRowMenu title={props.title} action={props.menuAction}>
+      <RowPressable
+        accessibilityRole={props.accessibilityRole ?? "link"}
+        accessibilityLabel={props.accessibilityLabel}
+        accessibilityHint={props.accessibilityHint}
+        accessibilityState={props.accessibilityState}
+        accessibilityActions={
+          props.menuAction ? [{ name: "menu", label: props.menuAction.label }] : undefined
+        }
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === "menu") props.menuAction?.run();
+        }}
+        onPress={onPress}
+        className="active:opacity-70"
+      >
+        {body}
+      </RowPressable>
+    </TreeRowMenu>
   ) : (
     <View
       accessible

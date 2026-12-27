@@ -901,6 +901,9 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.captain && selectedEnvironmentServerConfig?.settings.captainModeEnabled
+          ? { captain: true }
+          : {}),
       },
       createdAt: metadata.createdAt,
     };

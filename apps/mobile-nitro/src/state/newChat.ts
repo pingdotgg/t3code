@@ -69,6 +69,8 @@ export type NewChatDraft = {
   readonly repositories: ReadonlyArray<string> | null;
   /** A pull request the thread starts from, in its own worktree at the PR's head. */
   readonly pullRequestReference?: string;
+  /** `/captain` armed this draft: its thread starts as a captain. */
+  readonly captain?: boolean;
 };
 
 const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
@@ -347,6 +349,9 @@ export async function startNewChat(input: {
     return { failure: mNow(msg("Choose a project first.")) };
   }
   const environmentId = draft.environmentId;
+  // Read live: a `/captain` in this same send armed it after the last render.
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  const captain = (current?.threadId === draft.threadId ? current : draft).captain === true;
   const project = appAtomRegistry.get(
     environmentProjects.projectAtom({ environmentId, projectId: draft.projectId }),
   );
@@ -406,6 +411,7 @@ export async function startNewChat(input: {
     ...(workspaceMode === "worktree" && draft.repositories !== null
       ? { repositories: draft.repositories }
       : {}),
+    ...(captain && config?.settings.captainModeEnabled === true ? { captain: true } : {}),
     createdAt: new Date().toISOString(),
   }).catch((error: unknown) => {
     chips.restore();

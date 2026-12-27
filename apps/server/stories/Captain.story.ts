@@ -1,0 +1,469 @@
+import { assert, describe, it } from "@effect/vitest";
+import { ProviderDriverKind, ScheduledTaskId } from "@t3tools/contracts";
+
+import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+describe("Spec: Captains", () => {
+  const story = Story.make({
+    name: "captain",
+    settings: { captainModeEnabled: true },
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+  const captain = Thread.ref("captain");
+  const sent = (id: string, text: string) =>
+    Provider.turnItem(captain, {
+      type: "dynamic_tool",
+      id,
+      status: "completed",
+      toolName: "mcp__t3-code__message_user",
+      input: { message: text },
+      output: { sentMessage: text },
+    });
+
+  it.effect("briefs a promoted thread, keeps its private work quiet, and hands it back", () =>
+    story(
+      Story.runningTurn(captain, "ship the release"),
+      Story.emit(Provider.turnCompleted(captain)),
+
+      Story.advance("1 minute"),
+
+      // Taking the role starts nothing. The brief rides on the user's next message instead.
+      Story.when(Thread.captain(captain, true)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.runs(captain, ["completed"]),
+      Story.projection(captain, (projection) => {
+        assert.strictEqual(projection.turnItems.at(-1)?.type, "system_notice");
+      }),
+      Story.shell(captain, (shell) => {
+        assert.isNotNull(shell?.captain ?? null);
+      }),
+      Story.when(Thread.queue(captain, "take over the release")),
+      Story.turnStarts(captain, /^take over the release\n[\s\S]*You are this thread's captain/),
+
+      // The user is never queued behind the captain's own work.
+      Story.when(Thread.queue(captain, "hold the android build")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /^hold the android build\n\n\[T3 Code: you are the captain; never do work yourself\. The user sees only `message_user`\. Call it before any other tool/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
+      Story.emit(sent("told", "Android is on hold.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.shell(captain, (shell) => {
+        assert.isFalse(shell?.latestRunQuiet ?? false);
+      }),
+
+      // Text nobody can see must not mark the thread unread or notify.
+      Story.when(Thread.queue(captain, "a worker finished", { createdBy: "agent" })),
+      Story.turnStarts(
+        captain,
+        /^a worker finished\n\n\[[^[]*only if the user needs an answer, outcome, or plan change\. [^[]*\]$/,
+      ),
+      Story.emit(Provider.assistantMessage(captain, "Noted, nothing to report.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.shell(captain, (shell) => {
+        assert.isTrue(shell?.latestRunQuiet);
+      }),
+
+      Story.advance("1 minute"),
+      Story.when(Thread.captain(captain, false)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.send(captain, "thanks")),
+      Story.turnStarts(captain, /^thanks\n\n\[T3 Code: You are no longer a captain/),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.send(captain, "bye")),
+      Story.turnStarts(captain, "bye"),
+      Story.shell(captain, (shell) => {
+        assert.isNull(shell?.captain ?? null);
+      }),
+    ),
+  );
+
+  it.effect("starts a new thread as a captain", () =>
+    story(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain, /^ship the release\n[\s\S]*You are this thread's captain/),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.send(captain, "hold android")),
+      Story.turnStarts(captain, /^hold android\n\n\[[^[]*\]$/),
+    ),
+  );
+
+  it.effect(
+    "keeps a captain's own question open until the user answers or writes something else",
+    () => {
+      const asks = (open: boolean) =>
+        Story.shell(captain, (shell) => {
+          assert.strictEqual(shell?.pendingRuntimeRequest?.kind === "user_input", open);
+        });
+      return story(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.when(Thread.send(captain, "ship the release")),
+        Story.turnStarts(captain),
+        Story.when(Thread.askUser(captain, "Which store first?", ["iOS", "Android"])),
+        // The captain goes on, and the question outlives its turn.
+        asks(true),
+        Story.emit(sent("asked", "Both builds are ready.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.runs(captain, ["completed"]),
+        asks(true),
+        Story.when(Thread.answer(captain, "Android")),
+        asks(false),
+        Story.turnStarts(
+          captain,
+          /^Which store first\?\nAndroid\n\n\[T3 Code: you are the captain/,
+        ),
+
+        Story.when(Thread.askUser(captain, "Announce it now?", [])),
+        asks(true),
+        // A schedule writes in the user's name, but the user has read nothing.
+        Story.when(
+          Thread.queue(captain, "nightly check", {
+            scheduledTaskId: ScheduledTaskId.make("scheduled-task:nightly"),
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /nightly check/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "completed" })),
+        asks(true),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.send(captain, "wait for the Android build")),
+        asks(false),
+        Story.turnStarts(captain, /^wait for the Android build\n/),
+      );
+    },
+  );
+
+  it.effect("records no question for a turn the user stopped", () =>
+    story(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.when(Thread.interrupt(captain)),
+      Story.call(Provider.interruptTurn),
+      Story.when(Thread.askUser(captain, "Which store first?", [])),
+      Story.rejected("OrchestratorDispatchError", /without an active captain turn/),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.shell(captain, (shell) => {
+        assert.isNull(shell?.pendingRuntimeRequest ?? null);
+      }),
+    ),
+  );
+
+  it.effect("keeps a captain's status until it is stopped", () => {
+    const status = (expected: string | undefined) =>
+      Story.shell(captain, (shell) => {
+        assert.strictEqual(shell?.captain?.status, expected);
+      });
+    return story(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.when(Thread.setStatus(captain, "Building both apps")),
+      Story.emit(Provider.turnCompleted(captain)),
+      status("Building both apps"),
+
+      Story.when(Thread.send(captain, "how is it going?")),
+      Story.turnStarts(captain),
+      Story.when(Thread.stop(captain)),
+      Story.call(Provider.interruptTurn),
+      status(undefined),
+      Story.when(Thread.setStatus(captain, "Building both apps")),
+      Story.rejected("OrchestratorDispatchError", /without an active captain turn/),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(captain)),
+      status(undefined),
+    );
+  });
+
+  it.effect("repeats a captain's brief after a compaction dropped it", () =>
+    story(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain, /You are this thread's captain/),
+      Story.advance("1 second"),
+      Story.emit(
+        Provider.turnItem(captain, {
+          type: "compaction",
+          id: "compacted",
+          status: "completed",
+          driver: ProviderDriverKind.make("codex"),
+        }),
+      ),
+      Story.emit(sent("told", "On it.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.advance("1 second"),
+      Story.when(Thread.send(captain, "and the docs")),
+      Story.turnStarts(captain, /^and the docs\n[\s\S]*You are this thread's captain/),
+      Story.emit(sent("docs", "Docs too.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.send(captain, "thanks")),
+      Story.turnStarts(captain, /^thanks\n(?![\s\S]*You are this thread's captain)/),
+    ),
+  );
+
+  it.effect("starts no captain while the lab is off", () =>
+    Story.make({ name: "captain-off" })(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.rejected("OrchestratorDispatchError", /Captain mode is off/),
+    ),
+  );
+
+  it.effect("starts workers as ordinary threads", () => {
+    const worker = Thread.ref("captain-worker");
+    return story(
+      Story.runningTurn(captain, "ship the release"),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.captain(captain, true)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.send(captain, "take over the release")),
+      Story.turnStarts(captain),
+      Story.when(Thread.delegate(captain, "fix the login crash", { as: worker })),
+      // A worker that inherited the role would answer into a chat that hides its words.
+      Story.turnStarts(worker, /fix the login crash$/),
+      Story.shell(worker, (shell) => {
+        assert.isNull(shell?.captain ?? null);
+      }),
+    );
+  });
+
+  it.effect("does not replace the session under a running turn", () =>
+    story(
+      Story.runningTurn(captain, "ship the release"),
+      Story.when(Thread.captain(captain, true)),
+      Story.rejected("OrchestratorDispatchError", /current turn to finish/),
+      Story.runs(captain, ["running"]),
+    ),
+  );
+
+  describe("moving threads", () => {
+    const thread = Thread.ref("moved");
+    const runBy = (parentThreadId: string | null) =>
+      Story.shell(thread, (shell) => {
+        assert.strictEqual(shell?.lineage.parentThreadId ?? null, parentThreadId);
+      });
+    const markers = (expected: ReadonlyArray<string>) =>
+      Story.projection(captain, (projection) => {
+        assert.deepStrictEqual(
+          projection.turnItems.flatMap((item) =>
+            item.type === "system_notice" && item.status !== "cancelled" ? [item.message] : [],
+          ),
+          expected,
+        );
+      });
+    const startCaptain = [
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.emit(sent("ready", "On it.")),
+      Story.emit(Provider.turnCompleted(captain)),
+    ] as const;
+
+    it.effect("a captain takes over a running thread, hears how it ends, and gives it back", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.advance("10 seconds"),
+
+        // Nothing starts: the thread goes on and the captain hears about it later.
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        runBy(captain),
+        markers(["Took over thread:moved"]),
+        Story.runs(captain, ["completed"]),
+        Story.runs(thread, ["running"]),
+        Story.shell(captain, (shell) => {
+          assert.strictEqual(shell?.runningSubagentCount, 1);
+        }),
+
+        Story.emit(Provider.assistantMessage(thread, "The crash is fixed.")),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(
+          captain,
+          /The user moved these threads to you[\s\S]*"thread:moved" \(threadId `thread:moved`\)/,
+        ),
+        Story.emit(Provider.turnCompleted(captain)),
+
+        // Later work reports as well, and what the captain already heard is not repeated.
+        Story.advance("10 seconds"),
+        Story.when(Thread.send(thread, "add a test", { createdBy: "agent" })),
+        Story.turnStarts(thread, "add a test"),
+        Story.advance("10 seconds"),
+        Story.when(Thread.removeFromCaptain(thread)),
+        runBy(null),
+        markers(["Took over thread:moved", "Gave back thread:moved"]),
+        Story.runs(thread, ["completed", "running"]),
+        Story.shell(captain, (shell) => {
+          assert.strictEqual(shell?.runningSubagentCount ?? 0, 0);
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(captain, ["completed", "completed"]),
+        Story.when(Thread.send(captain, "what is left?")),
+        Story.turnStarts(
+          captain,
+          /^what is left\?\n(?![\s\S]*moved these threads to you)[\s\S]*took these threads back/,
+        ),
+      ),
+    );
+
+    it.effect("a thread moved to a captain that is stopping goes on", () =>
+      story(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "and the docs")),
+        Story.turnStarts(captain),
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.advance("1 second"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("10 seconds"),
+        Story.runs(captain, ["completed", "interrupted"]),
+        runBy(captain),
+        Story.runs(thread, ["running"]),
+      ),
+    );
+
+    it.effect("an undone move leaves no trace in the captain's chat", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.advance("10 seconds"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        markers(["Took over thread:moved"]),
+        Story.when(Thread.removeFromCaptain(thread)),
+        markers([]),
+        runBy(null),
+        Story.when(Thread.send(captain, "hi")),
+        Story.turnStarts(captain, /^hi\n\n\[[^[]*\]$/),
+      ),
+    );
+
+    it.effect("taking a thread back drops the result its captain has yet to hear", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.send(captain, "write the notes")),
+        Story.turnStarts(captain),
+        // The captain is busy, so the wake waits for its turn to end.
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.call(Provider.steerTurn, { threadId: captain }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.runs(captain, ["completed", "running", "queued"]),
+        Story.when(Thread.removeFromCaptain(thread)),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.runs(captain, ["completed", "completed", "cancelled"]),
+      ),
+    );
+
+    it.effect("a thread keeps running its own subagents under a captain", () => {
+      const worker = Thread.ref("moved-worker");
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.delegate(thread, "find the cause", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.emit(Provider.assistantMessage(worker, "A null token.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        // Its subagent reports to it, not to the captain.
+        Story.turnStarts(thread, /A null token/),
+        Story.runs(captain, ["completed"]),
+        Story.projection(worker, ({ thread }) => assert.isNull(thread.takenOver ?? null)),
+      );
+    });
+
+    it.effect(
+      "Stop reaches work under a thread that was idle when the captain took it over",
+      () => {
+        const worker = Thread.ref("moved-worker");
+        return story(
+          ...startCaptain,
+          Story.runningTurn(thread, "fix the login crash"),
+          Story.when(Thread.delegate(thread, "find the cause", { as: worker })),
+          Story.turnStarts(worker),
+          Story.emit(Provider.turnCompleted(thread)),
+          Story.when(Thread.moveToCaptain(thread, captain)),
+          Story.when(Thread.stop(captain)),
+          Story.call(Provider.interruptTurn, { threadId: worker }),
+          Story.succeed(Provider.interruptTurn),
+          Story.emit(Provider.turnInterrupted(worker)),
+          Story.call(Provider.interruptTurn, { threadId: thread }),
+          Story.succeed(Provider.interruptTurn),
+          Story.runs(worker, ["interrupted"]),
+        );
+      },
+    );
+
+    it.effect("deleting a captain keeps the threads it took over", () => {
+      const worker = Thread.ref("captain-worker");
+      return story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.send(captain, "write the notes")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "draft them", { as: worker })),
+        Story.turnStarts(worker),
+        Story.when(Thread.delete(captain)),
+        Story.call(Provider.unloadThread, { threadId: worker }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: captain }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.unloadThread, { threadId: worker }),
+        Story.succeed(Provider.unloadThread),
+        Story.projection(worker, ({ thread }) => assert.isNotNull(thread.deletedAt)),
+        runBy(null),
+        Story.runs(thread, ["running"]),
+      );
+    });
+
+    it.effect("a thread the captain started becomes the user's own", () => {
+      const worker = Thread.ref("captain-worker");
+      return story(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "write the notes")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "draft them", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.removeFromCaptain(worker)),
+        Story.when(Thread.stop(captain)),
+        Story.runs(worker, ["running"]),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.runs(captain, ["completed", "completed"]),
+        Story.when(Thread.moveToCaptain(worker, captain)),
+        Story.when(Thread.captain(captain, false)),
+        Story.call(Provider.unloadThread, { threadId: captain }),
+        Story.succeed(Provider.unloadThread),
+        Story.shell(worker, (shell) => {
+          assert.isNull(shell?.lineage.parentThreadId ?? null);
+        }),
+      );
+    });
+
+    it.effect("moves only ordinary threads, and only to captains", () =>
+      story(
+        ...startCaptain,
+        Story.runningTurn(thread, "fix the login crash"),
+        Story.when(Thread.moveToCaptain(captain, thread)),
+        Story.rejected("OrchestratorDispatchError", /is not a captain/),
+        Story.when(Thread.moveToCaptain(captain, captain)),
+        Story.rejected("OrchestratorDispatchError", /cannot run another captain/),
+        Story.when(Thread.removeFromCaptain(thread)),
+        Story.rejected("OrchestratorDispatchError", /No captain runs this thread/),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.when(Thread.moveToCaptain(thread, captain)),
+        Story.rejected("OrchestratorDispatchError", /cannot move to a captain/),
+      ),
+    );
+  });
+});

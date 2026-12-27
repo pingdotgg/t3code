@@ -50,7 +50,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { projectGroupsSpanEnvironments } from "../../sidebarProjectGrouping";
-import { sidebarProviderEntriesAtom } from "../Sidebar";
+import { sidebarProviderEntriesAtom } from "../sidebar/sidebarProviderEntries";
 import { SidebarPointerSensor } from "../Sidebar.pointer";
 import { SidebarThreadRow } from "../sidebar/SidebarThreadRow";
 import {

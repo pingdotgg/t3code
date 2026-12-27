@@ -172,6 +172,7 @@ export type PartitionableThread = Pick<
   | "environmentId"
   | "handoff"
   | "group"
+  | "captain"
   | "hasActionableProposedPlan"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
@@ -234,6 +235,14 @@ export interface ThreadListPartition<T> {
   readonly nextSnoozeWakeAt: string | null;
 }
 
+const captainsFirst = <T extends PartitionableThread>(threads: readonly T[]): readonly T[] =>
+  threads.some((thread) => thread.captain)
+    ? [
+        ...threads.filter((thread) => thread.captain),
+        ...threads.filter((thread) => !thread.captain),
+      ]
+    : threads;
+
 export function partitionThreadList<T extends PartitionableThread>(
   input: PartitionThreadListInput<T>,
 ): ThreadListPartition<T> {
@@ -280,6 +289,8 @@ export function partitionThreadList<T extends PartitionableThread>(
         !isPinned &&
         workingShelfEnabled &&
         !thread.group &&
+        // A captain is always at work, and its row is where the user finds everything it runs.
+        !thread.captain &&
         checkWorking(thread),
     });
     pushToSection(section, thread, pinned, active, working, snoozed, settled);
@@ -290,7 +301,7 @@ export function partitionThreadList<T extends PartitionableThread>(
     input.sortSections?.pinned(pinned) ?? sortPinnedThreadsByOrderKey(pinned),
   );
   // Project folders show flat rows, so hidden groups must not change send order.
-  const activeThreads = input.sortActiveBySend
+  const sortedActiveThreads = input.sortActiveBySend
     ? sortWorkingThreadsBySend(active)
     : adjacentGroupMembers(
         workingShelfEnabled
@@ -299,6 +310,7 @@ export function partitionThreadList<T extends PartitionableThread>(
               sortActiveThreadsByOrderKey(active, undefined, visibleThreads)),
         true,
       );
+  const activeThreads = captainsFirst(sortedActiveThreads);
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);

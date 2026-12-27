@@ -564,6 +564,15 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
+      -- What a captain writes is hidden from the user, so a hit there would show text they never saw.
+      AND NOT (
+        messages.role = 'assistant'
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads AS captain
+          WHERE captain.thread_id = messages.thread_id
+            AND messages.created_at >= json_extract(captain.payload_json, '$.captain.promotedAt')
+        )
+      )
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
       -- that no shown item carries, such as a queued prompt that never ran.
       AND NOT EXISTS (

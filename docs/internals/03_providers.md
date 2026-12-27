@@ -74,6 +74,11 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **A captain gets nothing to work with.** It only talks and coordinates, so an adapter leaves out
+  T3's general instructions for a captain session, which name tools it does not have, and removes the
+  agent's own tools where the provider allows it. Where it does not, only the captain's brief forbids
+  them. The limit is the captain's alone: its threads take the thread's stored modes, so never
+  narrow those.
 
 ## Model manifest
 

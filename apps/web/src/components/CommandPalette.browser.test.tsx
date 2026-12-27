@@ -53,7 +53,7 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} }, settings: {} }]]),
 }));
 
 function setup(state: Partial<typeof entities> = {}) {

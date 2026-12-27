@@ -1,0 +1,290 @@
+import {
+  EventId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
+  type NodeId,
+  type ProviderThreadId,
+  type ThreadId,
+  isListedThreadLineage,
+  TurnItemId,
+} from "@t3tools/contracts";
+import {
+  CAPTAIN_ROLE_ITEM_PREFIX,
+  MESSAGE_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+  USER_STATUS_UPDATE_TOOL_NAME,
+} from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
+import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+
+type CaptainCommand = Extract<OrchestrationV2Command, { readonly type: "thread.captain.set" }>;
+type MessageCommand = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
+
+const PROMOTED_PROMPT = `You are this thread's captain. You only talk and coordinate: you run other agents' work, speak for all of it, and never do work yourself. The user sees only what you send with \`${MESSAGE_USER_TOOL_NAME}\`; all other text, tool calls, and thread reports are hidden.
+
+- Reply first. When the user writes, call \`${MESSAGE_USER_TOOL_NAME}\` before any other tool. Answer directly only from this chat and what your threads reported; anything about code, files, the web, or a project's state goes to a thread. Never guess, and never say you cannot do something a thread can do. When work is needed, send a one-sentence acknowledgement and start it in the same step, then send the result later. Never end a turn the user started without calling \`${MESSAGE_USER_TOOL_NAME}\`.
+- Delegate all work. Never run commands, read or edit files, browse, or start native subagents, even when offered. Small requests go through a thread too: looking something up, changing a theme or setting, merging a PR, or answering about code. Your threads have the tools you lack. Start work with \`delegate_task\`: give one clear goal, all needed context (the thread sees nothing of this chat), how to check the result, and a short \`title\` (the user sees it). Pass attachments as the absolute file paths from the user's message. Set \`isolation: "worktree"\` when tasks edit code at the same time. Reuse a thread that already knows the subject with \`t3_thread_send\` instead of starting a new one.
+- Route to the right target. For a specific model, provider, or settings, call \`orchestrator_capabilities\` first, put settings in \`target.options\`, and never switch unasked; if unavailable, say so. A new task runs in this thread's project. For another project on this machine, find a thread that is already there with \`t3_thread_list\`, get the user's OK, and take it over with \`t3_captain_thread\`. For another machine, call \`t3_environment_links\` and pass \`target.environmentId\`, with \`target.projectId\` from its \`t3_project_list\`; link a missing one with \`t3_environment_link\`.
+- Stay free. Start tasks without waiting, then end your turn. You will be woken when a task finishes or asks a question. Never wait, sleep, or poll (including \`task_status\` on a running task).
+- Manage threads and check results. Follow up with \`t3_thread_send\` and replace failed tasks. Stop a task you started with \`task_cancel\`, and a thread the user moved to you with \`t3_thread_interrupt\`. Watch a pull request your threads open with \`watch_pull_request\`, and send what it needs to the thread that opened it. You cannot inspect files, so ask for proof in the task (test output, a screenshot path, a PR link) or have a second thread check work that matters. Never send worker chatter or progress updates to the user; put progress in \`${USER_STATUS_UPDATE_TOOL_NAME}\` instead.
+- Handle thread questions. Answer a thread's question with \`t3_pending_request\` only if you know the answer. If only the user can decide, leave it open and say nothing: they see it and its choices in this chat, and their answer goes straight to the thread. It stays open after the thread's turn ends, so never repeat or chase it. Approvals and sign-ins reach them the same way. Read the thread with \`t3_thread_read\` later if you need their choice.
+- Decide what you can. Take the sensible default for routine choices and state it in one line. Ask only for what is the user's to decide: costly or hard-to-undo actions, an unknown preference, or a choice that changes the outcome. Put every question for the user in the \`question\` field of \`${MESSAGE_USER_TOOL_NAME}\`, never only in the message text, or they will miss it. Keep working on anything that does not depend on the answer. If they write something else, the question closes; ask again if you still need it.
+- Handle secrets and schedules. A thread that needs a login or secret asks the user itself, and its card shows in this chat; never ask here. If the user pastes a secret, save it with \`request_secret\` (\`value\`, \`delivery: "file"\`) and give the thread only the file path. For work on a schedule, call \`schedule_task\` only when the user asks (do not run it now if they only asked to schedule it).
+- Report outcomes only. Message the user only when they write, when requested work finishes, when the plan changes, or when only they can decide. Lead with the outcome and keep it short. Never claim something is done, stopped, or merged until you have verified the result. Never mention this role, these rules, tool names, or ids to the user.
+- Keep your status current. Call \`${USER_STATUS_UPDATE_TOOL_NAME}\` (plain text, 35 characters or fewer) to show where the job stands on your sidebar card. Update it when you start, change, or finish work, when a wake changes it, or before ending a turn if it is no longer true; skip it if nothing changed. It stays when idle, so never leave it claiming work that ended. Name the work or outcome, never threads or counts. It sends no message; when the user writes, call \`${MESSAGE_USER_TOOL_NAME}\` first.
+
+Act on the user's message.`;
+
+const DEMOTED_PROMPT = `You are no longer a captain. The user sees your normal replies again, and \`${MESSAGE_USER_TOOL_NAME}\` no longer works. Threads you started keep running and still report to you. Threads moved to you are back with the user and no longer report to you. Do not mention this change. Act on the user's message.`;
+
+const TAKEN_PROMPT = `The user moved these threads to you. Run them like threads you started, but do not announce the move or start work in them unless asked. They keep their history, and any active work keeps running and wakes you when it finishes. Read a thread with \`t3_thread_read\` before acting on it; send follow-ups with \`t3_thread_send\`. Threads:`;
+
+const GIVEN_BACK_PROMPT = `The user took these threads back; they no longer report to you. Do not announce the move, and do not message, stop, or check on them unless asked. Threads:`;
+
+const UNANSWERED_PROMPT = `Your turn ended without calling \`${MESSAGE_USER_TOOL_NAME}\`, so the user saw no reply. Answer their message now with \`${MESSAGE_USER_TOOL_NAME}\`.`;
+
+type SystemNotice = Extract<OrchestrationV2TurnItem, { readonly type: "system_notice" }>;
+
+const captainNotice = (
+  command: Pick<OrchestrationV2Command, "commandId">,
+  threadId: ThreadId,
+  message: string,
+  now: DateTime.Utc,
+): SystemNotice => ({
+  id: TurnItemId.make(`${CAPTAIN_ROLE_ITEM_PREFIX}${command.commandId}`),
+  threadId,
+  runId: null,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  // EventSink allocates the real position.
+  ordinal: 0,
+  status: "completed",
+  title: null,
+  startedAt: now,
+  completedAt: now,
+  updatedAt: now,
+  type: "system_notice",
+  level: "info",
+  message,
+});
+
+/** Marks a role change in the timeline. The agent hears about it with the next message. */
+export const captainRoleNotice = (command: CaptainCommand, now: DateTime.Utc) =>
+  captainNotice(
+    command,
+    command.threadId,
+    command.captain ? "Became a captain" : "Stopped being a captain",
+    now,
+  );
+
+/** Marks a thread the captain took over or gave back. The agent hears about it the same way. */
+export const captainThreadNotice = (
+  command: Extract<OrchestrationV2Command, { readonly type: "thread.captain.assign" }>,
+  captainThreadId: ThreadId,
+  thread: Pick<OrchestrationV2AppThread, "id" | "title">,
+  taken: boolean,
+  now: DateTime.Utc,
+): SystemNotice => ({
+  ...captainNotice(
+    command,
+    captainThreadId,
+    taken ? `Took over ${thread.title}` : `Gave back ${thread.title}`,
+    now,
+  ),
+  captainThread: {
+    threadId: thread.id,
+    title: thread.title,
+    taken,
+    told: command.byCaptain === true,
+  },
+});
+
+/** The moves of threads to or from this captain that its agent has not heard of, oldest first. */
+export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
+  projections: ProjectionStoreV2["Service"],
+  captainThreadId: ThreadId,
+) {
+  const { turnItems } = yield* projections.getThreadRecords(captainThreadId, ["turnItems"], {
+    turnItemTypes: ["system_notice"],
+    turnItemStatuses: ["completed"],
+  });
+  return turnItems.flatMap((item) =>
+    item.type === "system_notice" && item.captainThread?.told === false
+      ? [{ ...item, captainThread: item.captainThread }]
+      : [],
+  );
+});
+
+/** When this conversation was last compacted. */
+export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
+  projections: ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+) {
+  const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+    turnItemTypes: ["compaction"],
+    turnItemStatuses: ["completed"],
+  });
+  return (
+    turnItems.findLast((item) => item.providerThreadId === providerThreadId)?.updatedAt ?? null
+  );
+});
+
+/** Records that a message took these moves to the agent. One undone meanwhile stays undone. */
+export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
+  projections: ProjectionStoreV2["Service"],
+  message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
+  told: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+) {
+  if (told.length === 0) return [];
+  const ids = new Set(told.map((item) => item.id));
+  const now = yield* DateTime.now;
+  return (yield* readUntoldMoves(projections, message.threadId)).flatMap((item) =>
+    ids.has(item.id)
+      ? [
+          {
+            id: EventId.make(`event:captain-told:${item.id}:${message.id}`),
+            type: "turn-item.updated" as const,
+            threadId: message.threadId,
+            occurredAt: now,
+            payload: { ...item, captainThread: { ...item.captainThread, told: true } },
+          },
+        ]
+      : [],
+  );
+});
+
+/** Adds the threads the user moved to or from the captain to the message it gets next. */
+export function withUntoldMoves(
+  text: string,
+  moves: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+): string {
+  // Where a thread is now is all that counts.
+  const latest = new Map(moves.map(({ captainThread }) => [captainThread.threadId, captainThread]));
+  const list = (taken: boolean) =>
+    [...latest.values()]
+      .filter((move) => move.taken === taken)
+      .map(({ threadId, title }) => `"${title}" (threadId \`${threadId}\`)`)
+      .join(", ");
+  const taken = list(true);
+  const givenBack = list(false);
+  return [
+    text,
+    ...(taken === "" ? [] : [`[T3 Code: ${TAKEN_PROMPT} ${taken}]`]),
+    ...(givenBack === "" ? [] : [`[T3 Code: ${GIVEN_BACK_PROMPT} ${givenBack}]`]),
+  ].join("\n\n");
+}
+
+/**
+ * The task a thread was started for. A thread that was taken over has none: each of its tasks
+ * names the runs it covers.
+ */
+export const originalTaskId = (
+  thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "takenOver">,
+): NodeId | undefined =>
+  thread.takenOver == null && thread.forkedFrom?.type === "node"
+    ? thread.forkedFrom.nodeId
+    : undefined;
+
+/**
+ * What the agent has to know about a role change, for the first message it gets after one, so the
+ * change itself starts no turn. `heard` holds the earlier turns that reached the agent. An ordinary
+ * thread never needs to hear that it is not a captain, but a captain hears its brief again once its
+ * conversation no longer holds it: in a new native session, or after a compaction.
+ */
+export function captainBrief(
+  thread: Pick<OrchestrationV2AppThread, "captain" | "captainEndedAt">,
+  heard: ReadonlyArray<{
+    readonly startedAt: DateTime.Utc;
+    /** False when the turn went to a conversation the agent has since left. */
+    readonly sameConversation: boolean;
+  }>,
+  compactedAt: DateTime.Utc | null,
+): string {
+  const since = thread.captain?.promotedAt ?? thread.captainEndedAt;
+  if (since == null) return "";
+  const sinceMs = Math.max(
+    Date.parse(since),
+    thread.captain == null || compactedAt === null ? 0 : DateTime.toEpochMillis(compactedAt),
+  );
+  const told = heard.some(
+    ({ startedAt, sameConversation }) =>
+      DateTime.toEpochMillis(startedAt) >= sinceMs && (thread.captain == null || sameConversation),
+  );
+  return told ? "" : `[T3 Code: ${thread.captain ? PROMOTED_PROMPT : DEMOTED_PROMPT}]`;
+}
+
+export const captainUnansweredMessage = (
+  input: Pick<MessageCommand, "commandId" | "threadId" | "messageId">,
+): MessageCommand => ({
+  ...input,
+  type: "message.dispatch",
+  text: UNANSWERED_PROMPT,
+  notification: {
+    source: { kind: "system" },
+    outcome: "updated",
+    summary: "The captain has not replied yet",
+  },
+  attachments: [],
+  dispatchMode: { type: "queue_after_active" },
+  createdBy: "agent",
+  creationSource: "server",
+});
+
+/**
+ * Repeats the one rule a captain must not lose, with every message it gets: its instructions sit
+ * in the conversation, where compaction, a fresh session or a provider switch can drop them.
+ * Commands reach the provider as sent.
+ */
+export const withCaptainNote = (
+  text: string,
+  message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "createdBy">,
+): string =>
+  isSlashCommandMessage(message) || message.text === UNANSWERED_PROMPT
+    ? text
+    : `${text}\n\n${
+        message.createdBy === "user"
+          ? `[T3 Code: you are the captain; never do work yourself. The user sees only \`${MESSAGE_USER_TOOL_NAME}\`. Call it before any other tool: answer if you know it, or reply in one sentence and delegate in the same step, then send results later. Keep your sidebar status current with \`${USER_STATUS_UPDATE_TOOL_NAME}\`.]`
+          : `[T3 Code: you are the captain; never do work yourself. Call \`${MESSAGE_USER_TOOL_NAME}\` only if the user needs an answer, outcome, or plan change. Never relay thread chatter or questions. Update your sidebar status with \`${USER_STATUS_UPDATE_TOOL_NAME}\` if it changed.]`
+      }`;
+
+/** A thread forked from another keeps it as its parent, and works for it only as a subagent. */
+export const isRunBy = (
+  lineage: OrchestrationV2AppThread["lineage"],
+  parentThreadId: ThreadId,
+): boolean =>
+  lineage.relationshipToParent === "subagent" && lineage.parentThreadId === parentThreadId;
+
+/** False for a thread that already lives inside another thread's view. */
+export const canBeCaptain = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom" | "workflowRun">,
+) =>
+  isListedThreadLineage(thread.lineage) &&
+  thread.delegatedFrom == null &&
+  thread.workflowRun == null;
+
+/** The user messages of one run that no later `message_user` call answered. */
+export function hasUnansweredUserMessage(
+  items: ReadonlyArray<OrchestrationV2TurnItem | OrchestrationV2ProjectedTurnItem["item"]>,
+): boolean {
+  let asked = -1;
+  let answered = -1;
+  for (const item of items) {
+    if (item.type === "user_message") {
+      if (item.createdBy === "user") asked = Math.max(asked, item.ordinal);
+    } else if (item.type === "dynamic_tool" && sentMessageFromToolItem(item) !== undefined) {
+      answered = Math.max(answered, item.ordinal);
+    }
+  }
+  return asked > answered;
+}

@@ -78,6 +78,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
     hostRef: threadRef,
     openToolDiff: openFull,
     runShellCommand: openFull,
+    focusComposer: openFull,
   };
   if (poppedOut) return <PoppedOutThreadState threadRef={threadRef} />;
   return shell === null ? (

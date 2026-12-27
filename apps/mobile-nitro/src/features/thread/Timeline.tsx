@@ -1,3 +1,4 @@
+import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -2134,6 +2135,43 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       revision={entry.revision}
       app={entry.app}
     />
+  );
+}
+
+/** What a captain is doing, or that it stopped without an answer: its own work stays hidden. */
+export function CaptainStatusRow(props: {
+  readonly kind: CaptainStatus["kind"];
+  readonly needsYou: boolean;
+  readonly text: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingLeft: 16,
+        paddingRight: 16,
+        paddingTop: 4,
+        paddingBottom: 12,
+      }}
+    >
+      <Icon
+        name={
+          props.kind === "unanswered"
+            ? "exclamationmark.circle"
+            : props.needsYou
+              ? "questionmark.circle"
+              : "circle.dashed"
+        }
+        size={13}
+        color={props.needsYou ? theme.warningForeground : theme.iconSubtle}
+      />
+      <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+        {props.text}
+      </Text>
+    </View>
   );
 }
 

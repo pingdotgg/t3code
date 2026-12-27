@@ -117,6 +117,7 @@ function LabsSettings() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <CaptainModeRow />
         <ThreadGroupsRow />
         <ThreadGroupTintRow />
         <BroadcastModeRow />
@@ -179,6 +180,29 @@ function ThreadGroupsRow() {
           checked={settings.threadGroupsEnabled}
           onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
           aria-label={gt`Thread groups`}
+        />
+      }
+    />
+  );
+}
+
+function CaptainModeRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("captain-mode")}
+      settingKeys={["captainModeEnabled"]}
+      description={gt`A captain runs other threads for you and messages you only when it matters. Type /captain in a thread, or right-click one and choose Make captain.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["captainModeEnabled"]}
+          checked={settings.captainModeEnabled}
+          onCheckedChange={(checked) => updateSettings({ captainModeEnabled: Boolean(checked) })}
+          aria-label={gt`Captain mode`}
         />
       }
     />

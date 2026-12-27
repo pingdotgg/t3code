@@ -176,6 +176,8 @@ export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
+  /** What to do about an approval nobody can answer any more. */
+  readonly staleNote?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -254,7 +256,7 @@ export function PendingApprovalCard(props: {
       ) : null}
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
+          {props.staleNote ?? m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
       {warning ? (
@@ -332,6 +334,10 @@ export function PendingUserInputCard(props: {
   readonly canOperate: boolean;
   readonly onStop: (() => void) | null;
   readonly composerShowsStop: boolean;
+  /** Set where a header above the card already folds it away and dismisses it. */
+  readonly embedded?: boolean;
+  /** What to do about a question nobody can answer any more. */
+  readonly staleNote?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -403,10 +409,10 @@ export function PendingUserInputCard(props: {
   }
 
   return (
-    <ScreenBoundCard>
+    <ScreenBoundCard reserve={props.embedded ? EMBEDDED_RESERVE : COMPOSER_RESERVE}>
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
-          {m(NO_LONGER_AVAILABLE)}
+          {props.staleNote ?? m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
       <ScrollView
@@ -421,7 +427,9 @@ export function PendingUserInputCard(props: {
             return (
               <View key={question.id} layout={{ gap: 8, paddingTop: 4 }}>
                 <MessageMarkdown threadRef={props.threadRef} text={question.question} />
-                {question.header.trim() && question.header.trim() !== question.question.trim() ? (
+                {!props.embedded &&
+                question.header.trim() &&
+                question.header.trim() !== question.question.trim() ? (
                   <Text fontSize={14} fontWeight="medium" color={theme.secondary}>
                     {question.header}
                   </Text>
@@ -527,18 +535,20 @@ export function PendingUserInputCard(props: {
         </ScrollViewContent>
       </ScrollView>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View
-          layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-          style={{ background: theme.subtle, cornerRadius: 22 }}
-        >
-          <Icon name="chevron.down" size={16} color={theme.icon} />
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(msg("Collapse user input"))}
-            onPress={() => setCollapsed(true)}
-          />
-        </View>
+        {props.embedded ? null : (
+          <View
+            layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+            style={{ background: theme.subtle, cornerRadius: 22 }}
+          >
+            <Icon name="chevron.down" size={16} color={theme.icon} />
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              accessibilityTitle={m(msg("Collapse user input"))}
+              onPress={() => setCollapsed(true)}
+            />
+          </View>
+        )}
         <View layout={{ flex: 1 }}>
           <Button
             label={m(msg("Submit answers"))}
@@ -550,7 +560,7 @@ export function PendingUserInputCard(props: {
         </View>
         {stop}
       </View>
-      {request.dismissible ? (
+      {request.dismissible && !props.embedded ? (
         <Button
           label={m(msg("Dismiss without answering"))}
           tone="text"
@@ -570,18 +580,20 @@ export function PendingUserInputCard(props: {
 
 // The composer pill at its largest, its bottom gutter, and the gaps around the card.
 const COMPOSER_RESERVE = 96;
+// The same, plus the header above the card and some of the chat.
+const EMBEDDED_RESERVE = 260;
 const MIN_CARD_HEIGHT = 200;
 
 /**
  * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
  * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
  */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
+function ScreenBoundCard(props: { readonly reserve: number; readonly children: React.ReactNode }) {
   const theme = useTheme();
   const { height } = useScreenSize();
   const insets = useSafeArea("top");
   const bottomInset = useBottomInset();
-  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - COMPOSER_RESERVE);
+  const maxHeight = Math.max(MIN_CARD_HEIGHT, height - insets.top - bottomInset - props.reserve);
   return (
     <View
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}

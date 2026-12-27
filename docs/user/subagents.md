@@ -19,3 +19,24 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+## Captains (Labs)
+
+A captain is a thread that runs other threads for you. You talk to the captain, and it starts, checks and corrects the rest. It never does the work itself: even a small request, such as looking something up or changing one line, goes to a thread. Its chat holds only what you write and what it decides to tell you.
+
+1. Turn on **Settings → Labs → Captain mode**.
+2. Open a new thread and type `/captain`, alone or followed by what you want done. To turn an existing thread into a captain, type `/captain` there between turns, or right-click it (long-press on a phone) and choose **Make captain**. It keeps its history and waits for your next message.
+3. Ask for something. Write again whenever you like: a captain reads your message even while it works. The last line of the chat shows what it is doing, then how many threads are working or need you.
+
+In the sidebar, a captain's card has one line in its own words about where the work stands, such as "Fixes pushed, waiting on CI". It keeps that line up to date as things change. Below it are how many of its threads are working, which agents run them, and how long they have been at it. On a phone, the line is under the captain's title in the thread list. Stopping the captain clears it.
+
+When a thread needs something only you can give, it shows up above the message box in the captain's chat: a question with its choices, an approval, a secret or a sign-in. Your answer goes straight to the thread, so you never have to open it. The captain answers the questions it can settle itself. When it needs a decision of its own from you, that shows up in the same place while it keeps working. Pick an answer, or just write back: writing anything else closes its question.
+
+Its threads show only in the captain's thread details (**Agents** on a phone), with the ones that need you first. Open one to read along, or click its pull request to review it. To change what a thread does, tell the captain: **Ask the captain** in an open thread takes you to its chat.
+
+To hand a captain a thread you already have, drag the thread onto the captain in the sidebar, or right-click it (long-press on a phone) and choose **Move to captain**. It keeps its history and goes on with its work, and the captain hears about it with the next message it gets. To take a thread back, right-click it in the captain's thread details (long-press under **Agents** on a phone) and choose **Remove from captain**. You can take back threads the captain started, too.
+
+- The eye button in the thread details shows the work a captain keeps out of the chat.
+- The stop button stops the captain and every thread it runs.
+- **Stop being captain** turns it back into a normal thread and shows everything it did.
+- When you delete a captain or it stops being one, the threads you moved to it come back to your sidebar.

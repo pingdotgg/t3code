@@ -15,8 +15,15 @@ export function ThreadContextDragGhost() {
       style={{ transform: `translate(${ghost.x + 12}px, ${ghost.y + 12}px)` }}
     >
       <MessagesSquareIcon className="size-4 shrink-0 text-secondary-label" />
-      <span className="truncate" dir={textDirection(ghost.title)}>
-        {ghost.title}
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate" dir={textDirection(ghost.title)}>
+          {ghost.title}
+        </span>
+        {ghost.action === undefined ? null : (
+          <span className="truncate text-xs text-secondary-label" dir={textDirection(ghost.action)}>
+            {ghost.action}
+          </span>
+        )}
       </span>
       {ghost.count > 1 ? (
         <span className="shrink-0 rounded-full bg-muted px-1.5 text-xs text-secondary-label">
