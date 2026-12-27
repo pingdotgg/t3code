@@ -1,5 +1,7 @@
-import { composerParagraphDirections } from "@t3tools/client-runtime/composer-editor/paragraph-directions";
-import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
+import {
+  composerParagraphDirections,
+  needsComposerParagraphDirections,
+} from "@t3tools/client-runtime/composer-editor/paragraph-directions";
 import {
   type ComposerChip,
   type ComposerEditorState,
@@ -16,7 +18,7 @@ import {
 export type { ComposerChip, ComposerEditorState };
 
 function directionsFor(text: string, chips: ReadonlyArray<ComposerChip>) {
-  return hasRightToLeftLetter(text)
+  return needsComposerParagraphDirections(text)
     ? JSON.stringify(composerParagraphDirections(text, chips))
     : "[]";
 }

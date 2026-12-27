@@ -103,6 +103,8 @@ class ComposerContentWidthTest {
     composer.setControlledDocumentJson(document.toString())
     assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(1))
     assertEquals(value + "א", input.text.toString())
+    input.text.append("\n")
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, input.layout.getParagraphDirection(2))
   }
 
   @Test
@@ -129,6 +131,40 @@ class ComposerContentWidthTest {
       assertEquals(expected, layout.getParagraphDirection(index))
     }
     assertEquals(draft, editor.text.toString())
+
+    // Exercise native layout before JS can echo the new offsets.
+    editor.text.append("English")
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(5))
+    editor.text.append("\n ")
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(6))
+    editor.text.append("שלום")
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, layoutAt(900).getParagraphDirection(6))
+    editor.text.append("\u2029English\n123\nשלום\n")
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(8))
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, layoutAt(900).getParagraphDirection(10))
+    editor.text.insert(0, "א")
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, layoutAt(900).getParagraphDirection(1))
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(3))
+    editor.text.insert(editor.text.indexOf("English"), "אב\n123\n")
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, layoutAt(900).getParagraphDirection(2))
+    assertEquals(Layout.DIR_RIGHT_TO_LEFT, layoutAt(900).getParagraphDirection(3))
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(4))
+  }
+
+  @Test
+  fun replacingMarkedTextInsideCodeKeepsTheBlockDirection() {
+    editor.installParagraphLayout()
+    editor.setText("```\n\n```")
+    val code = JSONObject().put(
+      "start",
+      4
+    ).put("end", 5).put("direction", "ltr").put("block", "body")
+    editor.setParagraphDirections(JSONArray().put(code))
+    layoutAt(900)
+    editor.text.insert(4, "ש")
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(1))
+    editor.text.replace(4, 5, "של")
+    assertEquals(Layout.DIR_LEFT_TO_RIGHT, layoutAt(900).getParagraphDirection(1))
   }
 
   // JS keeps the compact row when the reported width is at most the compact slot's.

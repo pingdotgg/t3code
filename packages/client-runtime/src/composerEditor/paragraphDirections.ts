@@ -1,5 +1,5 @@
 import type { RootContent } from "mdast";
-import { parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import {
   hasRightToLeftLetter,
   textDirection,
@@ -27,10 +27,15 @@ function maskRanges(text: string, ranges: ReadonlyArray<SourceRange>, character:
   return parts.join("") + text.slice(offset);
 }
 
+// Android needs the code block boundaries before the first RTL character arrives.
+export function needsComposerParagraphDirections(text: string) {
+  return hasRightToLeftLetter(text) || /```|~~~|\$\$/.test(text);
+}
+
 export function composerParagraphDirections(text: string, chips: ReadonlyArray<SourceRange>) {
   let prose = text;
-  const codeBlocks: SourceRange[] = [];
-  if (hasRightToLeftLetter(text)) {
+  const codeBlocks: Array<SourceRange & { open: boolean }> = [];
+  if (needsComposerParagraphDirections(text)) {
     const source = maskRanges(text, chips, "\ufffc").replaceAll("\u2029", "\n");
     const bomLength = source.startsWith("\ufeff") ? 1 : 0;
     const masks = Array.from(
@@ -42,7 +47,7 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
     );
     // Plain prose needs no Markdown tree. Keep deep quotes off the JS call stack.
     let pending: RootContent[] = [];
-    if (/[`$]|~~~|^(?: {4}|\t)|\\[([]/m.test(source)) {
+    if (/`|~~~| {4}|\t/.test(source) || mayContainMath(source)) {
       try {
         pending = parseMarkdownWithMath(source).children.reverse();
       } catch (error) {
@@ -62,7 +67,17 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
         if (start === undefined || end === undefined) continue;
         const range = { start: start + bomLength, end: end + bomLength };
         masks.push(range);
-        if (node.type === "code" || node.type === "math") codeBlocks.push(range);
+        if (node.type === "code" || node.type === "math") {
+          // A closing fence occupies a line beyond the opener and the parsed content.
+          const fenced = /^(?:`{3}|~{3}|\$\$)/.test(source.slice(range.start, range.start + 3));
+          const contentLines = node.value ? node.value.split(/\r\n|\r|\n/).length : 0;
+          const open =
+            range.end === text.length &&
+            fenced &&
+            (/[\r\n]$/.test(source) ||
+              node.position!.end.line - node.position!.start.line <= contentLines);
+          codeBlocks.push({ ...range, open });
+        }
       } else if ("children" in node) {
         for (let index = node.children.length - 1; index >= 0; index--) {
           pending.push(node.children[index]!);
@@ -74,7 +89,7 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
 
   let blockIndex = 0;
   let previous: TextDirection = "ltr";
-  const paragraphs: Array<SourceRange & { direction: TextDirection }> = [];
+  const paragraphs: Array<SourceRange & { direction: TextDirection; block?: "body" | "end" }> = [];
   const hasTrailingBreak = /[\r\n\u2029]$/.test(text);
   for (const line of text.matchAll(/[^\r\n\u2029]*(?:\r\n|[\r\n\u2029]|$)/g)) {
     const start = line.index;
@@ -89,7 +104,12 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
     }
     const block = codeBlocks[blockIndex];
     if (block && (start < block.end || (start === end && end === block.end)) && block.start < end) {
-      paragraphs.push({ start, end, direction: "ltr" });
+      paragraphs.push({
+        start,
+        end,
+        direction: "ltr",
+        block: end >= block.end && !block.open ? "end" : "body",
+      });
       continue;
     }
     previous = textDirection(prose.slice(start, end)) ?? previous;

@@ -1439,7 +1439,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   }
 
   private func applyParagraphDirections() {
-    guard (clearParagraphStyles || !paragraphDirections.isEmpty), paragraphDirectionValue.utf16.elementsEqual(value.utf16) else {
+    guard clearParagraphStyles || !paragraphDirections.isEmpty,
+          paragraphDirectionValue.utf16.elementsEqual(value.utf16) else {
       return
     }
     let storage = textView.textStorage
@@ -1449,8 +1450,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     isApplyingControlledValue = true
     storage.beginEditing()
     if clearParagraphStyles && paragraphDirections.isEmpty {
-      storage.addAttribute(.paragraphStyle, value: paragraphStyle(.natural),
-        range: NSRange(location: 0, length: storage.length))
+      storage.addAttribute(
+        .paragraphStyle,
+        value: paragraphStyle(.natural),
+        range: NSRange(location: 0, length: storage.length)
+      )
     }
     clearParagraphStyles = false
     for paragraph in paragraphDirections {

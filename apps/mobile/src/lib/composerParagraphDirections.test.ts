@@ -21,7 +21,21 @@ it("uses Unicode paragraph separators as boundaries for writing direction", () =
   ]);
 });
 
+it("marks empty code lines before the first RTL letter arrives", () => {
+  expect(composerParagraphDirections("```\n\n```", [])[1]).toEqual({
+    start: 4,
+    end: 5,
+    direction: "ltr",
+    block: "body",
+  });
+  for (const draft of ["```\ntext", "```\n", "שלום\n```\ntext\n", "```\ntext\n\n"]) {
+    expect(composerParagraphDirections(draft, []).at(-1)?.block).toBe("body");
+  }
+  expect(composerParagraphDirections("```\ntext\n```", []).at(-1)?.block).toBe("end");
+});
+
 it.each([
+  ["indented code in a quote", ">     שלום עולם", ["ltr"]],
   ["an unclosed code fence", "שלום עולם\n```\nconst x = 1;\n", ["rtl", "ltr", "ltr", "ltr"]],
   [
     "a closed code fence",

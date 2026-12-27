@@ -3,10 +3,12 @@ import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttac
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { hasRightToLeftLetter } from "@t3tools/shared/textDirection";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
-import { composerParagraphDirections } from "@t3tools/client-runtime/composer-editor/paragraph-directions";
+import {
+  composerParagraphDirections,
+  needsComposerParagraphDirections,
+} from "@t3tools/client-runtime/composer-editor/paragraph-directions";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
@@ -168,7 +170,7 @@ export function ComposerEditor({
   );
   const paragraphDirections = useMemo(
     () =>
-      hasRightToLeftLetter(props.value)
+      needsComposerParagraphDirections(props.value)
         ? composerParagraphDirections(props.value, editorTokens)
         : undefined,
     [props.value, editorTokens],
