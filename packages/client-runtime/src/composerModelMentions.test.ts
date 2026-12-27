@@ -32,7 +32,9 @@ const models = [
 ];
 
 function rank(query: string): string[] {
-  return rankComposerModelMentions(models, query, (model) => model).map((model) => model.id);
+  return rankComposerModelMentions(models, query, (model) => model).map(
+    ({ candidate }) => candidate.id,
+  );
 }
 
 describe("rankComposerModelMentions", () => {
@@ -51,8 +53,8 @@ describe("rankComposerModelMentions", () => {
       driverKind: "pi",
       providerDisplayName: "Pi",
     };
-    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toEqual([
-      candidate,
+    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toMatchObject([
+      { candidate },
     ]);
   });
 
@@ -63,7 +65,9 @@ describe("rankComposerModelMentions", () => {
       { id: "cyrillic", name: "Х\u0308уз", driverKind: "pi", providerDisplayName: "Pi" },
     ];
     const rankAccented = (query: string) =>
-      rankComposerModelMentions(accented, query, (model) => model).map((model) => model.id);
+      rankComposerModelMentions(accented, query, (model) => model).map(
+        ({ candidate }) => candidate.id,
+      );
     expect(rankAccented("cafe\u0301")).toEqual(["cafe"]);
     expect(rankAccented("уз")).toEqual([]);
   });
