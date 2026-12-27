@@ -9,13 +9,14 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import { openPullRequestQuestion } from "../components/pullRequest/usePullRequestActions";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
@@ -29,7 +30,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { startFollowingWorkspaceDefaults } from "./followWorkspaceDefaults";
 import { moveDraftToProject, switchDraftProject } from "./moveDraftToProject";
-import { openScopedNewThread, readNewThreadProject } from "./newThreadProject";
+import * as newThreadProject from "./newThreadProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -89,6 +90,27 @@ beforeEach(() => {
   useComposerDraftStore.getState().setProjectDraftThreadId(currentRef, draftId);
 });
 
+it.each([false, true])(
+  "routes PR questions to the project default unless a machine was picked (%s)",
+  async (picked) => {
+    const preferred = scopeProjectRef(EnvironmentId.make("remote"), added.id);
+    using _preferred = vi
+      .spyOn(newThreadProject, "readNewThreadProjectRef")
+      .mockReturnValue(preferred);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(draftId, "Existing notes");
+    const open = vi
+      .fn<NewThreadHandler>()
+      .mockResolvedValue({ draftId, threadId: ThreadId.make("question") });
+    await openPullRequestQuestion(open, currentRef, picked, { prompt: "Explain the change" });
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      ...(picked ? [currentRef, { environmentSelection: "manual" }] : [preferred]),
+    );
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Existing notes\n\nExplain the change");
+    expect(readPendingWorkspaceDefault(draftId)).toBeNull();
+  },
+);
+
 it("keeps the machine filter when an older registration identifies the repository", async () => {
   const older = {
     ...added,
@@ -105,7 +127,7 @@ it("keeps the machine filter when an older registration identifies the repositor
   });
   using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
   const open = vi.fn<NewThreadHandler>().mockResolvedValue(null);
-  await openScopedNewThread(open, addedRef, new Set([remote.environmentId]));
+  await newThreadProject.openScopedNewThread(open, addedRef, new Set([remote.environmentId]));
   expect(open).toHaveBeenCalledWith(addedRef, { environmentSelection: "filter" });
 });
 
@@ -145,7 +167,7 @@ describe("moveDraftToProject", () => {
         });
         expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this");
       }
-      expect(readNewThreadProject(local)).toBe(remote);
+      expect(newThreadProject.readNewThreadProject(local)).toBe(remote);
     },
   );
 
