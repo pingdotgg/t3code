@@ -211,6 +211,12 @@ const checkInput = new RegExp(
   `${generatedInput.source}|${declarationInput.source}|${envInput.source}`,
 );
 const inNodeModules = /(^|\/)node_modules\//;
+// Astro regenerates these declarations before checking them. Counting its own
+// outputs as inputs prevents a fresh worktree's first pass from being cached.
+const astroOutputs = new Set([
+  "apps/marketing/.astro/content.d.ts",
+  "apps/marketing/.astro/types.d.ts",
+]);
 
 const INPUT_CATEGORY_LABELS = {
   tracked: "tracked files",
@@ -269,6 +275,7 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
   }
   // A nested repository is listed by its directory, as the old pathspecs listed it.
   return files
+    .filter((file) => !astroOutputs.has(file))
     .filter((file) => !inNodeModules.test(file) && (file.endsWith("/") || checkInput.test(file)))
     .sort();
 });
