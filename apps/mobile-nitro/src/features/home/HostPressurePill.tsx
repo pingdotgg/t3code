@@ -12,6 +12,7 @@ import {
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
+  type AskToMoveRetry,
   askThreadToMove,
   hostPressureMoveRequest,
 } from "@t3tools/client-runtime/host-pressure-relief";
@@ -524,12 +525,12 @@ function AskToMove(props: {
   const theme = useTheme();
   const m = useMessages();
   const [asking, setAsking] = useState(false);
-  const ask = async (alreadyStopped = false) => {
+  const ask = async (retry?: AskToMoveRetry) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread: props.thread,
       request: props.request,
-      alreadyStopped,
+      retry,
       messageId: MessageId.make(randomUUID()),
       creationSource: "mobile",
       interruptTurn: (target) =>
@@ -542,7 +543,7 @@ function AskToMove(props: {
         }),
     });
     setAsking(false);
-    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "already-asking") return;
     if (outcome.kind === "failed") {
       // A stopped thread soon leaves the warning, and its button with it.
       const again = await confirm({
@@ -550,7 +551,7 @@ function AskToMove(props: {
         message: errorDisplayMessage(outcome.error, mNow) ?? "",
         confirmText: mNow(msg("Try again")),
       });
-      if (again) void ask(outcome.stopped);
+      if (again) void ask(outcome.retry);
       return;
     }
     props.onAsked();

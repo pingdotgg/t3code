@@ -16,8 +16,9 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  type AskToMoveRetry,
   askThreadToMove,
   hostPressureMoveRequest,
 } from "@t3tools/client-runtime/host-pressure-relief";
@@ -281,30 +282,30 @@ function AskToMove(props: {
   });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [asking, setAsking] = useState(false);
-  const askToMove = async (alreadyStopped = false) => {
+  const askToMove = async (retry?: AskToMoveRetry) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread,
       request,
-      alreadyStopped,
+      retry,
       messageId: newMessageId(),
       creationSource: "web",
       interruptTurn,
       startTurn,
     });
     setAsking(false);
-    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "already-asking") return;
     if (outcome.kind === "failed") {
       // A stopped thread soon leaves the warning, and its button with it.
       const id = toastManager.add({
         type: "error",
         title: m(outcome.title),
-        description: thrownErrorMessage(outcome.error, m) ?? undefined,
+        description: errorDisplayMessage(outcome.error, m) ?? undefined,
         actionProps: {
           children: m(msg("Try again")),
           onClick: () => {
             toastManager.close(id);
-            void askToMove(outcome.stopped);
+            void askToMove(outcome.retry);
           },
         },
       });

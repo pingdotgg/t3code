@@ -12,6 +12,7 @@ import {
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
+  type AskToMoveRetry,
   askThreadToMove,
   hostPressureMoveRequest,
 } from "@t3tools/client-runtime/host-pressure-relief";
@@ -448,26 +449,26 @@ function AskToMove(props: {
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
   const [asking, setAsking] = useState(false);
-  const ask = async (alreadyStopped = false) => {
+  const ask = async (retry?: AskToMoveRetry) => {
     setAsking(true);
     const outcome = await askThreadToMove({
       thread: props.thread,
       request: props.request,
-      alreadyStopped,
+      retry,
       messageId: MessageId.make(uuidv4()),
       creationSource: "mobile",
       interruptTurn,
       startTurn,
     });
     setAsking(false);
-    if (outcome.kind === "cancelled") return;
+    if (outcome.kind === "already-asking") return;
     if (outcome.kind === "failed") {
       // A stopped thread soon leaves the warning, and its button with it.
       void Dialog.confirm({
         title: m(outcome.title),
         message: errorDisplayMessage(outcome.error, m) ?? undefined,
         confirmText: gt`Try again`,
-        onConfirm: () => void ask(outcome.stopped),
+        onConfirm: () => void ask(outcome.retry),
       });
       return;
     }
