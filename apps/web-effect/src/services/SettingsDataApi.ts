@@ -62,6 +62,7 @@ import * as Redacted from "effect/Redacted";
 import * as Struct from "effect/Struct";
 
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { visibleModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 
 import * as DataResourceMonitorApi from "./settings/DataResourceMonitorApi.ts";
@@ -107,6 +108,7 @@ const DATA_SETTINGS_KEYS = [
   "promptSuggestionsEnabled",
   "agentFeedback",
   "projectSettingsOverrides",
+  "providerModelPreferences",
 ] as const;
 
 /** The server settings the Projects/Threads/Worktrees/Maintenance sections read. */
@@ -447,6 +449,28 @@ export const DataModelOption = Schema.Struct({
   isLegacy: Schema.optional(Schema.Boolean),
 });
 export type DataModelOption = typeof DataModelOption.Type;
+
+/**
+ * A settings picker's models, less the ones Settings hides, in its order, as apps/web's. `kept`
+ * stays listed though hidden, for a saved choice made before it was hidden.
+ */
+export const visibleDataModels = (
+  models: ReadonlyArray<DataModelOption>,
+  preferences: ServerSettings["providerModelPreferences"] | undefined,
+  kept: { readonly instanceId: ProviderInstanceId; readonly model: string } | null,
+): ReadonlyArray<DataModelOption> => {
+  if (preferences == null) return models;
+  const providers = [...new Set(models.map(({ provider }) => provider))];
+  return providers.flatMap((provider) =>
+    visibleModelsForProviderInstance(
+      models.flatMap((option) =>
+        option.provider === provider ? [{ ...option, slug: option.model }] : [],
+      ),
+      preferences[provider],
+      kept?.instanceId === provider ? kept.model : null,
+    ).map(({ slug: _, ...option }) => option),
+  );
+};
 
 /** What picks a new scheduled task's model on one environment, as apps/web reads it. */
 export const DataScheduledTaskModelSource = Schema.Struct({

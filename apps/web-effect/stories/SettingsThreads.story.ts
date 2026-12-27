@@ -14,7 +14,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { scopeProjectKey } from "../src/components/settings/CoreScopeSentence.ts";
 import type { ProjectItem } from "../src/model.ts";
-import { codex, provider } from "../testkit/fixtures/ServerData.ts";
+import { CODEX_ENCODED, codex, provider } from "../testkit/fixtures/ServerData.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
@@ -189,6 +189,78 @@ it.effect(
                     auth: { status: "unauthenticated" },
                   }),
                 ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "the Threads model pickers leave out hidden models, but the fallback picker still lists a saved hidden fallback (#66956)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const inRow = (id: string, name: string | RegExp) =>
+        Locator.inside(Locator.attr("id", id), HtmlLocator.role("button", { name }));
+      const option = (name: string) => HtmlLocator.role("option", { name: `${name}, Codex` });
+      const close = play.keydown(HtmlLocator.label("Search models"), "Escape");
+
+      yield* play.click(inRow("default-model", "GPT-5"));
+      yield* play.expect(option("GPT-5")).toExist();
+      yield* play.expect(option("GPT-5.4")).toHaveCount(0);
+      yield* play.expect(option("GPT-5.5")).toHaveCount(0);
+      yield* close;
+
+      yield* play.click(inRow("fallback-model", "GPT-5.4"));
+      yield* play.expect(option("GPT-5")).toExist();
+      yield* play.expect(option("GPT-5.4")).toExist();
+      yield* play.expect(option("GPT-5.5")).toHaveCount(0);
+      yield* close;
+
+      yield* play.click(inRow("text-generation-model", "GPT-5"));
+      yield* play.expect(option("GPT-5")).toExist();
+      yield* play.expect(option("GPT-5.5")).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/threads",
+            primary: {
+              serverConfig: {
+                providers: [
+                  provider({
+                    ...CODEX_ENCODED,
+                    models: [
+                      { slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null },
+                      { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null },
+                      { slug: "gpt-5.5", name: "GPT-5.5", isCustom: false, capabilities: null },
+                    ],
+                  }),
+                ],
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  defaultModelSelection: {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5",
+                  },
+                  fallbackModelSelection: {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5.4",
+                  },
+                  textGenerationModelSelection: {
+                    instanceId: ProviderInstanceId.make("codex"),
+                    model: "gpt-5",
+                  },
+                  providerModelPreferences: {
+                    [ProviderInstanceId.make("codex")]: {
+                      hiddenModels: ["gpt-5.4", "gpt-5.5"],
+                      modelOrder: [],
+                    },
+                  },
+                },
               },
             },
           }),

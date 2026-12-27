@@ -573,6 +573,8 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         readonly triggerLabel?: string | undefined;
         readonly showOptions: boolean;
         readonly models?: ReadonlyArray<SettingsDataApi.DataModelOption>;
+        /** A saved choice the list keeps though Settings hid it later. */
+        readonly kept?: ModelSelection | null;
         readonly offerSetup?: "agents" | "textGeneration";
       },
     ) => {
@@ -588,7 +590,11 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
           label: options.label,
           value: { instanceId: selection.instanceId, model: selection.model },
           ...(options.triggerLabel === undefined ? {} : { triggerLabel: options.triggerLabel }),
-          models: options.models ?? model.models,
+          models: SettingsDataApi.visibleDataModels(
+            options.models ?? model.models,
+            settings.providerModelPreferences,
+            options.kept ?? null,
+          ),
           optionValues: selectionOptions(selection),
           showOptions: options.showOptions,
           ...(options.offerSetup === undefined ? {} : { offerSetup: options.offerSetup }),
@@ -722,6 +728,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                       ? m(msg({ context: "no fallback model" })`None`)
                       : undefined,
                   showOptions: settings.fallbackModelSelection !== null,
+                  kept: settings.fallbackModelSelection,
                 }),
               }),
           Settings.Row(h, {

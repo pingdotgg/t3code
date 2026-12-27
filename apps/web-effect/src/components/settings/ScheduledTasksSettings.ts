@@ -50,7 +50,6 @@ import {
   SCHEDULED_TASK_SEND_MODES,
 } from "@t3tools/client-runtime/scheduled-task-send-mode";
 import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
-import { visibleModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import {
   AlarmClock,
   ArrowRight,
@@ -629,28 +628,17 @@ const withBoundModel = (draft: TaskDraft, shells: ShellState | null): TaskDraft 
     : { ...draft, modelInstanceId: thread.provider, model: thread.model };
 };
 
-/**
- * The picker's models, less the ones Settings hides, in its order, as apps/web's; the task's own
- * model stays listed though hidden after it was picked.
- */
+/** The picker's models as apps/web's; the task's own model stays listed though hidden after it was picked. */
 const pickerModels = (
   models: ReadonlyArray<SettingsDataApi.DataModelOption>,
   source: SettingsDataApi.DataScheduledTaskModelSource | null,
   kept: TaskDraft,
-): ReadonlyArray<SettingsDataApi.DataModelOption> => {
-  const preferences = source?.settings.providerModelPreferences;
-  if (preferences == null) return models;
-  const providers = [...new Set(models.map(({ provider }) => provider))];
-  return providers.flatMap((provider) =>
-    visibleModelsForProviderInstance(
-      models.flatMap((option) =>
-        option.provider === provider ? [{ ...option, slug: option.model }] : [],
-      ),
-      preferences[provider],
-      kept.modelInstanceId === provider ? kept.model : null,
-    ).map(({ slug: _, ...option }) => option),
+): ReadonlyArray<SettingsDataApi.DataModelOption> =>
+  SettingsDataApi.visibleDataModels(
+    models,
+    source?.settings.providerModelPreferences,
+    kept.modelInstanceId === null ? null : { instanceId: kept.modelInstanceId, model: kept.model },
   );
-};
 
 export const ScheduledTasksSettings = Html.component({
   name: "ScheduledTasksSettings",
