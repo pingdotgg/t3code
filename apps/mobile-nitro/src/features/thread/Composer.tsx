@@ -787,13 +787,17 @@ export const Composer = memo(function Composer(props: {
     setTrigger((current) => (sameComposerTrigger(current, next) ? current : next));
   };
 
+  const pendingEditorSync = useRef(false);
   const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+    pendingEditorSync.current = hasQueuedDictationSend(composerKey) && text !== "";
+    if (!pendingEditorSync.current) {
+      editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
+    }
   };
   // A send can end after this composer closed, or while it shows another draft, such as a queued
   // message being edited. Then the text goes where the draft is now.
@@ -1056,6 +1060,12 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
+  // A successful send clears the draft. Only a cancelled or blocked send needs to show it.
+  useLayoutEffect(() => {
+    if (!pendingEditorSync.current || dictation.sendQueued || sendInFlight) return;
+    const range = selection.current;
+    latestReplaceDraft.current(draftRef.current, range?.start, range?.end);
+  }, [dictation.sendQueued, sendInFlight, pendingEditorSync, selection]);
   const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
@@ -1166,7 +1176,9 @@ export const Composer = memo(function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  const dictationBusy = phase === "preparing" || transcribing;
+  // An empty text field says it is transcribing; otherwise the mic shows it.
+  const fieldShowsDictation = transcribing && draft === "";
+  const micBusy = phase === "preparing" || (transcribing && !fieldShowsDictation);
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1578,7 +1590,11 @@ export const Composer = memo(function Composer(props: {
     ? props.run?.approvals[0]?.supportsFeedback
       ? m(msg("Send feedback to decline this request"))
       : m(msg("Send a message to decline and redirect the agent"))
-    : (props.placeholder ?? m(msg("Ask anything")));
+    : fieldShowsDictation
+      ? dictation.rawAudio
+        ? m(msg("Saving…"))
+        : m(msg("Transcribing…"))
+      : (props.placeholder ?? m(msg("Ask anything")));
   const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
   const advisory =
@@ -1588,6 +1604,7 @@ export const Composer = memo(function Composer(props: {
       : null;
   const offeredPromptSuggestion =
     draft.length === 0 &&
+    !dictating &&
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
@@ -1809,7 +1826,7 @@ export const Composer = memo(function Composer(props: {
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
-            dictationBusy
+            phase === "preparing" || transcribing
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
@@ -1818,8 +1835,8 @@ export const Composer = memo(function Composer(props: {
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
-          enabled={!dictation.sendQueued && (recording || editable)}
-          busy={dictationBusy}
+          enabled={recording ? !dictation.sendQueued : editable && !dictating}
+          busy={micBusy}
         />
       ) : null}
       {dictating ? (
@@ -1827,7 +1844,6 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSendDictation}
-          busy={dictation.sendQueued}
           onSend={sendDictation}
         />
       ) : showStop ? (
@@ -1854,8 +1870,8 @@ export const Composer = memo(function Composer(props: {
         <SendButton
           presentation={presentation}
           large={usesLargeControls}
-          enabled={canSend}
-          busy={dictation.sendQueued || sendInFlight}
+          enabled={canSend && !dictation.sendQueued}
+          busy={sendInFlight}
           onSend={(followUp) => void send(followUp)}
         />
       )}
@@ -1924,7 +1940,7 @@ export const Composer = memo(function Composer(props: {
         onExpandSkill={menuExpandSkill}
         onAddSecret={canAddSecret ? addSecret : null}
       />
-      {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {recording ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -2102,6 +2118,7 @@ export const Composer = memo(function Composer(props: {
                   };
                 }}
                 onChange={(state) => {
+                  if (pendingEditorSync.current) return;
                   // Mobile has no Tab key; a leading space has no other use in an empty draft.
                   if (
                     offeredPromptSuggestion !== null &&

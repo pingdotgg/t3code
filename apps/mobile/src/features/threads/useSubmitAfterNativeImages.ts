@@ -1,11 +1,13 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 
+type Submit = (followUp?: ActiveTurnComposerAction) => void | Promise<void>;
 type HeldSend = { readonly followUp?: ActiveTurnComposerAction };
 type PasteState = {
   readonly pendingImages: number;
   readonly pendingText: number;
   readonly released: HeldSend | null;
+  readonly beforeDictation?: string;
 };
 
 // Each native callback and asynchronous completion keeps the queue of its original draft.
@@ -17,10 +19,11 @@ function createPasteQueue() {
   let failed = false;
   let failures = 0;
   let held: HeldSend | null = null;
+  let beforeDictation: string | undefined;
   let snapshot: PasteState = { pendingImages, pendingText, released: null };
   const listeners = new Set<() => void>();
   const update = () => {
-    snapshot = { pendingImages, pendingText, released: pending ? null : held };
+    snapshot = { pendingImages, pendingText, released: pending ? null : held, beforeDictation };
     for (const notify of listeners) notify();
   };
   const begin = (count: number) => {
@@ -36,6 +39,7 @@ function createPasteQueue() {
     pending -= count;
     if (!pending && (failed || missingImages > 0)) {
       failures++;
+      beforeDictation = undefined;
       held = null;
     }
     update();
@@ -59,11 +63,12 @@ function createPasteQueue() {
         finish(1, success);
       };
     },
-    afterDictation: (followUp?: ActiveTurnComposerAction) => {
+    afterDictation: (followUp?: ActiveTurnComposerAction, editorText?: string) => {
       // An accepted paste can start and fail entirely between the tap and transcription.
       const previousFailures = failures;
       return () => {
         if (failures !== previousFailures) return;
+        beforeDictation = editorText;
         held = { followUp };
         update();
       };
@@ -81,10 +86,17 @@ function createPasteQueue() {
       held = { followUp };
       return true;
     },
-    take: (send: HeldSend) => {
-      if (held !== send || pending) return false;
+    submit: async (send: HeldSend, onSubmit: Submit) => {
+      if (held !== send || pending) return;
       held = null;
-      return true;
+      try {
+        await onSubmit(send.followUp);
+      } finally {
+        if (!held && beforeDictation !== undefined) {
+          beforeDictation = undefined;
+          update();
+        }
+      }
     },
     beginImages: (count: number) => {
       pendingImages += count;
@@ -103,7 +115,7 @@ export function useSubmitAfterNativeImages(props: {
   readonly readResetGeneration: () => number;
   readonly blocked: boolean;
   readonly onPasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onSubmit: (followUp?: ActiveTurnComposerAction) => void;
+  readonly onSubmit: Submit;
 }) {
   const { draftKey } = props;
   const generation = props.readResetGeneration();
@@ -111,13 +123,10 @@ export function useSubmitAfterNativeImages(props: {
   const [current, setCurrent] = useState(initial);
   if (current.draftKey !== draftKey || current.generation !== generation) setCurrent(initial());
   const { queue } = current;
-  const { pendingImages, pendingText, released } = useSyncExternalStore(
-    queue.subscribe,
-    queue.snapshot,
-  );
+  const snapshot = useSyncExternalStore(queue.subscribe, queue.snapshot);
+  const { released } = snapshot;
   const sendReleased = useEffectEvent((send: HeldSend) => {
-    if (generation === props.readResetGeneration() && queue.take(send))
-      props.onSubmit(send.followUp);
+    if (generation === props.readResetGeneration()) void queue.submit(send, props.onSubmit);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
   useEffect(() => {
@@ -125,8 +134,7 @@ export function useSubmitAfterNativeImages(props: {
   }, [released, props.blocked]);
   return {
     ...queue,
-    pendingImages,
-    pendingText,
+    ...snapshot,
     pasteImages: (uris: ReadonlyArray<string>) => {
       const finish = queue.beginImages(uris.length);
       return props.onPasteImages(uris).then(finish, () => finish(false));

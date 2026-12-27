@@ -2539,7 +2539,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
-    (speechInput.preparing ? gt`Preparing voice input` : null);
+    (speechInput.preparing
+      ? gt`Preparing voice input`
+      : speechInput.sendPending
+        ? gt`Sending when ready`
+        : null);
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
@@ -2555,8 +2559,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
-  const dictationLevelFloats =
-    speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
+  const dictationLevelFloats = speechInput.state.phase === "recording";
+  // An empty text field says it is transcribing; otherwise the mic shows it.
+  const fieldDictationStatus =
+    speechInput.state.phase === "transcribing" &&
+    (activePendingProgress ? activePendingProgress.customAnswer : prompt) === ""
+      ? speechInput.rawAudio
+        ? gt`Saving…`
+        : gt`Transcribing…`
+      : null;
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
@@ -2579,7 +2590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerDictationLevelPill
         ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live={speechInput.state.phase === "recording"}
+        live
       />
     </div>
   ) : null;
@@ -2611,6 +2622,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             floatingStatus
             download={speechDownload}
             state={speechInput.state}
+            statusInField={fieldDictationStatus !== null}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
@@ -5221,7 +5233,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       {offeredPromptSuggestion}
                     </span>
                   ) : (
-                    gt`Ask anything...`
+                    (fieldDictationStatus ?? gt`Ask anything...`)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
@@ -5411,7 +5423,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     citationVoiceDraft={citationVoiceDraft}
                     onPaste={onComposerPasteStable}
                     placeholder={
-                      isComposerApprovalState
+                      fieldDictationStatus ??
+                      (isComposerApprovalState
                         ? activePendingApproval?.supportsFeedback
                           ? gt`Send feedback to decline this request`
                           : gt`Send a message to decline and redirect the agent`
@@ -5425,7 +5438,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER)))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
