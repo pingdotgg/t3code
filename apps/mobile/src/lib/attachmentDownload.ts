@@ -321,8 +321,7 @@ export async function downloadAttachmentForPreview(input: {
       }
     } else if (input.background && Platform.OS === "ios") {
       const task = File.createDownloadTask(input.url, cached.file, {
-        // iOS retries a background download for a week, but signed media links last an hour.
-        signal: AbortSignal.any([input.signal, AbortSignal.timeout(60 * 60_000)]),
+        signal: input.signal,
         deferBackgroundSessionCompletion: true,
       });
       // iOS may suspend the app again after this. It rejects if the download failed.

@@ -6,12 +6,9 @@ public final class T3MediaDownload: NSObject, URLSessionDownloadDelegate {
   public static let shared = T3MediaDownload()
   private static let identifier = "\(Bundle.main.bundleIdentifier ?? "T3UIKit").media-download"
 
-  private lazy var session: URLSession = {
-    let configuration = URLSessionConfiguration.background(withIdentifier: Self.identifier)
-    // iOS retries a background download for a week, but signed media links last an hour.
-    configuration.timeoutIntervalForResource = 60 * 60
-    return URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
-  }()
+  private lazy var session = URLSession(
+    configuration: .background(withIdentifier: Self.identifier), delegate: self,
+    delegateQueue: .main)
   private var downloads: [URLSessionTask: CheckedContinuation<(URL, URLResponse), Error>] = [:]
   /// Finished downloads whose caller has not called `endProcessing()` yet.
   private var processing = 0
