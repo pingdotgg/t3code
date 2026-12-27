@@ -482,6 +482,31 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  // regression: #67066 a saved token outranks GH_TOKEN and the gh login, so neither replaces it
+  it.effect("points at Settings when GitHub refuses the token saved there", () => {
+    const { layer } = harness({
+      remotes,
+      credential: (host) =>
+        Effect.succeed({
+          host,
+          token: Redacted.make("expired"),
+          source: "settings" as const,
+          fingerprint: "fp",
+        }),
+      graphql: () => new Response(encodeJson({ message: "Bad credentials" }), { status: 401 }),
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const refused = yield* gh
+        .listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open", limit: 1 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("500 millis");
+      const error = yield* Fiber.join(refused);
+      assert.strictEqual(error.reason, "unauthenticated");
+      assert.include(error.detail, "token saved in Settings");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names why GitHub would not open a pull request", () => {
     let refusal: GitHubRequestPolicy.GitHubApiError =
       new GitHubRequestPolicy.GitHubApiResponseError({
