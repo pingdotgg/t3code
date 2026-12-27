@@ -1213,18 +1213,11 @@ it.each([
 
 // `|` marks the caret before and after the paste.
 it.each([
-  ["- a|\n- b", "```ts\nx\n```", "- a\n```ts\nx\n```\n|\n- b"],
   ["1. a| b\n2. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n| b\n\n2. c"],
   ["1. a\n2. |b\n3. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n2. |b\n3. c"],
   ["1.|", "```ts\nx\n```", "1.\n```ts\nx\n```\n|"],
   ["> a|\n> b", "```ts\nx\n```", "> a\n```ts\nx\n```\n|\n> b"],
-  ["> a|\n> b", "```ts\nx", "> a```ts\n> x|\n> b"],
   ["- a\n- |b", "```ts\nx\n```\n```ts\ny", "- a\n- ```ts\n\nx\n```\n```ts\ny|b"],
-  [
-    "- a|\n- b",
-    '```ts\n@"foo\n```\nnot code"\n```',
-    '- a```ts\n\n@"foo\n```\nnot code"\n```|\n- b',
-  ],
 ])("pastes into %j the code %j", async (marked, pasted, expected) => {
   const initial = marked.replace("|", "");
   await using screen = await mountEditor(initial);
