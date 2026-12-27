@@ -256,6 +256,43 @@ describe("queued message file edits", () => {
     },
   );
 
+  it.each([
+    {
+      edit: "added text",
+      sent: true,
+      text: "Original message and more",
+      result: "added",
+      kept: "and more",
+    },
+    {
+      edit: "rewritten text",
+      sent: true,
+      text: "Another message",
+      result: "kept",
+      kept: "Another message",
+    },
+    {
+      edit: "added text to a removed message",
+      sent: false,
+      text: "Original message and more",
+      result: "kept",
+      kept: "Original message and more",
+    },
+  ])("does not offer a sent original again after $edit", ({ sent, text, result, kept }) => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(editTarget, text);
+    expect(
+      recoverQueuedMessageEdit({
+        editTarget,
+        threadTarget,
+        originalText: "Original message",
+        originalReplyTo: null,
+        originalSent: sent,
+      }),
+    ).toBe(result);
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe(kept);
+  });
+
   it("adds an edit that is only text after a separate draft", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadTarget, "Separate draft");
@@ -295,13 +332,13 @@ describe("queued message file edits", () => {
     expect(movedPreparingImageThread(preparing)).toEqual(threadTarget);
   });
 
-  it("does not move an edit onto a thread draft holding only a preparing screenshot", () => {
+  it("adds a text edit beside a screenshot still preparing in the thread draft", () => {
     const store = useComposerDraftStore.getState();
     store.setPrompt(editTarget, "Edited message");
     const preparing = { id: "image:thread", name: "shot.png", file: image.file, hidden: false };
     addPreparingComposerImages(composerTargetKey(threadTarget), [preparing]);
-    expect(recoverQueuedMessageEdit(originalMessage)).toBe("discarded");
-    expect(store.getComposerDraft(threadTarget)).toBeNull();
+    expect(recoverQueuedMessageEdit(originalMessage)).toBe("kept");
+    expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Edited message");
     expect(getPreparingComposerImages(composerTargetKey(threadTarget))).toEqual([preparing]);
   });
 });

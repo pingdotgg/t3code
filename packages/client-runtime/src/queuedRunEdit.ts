@@ -7,6 +7,7 @@ import type { M } from "gt-i18n";
  */
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
@@ -81,6 +82,20 @@ export function queuedRunEditBlockedReason(
     : null;
 }
 
+/**
+ * What an edit added after a message whose original text was already sent, so the composer does not
+ * offer that text again. Null when it must stay whole: a fragment of a rewrite, or words put before
+ * or inside the message, make no sense alone, and an addition can lean on a chip in the original.
+ */
+export function queuedEditAddition(originalText: string, editedText: string): string | null {
+  const original = originalText.trim();
+  const edited = editedText.trim();
+  if (original.length === 0 || !edited.startsWith(original)) return null;
+  if (edited === original) return "";
+  if (collectComposerContextReferences(original).length > 0) return null;
+  return /^[,.;:!?]*\s+(\S[^]*)$/u.exec(edited.slice(original.length))?.[1] ?? null;
+}
+
 /** The records a save sends, where an annotation no longer names a screenshot the edit removed. */
 export function withoutRemovedScreenshots(
   records: ReadonlyArray<ComposerContextRecord>,
@@ -130,7 +145,7 @@ interface ExitWatch<E> {
   readonly runId: RunId;
   readonly setHold: SetQueuedRunEditHold;
   readonly hold: HoldState;
-  readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+  readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
   cancel: (() => void) | null;
 }
 
@@ -218,7 +233,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       const edit = get(threadKey);
       if (edit === null || edit.runId !== watch.runId) return;
       write(threadKey, null);
-      watch.onRunLeftQueue(threadKey, edit);
+      const left = runs?.find((run) => run.id === watch.runId);
+      watch.onRunLeftQueue(threadKey, edit, left !== undefined && left.status !== "cancelled");
     };
     watch.cancel = registry.subscribe(watch.runs, check);
     check(registry.get(watch.runs));
@@ -247,7 +263,8 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       watch: {
         readonly runs: QueuedRunsAtom;
         readonly setHold: SetQueuedRunEditHold;
-        readonly onRunLeftQueue: (threadKey: string, edit: E) => void;
+        /** `originalSent` is false when the run was removed, or steered into another run. */
+        readonly onRunLeftQueue: (threadKey: string, edit: E, originalSent: boolean) => void;
       },
     ): boolean {
       if (isSaving(threadKey)) return false;

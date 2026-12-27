@@ -1,3 +1,4 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -433,10 +434,13 @@ it("attaches a document pasted on iOS under its original name, within the server
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), continueInDraft: () => {} },
+}));
 vi.mock("./threads.ts", () => ({
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
+    holdQueuedRunForEdit: { label: "hold", run: () => Effect.succeed(AsyncResult.success(true)) },
     editQueuedRun: {
       run: (_: unknown, { input }: { input: EditQueuedRunInput }) =>
         Effect.sync(() => {

@@ -483,11 +483,12 @@ export function useQueuedRunEdit(input: {
         // its connection and with it the hold. What was typed or is still being
         // said goes on in the thread's own draft. Edits outlive navigation, so
         // the toast is unscoped and names the thread: the user may be anywhere.
-        onRunLeftQueue: (_, edit) => {
+        onRunLeftQueue: (_, edit, originalSent) => {
           const editTarget = queuedRunEditDraftId(routeThreadRef, edit.runId);
           const recovery = recoverQueuedMessageEdit({
             editTarget,
             threadTarget: threadDraftTarget,
+            originalSent,
             originalText: edit.originalText,
             ...(edit.originalModelSelection
               ? { originalModelSelection: edit.originalModelSelection }
@@ -515,17 +516,29 @@ export function useQueuedRunEdit(input: {
           toastManager.add(
             stackedThreadToast({
               type: recovery === "discarded" ? "warning" : "info",
-              title: m(msg("Queued message is no longer queued")),
+              title: !originalSent
+                ? m(msg("Queued message is no longer queued"))
+                : title === undefined
+                  ? m(msg("The original message was already sent"))
+                  : m(msg`The original message in “${{ title }}” was already sent`),
               description:
                 recovery === "clean"
                   ? m(msg("Your recording continues in the composer."))
-                  : title === undefined
-                    ? recovery === "kept"
-                      ? m(msg("Your unsaved edit was kept in the composer."))
-                      : m(msg("Your unsaved edit was discarded."))
-                    : recovery === "kept"
-                      ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
-                      : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
+                  : recovery === "added"
+                    ? m(msg("Only what you added is in the composer."))
+                    : recovery === "kept" && originalSent
+                      ? m(
+                          msg(
+                            "Your full edited version is in the composer. Sending it repeats the message.",
+                          ),
+                        )
+                      : title === undefined
+                        ? recovery === "kept"
+                          ? m(msg("Your unsaved edit was kept in the composer."))
+                          : m(msg("Your unsaved edit was discarded."))
+                        : recovery === "kept"
+                          ? m(msg`Your unsaved edit in “${{ title }}” was kept in the composer.`)
+                          : m(msg`Your unsaved edit in “${{ title }}” was discarded.`),
             }),
           );
         },

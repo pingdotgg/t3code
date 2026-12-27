@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedEditAddition,
   queuedRunEditHoldsIdleAgent,
   resolveQueuedEditExit,
   type QueuedRunStatus,
@@ -26,6 +27,7 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
     createHoldId: () => `hold-${++holdCount}`,
   });
   const holds: string[] = [];
+  const sentOriginals: boolean[] = [];
   const exits: Array<{ threadKey: string; text: string }> = [];
   const begin = (runId = RUN) =>
     store.begin(
@@ -34,16 +36,33 @@ function setup(initialRuns: ReadonlyArray<QueuedRunStatus> | null = queued()) {
       {
         runs,
         setHold: (holdId, held) => holds.push(`${held ? "hold" : "release"} ${runId} ${holdId}`),
-        onRunLeftQueue: (threadKey, edit) => exits.push({ threadKey, text: edit.text }),
+        onRunLeftQueue: (threadKey, edit, originalSent) => {
+          exits.push({ threadKey, text: edit.text });
+          sentOriginals.push(originalSent);
+        },
       },
     );
-  return { registry, runs, store, exits, holds, begin };
+  return { registry, runs, store, exits, holds, sentOriginals, begin };
 }
 
 describe("resolveQueuedEditExit", () => {
   it("keeps a changed edit only when the thread draft can take it", () => {
     expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: true })).toBe("kept");
     expect(resolveQueuedEditExit({ editChanged: true, fitsThreadDraft: false })).toBe("discarded");
+  });
+});
+
+describe("queuedEditAddition", () => {
+  it.each([
+    ["Fix the bug", "Fix the bug and add a test", "and add a test"],
+    ["Fix the bug", "Fix the bug.\n\nThen bump the version ", "Then bump the version"],
+    ["Fix the bug", "Fix the bug ", ""],
+    ["Fix the bug", "Fix the bugs", null],
+    ["Deploy", "Do not deploy", null],
+    ["Deploy", "Only then Deploy", null],
+    ["", "New text", null],
+  ])("of %j edited to %j is %j", (original, edited, addition) => {
+    expect(queuedEditAddition(original, edited)).toBe(addition);
   });
 });
 
@@ -57,6 +76,16 @@ describe("makeQueuedRunEditStore", () => {
     registry.set(runs, queued("running"));
     registry.set(runs, []);
     expect(exits).toEqual([{ threadKey: "env:thread", text: "changed" }]);
+  });
+
+  it.each([
+    ["starting", true],
+    ["cancelled", false],
+  ])("tells a sent message from a removed one (%s)", (status, sent) => {
+    const { registry, runs, sentOriginals, begin } = setup();
+    begin();
+    registry.set(runs, queued(status));
+    expect(sentOriginals).toEqual([sent]);
   });
 
   it("waits while the runs are unknown and treats a vanished run as left", () => {

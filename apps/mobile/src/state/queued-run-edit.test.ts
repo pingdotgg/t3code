@@ -185,7 +185,7 @@ describe("beginQueuedRunEdit", () => {
     appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
     await flushComposerDrafts();
 
-    expect(getComposerDraftSnapshot(threadKey).text).toBe("original");
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("");
     expect(paste.signal.aborted).toBe(false);
     expect(paste.draftKey()).toBe(threadKey);
     paste.finish();

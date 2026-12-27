@@ -3,6 +3,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
+  queuedEditAddition,
   resolveQueuedEditExit,
   withoutRemovedScreenshots,
 } from "@t3tools/client-runtime/queued-run-edit";
@@ -376,15 +377,21 @@ function discardEditDraft(ref: ThreadRef, runId: RunId) {
  * the hold. A changed edit moves into the thread's own draft when that is empty, or follows it when
  * it is only text, and is dropped otherwise; the message keeps its own attachments either way.
  */
-function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
+function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit, originalSent: boolean) {
   const key = threadKey(ref);
   const editKey = queuedEditDraftKey(key, edit.runId);
   const draft = readComposerDraft(editKey);
   const attachments = readDraftAttachments(editKey);
   const threadDraft = readComposerDraft(key);
   // The started message keeps its own attachments, so their chips must not follow the edit back.
-  const recoveredText = withoutAttachmentChips(draft.text, edit);
+  const editedText = withoutAttachmentChips(draft.text, edit);
   const pasting = draftPastePending(editKey);
+  const addition = originalSent
+    ? queuedEditAddition(withoutAttachmentChips(edit.originalText, edit), editedText)
+    : null;
+  const addsNothing = addition === "" && attachments.length === 0 && !pasting;
+  // The agent has the original text, so only what the edit added to it goes back.
+  const recoveredText = addition === null || addsNothing ? editedText : addition;
   const threadInUse =
     !isEmptyComposerDraft(threadDraft) ||
     readDraftAttachments(key).length > 0 ||
@@ -394,7 +401,8 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     !pasting &&
     collectComposerContextReferences(recoveredText).length === 0;
   const exit = resolveQueuedEditExit({
-    editChanged: draft.text !== edit.originalText || attachments.length > 0 || pasting,
+    editChanged:
+      (draft.text !== edit.originalText && !addsNothing) || attachments.length > 0 || pasting,
     // A cleared edit has nothing to put back, so it can only be discarded.
     fitsThreadDraft:
       (recoveredText.trim() !== "" || attachments.length > 0 || pasting) &&
@@ -504,7 +512,7 @@ export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
         },
         { reportFailure: false },
       ),
-    onRunLeftQueue: (_key, left) => exitQueuedRunEdit(ref, left),
+    onRunLeftQueue: (_key, left, originalSent) => exitQueuedRunEdit(ref, left, originalSent),
   });
 }
 

@@ -1,3 +1,5 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Effect from "effect/Effect";
 import {
   EnvironmentId,
   MessageId,
@@ -215,7 +217,9 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
+vi.mock("../features/voice/voiceSession.ts", () => ({
+  globalVoiceSession: { cancel: vi.fn(), continueInDraft: () => {} },
+}));
 vi.mock("../i18n/messages.ts", () => ({}));
 vi.mock("./environments.ts", () => ({
   environmentCatalog: {
@@ -236,7 +240,10 @@ vi.mock("./threads.ts", () => ({
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    holdQueuedRunForEdit: { label: "hold", run: () => Effect.succeed(AsyncResult.success(true)) },
+  },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,

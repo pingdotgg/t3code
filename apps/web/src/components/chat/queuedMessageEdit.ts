@@ -1,4 +1,4 @@
-import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
+import { queuedEditAddition, resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   ChatAttachment,
@@ -348,20 +348,16 @@ export function recoverQueuedMessageEdit(input: {
   readonly originalContextRecords?: ReadonlyArray<ComposerContextRecord> | undefined;
   readonly removedExistingAttachment?: boolean;
   readonly existingAttachmentContextIds?: ReadonlyArray<string>;
-}): "kept" | "discarded" | "clean" {
+  /** The agent has the original text, so only what the edit added to it is worth keeping. */
+  readonly originalSent?: boolean;
+}): "kept" | "added" | "discarded" | "clean" {
   const store = useComposerDraftStore.getState();
   const draft = store.getComposerDraft(input.editTarget);
-  const strippedPrompt =
-    draft && (input.existingAttachmentContextIds?.length ?? 0) > 0
-      ? input.existingAttachmentContextIds!.reduce(
-          (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
-          draft.prompt,
-        )
-      : draft?.prompt;
-  const recoveredDraft =
-    draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt
-      ? { ...draft, prompt: strippedPrompt }
-      : draft;
+  const withoutSentAttachments = (text: string) =>
+    (input.existingAttachmentContextIds ?? []).reduce(
+      (prompt, contextId) => removeInlineContextReference(prompt, contextId).prompt,
+      text,
+    );
   const modelSelection = draft?.activeProvider
     ? draft.modelSelectionByProvider[draft.activeProvider]
     : undefined;
@@ -371,6 +367,31 @@ export function recoverQueuedMessageEdit(input: {
   const contextChanged =
     input.originalContextRecords !== undefined &&
     !Equal.equals(draft ? draftContextRecords(draft) : [], input.originalContextRecords);
+  const sentText = withoutSentAttachments(input.originalText);
+  // Chips and a changed reply or attachment belong to the whole message, so those edits stay whole.
+  const addition =
+    input.originalSent === true &&
+    draft !== null &&
+    input.removedExistingAttachment !== true &&
+    Equal.equals(draft.replyTo, input.originalReplyTo) &&
+    draftContextRecords(draft).length === 0
+      ? queuedEditAddition(sentText, withoutSentAttachments(draft.prompt))
+      : null;
+  const addsNothing =
+    addition === "" &&
+    draft?.images.length === 0 &&
+    draft.files.length === 0 &&
+    editPreparingImages === 0;
+  const keepsAddition = addition !== null && !addsNothing;
+  const strippedPrompt = keepsAddition
+    ? addition
+    : draft
+      ? withoutSentAttachments(draft.prompt)
+      : undefined;
+  const recoveredDraft =
+    draft && strippedPrompt !== undefined
+      ? { ...draft, prompt: strippedPrompt, ...(keepsAddition ? { replyTo: null } : {}) }
+      : draft;
   const threadDraft = store.getComposerDraft(input.threadTarget);
   const threadDraftInUse =
     composerDraftHasUserContent(threadDraft) ||
@@ -387,7 +408,9 @@ export function recoverQueuedMessageEdit(input: {
       !Equal.equals(draft?.replyTo ?? null, input.originalReplyTo) ||
       editPreparingImages > 0 ||
       (draft !== null &&
-        (draft.prompt !== input.originalText || draft.images.length > 0 || draft.files.length > 0)),
+        ((draft.prompt !== input.originalText && !addsNothing) ||
+          draft.images.length > 0 ||
+          draft.files.length > 0)),
     // A cleared edit has nothing to put back, so it can only be discarded.
     fitsThreadDraft:
       (composerDraftHasUserContent(recoveredDraft) || editPreparingImages > 0) &&
@@ -408,6 +431,7 @@ export function recoverQueuedMessageEdit(input: {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
     }
+    if (keepsAddition) store.setReplyTo(input.editTarget, null);
     store.moveComposerContent(input.editTarget, input.threadTarget);
     movePreparingComposerImagesToThread(composerTargetKey(input.editTarget), input.threadTarget);
     if (modelChanged)
@@ -420,7 +444,9 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
-  return movedKeys && recovery === "clean" ? "kept" : recovery;
+  if (recovery === "kept" && keepsAddition) return "added";
+  if (movedKeys && recovery === "clean") return input.originalSent ? "added" : "kept";
+  return recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {
