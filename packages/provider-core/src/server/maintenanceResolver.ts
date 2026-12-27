@@ -1148,6 +1148,7 @@ export const resolvePackageManagedProviderMaintenance = Effect.fn(
       latestVersionCacheKey: [
         "npm-global",
         normalizeCommandPath(npmPrefix),
+        normalizeCommandPath(npm),
         packageName,
         environmentCacheKey(context.env),
       ].join("\0"),
@@ -1344,6 +1345,46 @@ const decodeNpmManifest = Schema.decodeUnknownOption(
   ),
 );
 
+function parseNpmCmdShimTarget(wrapper: string): string | null {
+  const lines = wrapper.replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
+  const equals = (actual: string | undefined, expected: string) =>
+    actual?.trim().toLowerCase() === expected;
+  if (
+    !equals(lines[0], "@echo off") ||
+    !equals(lines[1], "goto start") ||
+    !equals(lines[2], ":find_dp0") ||
+    !equals(lines[3], "set dp0=%~dp0") ||
+    !equals(lines[4], "exit /b") ||
+    !equals(lines[5], ":start") ||
+    !equals(lines[6], "setlocal") ||
+    !equals(lines[7], "call :find_dp0")
+  ) {
+    return null;
+  }
+
+  const directTarget = /^"%dp0%\\(node_modules\\[^"%\r\n]+)"\s+%\*$/i.exec(lines[8]?.trim() ?? "");
+  if (lines.length === 9 && directTarget) return directTarget[1] ?? null;
+
+  if (
+    lines.length !== 17 ||
+    lines[8]?.trim() !== "" ||
+    !equals(lines[9], 'if exist "%dp0%\\node.exe" (') ||
+    !equals(lines[10], 'set "_prog=%dp0%\\node.exe"') ||
+    !equals(lines[11], ") else (") ||
+    !equals(lines[12], 'set "_prog=node"') ||
+    !equals(lines[13], "set pathext=%pathext:;.js;=;%") ||
+    !equals(lines[14], ")") ||
+    lines[15]?.trim() !== ""
+  ) {
+    return null;
+  }
+  const progTarget =
+    /^endlocal\s*&\s*goto #_undefined_# 2>nul \|\| title %comspec%\s*&\s*"%_prog%"\s+"%dp0%\\(node_modules\\[^"%\r\n]+)"\s+%\*$/i.exec(
+      lines[16]?.trim() ?? "",
+    );
+  return progTarget?.[1] ?? null;
+}
+
 // NVM for Windows 2.x hard-links each CLI to proxy.exe. Its sibling node shim selects
 // the same version for this working directory, even with a separate install root.
 const resolveNvmWindowsNpmPrefix = Effect.fn("resolveNvmWindowsNpmPrefix")(
@@ -1372,15 +1413,7 @@ const resolveNvmWindowsNpmPrefix = Effect.fn("resolveNvmWindowsNpmPrefix")(
     // The proxy tries .exe before .cmd. A leftover npm wrapper alone cannot prove ownership.
     if (yield* fs.exists(path.join(prefix, base))) return null;
     const wrapper = yield* readWrapperScript(path.join(prefix, `${name}.cmd`));
-    const launch =
-      wrapper
-        .trimEnd()
-        .split(/[\r\n&]/)
-        .at(-1)
-        ?.trim() ?? "";
-    const target = /^(?:"%_prog%"\s+)?"%dp0%\\(node_modules\\[^"%\r\n]+)"\s+%\*$/i.exec(
-      launch,
-    )?.[1];
+    const target = parseNpmCmdShimTarget(wrapper);
     if (!target) return null;
     const pkg = path.join(prefix, "node_modules", ...packageName.split("/"));
     const manifest = Option.getOrNull(

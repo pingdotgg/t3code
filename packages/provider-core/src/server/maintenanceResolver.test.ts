@@ -718,8 +718,20 @@ it.layer(
         NodePath.join(pkg, "package.json"),
         JSON.stringify({ name: "@example/package-tool", bin: { "package-tool": "bin/tool.exe" } }),
       );
-      const launch = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe"   %*\r\n';
-      NodeFS.writeFileSync(wrapper, launch);
+      const launch = '"%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe"   %*';
+      const directWrapper = [
+        "@ECHO off",
+        "GOTO start",
+        ":find_dp0",
+        "SET dp0=%~dp0",
+        "EXIT /b",
+        ":start",
+        "SETLOCAL",
+        "CALL :find_dp0",
+        launch,
+        "",
+      ].join("\r\n");
+      NodeFS.writeFileSync(wrapper, directWrapper);
       const resolve = () =>
         resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
           binaryPath: cli,
@@ -748,15 +760,46 @@ it.layer(
           "@example/package-tool@latest",
         ],
       });
+      expect((yield* resolve()).latestVersionCacheKey).toContain(
+        NodePath.join(prefix, "npm.cmd").replaceAll("\\", "/").toLowerCase(),
+      );
       const shadow = NodePath.join(prefix, "package-tool.exe");
       writeExecutable(shadow);
       expect((yield* resolve()).update).toBeNull();
       NodeFS.unlinkSync(shadow);
-      NodeFS.writeFileSync(wrapper, launch.replace("package-tool", "another-tool"));
+      NodeFS.writeFileSync(wrapper, directWrapper.replace("package-tool", "another-tool"));
       expect((yield* resolve()).update).toBeNull();
-      NodeFS.writeFileSync(wrapper, "  rem " + launch);
+      NodeFS.writeFileSync(wrapper, `  rem ${directWrapper}`);
       expect((yield* resolve()).update).toBeNull();
-      NodeFS.writeFileSync(wrapper, launch);
+      NodeFS.writeFileSync(wrapper, `${directWrapper}exit /b 0\r\n${launch}`);
+      expect((yield* resolve()).update).toBeNull();
+      NodeFS.writeFileSync(
+        wrapper,
+        [
+          "@ECHO off",
+          "GOTO start",
+          ":find_dp0",
+          "SET dp0=%~dp0",
+          "EXIT /b",
+          ":start",
+          "SETLOCAL",
+          "CALL :find_dp0",
+          "",
+          'IF EXIST "%dp0%\\node.exe" (',
+          '  SET "_prog=%dp0%\\node.exe"',
+          ") ELSE (",
+          '  SET "_prog=node"',
+          "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+          ")",
+          "",
+          'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@example\\package-tool\\bin\\tool.exe" %*',
+          "",
+        ].join("\r\n"),
+      );
+      expect((yield* resolve()).update).toMatchObject({
+        executable: NodePath.join(prefix, "npm.cmd"),
+      });
+      NodeFS.writeFileSync(wrapper, directWrapper);
       NodeFS.unlinkSync(cli);
       NodeFS.copyFileSync(proxy, cli);
       expect((yield* resolve()).update).toBeNull();
