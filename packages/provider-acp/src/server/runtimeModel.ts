@@ -57,6 +57,7 @@ export interface AcpToolCallState {
 export interface AcpAgentTerminalState {
   readonly command?: string;
   readonly cwd?: string;
+  readonly omittedOutput?: "projected" | "lost" | undefined;
   readonly output: string;
   /** UTF-8 byte length of `output`, so appending a chunk never re-encodes the buffer. */
   readonly outputBytes: number;
@@ -192,6 +193,7 @@ export function applyAcpAgentTerminalUpdate(
       const { pendingOutputBytes: _pendingOutputBytes, ...withoutPendingOutputBytes } = next;
       next = {
         ...withoutPendingOutputBytes,
+        omittedOutput: undefined,
         ...appendTerminalOutput("", 0, decoded.text),
         ...(decoded.pendingOutputBytes === undefined
           ? {}
@@ -219,52 +221,40 @@ export function applyAcpAgentTerminalUpdate(
 
 // Late patches can follow exit. Eight retained tails share a 10 MiB UTF-8 budget.
 const MAX_RECENT_TERMINALS = 8;
-const MAX_TERMINAL_HISTORY = 256;
-
-const replacesOutput = (update: AcpAgentTerminalUpdate) =>
-  update.sessionUpdate === "terminal_update" &&
-  update.output !== undefined &&
-  (update.output === null || decodeBase64TerminalFrame(update.output.data) !== undefined);
+const HISTORY_LIMIT = 256;
 
 export function makeAcpAgentTerminals() {
-  type Entry = { state: AcpAgentTerminalState; source: "retained" | "projected" | "lost" };
-  const terminals = new Map<string, Entry>();
+  const terminals = new Map<string, AcpAgentTerminalState>();
   const recent = new Map<string, string>();
   const history = new Map<string, string>();
-  let trimAt = MAX_TERMINAL_HISTORY;
+  let trimAt = HISTORY_LIMIT;
 
   function releaseOutput(key: string) {
-    const entry = terminals.get(key)!;
+    const state = terminals.get(key)!;
     // A tool's displayed text no longer covers a suffix we couldn't project.
-    if (entry.source === "retained") entry.source = "projected";
-    else if (entry.state.output) entry.source = "lost";
-    entry.state = { ...entry.state, output: "", outputBytes: 0 };
+    if (state.omittedOutput && !state.output) return;
+    const omittedOutput = state.omittedOutput ? "lost" : "projected";
+    terminals.set(key, { ...state, output: "", outputBytes: 0, omittedOutput });
   }
 
   return {
-    get: (key: string) => terminals.get(key)?.state,
+    get: (key: string) => terminals.get(key),
     update(
       key: string,
       update: AcpAgentTerminalUpdate,
       readProjectedOutput: () => string | undefined = () => undefined,
       isReferenced: (key: string, terminalId: string) => boolean = () => false,
-    ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
-      const entry = terminals.get(key);
-      let previous = entry?.state;
-      let source = entry?.source ?? "retained";
-      if (source !== "retained" && replacesOutput(update)) source = "retained";
-      if (previous && source === "projected") {
-        const output = readProjectedOutput();
-        if (output !== undefined) {
-          source = "retained";
-          previous = {
-            ...previous,
-            ...appendTerminalOutput(output, Buffer.byteLength(output), previous.output),
-          };
+    ) {
+      let previous = terminals.get(key);
+      if (previous?.omittedOutput === "projected") {
+        const seed = readProjectedOutput();
+        if (seed !== undefined) {
+          const tail = appendTerminalOutput(seed, Buffer.byteLength(seed), previous.output);
+          previous = { ...previous, ...tail, omittedOutput: undefined };
         }
       }
       const state = applyAcpAgentTerminalUpdate(previous, update);
-      terminals.set(key, { state, source });
+      terminals.set(key, state);
       if (state.exitStatus === undefined) {
         recent.delete(key);
         history.delete(key);
@@ -282,24 +272,21 @@ export function makeAcpAgentTerminals() {
       }
       if (history.size > trimAt) {
         for (const [id, terminalId] of history) {
-          if (history.size <= MAX_TERMINAL_HISTORY) break;
+          if (history.size <= HISTORY_LIMIT) break;
           if (isReferenced(id, terminalId)) continue;
           history.delete(id);
           terminals.delete(id);
         }
         // Avoid rescanning a long turn's pinned tools on every exit.
-        trimAt =
-          history.size > MAX_TERMINAL_HISTORY
-            ? history.size + MAX_TERMINAL_HISTORY
-            : MAX_TERMINAL_HISTORY;
+        trimAt = history.size > HISTORY_LIMIT ? history.size + HISTORY_LIMIT : HISTORY_LIMIT;
       }
-      return { state, outputKnown: source === "retained" };
+      return state;
     },
     clear() {
       terminals.clear();
       recent.clear();
       history.clear();
-      trimAt = MAX_TERMINAL_HISTORY;
+      trimAt = HISTORY_LIMIT;
     },
   };
 }

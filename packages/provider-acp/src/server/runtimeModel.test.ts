@@ -1189,43 +1189,39 @@ describe("AcpRuntimeModel", () => {
 
   it("releases exited terminal output but keeps metadata and live output", () => {
     const terminals = makeAcpAgentTerminals();
-    const finish = (terminalId: string) =>
+    type Snapshot = Extract<EffectAcpSchema.SessionUpdate, { sessionUpdate: "terminal_update" }>;
+    const patch = (
+      terminalId: string,
+      fields: Omit<Snapshot, "sessionUpdate" | "terminalId">,
+      seed?: () => string,
+    ) =>
       terminals.update(
         terminalId,
-        {
-          sessionUpdate: "terminal_update",
-          terminalId,
-          command: "pnpm test",
-          output: { data: Buffer.from("done").toString("base64") },
-          exitStatus: { exitCode: 0 },
-        },
-        undefined,
+        { sessionUpdate: "terminal_update", terminalId, ...fields },
+        seed,
         (key) => key === "old",
       );
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    const exitStatus = { exitCode: 0 };
+    const finish = (id: string) =>
+      patch(id, { command: "pnpm test", output: { data: base64("done") }, exitStatus });
     const append = (terminalId: string, seed?: () => string) =>
       terminals.update(
         terminalId,
-        {
-          sessionUpdate: "terminal_output_chunk",
-          terminalId,
-          data: Buffer.from("!").toString("base64"),
-        },
+        { sessionUpdate: "terminal_output_chunk", terminalId, data: base64("!") },
         seed,
       );
 
     finish("forgotten");
     finish("old");
-    terminals.update("running", {
-      sessionUpdate: "terminal_update",
-      terminalId: "running",
-      output: { data: Buffer.from("live").toString("base64") },
-    });
+    patch("running", { output: { data: base64("live") } });
     for (let index = 0; index < 300; index += 1) finish(String(index));
 
     expect(terminals.get("forgotten")).toBeUndefined();
     expect(terminals.get("old")).toEqual({
       command: "pnpm test",
       exitStatus: { exitCode: 0 },
+      omittedOutput: "projected",
       output: "",
       outputBytes: 0,
     });
@@ -1235,44 +1231,26 @@ describe("AcpRuntimeModel", () => {
     finish("300");
     expect(terminals.get("292")?.output).toBe("");
     expect(terminals.get("293")?.output).toBe("done");
-    terminals.update("291", { sessionUpdate: "terminal_update", terminalId: "291", cwd: "/tmp" });
+    patch("291", { cwd: "/tmp" });
     expect(terminals.get("291")?.output).toBe("");
     expect(terminals.get("293")?.output).toBe("done");
 
-    const unrecoverable = terminals.update("old", {
-      sessionUpdate: "terminal_update",
-      terminalId: "old",
-      cwd: "/tmp",
-    });
-    expect(unrecoverable.outputKnown).toBe(false);
+    expect(patch("old", { cwd: "/tmp" }).omittedOutput).toBe("projected");
     expect(terminals.get("old")?.exitStatus).toEqual({ exitCode: 0 });
 
-    expect(append("old").outputKnown).toBe(false);
+    expect(append("old").omittedOutput).toBe("projected");
     // The projected text predates the missing chunk. Only a replacement closes the gap.
-    expect(append("old", () => "done").outputKnown).toBe(false);
+    expect(append("old", () => "done").omittedOutput).toBe("lost");
     expect(terminals.get("old")?.output).toBe("");
-    expect(finish("old").outputKnown).toBe(true);
-    terminals.update("old", {
-      sessionUpdate: "terminal_update",
-      terminalId: "old",
-      exitStatus: null,
-    });
-    expect(append("old").outputKnown).toBe(false);
-    const rejected = terminals.update(
-      "old",
-      {
-        sessionUpdate: "terminal_update",
-        terminalId: "old",
-        output: { data: "b2s-" },
-        exitStatus: { exitCode: 0 },
-      },
-      () => "done",
-    );
-    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!" } });
-    expect(append("old")).toMatchObject({
-      outputKnown: true,
-      state: { output: "done!!", exitStatus: { exitCode: 0 } },
-    });
+    expect(finish("old").omittedOutput).toBeUndefined();
+    patch("old", { exitStatus: null });
+    expect(append("old").omittedOutput).toBe("projected");
+    const rejected = patch("old", { output: { data: "b2s-" }, exitStatus }, () => "done");
+    expect(rejected.omittedOutput).toBeUndefined();
+    expect(rejected.output).toBe("done!");
+    const recovered = append("old");
+    expect(recovered.omittedOutput).toBeUndefined();
+    expect(recovered).toMatchObject({ output: "done!!", exitStatus: { exitCode: 0 } });
     terminals.clear();
     expect(terminals.get("running")).toBeUndefined();
     expect(terminals.get("old")).toBeUndefined();

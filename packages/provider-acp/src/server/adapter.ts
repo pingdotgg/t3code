@@ -8158,8 +8158,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ) {
             return false;
           }
+          if (yield* Ref.get(runtimeRestartRequired)) return true;
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
-          const { state: next, outputKnown } = agentTerminalsById.update(
+          const next = agentTerminalsById.update(
             terminalKey,
             update,
             () => {
@@ -8205,16 +8206,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ? [...embeddedToolCallIds]
             : [`acp-agent-terminal:${update.terminalId}`];
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
-          const projectOutput = (tool: AcpToolCallState) => {
-            if (!outputKnown) return tool;
-            const projected = setToolOutputText(tool, output);
+          const projectOutput = (tool: AcpToolCallState, text: string) => {
+            if (next.omittedOutput) return tool;
+            const projected = setToolOutputText(tool, text);
             const raw = unknownRecord(projected.data.rawOutput);
             if (raw) projectedOutputTerminal.set(raw, terminalKey);
             return projected;
           };
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
-            if (!outputKnown && existing === undefined) continue;
+            if (next.omittedOutput && existing === undefined) continue;
             const seeded: AcpToolCallState =
               existing ??
               ({
@@ -8227,12 +8228,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               } satisfies AcpToolCallState);
             yield* emitTool(
               context,
-              projectOutput({
-                ...seeded,
-                // An agent-reported tool owns its status; terminal state only drives the synthetic one.
-                status: (linked ? existing?.status : undefined) ?? status,
-                ...(next.command === undefined ? {} : { command: next.command }),
-              }),
+              projectOutput(
+                {
+                  ...seeded,
+                  // An agent-reported tool owns its status; terminal state only drives the synthetic one.
+                  status: (linked ? existing?.status : undefined) ?? status,
+                  ...(next.command === undefined ? {} : { command: next.command }),
+                },
+                output,
+              ),
             );
           }
           return true;
