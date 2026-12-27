@@ -4081,7 +4081,7 @@ index b9f79185701b9cc09c73b2583cc67bf3dceda556..6d238b6bb709ecebf3bf1b477985bf90
      back.isEnabled = screen.onAndroidBackPress != null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
-index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0bc11a0b7c 100644
+index effd689d515c635b6acb4899d56199d7b12f768f..fcbfd995597446ad2f623f08f4cf248fb197ad63 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt
 @@ -1,39 +1,159 @@
@@ -4250,7 +4250,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    }
  
    fun updateHeader(
-@@ -43,29 +163,178 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -43,29 +163,182 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
      canGoBack: Boolean,
      onBack: View.OnClickListener?,
    ): Boolean {
@@ -4398,6 +4398,10 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
 +    }
 +  }
 +
++  /** The header-colored space on each side of the page's card beside a sidebar. */
++  internal val cardGutter: Int
++    get() = (cardHost.layoutParams as? LayoutParams)?.leftMargin ?: 0
++
 +  private fun updateCardChrome() {
 +    val palette = AndroidNavigationChrome.paletteFor(context)
 +    val shown = toolbar.visibility == VISIBLE
@@ -4440,7 +4444,7 @@ index effd689d515c635b6acb4899d56199d7b12f768f..83fe821e7cf10a468dcfc890c49ebc0b
    private fun headerTitle(title: String, tint: Int?): CharSequence {
      if (tint == null) return title
      val styled = SpannableString(title)
-@@ -74,8 +343,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
+@@ -74,8 +347,22 @@ internal class NavigationStackScreenView(context: Context, val content: View) :
    }
  
    private fun updatePadding() {
@@ -4856,17 +4860,19 @@ index 65de1bb71e32d6a07c4f1f3aaf7f7428b1a58573..6f30b5fdd8e527f665c0e5d4efcacac1
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be93cd6e2b
+index 0000000000000000000000000000000000000000..937c2a673f73655a4558f68bb5880c9a1a13ad4d
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,265 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.Animator
 +import android.animation.AnimatorListenerAdapter
 +import android.animation.ValueAnimator
++import android.content.res.Resources
 +import android.graphics.Bitmap
 +import android.graphics.Canvas
++import android.graphics.Paint
 +import android.graphics.Rect
 +import android.graphics.drawable.BitmapDrawable
 +import android.os.SystemClock
@@ -4933,17 +4939,9 @@ index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be
 +  ) : this(host, incoming, { outgoing }, outgoingBounds, forward, coverHost)
 +
 +  private var outgoing: Bitmap? = null
-+  private var drawable: BitmapDrawable? = null
++  private var drawable: SlidingSnapshot? = null
 +  // The snapshot's place in [coverHost].
 +  private val coverBounds = Rect()
-+  // The strip the sliding screen has yet to reach. The snapshot's outermost column fills it, so it
-+  // keeps the header's and the page's own colors.
-+  private val uncovered = Rect()
-+  private val edgeColumn = Rect()
-+  // The strip the sliding snapshot has left. Its last column fades there with the rest of it, or
-+  // the new screen would show at full strength along that edge.
-+  private val vacated = Rect()
-+  private val lastColumn = Rect()
 +  private val visible = Rect()
 +  private val startedAt = SystemClock.uptimeMillis()
 +  private var animator: ValueAnimator? = null
@@ -4984,13 +4982,7 @@ index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be
 +    host.viewTreeObserver.removeOnPreDrawListener(coverBeforeDraw)
 +    val bitmap = takeOutgoing() ?: return finish()
 +    outgoing = bitmap
-+    drawable = object : BitmapDrawable(host.resources, bitmap) {
-+      override fun draw(canvas: Canvas) {
-+        if (!uncovered.isEmpty) canvas.drawBitmap(bitmap, edgeColumn, uncovered, null)
-+        super.draw(canvas)
-+        if (!vacated.isEmpty) canvas.drawBitmap(bitmap, lastColumn, vacated, paint)
-+      }
-+    }.apply { bounds = coverBounds }.also { coverHost.overlay.add(it) }
++    drawable = SlidingSnapshot(host.resources, bitmap, forward).apply { bounds = coverBounds }.also { coverHost.overlay.add(it) }
 +  }
 +
 +  fun finish() {
@@ -5028,7 +5020,7 @@ index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be
 +    cover()
 +    if (finished) return
 +    val drawable = drawable ?: return finish()
-+    val bitmap = drawable.bitmap
++    drawable.gutter = (incoming as? NavigationStackScreenView)?.cardGutter ?: 0
 +    val density = host.resources.displayMetrics.density
 +    val direction = if (forward) 1f else -1f
 +    val slide = SLIDE_DP * density * direction
@@ -5042,18 +5034,8 @@ index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be
 +      // Beside a sidebar, the opaque screen would cover the sidebar's edge while it slides in.
 +      visible.set(if (forward) 0 else edge, 0, incoming.width - if (forward) edge else 0, coverHost.height)
 +      incoming.clipBounds = visible
-+      uncovered.set(coverBounds)
-+      uncovered.bottom = minOf(coverBounds.bottom, coverBounds.top + incoming.height)
-+      if (forward) uncovered.right = coverBounds.left + edge else uncovered.left = coverBounds.right - edge
-+      val column = if (forward) 0 else bitmap.width - 1
-+      edgeColumn.set(column, 0, column + 1, bitmap.height * uncovered.height() / coverBounds.height())
 +      drawable.alpha = ((1f - fade) * 255).toInt()
-+      val dx = (-slide * moved).toInt()
-+      drawable.setBounds(coverBounds.left + dx, coverBounds.top, coverBounds.right + dx, coverBounds.bottom)
-+      vacated.set(coverBounds)
-+      if (forward) vacated.left = coverBounds.right + dx else vacated.right = coverBounds.left + dx
-+      val last = if (forward) bitmap.width - 1 else 0
-+      lastColumn.set(last, 0, last + 1, bitmap.height)
++      drawable.slide(edge, (-slide * moved).toInt(), incoming.height)
 +    }
 +    apply((initialPlayTimeMs.toFloat() / SLIDE_MS).coerceIn(0f, 1f))
 +    animator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -5088,6 +5070,63 @@ index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be
 +    private const val FIRST_FRAME_MS = 16L
 +    // A screen whose content takes longer than this slides in without it.
 +    private const val MAX_WAIT_MS = 300L
++  }
++}
++
++/**
++ * The old screen's picture, sliding and fading off the new screen. Both screens slide, so each
++ * leaves a strip at one side: the picture's outermost column fills them, opaque where the new screen
++ * has yet to arrive and fading where the picture has left. Beside a sidebar a screen is a card
++ * between two gutters in the header's color; those stay put, and only what is between them slides.
++ */
++private class SlidingSnapshot(
++  resources: Resources,
++  bitmap: Bitmap,
++  private val forward: Boolean,
++) : BitmapDrawable(resources, bitmap) {
++  var gutter = 0
++  private var uncovered = 0
++  private var shift = 0
++  private var incomingHeight = 0
++  private val opaque = Paint(Paint.FILTER_BITMAP_FLAG)
++  private val source = Rect()
++  private val target = Rect()
++
++  /** [uncovered] is what the new screen has yet to cover, and [shift] how far the picture has moved. */
++  fun slide(uncovered: Int, shift: Int, incomingHeight: Int) {
++    this.uncovered = uncovered
++    this.shift = shift
++    this.incomingHeight = incomingHeight
++    invalidateSelf()
++  }
++
++  override fun draw(canvas: Canvas) {
++    val left = bounds.left + gutter
++    val right = bounds.right - gutter
++    // Rounded up, so a column taken here has none of the gutter in it.
++    val inset = ceil(gutter * bitmap.width / bounds.width().toFloat()).toInt()
++    val end = bitmap.width - inset
++    canvas.save()
++    canvas.clipRect(left, bounds.top, right, bounds.bottom)
++    if (uncovered > 0) {
++      val bottom = minOf(bounds.bottom, bounds.top + incomingHeight)
++      if (forward) draw(canvas, inset, inset + 1, left, left + uncovered, opaque, bottom)
++      else draw(canvas, end - 1, end, right - uncovered, right, opaque, bottom)
++    }
++    draw(canvas, inset, end, left + shift, right + shift, paint)
++    if (forward) draw(canvas, end - 1, end, right + shift, right, paint)
++    else draw(canvas, inset, inset + 1, left, left + shift, paint)
++    canvas.restore()
++    if (gutter > 0) {
++      draw(canvas, 0, inset, bounds.left, left, opaque)
++      draw(canvas, end, bitmap.width, right, bounds.right, opaque)
++    }
++  }
++
++  private fun draw(canvas: Canvas, from: Int, to: Int, left: Int, right: Int, paint: Paint, bottom: Int = bounds.bottom) {
++    source.set(from, 0, to, bitmap.height * (bottom - bounds.top) / bounds.height())
++    target.set(left, bounds.top, right, bottom)
++    canvas.drawBitmap(bitmap, source, target, paint)
 +  }
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
