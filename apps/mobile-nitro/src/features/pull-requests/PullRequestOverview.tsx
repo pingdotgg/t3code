@@ -26,12 +26,13 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
-import { formatRelativeTimeSentence, updatedAgo } from "@t3tools/client-runtime/relative-time";
+import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
@@ -193,7 +194,6 @@ function StatusBadge(props: { readonly pr: PullRequestHeaderIdentity }) {
 /** apps/mobile's PullRequestIdentity, then the Overview / Activity tabs. */
 export const PullRequestHeader = memo(function PullRequestHeader(props: {
   readonly pr: PullRequestHeaderIdentity;
-  readonly nowMs: number;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -205,7 +205,6 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
     pr.deletions !== undefined &&
     (isDetail || pr.additions + pr.deletions > 0);
   const changedFiles = "changedFiles" in pr ? pr.changedFiles : undefined;
-  const updated = formatRelativeTimeSentence(pr.updatedAt, updatedAgo, m, props.nowMs);
   return (
     <View layout={{ gap: 20, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 20 }}>
       <View layout={{ gap: 12 }}>
@@ -245,11 +244,14 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          {updated ? (
-            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-              {updated}
-            </Text>
-          ) : null}
+          <RelativeTimeText
+            timestamp={pr.updatedAt}
+            sentence={updatedAgo}
+            fontSize={11}
+            color={theme.secondary}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          />
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
           <BranchName name={pr.baseBranch} />
