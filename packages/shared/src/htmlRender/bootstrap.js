@@ -1,3 +1,4 @@
+import { contentHeight } from "./contentHeight.js";
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
@@ -89,13 +90,7 @@ function reportSize() {
   let lastHeight;
   function measure() {
     const width = window.innerWidth;
-    const root = document.documentElement;
-    const boxHeight = root.getBoundingClientRect().height;
-    // scrollHeight is rounded, so alone it can leave the frame a fraction short. Chromium then
-    // gives trackpad swipes to the frame instead of the thread.
-    const height = Math.ceil(
-      root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, boxHeight) : boxHeight,
-    );
+    const height = contentHeight();
     if (width === lastWidth && height === lastHeight) return;
     lastWidth = width;
     lastHeight = height;
