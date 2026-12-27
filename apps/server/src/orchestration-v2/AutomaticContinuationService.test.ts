@@ -151,7 +151,7 @@ function recordRun(input: {
   readonly ordinal: number;
   readonly user: string;
   readonly assistant: string;
-  readonly status?: "completed" | "rolled_back";
+  readonly status?: "completed" | "rolled_back" | "cancelled";
   readonly userMessageId?: MessageId;
   readonly manualContinuationOfRunId?: RunId;
   readonly restartContinuationOfRunId?: RunId;
@@ -213,7 +213,7 @@ function recordRun(input: {
             activeAttemptId: null,
             status: input.status ?? "completed",
             requestedAt: now,
-            startedAt: now,
+            startedAt: input.status === "cancelled" ? null : now,
             completedAt: now,
             checkpointId: null,
             contextHandoffId: null,
@@ -249,14 +249,33 @@ function recordRun(input: {
   });
 }
 
-it.effect(
-  "continues unfinished work once and enforces the dispatch guard after a new user turn",
-  () =>
+it.effect.each([0, 2])(
+  "continues unfinished work once with %i cancelled queued turns and rejects stale verdicts",
+  (cancelledTurns) =>
     Effect.gen(function* () {
       const event = yield* setup;
+      for (let ordinal = 2; ordinal <= cancelledTurns + 1; ordinal++) {
+        yield* TestClock.adjust(1);
+        yield* recordRun({
+          threadId,
+          runId: RunId.make(`run:cancelled:${ordinal}`),
+          ordinal,
+          status: "cancelled",
+          user: "Clarification steered to the running turn.",
+          assistant: "",
+        });
+      }
+      yield* TestClock.adjust(1);
+      const now = yield* DateTime.now;
+      const completed = {
+        ...event,
+        occurredAt: now,
+        payload: { ...event.payload, completedAt: now },
+      };
+      yield* (yield* EventSink.EventSinkV2).write({ events: [completed] });
       const service = yield* AutomaticContinuationService.AutomaticContinuationService;
-      yield* service.handle(event);
-      yield* service.handle(event);
+      yield* service.handle(completed);
+      yield* service.handle(completed);
       const records = yield* (yield* ProjectionStore.ProjectionStoreV2).getThreadRecords(threadId, [
         "messages",
         "runs",
@@ -266,7 +285,7 @@ it.effect(
           .length,
         1,
       );
-      assert.strictEqual(records.runs.length, 2);
+      assert.strictEqual(records.runs.length, cancelledTurns + 2);
       const engine = yield* Orchestrator.OrchestratorV2;
       yield* engine.dispatch({
         type: "message.dispatch",

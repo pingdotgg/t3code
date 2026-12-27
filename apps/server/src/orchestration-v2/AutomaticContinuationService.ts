@@ -72,7 +72,8 @@ const make = Effect.gen(function* () {
       if (!settings.automaticContinuationEnabled || settings.automaticContinuationMaxRetries === 0)
         return;
       const records = yield* projections.getThreadRecords(event.threadId, ["runs"], {
-        latestRunLimit: 1,
+        runStatuses: [],
+        includeLatestExecutedRun: true,
       });
       const consecutiveRetries = yield* projections.getAutomaticContinuationCount(event.threadId);
       if (
