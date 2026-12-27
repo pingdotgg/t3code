@@ -52,18 +52,21 @@ export function installUnloadGuard(): void {
   );
   Object.assign(globalThis, {
     [KEEPS_PAGE_LOADED_GLOBAL]: () => [...edited].some(holdsText) || playsMedia() || guardsUnload(),
-    // Added this late, it runs after the page's own handlers, where sites save drafts.
-    [PREPARE_UNLOAD_GLOBAL]: () => window.addEventListener("pagehide", saveSessionStorage),
+    // Added this late, even again, it runs after the page's own handlers, where sites save drafts.
+    [PREPARE_UNLOAD_GLOBAL]: () => {
+      window.removeEventListener("pagehide", saveSessionStorage);
+      window.addEventListener("pagehide", saveSessionStorage);
+    },
   });
 }
 
 /** Runs before the page's own scripts, which may look for a login or a wizard's earlier steps. */
 export function restoreSessionStorage(): void {
   if (!process.argv.includes(RESTORES_PAGE_ARGUMENT)) return;
-  const saved = ipcRenderer.sendSync(RESTORE_SESSION_STORAGE_CHANNEL) as SavedSessionStorage | null;
-  if (saved?.[0] !== location.origin) return;
+  const entries: SavedSessionStorage[1] =
+    ipcRenderer.sendSync(RESTORE_SESSION_STORAGE_CHANNEL) ?? [];
   try {
-    for (const [key, value] of saved[1]) sessionStorage.setItem(key, value);
+    for (const [key, value] of entries) sessionStorage.setItem(key, value);
   } catch {
     // Blocked or over quota. The page starts without it, and the rest of the preload must still run.
   }

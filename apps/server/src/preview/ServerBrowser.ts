@@ -1653,7 +1653,7 @@ const make = Effect.gen(function* () {
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
       const url = snapshot.navStatus.url;
-      tab.initialNavigation = settleOnAuth(tab, () =>
+      const initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
           : page.goto(url, options)
@@ -1662,18 +1662,19 @@ const make = Effect.gen(function* () {
         }),
       );
 
+      tab.initialNavigation = initialNavigation;
       // The first action on an unloaded page waits for it too; `track` holds back only later ones.
       if (snapshot.navStatus._tag === "Success")
         tab.caughtUp = ServerBrowserPage.orDialog(
           page,
-          tab.initialNavigation.then(() =>
-            // A sign-in prompt holds the page back until someone answers it.
-            tab.dialog ? undefined : page.waitForLoadState("domcontentloaded"),
+          // A sign-in prompt, the page's or a script's, holds it back until someone answers.
+          settleOnAuth(tab, () =>
+            initialNavigation.then(() => page.waitForLoadState("domcontentloaded")),
           ),
           Function.constVoid,
         ).catch(Function.constVoid);
-      if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-      else void tab.initialNavigation.catch(Function.constVoid);
+      if (tab.control.agentId !== null) tab.control.track(initialNavigation);
+      else void initialNavigation.catch(Function.constVoid);
     }
     return tab;
   };
@@ -2100,7 +2101,6 @@ const make = Effect.gen(function* () {
   // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
   // only when an agent needs one and has room for it.
   const freeIdleAgentSlot = async () => {
-    if (!serverAtTabLimit()) return;
     const longestIdle = idleAgentTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
@@ -2127,21 +2127,22 @@ const make = Effect.gen(function* () {
         try: async () => {
           if (input.automationOwner !== undefined) {
             const sessions = await serverSessions(ThreadId.make(input.threadId));
-            const unloaded = sessions.filter(
-              (session) =>
-                session.automationOwner === input.automationOwner &&
-                isUnloaded(session) &&
-                !pendingTabs.has(tabKey(session.threadId, session.tabId)),
-            );
+            const unloadedTabs = () =>
+              sessions.filter(
+                (session) =>
+                  session.automationOwner === input.automationOwner &&
+                  isUnloaded(session) &&
+                  !pendingTabs.has(tabKey(session.threadId, session.tabId)),
+              ).length;
             while (
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
-              !agentAtTabLimit(input.automationOwner, unloaded.length) &&
+              !agentAtTabLimit(input.automationOwner, unloadedTabs()) &&
               idleAgentTabs().length > 0
             ) {
               await freeIdleAgentSlot();
             }
-            assertTabCapacity(input.automationOwner, unloaded.length);
+            assertTabCapacity(input.automationOwner, unloadedTabs());
           }
           pendingTabs.set(key, reservation);
         },

@@ -2235,6 +2235,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
           shownTabs.has(tabId) ||
+          // A sign-in popup answers the page that opened it.
+          webContents
+            .getAllWebContents()
+            .some(({ opener }) => opener && webContents.fromFrame(opener) === wc) ||
           browserHost.isBusy(wc);
         if (inUse()) return null;
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
@@ -2343,9 +2347,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const webContentsId = wc.id;
     const unloaded = restoringGuests.get(wc);
     if (unloaded) {
+      restoringGuests.delete(wc);
       let { sessionStorage } = unloaded;
       wc.ipc.on(RESTORE_SESSION_STORAGE_CHANNEL, (event) => {
-        event.returnValue = sessionStorage;
+        const [origin, entries] = sessionStorage ?? [];
+        event.returnValue = event.senderFrame?.origin === origin ? entries : null;
         // Later documents ask too, when the page may have cleared it, as signing out does.
         sessionStorage = null;
       });
