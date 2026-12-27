@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Replaces Media3's bar sizes. A frame no taller than 52dp of buttons plus twice the bottom bar and
+  its margin loses the skip buttons, the times and the scrubber's thumb; inline frames start at 160dp.
+-->
+<resources>
+  <dimen name="exo_styled_bottom_bar_height">44dp</dimen>
+  <dimen name="exo_styled_bottom_bar_margin_top">4dp</dimen>
+  <dimen name="exo_styled_progress_margin_bottom">40dp</dimen>
+</resources>

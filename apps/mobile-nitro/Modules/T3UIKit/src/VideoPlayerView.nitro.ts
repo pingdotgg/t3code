@@ -3,7 +3,7 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 export * from "#nitro/VideoPlayerView";
 
-/** Native video player (AVPlayerViewController on iOS, VideoView on Android). */
+/** Native video player (AVPlayerViewController on iOS, Media3's PlayerView on Android). */
 @iOS({ language: "swift", implementation: { className: "HybridVideoPlayerView" } })
 @Android({ language: "kotlin", implementation: { className: "HybridVideoPlayerView" } })
 export declare class VideoPlayerView extends View {
