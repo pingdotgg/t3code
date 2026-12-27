@@ -115,12 +115,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           .quitAndInstall({ isSilent: true, isForceRunAfter: true })
           .pipe(Effect.forkScoped);
         yield* Deferred.await(started);
-        // The kernel refuses a signal to a process that already runs as root.
-        const kill = vi.spyOn(process, "kill").mockImplementation(() => {
-          throw new Error("kill EPERM");
-        });
         assert.isFalse(yield* electronUpdater.cancelInstall);
-        kill.mockRestore();
         yield* Effect.sync(() => {
           // Non-blocking: once dpkg has given up there is no reader, and the open fails instead
           // of wedging the main thread.
@@ -144,23 +139,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );
 
-    it.live("cancels an unanswered password prompt without asking again for apt-get", () =>
+    it.live.each([
+      { helper: "pkexec", onCancel: "exit 1" },
+      // Stays open after the cancel, and the password is entered afterwards.
+      { helper: "kdesudo", onCancel: 'bash -c "${@: -1}"; exit' },
+    ])("cancels an unanswered $helper prompt for good", ({ helper, onCancel }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-deb-cancel-" });
         const promptsPath = path.join(dir, "prompts");
+        const closedPath = path.join(dir, "closed");
+        const installedPath = path.join(dir, "installed");
         const neverPath = path.join(dir, "never");
         yield* installTools(dir, {
-          // A prompt that is never cancelled (the bug) times out and leaves a second line.
-          pkexec: `mkfifo '${neverPath}'\nexec 3<>'${neverPath}'\necho "$@" >> '${promptsPath}'\nread -t 10 _ <&3 || echo 'timed out' >> '${promptsPath}'\nexit 1`,
-          dpkg: "exit 1",
+          // The read's bound only lets a prompt that is never cancelled (the bug) end.
+          [helper]: `trap 'touch "${closedPath}"' EXIT\ntrap '${onCancel}' TERM\nmkfifo '${neverPath}'\nexec 3<>'${neverPath}'\necho prompt >> '${promptsPath}'\nread -t 10 _ <&3\nexit 1`,
+          dpkg: `touch '${installedPath}'`,
+          "apt-get": `touch '${installedPath}'`,
         });
         const prompted = yield* Deferred.make<void>();
+        const closed = yield* Deferred.make<void>();
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             NodeFS.watch(dir, (_event, name) => {
               if (name === "prompts") Deferred.doneUnsafe(prompted, Effect.void);
+              if (name === "closed") Deferred.doneUnsafe(closed, Effect.void);
             }),
           ),
           (watcher) => Effect.sync(() => watcher.close()),
@@ -173,9 +177,11 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         yield* Deferred.await(prompted);
 
         assert.isTrue(yield* electronUpdater.cancelInstall);
-        yield* Fiber.join(install);
-        const prompts = (yield* fileSystem.readFileString(promptsPath)).trim().split("\n");
-        assert.lengthOf(prompts, 1);
+        const error = yield* Fiber.join(install);
+        assert.include(String(error.cause), "The update install was cancelled");
+        yield* Deferred.await(closed);
+        assert.strictEqual(yield* fileSystem.readFileString(promptsPath), "prompt\n");
+        assert.isFalse(yield* fileSystem.exists(installedPath));
         assert.isFalse(yield* electronUpdater.cancelInstall);
       }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
     );

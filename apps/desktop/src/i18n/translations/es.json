@@ -12,7 +12,7 @@
   "2fcf62b16083c240": "No se pudo guardar la preferencia de interfaz",
   "e65bbe9fcd576a10": "Aceptar",
   "0970767f7d00526d": "T3 Code no se puede cerrar mientras se instala una actualización.",
-  "118f7fad9bb47ef5": "Se reiniciará cuando termine la actualización. Si se te pide una contraseña, introdúcela o cancela esa solicitud.",
+  "4c9c47dd479e20ab": "Se reiniciará cuando termine la actualización.",
   "0d4569fb5cff90e0": "Buscando una versión más reciente…",
   "be924a534cb8ecc5": ["La versión ", ["version"], " está disponible. Puede incluir una corrección."],
   "72dea87608e4858d": ["Actualizar a ", ["version"]],

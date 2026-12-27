@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -44,6 +45,7 @@ interface DebUpdaterInternals {
     warn: (message: string) => void;
     error: (message: string) => void;
   };
+  isRunningAsRoot: () => boolean;
   hasCommand: (cmd: string) => boolean;
   detectPackageManager: (pms: Array<string>) => string;
   runCommandWithSudoIfNeeded: (commandWithArgs: Array<string>) => string;
@@ -52,15 +54,27 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-// Set while pkexec runs. It keeps the user's uid until the password is accepted and then runs dpkg
-// as root in the same process, so a signal can stop the prompt but never dpkg.
-let stopPkexecPrompt: (() => boolean) | undefined;
+// Set while a password helper runs. False once the install may have started.
+let cancelPendingInstall: (() => boolean) | undefined;
 let installCancelled = false;
 
 // DebUpdater runs pkexec/sudo and dpkg through spawnSync, which freezes the main thread for the
 // whole polkit prompt and install. This resolves the exact command it would run (sudo choice,
 // quoting, PATH sanitizing) and runs it asynchronously instead.
-const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: Array<string>) => {
+const runWithSudoInBackground = async (
+  updater: DebUpdaterInternals,
+  installCommand: Array<string>,
+) => {
+  // The root command and a cancel both delete this file, and only one can succeed. That works for
+  // every password helper, and a password accepted after a cancel installs nothing.
+  // A literal /tmp needs no escaping inside electron-updater's nested quotes.
+  const claimDir = updater.isRunningAsRoot()
+    ? undefined
+    : NodeFS.mkdtempSync("/tmp/t3-code-update-");
+  const claim = `${claimDir}/pending`;
+  if (claimDir !== undefined) NodeFS.writeFileSync(claim, "");
+  const commandWithArgs =
+    claimDir === undefined ? installCommand : ["rm", claim, "&&", ...installCommand];
   let resolved: { cmd: string; args: Array<string> } | undefined;
   updater.spawnSyncLog = function (cmd, args = [], env) {
     if (cmd === "command") return DebUpdater.prototype["spawnSyncLog"].call(this, cmd, args, env);
@@ -74,23 +88,24 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
   }
   const { cmd, args } = resolved!;
   updater._logger.info(`Executing: ${cmd} with args: ${args}`);
-  return new Promise<void>((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const child = NodeChildProcess.spawn(`exec ${cmd}`, args, {
       env: { ...process.env, PATH: updater.sanitizeEnvPath(process.env.PATH ?? "") },
       shell: true,
       stdio: ["ignore", "ignore", "pipe"],
     });
-    if (cmd === "pkexec") {
-      stopPkexecPrompt = () => {
+    if (claimDir !== undefined) {
+      cancelPendingInstall = () => {
         try {
-          return process.kill(child.pid!, "SIGTERM");
+          NodeFS.unlinkSync(claim);
         } catch {
           return false;
         }
+        reject(new Error("The update install was cancelled"));
+        // Closes the prompt where the helper allows it. Nothing waits for the helper to exit.
+        child.kill("SIGTERM");
+        return true;
       };
-      child.once("exit", () => {
-        stopPkexecPrompt = undefined;
-      });
     }
     let stderr = "";
     child.stderr?.on("data", (chunk) => {
@@ -102,6 +117,9 @@ const runWithSudoInBackground = (updater: DebUpdaterInternals, commandWithArgs: 
       updater._logger.error(stderr);
       reject(new Error(`Command ${cmd} exited with code ${status}`));
     });
+  }).finally(() => {
+    cancelPendingInstall = undefined;
+    if (claimDir !== undefined) NodeFS.rmSync(claimDir, { recursive: true, force: true });
   });
 };
 
@@ -375,7 +393,7 @@ export const make = ElectronUpdater.of({
   }),
   prepareInstall: prepareInstall(),
   cancelInstall: Effect.sync(() => {
-    if (stopPkexecPrompt?.()) installCancelled = true;
+    if (cancelPendingInstall?.()) installCancelled = true;
     return installCancelled;
   }),
   quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function ({

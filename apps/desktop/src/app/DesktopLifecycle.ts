@@ -172,11 +172,7 @@ const quitDuringInstall = Effect.fn("desktop.lifecycle.quitDuringInstall")(funct
     .showMessageBox({
       type: "info",
       message: m(msg("T3 Code can’t quit while an update is installing.")),
-      detail: m(
-        msg(
-          "It will restart when the update is done. If you’re being asked for a password, enter it or cancel that request.",
-        ),
-      ),
+      detail: m(msg("It will restart when the update is done.")),
       buttons: [m(msg("OK"))],
     })
     .pipe(
