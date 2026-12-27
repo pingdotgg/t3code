@@ -23,12 +23,18 @@ export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()
   }
 }
 
-/**
- * Clones a checkout into a new directory, sharing data blocks until either copy changes.
- * Undefined where the cache cannot use copy-on-write.
- */
+/** Undefined on platforms where the cache cannot use copy-on-write. */
 export const CheckoutCloner = Context.Reference<
-  ((source: string, destination: string) => Effect.Effect<void, CheckoutCloneError>) | undefined
+  | {
+      /** Whether the cache's volume can clone. Asked at the first fast checkout, not at startup. */
+      readonly supported: Effect.Effect<boolean>;
+      /** Clones a checkout into a new directory, sharing data blocks until either copy changes. */
+      readonly clone: (
+        source: string,
+        destination: string,
+      ) => Effect.Effect<void, CheckoutCloneError>;
+    }
+  | undefined
 >("t3/vcs/CheckoutCloner", { defaultValue: () => undefined });
 
 // A single-executable server resolves packages on disk only through `require`.
@@ -44,7 +50,7 @@ export const layer = Layer.effect(
       if (architecture !== "x64" && architecture !== "arm64") return undefined;
       const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
       const release = yield* HostProcess.KernelRelease;
-      const supported = yield* Effect.tryPromise({
+      const supported = Effect.tryPromise({
         try: () => supportsRefsCloning(providerStatusCacheDir, release),
         catch: (cause) =>
           new CheckoutCloneError({
@@ -53,13 +59,16 @@ export const layer = Layer.effect(
             cause,
           }),
       }).pipe(Effect.orElseSucceed(() => false));
-      if (!supported) return undefined;
-      return Effect.fn("CheckoutCloner.refs")(function* (source: string, destination: string) {
+      const clone = Effect.fn("CheckoutCloner.refs")(function* (
+        source: string,
+        destination: string,
+      ) {
         yield* Effect.tryPromise({
           try: () => cloneRefsCheckout(source, destination),
           catch: (cause) => new CheckoutCloneError({ source, destination, cause }),
         });
       });
+      return { supported, clone };
     }
     if (platform !== "darwin") return undefined;
     const loadClonefile = yield* Effect.cached(
@@ -84,7 +93,10 @@ export const layer = Layer.effect(
           new CheckoutCloneError({ source: "ffi-rs", destination: "clonefile", cause }),
       }),
     );
-    return Effect.fn("CheckoutCloner.clonefile")(function* (source: string, destination: string) {
+    const clone = Effect.fn("CheckoutCloner.clonefile")(function* (
+      source: string,
+      destination: string,
+    ) {
       const clonefile = yield* loadClonefile.pipe(
         Effect.mapError(
           (error) => new CheckoutCloneError({ source, destination, cause: error.cause }),
@@ -103,5 +115,6 @@ export const layer = Layer.effect(
         });
       }
     });
+    return { supported: Effect.succeed(true), clone };
   }),
 );

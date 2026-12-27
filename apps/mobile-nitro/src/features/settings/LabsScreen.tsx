@@ -147,7 +147,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
-              "On Windows and Linux, T3 prepares a worktree while you type and deletes it after five minutes if you don’t send. On macOS (APFS) and Windows (ReFS), T3 can clone a cached checkout on the same volume. Turning this off clears that cache.",
+              "On Windows and Linux, prepares a new thread’s worktree while you type. If you don’t send, it’s deleted after five minutes. On a Mac or a Windows ReFS volume, clones new worktrees from a checkout cached on the same volume. The cache is deleted when you turn this off.",
             ),
           )}
         >

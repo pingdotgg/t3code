@@ -20,7 +20,8 @@ export async function supportsRefsCloning(directory: string, release: string) {
   const serial = Buffer.alloc(4);
   const flags = Buffer.alloc(4);
   const name = Buffer.alloc(64);
-  const result = await load({
+  // On this thread: ffi-rs shares an unsynchronized library map, and only local drives get here.
+  const result = load({
     library,
     funcName: "GetVolumeInformationW",
     retType: DataType.I32,
@@ -44,7 +45,6 @@ export async function supportsRefsCloning(directory: string, release: string) {
       name,
       name.length / 2,
     ],
-    runInNewThread: true,
   });
   return (
     result !== 0 &&

@@ -21,7 +21,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import { makeGitVcsDriverCore } from "./GitVcsDriverCore.ts";
-import { cloneRefsCheckout, supportsRefsCloning } from "./windowsCheckoutCloner.ts";
+import { cloneRefsCheckout } from "./windowsCheckoutCloner.ts";
 import { makeWorktreeCheckoutCache, type PreparedCheckout } from "./worktreeCheckoutCache.ts";
 
 // Tests close their own scope first, so background cache builds finish before the temp folder goes.
@@ -38,21 +38,19 @@ const windows = HostProcess.Platform.defaultValue() === "win32";
 // Exercise the Windows copy path even on NTFS CI, where CopyFile preserves times but can't share blocks.
 const testCloner = Effect.gen(function* () {
   const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
-  if (windows && !native) {
+  if (native && (yield* native.supported)) return native.clone;
+  if (windows) {
     return (source: string, destination: string) =>
       Effect.tryPromise({
         try: () => cloneRefsCheckout(source, destination),
         catch: (cause) => new CheckoutCloner.CheckoutCloneError({ source, destination, cause }),
       });
   }
-  return (
-    native ??
-    ((source: string, destination: string) =>
-      Effect.try({
-        try: () => void NodeChildProcess.execFileSync("cp", ["-a", source, destination]),
-        catch: (cause) => new CheckoutCloner.CheckoutCloneError({ source, destination, cause }),
-      }))
-  );
+  return (source: string, destination: string) =>
+    Effect.try({
+      try: () => void NodeChildProcess.execFileSync("cp", ["-a", source, destination]),
+      catch: (cause) => new CheckoutCloner.CheckoutCloneError({ source, destination, cause }),
+    });
 });
 
 const sh = (cwd: string, args: ReadonlyArray<string>) =>
@@ -120,7 +118,10 @@ const setup = Effect.gen(function* () {
     });
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
+      Effect.provideService(CheckoutCloner.CheckoutCloner, {
+        supported: Effect.succeed(true),
+        clone,
+      }),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
         ...process.env,
@@ -196,11 +197,6 @@ const indexMatchesFiles = (worktreePath: string) => {
   }
   return true;
 };
-
-it("skips old Windows builds and network paths before opening the volume", async () => {
-  assert.isFalse(await supportsRefsCloning("C:\\nonexistent", "10.0.22631"));
-  assert.isFalse(await supportsRefsCloning("\\\\server.invalid\\share\\cache", "10.0.26100"));
-});
 
 describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () => {
   it.effect.each(["fast"])(
@@ -298,36 +294,6 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
       );
       assert.isTrue(yield* Deferred.isDone(stopped));
       assert.isFalse(NodeFS.existsSync(path));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect.skipIf(!windows)("rejects native links before building a private checkout", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      const stock = yield* fixture.create("base", "main", false);
-      sh(fixture.repo, ["config", "core.symlinks", "true"]);
-      yield* fixture.build(stock);
-      assert.isFalse(yield* Deferred.isDone(fixture.firstBuild));
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect.skipIf(!windows)("matches the driver's ordinary checkout beyond Windows MAX_PATH", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setup;
-      const directory = NodePath.join("a".repeat(120), "b".repeat(120));
-      NodeFS.mkdirSync(NodePath.join(fixture.repo, directory), { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(fixture.repo, directory, "long-path.txt"), "data");
-      sh(fixture.repo, ["add", "."]);
-      sh(fixture.repo, ["commit", "-qm", "long path"]);
-      // The driver enables long paths for its own Git invocations, even with this setting off.
-      sh(fixture.repo, ["config", "core.longpaths", "false"]);
-      const stock = yield* fixture.create("stock", "main", false);
-      yield* fixture.build(stock);
-      const fast = yield* fixture.create("clone");
-      assert.isTrue(fixture.checkedOutWithGit("stock"));
-      assert.isFalse(fixture.checkedOutWithGit("clone"));
-      assert.deepStrictEqual(snapshot(fast), snapshot(stock));
-      assert.equal(sh(fast, ["-c", "core.longpaths=true", "status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

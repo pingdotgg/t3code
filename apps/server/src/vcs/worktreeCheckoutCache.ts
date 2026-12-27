@@ -160,8 +160,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   readonly cacheDir: string;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
 }) {
-  const clone = yield* CheckoutCloner.CheckoutCloner;
-  if (clone === undefined) return undefined;
+  const cloner = yield* CheckoutCloner.CheckoutCloner;
+  if (cloner === undefined) return undefined;
+  const { clone } = cloner;
   const windows = yield* HostProcess.isWindows;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -196,15 +197,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       Effect.orElseSucceed(() => null),
     );
 
-  const gitSupported = yield* Effect.cached(
-    git("version", homeDirectory, ["version"]).pipe(
-      Effect.map((stdout) => {
-        const match = stdout?.match(/git version (\d+)\.(\d+)/);
-        if (!match) return false;
-        const [major, minor] = [Number(match[1]), Number(match[2])];
-        return major > MIN_GIT[0] || (major === MIN_GIT[0] && minor >= MIN_GIT[1]);
-      }),
-    ),
+  const available = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (!(yield* cloner.supported)) return false;
+      const stdout = yield* git("version", homeDirectory, ["version"]);
+      const match = stdout?.match(/git version (\d+)\.(\d+)/);
+      if (!match) return false;
+      const [major, minor] = [Number(match[1]), Number(match[2])];
+      return major > MIN_GIT[0] || (major === MIN_GIT[0] && minor >= MIN_GIT[1]);
+    }),
   );
 
   const describe = Effect.fn("WorktreeCheckoutCache.describe")(function* (
@@ -664,7 +665,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     refName: string,
   ) {
     const staged = Effect.gen(function* () {
-      if (!(yield* gitSupported)) return null;
+      if (!(yield* available)) return null;
       const expected = yield* describe(cwd, refName);
       if (expected === null) return null;
       const entries = yield* listEntries(expected.bucket);
@@ -736,7 +737,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly lockReason?: string | undefined;
     readonly prepared?: PreparedCheckout | undefined;
   }) {
-    if (!(yield* gitSupported)) return null;
+    if (!(yield* available)) return null;
     const worktreePath = path.resolve(input.cwd, input.worktreePath);
     const requested = yield* describe(input.cwd, input.refName);
     if (requested === null) return null;
@@ -896,7 +897,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     generationAtStart: number,
     checkoutWorkers: string,
   ) {
-    if (!(yield* gitSupported)) return;
+    if (!(yield* available)) return;
     // A Dev Drive is commonly separate from the server's home. Avoid building a
     // private checkout that could never be moved to the target volume.
     if (windows) {
