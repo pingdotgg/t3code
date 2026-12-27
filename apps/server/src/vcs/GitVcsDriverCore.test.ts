@@ -9037,6 +9037,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "feature/hook-locked",
         });
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked user-kept");
+        // Someone else's lock that only starts like T3's still keeps a worktree whose folder is away.
+        yield* git(cwd, ["worktree", "unlock", lockedPath]);
+        const longer = `${KEPT_WORKTREE_LOCK_REASON} until review finishes`;
+        yield* git(cwd, ["worktree", "lock", "--reason", longer, lockedPath]);
+        yield* fs.rename(lockedPath, `${lockedPath}-away`);
+        yield* driver.pruneWorktrees({ cwd, path: lockedPath });
+        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), `locked ${longer}`);
       }),
     );
     // regression: #25367 a checkout that writes over 1 MB to stderr failed on the output cap

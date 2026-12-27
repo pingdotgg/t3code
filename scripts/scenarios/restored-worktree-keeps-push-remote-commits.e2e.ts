@@ -108,6 +108,8 @@ test(
     if ((await git(project, "rev-parse", `refs/remotes/publish/${branch}`)) !== publishedTip) {
       throw new Error("The thread tip was not published to the configured push remote");
     }
+    // T3 keeps its worktrees locked, and Git refuses to remove a locked one.
+    await git(project, "worktree", "unlock", worktreePath);
     await git(project, "worktree", "remove", worktreePath);
     await git(project, "branch", "-D", branch);
 

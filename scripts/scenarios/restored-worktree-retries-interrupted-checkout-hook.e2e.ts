@@ -82,6 +82,8 @@ test(
     if (!(await runPromise(fs.exists(`${worktreePath}/dep/contents.txt`)))) {
       throw new Error("The demo submodule could not be initialized");
     }
+    // T3 keeps its worktrees locked, and Git refuses to remove a locked one.
+    await git(project, "worktree", "unlock", worktreePath);
     await git(project, "worktree", "remove", "--force", worktreePath);
     const realGit = (await runPromise(run("sh", ["-c", "command -v git"]))).stdout.trim();
     const connected = Promise.withResolvers<void>();

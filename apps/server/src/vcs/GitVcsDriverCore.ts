@@ -12090,7 +12090,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   // Git refuses a locked registration before it looks at the folder, and T3's own lock only
-  // guards a checkout that is still there.
+  // guards a checkout that is still there. Git's message can hold a longer reason that merely
+  // starts like T3's, so the lock file decides whose lock it is.
   const unlockMissingKeptWorktree = Effect.fnUntraced(function* (
     cwd: string,
     target: string,
@@ -12102,13 +12103,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return false;
     }
-    const unlocked = yield* executeGit(
-      "GitVcsDriver.unlockMissingKeptWorktree",
-      cwd,
-      ["worktree", "unlock", "--", target],
-      { timeoutMs: 15_000, allowNonZeroExit: true },
-    );
-    return unlocked.exitCode === 0;
+    const parent = (folder: string) =>
+      fileSystem.realPath(path.dirname(folder)).pipe(
+        Effect.map((real) => path.join(real, path.basename(folder))),
+        Effect.orElseSucceed(() => folder),
+      );
+    const wanted = yield* parent(target);
+    const kept = yield* findLockedRegistrations(
+      readGitCommonDir(cwd),
+      KEPT_WORKTREE_LOCK_REASON,
+    ).pipe(Effect.orElseSucceed((): string[] => []));
+    for (const adminDir of kept) {
+      const gitdir = yield* fileSystem
+        .readFileString(path.join(adminDir, "gitdir"))
+        .pipe(Effect.orElseSucceed(() => ""));
+      if (gitdir.trim() === "") continue;
+      const registered = path.dirname(path.resolve(adminDir, gitdir.trim()));
+      if (registered !== target && (yield* parent(registered)) !== wanted) continue;
+      const unlocked = yield* executeGit(
+        "GitVcsDriver.unlockMissingKeptWorktree",
+        cwd,
+        ["worktree", "unlock", "--", target],
+        { timeoutMs: 15_000, allowNonZeroExit: true },
+      );
+      return unlocked.exitCode === 0;
+    }
+    return false;
   });
 
   const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(

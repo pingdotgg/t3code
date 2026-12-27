@@ -86,6 +86,8 @@ test(
     );
     const separator = worktreePath.includes("\\") ? "\\" : "/";
     const missingCheckout = `${worktreePath}${separator}${repositoryName}`;
+    // T3 keeps its worktrees locked, and Git refuses to remove a locked one.
+    await git("worktree", "unlock", missingCheckout);
     await git("worktree", "remove", missingCheckout);
     await git("switch", branch);
 

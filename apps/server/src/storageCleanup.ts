@@ -74,6 +74,7 @@ import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
   isLockedByOthers,
+  keepWorktreeLocked,
   linkedAdminDir,
   REMOVAL_MARK,
   removeLinkedWorktree,
@@ -696,6 +697,50 @@ const make = Effect.gen(function* () {
           Effect.succeed({ bytes: null, reason: "worktree could not be fully inspected" }),
       }),
     );
+
+  // Worktrees from before T3 kept its lock on them are still open to a sandboxed
+  // `git worktree prune`. The first sweep after a start locks them, so no request waits for it.
+  let recordedWorktreesLocked = false;
+  const lockRecordedWorktrees = Effect.fn("StorageCleanup.lockRecordedWorktrees")(function* (
+    threads: ReadonlyArray<{ readonly worktreePath: string | null }>,
+  ) {
+    const layoutByProject = new Map<string, boolean>();
+    for (const worktreePath of new Set(threads.map((thread) => thread.worktreePath))) {
+      if (worktreePath === null || isWslSharePath(worktreePath)) continue;
+      const taskFolder = yield* taskFolders
+        .find(worktreePath)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (taskFolder === undefined) continue;
+      if (taskFolder !== null) {
+        // A project's own remove command may run `git worktree remove` on what its create made.
+        const projectId = taskFolder.projectId;
+        if (!layoutByProject.has(projectId)) {
+          layoutByProject.set(
+            projectId,
+            yield* taskFolders.layoutCommands(projectId).pipe(
+              Effect.map(({ commands }) => commands.length > 0),
+              Effect.orElseSucceed(() => true),
+            ),
+          );
+        }
+        if (layoutByProject.get(projectId)) continue;
+      }
+      const checkouts =
+        taskFolder === null
+          ? [path.resolve(worktreePath)]
+          : [
+              ...taskFolder.repositories.map((repository) => repository.worktreePath),
+              ...(taskFolder.projectIsWorktree ? [taskFolder.projectPath] : []),
+            ];
+      for (const checkout of checkouts) {
+        yield* keepWorktreeLocked(checkout).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.ignore({ log: true }),
+        );
+      }
+    }
+  });
 
   // Large snapshots take seconds; use the reader worker instead of blocking the event loop.
   const readThreads = Effect.fn("StorageCleanup.readThreads")(function* () {
@@ -1935,6 +1980,14 @@ const make = Effect.gen(function* () {
               ),
     );
     const snapshot = yield* readThreads();
+    if (!recordedWorktreesLocked) {
+      recordedWorktreesLocked = true;
+      yield* lockRecordedWorktrees(snapshot.threads).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not lock recorded worktrees", { cause }),
+        ),
+      );
+    }
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     const projectsById = new Map(snapshot.projects.map((entry) => [entry.id, entry]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.

@@ -303,11 +303,15 @@ export class TaskFolderCheckoutBlockedError extends Schema.TaggedError<TaskFolde
     worktreePath: Schema.String,
     /** The folder as the user knows it: relative to the thread's folder, empty for that folder itself. */
     folder: Schema.String,
+    /** Its gitfile points into the repository's worktrees, which no longer register this folder. */
+    brokenLink: Schema.Boolean,
   },
 ) {
   override get message(): string {
     const folder = this.folder === "" ? "The thread's folder" : `The ${this.folder} folder`;
-    return `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
+    return this.brokenLink
+      ? `${folder} has lost its link to the repository: Git no longer lists it as a worktree, or lists another folder in its place. Leave the files where they are and restore its worktree registration, then try again.`
+      : `${folder} holds a separate checkout instead of the thread's worktree. Move it away and try again.`;
   }
 }
 
@@ -2167,7 +2171,15 @@ const make = Effect.gen(function* () {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
         if ((yield* linkedGitDir(checkout)) !== null) return;
+        // A pruned registration leaves nothing to resolve, so the folder above `worktrees` is compared.
+        const pointer = yield* gitDirPointer(checkout.worktreePath);
+        const brokenLink =
+          pointer !== null &&
+          path.basename(path.dirname(pointer)) === "worktrees" &&
+          (yield* comparable(path.dirname(path.dirname(pointer)))) ===
+            (yield* comparable(yield* commonGitDir(checkout.repositoryPath)));
         return yield* new TaskFolderCheckoutBlockedError({
+          brokenLink,
           worktreePath: checkout.worktreePath,
           folder: isWithinRoot(path, checkout.worktreePath, taskFolder.projectPath)
             ? path.relative(taskFolder.projectPath, checkout.worktreePath)

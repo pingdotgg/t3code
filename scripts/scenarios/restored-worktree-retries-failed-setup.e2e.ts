@@ -83,6 +83,8 @@ test(
         return projection.worktreePath;
       }).pipe(Effect.scoped),
     );
+    // T3 keeps its worktrees locked, and Git refuses to remove a locked one.
+    await runPromise(run("git", ["worktree", "unlock", worktreePath], { cwd: project }));
     await runPromise(run("git", ["worktree", "remove", worktreePath], { cwd: project }));
 
     await t3.open(thread);

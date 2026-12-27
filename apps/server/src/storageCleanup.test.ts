@@ -45,6 +45,7 @@ import * as ServerConfig from "./config.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import { KEPT_WORKTREE_LOCK_REASON } from "./vcs/worktreeRemoval.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { approveLayoutCommands, layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
 import * as GitManager from "./git/GitManager.ts";
@@ -4230,7 +4231,11 @@ describe("worktrees kept for local changes", () => {
         else if (protection === "every ignored file counts as local")
           fixture.setPolicy("any-local-files");
         else if (protection === "the user locks it during the walk")
-          onWalk = command(repo, ["worktree", "lock", worktree]).pipe(Effect.ignore);
+          // Their lock, in place of the one T3 keeps on its own worktrees.
+          onWalk = command(repo, ["worktree", "unlock", worktree]).pipe(
+            Effect.andThen(command(repo, ["worktree", "lock", worktree])),
+            Effect.ignore,
+          );
         else if (protection === "a merge starts during the walk") {
           yield* command(repo, ["commit", "--allow-empty", "-m", "main moved"]);
           onWalk = command(worktree, ["merge", "--no-ff", "--no-commit", "main"]).pipe(
@@ -4254,6 +4259,11 @@ describe("worktrees kept for local changes", () => {
           protectedFolders.map((folder) => `${folder}/big.bin`),
         );
         expect(fixture.notices()).toHaveLength(protectedFolders.length === 1 ? 1 : 0);
+        // regression: #66472 a worktree from before T3 kept its lock stayed open to a prune
+        const listed = (yield* command(repo, ["worktree", "list", "--porcelain"])).stdout;
+        if (protection === "the user locks it during the walk")
+          expect(listed).not.toContain(KEPT_WORKTREE_LOCK_REASON);
+        else expect(listed).toContain(`locked ${KEPT_WORKTREE_LOCK_REASON}`);
       }),
     ),
   );

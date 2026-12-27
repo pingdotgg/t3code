@@ -1560,8 +1560,27 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
+      const restoreRefused = taskFolders
+        .restore({
+          taskFolder: (yield* taskFolders.find(root))!,
+          branch: "feature",
+          projectCommands: "permitted",
+          recreate: () => Effect.die("an existing checkout is never recreated"),
+        })
+        .pipe(Effect.flip);
+      const lostLink =
+        "The web folder has lost its link to the repository: Git no longer lists it as a worktree, or lists another folder in its place. Leave the files where they are and restore its worktree registration, then try again.";
+      assert.equal(refused.message, lostLink);
+      // regression: #66472 a pruned registration told the user to move the thread's own files away
+      yield* run(web, "worktree", "remove", "--force", "--force", moved);
+      assert.equal((yield* restoreRefused).message, lostLink);
+      // A worktree of some other repository is still a separate checkout.
+      yield* fileSystem.writeFileString(
+        path.join(webWorktree, ".git"),
+        `gitdir: ${path.join(tmp, "elsewhere", ".git", "worktrees", "web")}\n`,
+      );
       assert.equal(
-        refused.message,
+        (yield* restoreRefused).message,
         "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
       );
     }),
