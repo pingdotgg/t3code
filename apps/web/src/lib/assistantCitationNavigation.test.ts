@@ -19,10 +19,10 @@ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanel
 import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
-  revealSideChatCitation,
+  revealPanelCitation,
   selectAssistantCitationHref,
   selectAssistantCitationKey,
-  sideChatParentId,
+  citationPanelParentId,
 } from "./assistantCitationNavigation";
 
 const citation: AssistantCitation = {
@@ -95,7 +95,7 @@ describe("assistant citation navigation", () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
     await router.navigate(
-      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+      assistantCitationNavigation(sideChatCitation, citationPanelParentId(sideChatShell)),
     );
     expect(router.state.location.pathname).toBe("/environment-one/thread-parent");
     await revealAtRoute(router);
@@ -103,11 +103,25 @@ describe("assistant citation navigation", () => {
     expectSideChatRevealedOnParent(router);
   });
 
+  it("only opens a subagent beside its own parent", () => {
+    const source = {
+      lineage: {
+        ...sideChatShell.lineage,
+        sideChat: false,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    expect(citationPanelParentId(source, parentThreadId)).toBe(parentThreadId);
+    expect(citationPanelParentId(source, citation.threadId)).toBeNull();
+    expect(citationPanelParentId(source)).toBeNull();
+  });
+
   it("keeps quotes from forks on their own thread", () => {
     const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
 
     expect(
-      assistantCitationNavigation(sideChatCitation, sideChatParentId(forkShell)).params.threadId,
+      assistantCitationNavigation(sideChatCitation, citationPanelParentId(forkShell)).params
+        .threadId,
     ).toBe(sideChatCitation.threadId);
   });
 });
@@ -133,7 +147,7 @@ function revealAtRoute(
   sideChatThreadId = sideChatCitation.threadId,
 ) {
   const { pathname, state } = router.state.location;
-  return revealSideChatCitation(
+  return revealPanelCitation(
     router,
     scopeThreadRef(citation.environmentId, ThreadId.make(pathname.split("/").at(-1) ?? "")),
     sideChatThreadId,

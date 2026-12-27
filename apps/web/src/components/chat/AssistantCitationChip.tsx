@@ -1,3 +1,4 @@
+import { subagentCitationTitle } from "@t3tools/client-runtime/composer-editor/assistant-citations";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
@@ -22,8 +23,11 @@ import {
 import {
   assistantCitationRoute,
   openAssistantCitation,
-  useSideChatParentId,
+  useCitationPanelParentId,
 } from "../../lib/assistantCitationNavigation";
+import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
+import { useClientSettings } from "../../hooks/useSettings";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -41,8 +45,11 @@ import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
-  const parentThreadId = useSideChatParentId(
+  const route = useThreadRouteRef();
+  const inPanel = useClientSettings((settings) => settings.sideThreadOpenTarget === "panel");
+  const parentThreadId = useCitationPanelParentId(
     scopeThreadRef(citation.environmentId, citation.threadId),
+    inPanel ? route : null,
   );
   return {
     ...assistantCitationRoute(citation, parentThreadId),
@@ -165,6 +172,10 @@ export function AssistantCitationEmbed({
   trailing: boolean;
 }) {
   const gt = useGT();
+  const sourceTitle = useQuietThreadShellSelector(
+    scopeThreadRef(citation.environmentId, citation.threadId),
+    subagentCitationTitle,
+  );
   const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
   return (
@@ -173,6 +184,7 @@ export function AssistantCitationEmbed({
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
       label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
+      title={sourceTitle}
       comment={comment}
       leading={leading}
       trailing={trailing}
@@ -374,7 +386,12 @@ export function AssistantCitationChip({
         getBoundingClientRect: () => resolveCommentAnchorRect(activeSourceAnchor),
       }
     : pencil;
-  const label = assistantCitationLabel(citation);
+  const sourceTitle = useQuietThreadShellSelector(
+    scopeThreadRef(citation.environmentId, citation.threadId),
+    subagentCitationTitle,
+  );
+  const preview = assistantCitationLabel(citation);
+  const label = sourceTitle ? `${sourceTitle} · ${preview}` : preview;
   const composerSourceLink = (
     <Link
       {...sourceLinkProps}
@@ -382,8 +399,16 @@ export function AssistantCitationChip({
       aria-label={gt`View cited assistant text: ${{ label }}`}
     >
       <QuoteIcon aria-hidden="true" />
-      <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
-        {label}
+      {sourceTitle ? (
+        <>
+          <ContextChipLabel className="max-w-[10em] font-semibold" dir={textDirection(sourceTitle)}>
+            {sourceTitle}
+          </ContextChipLabel>
+          <span aria-hidden="true">·</span>
+        </>
+      ) : null}
+      <ContextChipLabel className="max-w-[16em]" dir={textDirection(preview)}>
+        {preview}
       </ContextChipLabel>
     </Link>
   );

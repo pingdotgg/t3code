@@ -1,16 +1,7 @@
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import {
-  expandAssistantCitationsForProvider,
-  splitsSurrogatePair,
-} from "@t3tools/shared/assistantCitations";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 
-export function assistantCitationDraftWithinLimit(text: string): boolean {
-  return (
-    text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
-    expandAssistantCitationsForProvider(text).length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-  );
-}
+export { assistantCitationDraftWithinLimit } from "@t3tools/client-runtime/composer-editor/assistant-citations";
 
 export function selectedCitationPassage(text: string, anchor: number, focus: number) {
   const start = Math.min(anchor, focus);

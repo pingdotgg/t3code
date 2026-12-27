@@ -1,3 +1,9 @@
+import {
+  appendAssistantCitation,
+  canReceiveParentCitation,
+  subagentCitationParent,
+} from "@t3tools/client-runtime/composer-editor/assistant-citations";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -124,6 +130,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -142,7 +149,11 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  readEnvironmentScope,
+} from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
@@ -158,7 +169,11 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  sendMessage,
+} from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -211,7 +226,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages, m as mNow } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -589,12 +604,60 @@ export function queueComposerDraft(
 export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
+  const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
+  const parent = subagentCitationParent(shell);
+  const local = !shell || !isProviderNativeSubagentThread(shell.source);
+  if (
+    parent &&
+    readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) &&
+    canReceiveParentCitation(
+      appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
+    )
+  ) {
+    void showAlert(mNow(msg("Cite selection")), "", [
+      { title: mNow(msg("Cancel")), style: "cancel" },
+      { title: mNow(msg("Cite in parent chat")) },
+      ...(local ? [{ title: mNow(msg("Cite in this chat")) }] : []),
+    ]).then((choice) => {
+      if (choice === 2 && local && !hasQueuedDictationSend(key)) insertLocalCitation(key, citation);
+      if (choice !== 1) return;
+      const target = draftKeyOf(parent);
+      if (
+        !appAtomRegistry.get(composerDraftsReadyAtom) ||
+        hasQueuedDictationSend(target) ||
+        globalVoiceSession.getSnapshot().ownerKey === target ||
+        !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
+        !canReceiveParentCitation(
+          appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
+        )
+      ) {
+        void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+        return;
+      }
+      const text = appendAssistantCitation(readComposerDraft(target).text, citation);
+      if (text === null) {
+        void showAlert(
+          mNow(msg("Could not add quote")),
+          mNow(
+            msg(
+              "This quote would make the message too long to send. Shorten the draft or select less text.",
+            ),
+          ),
+        );
+        return;
+      }
+      queueComposerDraft(parent, text, "append");
+    });
+    return true;
+  }
+  return local && insertLocalCitation(key, citation);
+}
+
+function insertLocalCitation(key: string, citation: AssistantCitation) {
   const inserter = citationInserters.get(key);
   if (inserter) return inserter(citation);
-  const current = readComposerDraft(key).text;
-  const prefix = leadingBoundary(current, current.length);
-  const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
-  if (!assistantCitationDraftWithinLimit(next)) return false;
+  const next = appendAssistantCitation(readComposerDraft(key).text, citation);
+  if (next === null) return false;
   setComposerDraftText(key, next);
   return true;
 }

@@ -1,4 +1,5 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { useParentCitation } from "./useParentCitation";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -1724,6 +1725,7 @@ function ThreadDetailBody(
     composerEditorRef.current?.blur();
   };
 
+  const chooseCitation = useParentCitation(props.canOperateThread ? props.selectedThread : null);
   const canCiteInThread =
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
@@ -1731,7 +1733,7 @@ function ThreadDetailBody(
     !props.draftMode?.interactionLocked;
   const canCiteAssistantText =
     canCiteInThread && !props.isSavingQueuedEdit && pendingSendOwnerKey !== props.composerDraftKey;
-  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
+  const citeHere = useStableCallback((citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return false;
     if (!insertComposerCitation(props.composerDraftKey, citation)) {
       Dialog.alert(
@@ -1741,6 +1743,12 @@ function ThreadDetailBody(
       return false;
     }
     composerEditorRef.current?.focus();
+    return true;
+  });
+
+  const handleCiteAssistantText = useStableCallback((citation: AssistantCitation) => {
+    if (!chooseCitation) return citeHere(citation);
+    chooseCitation(citation, canCiteAssistantText ? () => citeHere(citation) : undefined);
     return true;
   });
 
@@ -1901,8 +1909,9 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
-    canCiteInThread,
-    onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
+    canCiteInThread: canCiteInThread || !!chooseCitation,
+    onCiteAssistantText:
+      canCiteAssistantText || chooseCitation ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&
       !isProviderSubagent &&

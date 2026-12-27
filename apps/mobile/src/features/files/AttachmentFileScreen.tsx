@@ -24,7 +24,9 @@ import {
   removeComposerDraftAttachment,
   useComposerDraft,
 } from "../../state/use-composer-drafts";
-import { useEnvironmentServerConfig } from "../../state/entities";
+import { useParentCitation } from "../threads/useParentCitation";
+import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import {
@@ -64,6 +66,11 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   const { pendingSendOwnerKey } = useGlobalVoiceInput();
   const threadId = params.threadId ? ThreadId.make(params.threadId) : null;
   const threadKey = environmentId && threadId ? scopedThreadKey(environmentId, threadId) : null;
+  const source = useQuietThreadShell(
+    environmentId && threadId && params.citeItemId ? { environmentId, threadId } : null,
+  );
+  const chooseCitation = useParentCitation(source);
+  const readOnly = source !== null && isProviderNativeSubagentThread(source.source);
   const saving = useQueuedRunEditSaving(threadKey);
   const edit = useQueuedRunEdit(threadKey);
   const citeDraft = threadKey && edit ? queuedEditDraftKey(threadKey, edit.runId) : threadKey;
@@ -289,22 +296,29 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           threadId &&
           params.citeItemId &&
           citeDraft &&
-          !saving &&
-          pendingSendOwnerKey !== citeDraft
+          (chooseCitation || (!readOnly && !saving && pendingSendOwnerKey !== citeDraft))
             ? (text) => {
                 const citation = htmlRenderCitation(
                   { environmentId, threadId },
                   params.citeItemId!,
                   text,
                 );
-                const inserted = insertComposerCitation(citeDraft, citation);
-                if (inserted) handleBack();
-                else
-                  Dialog.alert(
-                    gt`Could not add quote`,
-                    gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
-                  );
-                return inserted;
+                const citeHere = () => {
+                  const inserted = insertComposerCitation(citeDraft, citation);
+                  if (inserted) handleBack();
+                  else
+                    Dialog.alert(
+                      gt`Could not add quote`,
+                      gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
+                    );
+                  return inserted;
+                };
+                if (!chooseCitation) return citeHere();
+                chooseCitation(
+                  citation,
+                  readOnly || saving || pendingSendOwnerKey === citeDraft ? undefined : citeHere,
+                );
+                return true;
               }
             : undefined
         }

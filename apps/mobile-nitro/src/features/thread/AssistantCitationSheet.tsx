@@ -1,5 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { subagentCitationTitle } from "@t3tools/client-runtime/composer-editor/assistant-citations";
+import { environmentThreadShells } from "../../state/threads.ts";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
 import {
@@ -127,9 +129,13 @@ export function openAssistantCitationSheet(input: {
   readonly onOpenThread?: (citation: AssistantCitation) => void;
 }): void {
   const session = ++sessions;
+  const ref = scopeThreadRef(input.citation.environmentId, input.citation.threadId);
+  const title = subagentCitationTitle(
+    appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref)),
+  );
   presentCitationSheet(
     { kind: "view", session, ...input },
-    mNow(msg({ context: "noun, a quoted passage" })`Quote`),
+    title || mNow(msg({ context: "noun, a quoted passage" })`Quote`),
   );
 }
 

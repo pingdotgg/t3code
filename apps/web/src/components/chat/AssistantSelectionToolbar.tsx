@@ -40,6 +40,7 @@ export function AssistantSelectionToolbar({
   isWorking,
   threadRef,
   onCite,
+  onCiteInParent,
   getShortcutContext,
   onAskInSideChat,
   readFromHere,
@@ -48,6 +49,7 @@ export function AssistantSelectionToolbar({
   isWorking: boolean;
   threadRef: ScopedThreadRef;
   onCite?: (citation: AssistantCitation, sourceAnchor: AssistantCitationSourceAnchor) => boolean;
+  onCiteInParent?: ((citation: AssistantCitation) => boolean) | undefined;
   getShortcutContext?: ((target?: EventTarget | null) => ShortcutMatchContext) | undefined;
   /** Starts a side chat whose unsent draft cites the selection; false keeps the selection. */
   onAskInSideChat?: (citation: AssistantCitation) => boolean;
@@ -122,7 +124,7 @@ export function AssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
-      release: onCite ? (selection.placement.release ?? null) : null,
+      release: onCite || onCiteInParent ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -241,8 +243,8 @@ export function AssistantSelectionToolbar({
     dismiss();
     return true;
   };
-  const askInSideChat = () => {
-    if (tooLong || !onAskInSideChat?.(selection.citation)) return;
+  const citeElsewhere = (action: (citation: AssistantCitation) => boolean) => () => {
+    if (tooLong || !action(selection.citation)) return;
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
@@ -254,14 +256,15 @@ export function AssistantSelectionToolbar({
     view.getSelection()?.removeAllRanges();
     dismiss();
   };
-  if (!onCite && !onAskInSideChat && !readable) return null;
+  if (!onCite && !onCiteInParent && !onAskInSideChat && !readable) return null;
   return createPortal(
     <AssistantSelectionMenu
       ref={toolbarRef}
       citeButtonRef={citeButtonRef}
       tooLong={tooLong}
       onCite={onCite && cite}
-      onAskInSideChat={onAskInSideChat && askInSideChat}
+      onCiteInParent={onCiteInParent && citeElsewhere(onCiteInParent)}
+      onAskInSideChat={onAskInSideChat && citeElsewhere(onAskInSideChat)}
       onRead={readable ? read : undefined}
       dismiss={dismiss}
     />,

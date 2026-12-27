@@ -368,6 +368,7 @@ function FileDocument(props: {
 /** Keep the initial URL while mounted; re-signing must not reload the page. */
 export function HtmlRenderDocument(props: {
   readonly onSelectionHandled?: () => void;
+  readonly onCiteInParent?: ((text: string) => boolean) | undefined;
   readonly onAskInSideChat?: ((text: string) => boolean) | undefined;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly src: string;
@@ -443,7 +444,10 @@ export function HtmlRenderDocument(props: {
   });
   const canForward = (command: KeybindingCommand) =>
     HTML_RENDER_SHORTCUT_COMMANDS.has(command) ||
-    (command === "chat.citeSelection" && !!props.onCite && !!selection && !tooLong);
+    (command === "chat.citeSelection" &&
+      !!(props.onCite || props.onCiteInParent) &&
+      !!selection &&
+      !tooLong);
   const blocked = [...keybindings, ...(environmentKeybindings ?? [])]
     .filter((binding) => !canForward(binding.command))
     .map((binding) => resolve(binding.shortcut));
@@ -527,7 +531,7 @@ export function HtmlRenderDocument(props: {
       return;
     }
     const active = frame.ownerDocument.activeElement;
-    if (props.onCite || props.onAskInSideChat) {
+    if (props.onCite || props.onCiteInParent || props.onAskInSideChat) {
       const selected = readHtmlRenderSelection(event.data);
       if (selected !== undefined) {
         if (
@@ -618,7 +622,7 @@ export function HtmlRenderDocument(props: {
         className={cn("border-0 scheme-light", reveal, props.className)}
         style={loaded ? { colorScheme: theme.appearance } : undefined}
       />
-      {(props.onCite || props.onAskInSideChat) && selection ? (
+      {(props.onCite || props.onCiteInParent || props.onAskInSideChat) && selection ? (
         <AssistantSelectionMenu
           ref={(menu) => {
             menuRef.current = menu;
@@ -676,6 +680,7 @@ export function HtmlRenderDocument(props: {
           }}
           tooLong={!!tooLong}
           onCite={selectionAction(props.onCite)}
+          onCiteInParent={selectionAction(props.onCiteInParent)}
           onAskInSideChat={selectionAction(props.onAskInSideChat)}
           dismiss={() => setSelection(null)}
         />

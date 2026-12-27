@@ -10,10 +10,8 @@ import { type M, mSource, msg } from "gt-react-native";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
-  expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   ComposerContextId,
@@ -42,12 +40,7 @@ export { reidentifyComposerContext } from "@t3tools/shared/composerContextRefere
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
 
-export function assistantCitationDraftWithinLimit(text: string): boolean {
-  return (
-    text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
-    expandAssistantCitationsForProvider(text).length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-  );
-}
+export { assistantCitationDraftWithinLimit } from "@t3tools/client-runtime/composer-editor/assistant-citations";
 
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,

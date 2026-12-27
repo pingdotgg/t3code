@@ -12,6 +12,7 @@ export function AssistantSelectionMenu({
   citeButtonRef,
   tooLong,
   onCite,
+  onCiteInParent,
   onAskInSideChat,
   onRead,
   dismiss,
@@ -19,6 +20,7 @@ export function AssistantSelectionMenu({
   citeButtonRef?: Ref<HTMLButtonElement>;
   tooLong: boolean;
   onCite: MouseEventHandler<HTMLButtonElement> | undefined;
+  onCiteInParent?: (() => void) | undefined;
   onAskInSideChat: (() => void) | undefined;
   onRead?: (() => void) | undefined;
   dismiss: () => void;
@@ -59,6 +61,22 @@ export function AssistantSelectionMenu({
           {tooLong
             ? gt`Shorten selection`
             : gt({ context: "verb, button that quotes the selected text" })`Cite`}
+        </Button>
+      ) : null}
+      {onCiteInParent ? (
+        <Button
+          ref={onCite ? undefined : citeButtonRef}
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={tooLong}
+          data-assistant-cite-action={
+            hiddenThread || onCite ? undefined : tooLong ? "disabled" : "enabled"
+          }
+          onClick={onCiteInParent}
+        >
+          <QuoteIcon aria-hidden="true" />
+          {tooLong && !onCite ? gt`Shorten selection` : gt`Cite in parent chat`}
         </Button>
       ) : null}
       {onAskInSideChat ? (

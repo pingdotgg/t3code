@@ -1,8 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import * as Function from "effect/Function";
-import * as Atom from "effect/reactivity/Atom";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -28,7 +25,7 @@ import {
   revealThreadPopout,
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
-import { environmentThreadShells } from "~/state/threads";
+import { useQuietThreadShellSelector } from "~/state/entities";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -88,33 +85,27 @@ export function withoutAssistantCitationHash(href: string) {
   return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
-/** The thread a side chat quote opens on, or null when the source is not a side chat. */
-export function sideChatParentId(
+/** Side chats live on their parent. A subagent can also open there when cited from that parent. */
+export function citationPanelParentId(
   sourceThread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+  panelThreadId: ThreadId | null = null,
 ): ThreadId | null {
-  return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
+  const lineage = sourceThread?.lineage;
+  if (lineage?.sideChat) return lineage.parentThreadId;
+  return lineage?.relationshipToParent === "subagent" && lineage.parentThreadId === panelThreadId
+    ? panelThreadId
+    : null;
 }
 
-const NO_SIDE_CHAT_PARENT_ATOM = Atom.make<ThreadId | null>(null);
-
-const sideChatParentIdAtomFamily = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
-  return Atom.make((get) =>
-    sideChatParentId(get(environmentThreadShells.quietThreadShellAtom(ref))),
-  ).pipe(Atom.withLabel(`web-side-chat-parent-id:${key}`));
-});
-
-/** Holds through shell updates that leave the thread's side chat lineage alone. */
-export function useSideChatParentId(ref: ScopedThreadRef | null): ThreadId | null {
-  return useAtomValue(
-    ref === null ? NO_SIDE_CHAT_PARENT_ATOM : sideChatParentIdAtomFamily(threadKey(ref)),
-  );
+export function useCitationPanelParentId(
+  ref: ScopedThreadRef | null,
+  panel: ScopedThreadRef | null,
+) {
+  const panelId = panel && panel.environmentId === ref?.environmentId ? panel.threadId : null;
+  return useQuietThreadShellSelector(ref, (source) => citationPanelParentId(source, panelId));
 }
 
-/**
- * Side chat quotes open on their parent thread, where the side chat is a tab. A parent in a
- * thread pop-out shows no such tab, so there the side chat's own page shows the quote.
- */
+/** A parent in a thread pop-out has no tabs, so the source opens on its own page. */
 export function assistantCitationRoute(
   citation: AssistantCitation,
   parentThreadId: ThreadId | null,
@@ -163,14 +154,14 @@ export function openAssistantCitation(
 }
 
 /**
- * Reveals the location's side chat quote in its tab on `parentThreadId`, moving off the side
- * chat's own route. Links, reloads and late-loading shells all land here, not only clicks. The
- * quote stays on the side chat's own route while the parent is in a thread pop-out.
+ * Reveals the location's quote in its tab on `parentThreadId`, moving off the side
+ * thread's own route. Links, reloads and late-loading shells all land here, not only clicks. The
+ * quote stays on the source's own route while the parent is in a thread pop-out.
  */
-export function revealSideChatCitation(
+export function revealPanelCitation(
   router: Pick<AnyRouter, "navigate" | "state">,
   routeThreadRef: ScopedThreadRef,
-  sideChatThreadId: ThreadId,
+  sourceThreadId: ThreadId,
   parentThreadId: ThreadId,
   activation: string,
 ) {
@@ -178,7 +169,7 @@ export function revealSideChatCitation(
   const citation = assistantCitationFromLocation(location.href);
   if (
     citation === null ||
-    citation.threadId !== sideChatThreadId ||
+    citation.threadId !== sourceThreadId ||
     citation.environmentId !== routeThreadRef.environmentId ||
     (routeThreadRef.threadId !== parentThreadId && routeThreadRef.threadId !== citation.threadId)
   ) {
@@ -198,7 +189,7 @@ export function revealSideChatCitation(
   });
 }
 
-export function useSideChatCitationReveal(
+export function usePanelCitationReveal(
   routeThreadRef: ScopedThreadRef | null,
   citation: AssistantCitation | null,
   activation: string,
@@ -208,26 +199,26 @@ export function useSideChatCitationReveal(
     routeThreadRef && citation?.environmentId === routeThreadRef.environmentId
       ? scopeThreadRef(citation.environmentId, citation.threadId)
       : null;
-  const parentThreadId = useSideChatParentId(sourceRef);
+  const parentThreadId = useCitationPanelParentId(sourceRef, routeThreadRef);
   const environmentId = routeThreadRef?.environmentId;
   const threadId = routeThreadRef?.threadId;
-  const sideChatThreadId = sourceRef?.threadId;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a side chat quote's router location and parent right panel once per activation, including after its shell loads
+  const sourceThreadId = sourceRef?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves a quote's router location and parent right panel once per activation, including after its shell loads
   useEffect(() => {
     if (
       environmentId === undefined ||
       threadId === undefined ||
-      sideChatThreadId === undefined ||
+      sourceThreadId === undefined ||
       parentThreadId === null
     ) {
       return;
     }
-    void revealSideChatCitation(
+    void revealPanelCitation(
       router,
       scopeThreadRef(environmentId, threadId),
-      sideChatThreadId,
+      sourceThreadId,
       parentThreadId,
       activation,
     );
-  }, [router, environmentId, threadId, sideChatThreadId, parentThreadId, activation]);
+  }, [router, environmentId, threadId, sourceThreadId, parentThreadId, activation]);
 }
