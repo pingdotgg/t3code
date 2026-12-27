@@ -24,7 +24,7 @@ export function useAppActive(): boolean {
   return useSyncExternalStore(subscribeAppState, isAppActive);
 }
 
-export function isAppForeground(): boolean {
+function isAppForeground(): boolean {
   return AppState.currentState !== "background";
 }
 

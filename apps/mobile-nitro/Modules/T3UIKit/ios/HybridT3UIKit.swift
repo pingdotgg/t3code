@@ -264,7 +264,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       if target.isFileURL {
         localURL = target
       } else {
-        // A video can outlast the time iOS gives a backgrounded app; this download does not stop then.
+        // A large video outlasts the time iOS gives a backgrounded app; this download does not stop then.
         let inBackground = isVideo && ["http", "https"].contains(target.scheme?.lowercased())
         let (downloaded, response) =
           if inBackground {
