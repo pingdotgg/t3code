@@ -58,7 +58,7 @@ import { startThreadVisitedMigration } from "./hooks/useThreadVisitedMigration";
 import { installDesktopPasteAsText } from "./lib/desktopPasteAsText";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom";
 import {
-  syncDocumentElectronPlatformClasses,
+  syncDocumentElectronClass,
   syncDocumentWindowControlsOverlayClass,
 } from "./lib/windowControlsOverlay";
 import { isLocalEnvironmentDisabled } from "./localEnvironment";
@@ -291,7 +291,7 @@ export function startAppServices(): AppRouter {
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
 
   if (isElectron) {
-    syncDocumentElectronPlatformClasses(navigator.platform);
+    syncDocumentElectronClass();
     syncDocumentWindowControlsOverlayClass();
   }
 
