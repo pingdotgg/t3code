@@ -770,7 +770,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError(fail("getChangeRequest")),
     ),
 
-    getChangeRequestActivity: (input) => {
+    getChangeRequestActivity: (input, mode) => {
       // A part that cannot be read shows as empty and truncated rather than failing the rest.
       const part = (operation: string, suffix: string) => ({
         cwd: input.cwd,
@@ -778,26 +778,24 @@ export const make = Effect.gen(function* () {
         path: pullPath(input.repository, input.number, suffix),
       });
       const unread = { items: [], truncated: true };
+      const readComments = recover(
+        readPages(
+          part("listComments", "/comments"),
+          OriginCommentListSchema,
+          (page) => page.comments,
+        ),
+        unread,
+        true,
+      );
+      const readReviews = recover(
+        readPages(part("listReviews", "/reviews"), OriginReviewListSchema, (page) => page.reviews),
+        unread,
+        true,
+      );
       return Effect.all(
         [
-          recover(
-            readPages(
-              part("listComments", "/comments"),
-              OriginCommentListSchema,
-              (page) => page.comments,
-            ),
-            unread,
-            true,
-          ),
-          recover(
-            readPages(
-              part("listReviews", "/reviews"),
-              OriginReviewListSchema,
-              (page) => page.reviews,
-            ),
-            unread,
-            true,
-          ),
+          // A watch must see dismissals that preceded a bot edit, even if comments load slowly.
+          Effect.zip(readComments, readReviews, { concurrent: mode !== "conversation" }),
           recover(
             readPages(
               part("listCommits", "/commits"),
@@ -810,9 +808,9 @@ export const make = Effect.gen(function* () {
           // The detail is read alongside, so this is usually its cached answer.
           recover(getPull(input), null),
         ],
-        { concurrency: 4 },
+        { concurrency: 3 },
       ).pipe(
-        Effect.flatMap(([comments, reviews, commits, pullRequest]) =>
+        Effect.flatMap(([[comments, reviews], commits, pullRequest]) =>
           avatarsFor(
             input.cwd,
             [

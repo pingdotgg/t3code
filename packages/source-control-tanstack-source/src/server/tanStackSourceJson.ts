@@ -363,8 +363,9 @@ export function toChecks(input: {
         description: run.summary?.split("\n", 1)[0]?.replace(/^#+\s*/u, "") || null,
         url: job === undefined ? (run.url ?? null) : ciJobUrl(job),
         ...(input.required.has(name) ? { required: true } : {}),
-        ...(run.startedAt != null && run.completedAt != null
-          ? { attemptId: `${run.jobId ?? ""}/${run.startedAt}/${run.completedAt}` }
+        // Synced checks can share timestamps across retries without a Source job ID.
+        ...(run.jobId?.trim() && run.startedAt != null && run.completedAt != null
+          ? { attemptId: `${run.jobId}/${run.startedAt}/${run.completedAt}` }
           : {}),
       };
     }),

@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
+import * as OriginCli from "./OriginCli.ts";
+import * as OriginPullRequestProvider from "./OriginPullRequestProvider.ts";
 import { checksState, originCheck, pullReference } from "./originPullRequests.ts";
 
 const run = (status: string, conclusion?: string) =>
@@ -40,6 +44,62 @@ describe("originCheck", () => {
     assert.isUndefined(attempt());
   });
 });
+
+it.effect("reports a dismissal that precedes a bot edit while the watch reads comments", () =>
+  Effect.gen(function* () {
+    const createdAt = "2026-10-08T04:06:10Z";
+    const updatedAt = "2026-10-08T04:08:10Z";
+    let dismissed = false;
+    const api: OriginCli.OriginCli["Service"]["api"] = (input, schema) =>
+      Effect.gen(function* () {
+        const decode = (data: unknown) => Schema.decodeEffect(schema)(data).pipe(Effect.orDie);
+        if (input.operation === "listComments") {
+          yield* Effect.yieldNow;
+          dismissed = true;
+          return yield* decode({
+            comments: [
+              {
+                id: "bot",
+                author: { app: { displayName: "bot" } },
+                body: "Done",
+                createdAt,
+                updatedAt,
+              },
+            ],
+          });
+        }
+        if (input.operation === "listReviews") {
+          const dismissal = dismissed ? { dismissedAt: "2026-10-08T04:07:10Z" } : null;
+          return yield* decode({
+            reviews: [{ id: "review", verdict: "approve", submittedAt: createdAt, dismissal }],
+          });
+        }
+        if (input.operation === "listCommits") return yield* decode({ commits: [] });
+        return yield* decode({
+          number: 7,
+          title: "PR",
+          webUrl: "https://cursor.com/codebase/acme/web/pull/7",
+          head: { ref: "topic" },
+          base: { ref: "main" },
+        });
+      });
+    const provider = yield* OriginPullRequestProvider.make.pipe(
+      Effect.provideService(OriginCli.OriginCli, {
+        api,
+        execute: () => Effect.succeed("{}"),
+        viewer: () => Effect.succeed("agent"),
+        personalNamespace: () => Effect.succeed("acme"),
+        resolveRepository: () => Effect.succeed("acme/web"),
+      }),
+    );
+    const { comments } = yield* provider.getChangeRequestActivity(
+      { cwd: "/repo", repository: "acme/web", host: "origin.cursor.com", number: 7 },
+      "conversation",
+    );
+    assert.strictEqual(comments.find((c) => c.id === "bot")?.editedAt, updatedAt);
+    assert.strictEqual(comments.find((c) => c.id === "review")?.reviewState, "DISMISSED");
+  }),
+);
 
 describe("pullReference", () => {
   it("separates pull request numbers, Origin links, and branches", () => {
