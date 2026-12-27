@@ -2585,21 +2585,15 @@ it.layer(
       const writes: string[] = [];
       const firstWrite = yield* Deferred.make<void>();
       const diskStuck = yield* Deferred.make<void>();
-      let stuck = false;
       const { manager, ptyAdapter, logsDir } = yield* createManager().pipe(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           makeTempDirectoryScoped: () => Effect.succeed(baseDir),
-          remove: (target, options) =>
-            Effect.suspend(() => (stuck ? Effect.never : fs.remove(target, options))),
           writeFileString: (filePath, data, options) =>
             data.endsWith("cut off\n")
               ? fs.writeFileString(filePath, "old", options).pipe(
-                  Effect.tap(() => {
-                    stuck = true;
-                    return Deferred.succeed(diskStuck, undefined);
-                  }),
+                  Effect.tap(() => Deferred.succeed(diskStuck, undefined)),
                   Effect.andThen(Effect.never),
                 )
               : fs.writeFileString(filePath, data, options).pipe(
@@ -2630,7 +2624,7 @@ it.layer(
 
       // Detached, so a shutdown that never ends fails this test instead of holding up the run.
       const closing = yield* Effect.forkDetach(Scope.close(scope, Exit.void));
-      yield* Deferred.await(diskStuck);
+      yield* Effect.raceFirst(Deferred.await(diskStuck), Fiber.await(closing));
       yield* TestClock.adjust("3 seconds");
       yield* Fiber.join(closing);
 

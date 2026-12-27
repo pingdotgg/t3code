@@ -122,9 +122,9 @@ const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
 const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 250;
-const HISTORY_TEMP_PREFIX = ".history-";
-// mkdtemp adds six characters. The old log of a thread called ".history-..." ends in ".log".
-const HISTORY_TEMP_NAME = /^\.history-[a-zA-Z0-9]{6}$/;
+// Unfinished log copies, and the folders older versions made for them. The old log of a thread
+// called ".history-..." ends in ".log".
+const HISTORY_TEMP_NAME = /^\.history-(?:[a-zA-Z0-9]{6}|.+\.tmp)$/;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
 const SHELL_PREPARATION_TIMEOUT = "15 seconds";
@@ -2579,22 +2579,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
   yield* fileSystem.makeDirectory(logsDir, { recursive: true }).pipe(Effect.orDie);
-  // A killed server leaves its unfinished save, which deleting a thread's history would miss.
-  yield* fileSystem.readDirectory(logsDir).pipe(
-    Effect.flatMap((names) =>
-      Effect.forEach(
-        names.filter((name) => HISTORY_TEMP_NAME.test(name)),
-        (name) =>
-          fileSystem
-            .remove(path.join(logsDir, name), { recursive: true, force: true })
-            .pipe(Effect.ignore({ log: true })),
-        { discard: true },
-      ),
-    ),
-    // Whatever is left after the limit goes at a later start.
-    Effect.timeoutOption("1 second"),
-    Effect.ignore({ log: true }),
-  );
 
   const managerId = NodeCrypto.randomUUID();
   const deltaByteLimit = Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
@@ -2677,6 +2661,23 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const sessionStarted = yield* Latch.make();
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
+
+  // A killed server leaves its unfinished copy, which deleting a thread's history would miss.
+  const historyTempPrefix = `.history-${managerId}-`;
+  yield* fileSystem.readDirectory(logsDir).pipe(
+    Effect.flatMap((names) =>
+      Effect.forEach(
+        names.filter((name) => HISTORY_TEMP_NAME.test(name) && !name.startsWith(historyTempPrefix)),
+        (name) =>
+          fileSystem
+            .remove(path.join(logsDir, name), { recursive: true, force: true })
+            .pipe(Effect.ignore({ log: true })),
+        { discard: true },
+      ),
+    ),
+    Effect.ignore({ log: true }),
+    Effect.forkIn(workerScope),
+  );
 
   const clock = yield* Clock.Clock;
   const pasteIdleMillis = 15_000;
@@ -3098,33 +3099,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     yield* registerKillFiber(process, fiber);
   });
 
+  let historyTempCounter = 0;
   // The old log stays until the new one is complete, so a kill during the write cannot lose it.
-  const replaceHistoryFile = (filePath: string, contents: string) =>
-    fileSystem.makeTempDirectory({ directory: logsDir, prefix: HISTORY_TEMP_PREFIX }).pipe(
-      Effect.flatMap((directory) => {
-        const temporaryPath = path.join(directory, "history.log");
-        const rename = fileSystem.rename(temporaryPath, filePath).pipe(
-          // Windows refuses the rename while a scanner or backup holds the log open.
-          Effect.catchIf(
-            (error) => platform === "win32" && isWindowsRenameLock(error),
-            () => fileSystem.writeFileString(filePath, contents),
-          ),
-        );
-        return fileSystem.writeFileString(temporaryPath, contents).pipe(
-          Effect.andThen(rename),
-          // A stuck removal costs a save at most a second and cannot extend the manager's limit.
-          Effect.ensuring(
-            fileSystem.remove(directory, { recursive: true, force: true }).pipe(
-              Effect.ignore({ log: true }),
-              Effect.forkDetach,
-              Effect.flatMap((removal) =>
-                Fiber.await(removal).pipe(Effect.timeoutOption("1 second"), Effect.interruptible),
-              ),
-            ),
-          ),
-        );
-      }),
+  // Untraced: the save or read that calls it has a span.
+  const replaceHistoryFile = Effect.fnUntraced(function* (filePath: string, contents: string) {
+    const temporaryPath = path.join(logsDir, `${historyTempPrefix}${++historyTempCounter}.tmp`);
+    const discardCopy = fileSystem
+      .remove(temporaryPath, { force: true })
+      .pipe(Effect.ignore({ log: true }));
+    // An interrupted save keeps its copy for the next start: removing it here could outlast the
+    // shutdown limit.
+    yield* fileSystem.writeFileString(temporaryPath, contents).pipe(
+      Effect.andThen(fileSystem.rename(temporaryPath, filePath)),
+      // Windows refuses the rename while a scanner or backup holds the log open.
+      Effect.catchIf(
+        (error) => platform === "win32" && isWindowsRenameLock(error),
+        () => fileSystem.writeFileString(filePath, contents).pipe(Effect.tap(() => discardCopy)),
+      ),
+      Effect.tapError(() => discardCopy),
     );
+  });
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
   const closedHistories = new WeakSet<BoundedTerminalHistory>();
@@ -4206,10 +4200,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // One writer saves every terminal, so none may still wait for output when the first is saved.
       const saveHistories = Effect.forEach(sessions, stopOutput, { discard: true }).pipe(
         Effect.andThen(
-          Effect.forEach(
-            sessions,
-            (session) => flushPersist(session.threadId, session.terminalId),
-            { discard: true },
+          Effect.suspend(() =>
+            Effect.forEach(
+              // Evicted terminals can still have a save queued.
+              new Set([
+                ...sessions.map((session) => toSessionKey(session.threadId, session.terminalId)),
+                ...closedSessionKeys,
+              ]),
+              persistWorker.drainKey,
+              { discard: true },
+            ),
           ),
         ),
         // For all saves together: the desktop app kills the server after 5 seconds.
