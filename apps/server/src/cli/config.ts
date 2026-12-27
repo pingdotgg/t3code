@@ -588,6 +588,12 @@ const parseDurationInput = (value: string): Duration.Duration | null => {
   return Option.isSome(decoded) ? decoded.value : null;
 };
 
+const invalidDuration = Effect.fail(
+  new SchemaIssue.InvalidValue({
+    message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
+  }),
+);
+
 export const DurationFromString = Schema.String.pipe(
   Schema.decodeTo(
     Schema.Duration,
@@ -597,11 +603,7 @@ export const DurationFromString = Schema.String.pipe(
         if (duration !== null) {
           return Effect.succeed(duration);
         }
-        return Effect.fail(
-          new SchemaIssue.InvalidValue({
-            message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
-          }),
-        );
+        return invalidDuration;
       },
       encode: (duration) => Effect.succeed(Duration.format(duration)),
     }),
@@ -619,11 +621,7 @@ export const TtlFromString = DurationFromString.pipe(
             Number.isNaN(
               DateTime.add(now, { milliseconds: Duration.toMillis(ttl) }).epochMilliseconds,
             )
-              ? Effect.fail(
-                  new SchemaIssue.InvalidValue({
-                    message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
-                  }),
-                )
+              ? invalidDuration
               : Effect.succeed(ttl),
           ),
         ),
