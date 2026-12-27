@@ -2516,6 +2516,32 @@ index b730f04ff673166ad9ac45ff5ffb85522b23788b..9a58345e60799f768f58093fe2f7d60a
 +    var tapTarget: GestureDispatcher? = null
 +  }
  }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridAppearance.kt
+@@ -3,4 +3,6 @@
++import android.app.UiModeManager
+ import android.content.Context
+ import android.content.res.Configuration
++import android.os.Build
+ import androidx.appcompat.app.AppCompatDelegate
+ import androidx.fragment.app.FragmentActivity
+@@ -32,3 +34,15 @@
+   override fun setColorScheme(colorScheme: ColorSchemeOverride) {
++    // AppCompat alone cannot theme the system splash on the next cold launch.
++    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++      AndroidHost.context.getSystemService(UiModeManager::class.java)?.let { manager ->
++        val mode = when (colorScheme) {
++          ColorSchemeOverride.LIGHT -> UiModeManager.MODE_NIGHT_NO
++          ColorSchemeOverride.DARK -> UiModeManager.MODE_NIGHT_YES
++          ColorSchemeOverride.AUTO -> UiModeManager.MODE_NIGHT_AUTO
++        }
++        manager.setApplicationNightMode(mode)
++        return
++      }
++    }
+     val mode = when (colorScheme) {
+       ColorSchemeOverride.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 index 67be641dc73cf6a3f6942ca5813f5de2caefb05b..cad71d7fbc2f93d2ec9cfcff679b44f363def769 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
