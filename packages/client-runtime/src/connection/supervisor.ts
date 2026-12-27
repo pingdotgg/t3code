@@ -86,9 +86,12 @@ const RESUME_HOST_CHECKS = 3;
 const RESUME_HOST_CHECK_LIMIT = "1 second";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
-// A request no frame has followed for this long checks the socket, which the
-// ping timeout would otherwise leave stalled for 15 seconds or more.
+// A request no frame has followed through this many checks probes the socket,
+// which the ping timeout would otherwise leave stalled for 15 seconds or more.
+// A busy host answers HTTP at once while its socket replies queue for seconds,
+// so a shorter silence would replace a working socket.
 const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
+const UNANSWERED_REQUEST_CHECKS = 5;
 // Off the LAN one lost packet can stall a live socket for a second plus some
 // round trips, so a remote socket must stay silent that long, except after a
 // long resume. The limit must end before QUICK_CONNECTION_PROBE_TIMEOUT so a
@@ -96,11 +99,6 @@ const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
 const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
-// A busy host answers fresh HTTP at once while its socket replies queue. A
-// socket that recently kept a request waiting over a second and then answered
-// is slow, not dead: it must stay silent twice that long before it is replaced
-// or raced by a second connection. A long resume leaves it suspect regardless.
-const SLOW_REPLY_PATIENCE = 2n;
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
@@ -1267,16 +1265,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isForegroundProbe = (next: ConnectedLeaseSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
 
-  const slowReplyPatience = (lease: ConnectedLease) =>
-    (lease.session.slowestReply ?? Effect.succeed(0n)).pipe(
-      Effect.map((slowest) => {
-        if (slowest < UNANSWERED_REQUEST_CHECK_NANOS) return 0n;
-        const patience = SLOW_REPLY_PATIENCE * slowest;
-        const longest = Duration.toNanosUnsafe(CONNECTION_PROBE_TIMEOUT);
-        return patience < longest ? patience : longest;
-      }),
-    );
-
   // Ends "silent" when the host answers a fresh request while the socket
   // delivers nothing, as when iOS kills a suspended socket without a close
   // event, and "alive" once the socket delivers a frame. A slow or
@@ -1325,13 +1313,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
       return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
     });
-    const verdict = yield* Effect.race(hostAnswersWhileSilent, frameArrives);
-    if (verdict === "alive" || longResume) return verdict;
-    const remaining =
-      (yield* slowReplyPatience(lease)) - ((yield* Clock.monotonicTimeNanos) - startedAt);
-    if (remaining <= 0n) return verdict;
-    yield* Effect.sleep(Duration.nanos(remaining));
-    return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
+    return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
   });
 
   // Returning to the app, an explicit retry, and the network reporting offline
@@ -1355,9 +1337,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
     const routeKind = yield* leaseRouteKind(lease);
     // Skip idle ticks. Keep the same sampling times so a request must still
-    // span two checks without an inbound frame before we probe.
+    // span every check without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
+      let unansweredChecks = 0;
       for (;;) {
         let delay = UNANSWERED_REQUEST_CHECK_NANOS;
         if (awaitingAtFrames === undefined && lease.session.awaitRequest !== undefined) {
@@ -1368,8 +1351,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* Effect.sleep(Duration.nanos(delay));
         const frames = yield* lease.session.inboundFrames;
         if (awaitingAtFrames === frames) {
+          unansweredChecks += 1;
+          if (unansweredChecks < UNANSWERED_REQUEST_CHECKS) continue;
           return { _tag: "RequestUnanswered" } as const;
         }
+        unansweredChecks = 0;
         awaitingAtFrames = (yield* lease.session.awaitingReply) ? frames : undefined;
       }
     });
@@ -1390,12 +1376,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       yield* Ref.set(probeUnanswered, true);
-      if (isLongResume(next)) yield* lease.session.forgetSlowReplies ?? Effect.void;
-      const patience = yield* slowReplyPatience(lease);
-      const patientNanos = (signal: ConnectedLeaseSignal, timeout: Duration.Input) => {
-        const nanos = Duration.toNanosUnsafe(timeout);
-        return isLongResume(signal) || nanos > patience ? nanos : patience;
-      };
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1426,22 +1406,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
-        if (replacement !== undefined || !isResume(signal)) return;
-        if (replacementDue !== undefined) {
-          // A long resume does not wait out the patience of a brief one.
-          if (!isLongResume(signal)) return;
-          yield* Fiber.interrupt(replacementDue);
-        }
-        replacementDue = yield* Effect.forkChild(
-          Effect.sleep(Duration.nanos(patientNanos(signal, RESUME_REPLACEMENT_AFTER))),
-        );
+        if (replacement !== undefined || replacementDue !== undefined) return;
+        if (!isResume(signal)) return;
+        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>
         silentSocket ? Fiber.interrupt(silentSocket) : Effect.void,
       );
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
-      let deadline = longResumeStartedAt + patientNanos(next, probeTimeout);
+      let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const probeEvent = yield* Effect.raceAllFirst([
@@ -1511,7 +1485,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             toleratesMiss = false;
             yield* Fiber.interrupt(probe);
             probe = yield* Effect.forkScoped(lease.session.probe);
-            deadline = (yield* Clock.monotonicTimeNanos) + patientNanos(next, probeTimeout);
+            deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
             continue;
           }
           yield* stopSilentSocketCheck;
@@ -1530,7 +1504,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
             yield* cancelLosingReplacement;
-            if (replacementDue !== undefined) yield* Fiber.interrupt(replacementDue);
             if (resuming) yield* confirmResume;
           }
           yield* probeEvent.exit;
@@ -1550,12 +1523,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (isLongResume(probeEvent.signal) && !longResume) {
             longResume = true;
             longResumeStartedAt = yield* Clock.monotonicTimeNanos;
-            yield* lease.session.forgetSlowReplies ?? Effect.void;
           }
           yield* armSilentSocketCheck(probeEvent.signal);
           yield* armReplacement(probeEvent.signal);
           const signalDeadline =
-            (yield* Clock.monotonicTimeNanos) + patientNanos(probeEvent.signal, signalTimeout);
+            (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(signalTimeout);
           if (signalDeadline < deadline) deadline = signalDeadline;
         }
       }

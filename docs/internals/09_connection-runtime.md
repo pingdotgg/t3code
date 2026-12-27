@@ -21,11 +21,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
-- A busy host answers a fresh HTTP request at once while its socket replies queue, so HTTP
-  answering beside a silent socket does not prove the socket dead. The session remembers how long
-  its socket recently kept a request waiting. Past a second, the supervisor waits twice that long
-  before it replaces the socket or connects a second one beside it: each new connection loads from
-  the same busy host. A long suspension voids that record.
+- An HTTP answer beside a silent socket shows a dead socket only after something that could have
+  killed it: a suspension, a network change, an explicit retry. A busy host answers HTTP at once
+  while its socket replies queue, so an unanswered request alone waits five seconds for any frame
+  before it probes. That delays finding a socket that died in the foreground by the same time.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
