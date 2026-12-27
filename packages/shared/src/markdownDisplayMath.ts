@@ -5,12 +5,16 @@ import { blankMarkdownCode } from "./markdownLinks.ts";
 const DISPLAY_MATH_TOKEN = /\\[\\$]|\$\$|\\[[\]]|\n(?=[ \t\r]*\n)/g;
 // A lone TeX operator, which Markdown reads as a Setext underline: it ends the paragraph, and the
 // formula has to stay inside one. Longer runs are left to Markdown.
-const UNDERLINE = /^[ \t]*[=-][ \t]*\r?$/;
 const UNDERLINE_BREAK = /\n(?=[ \t]*[=-][ \t]*\r?$)/gm;
 // A line that starts another block: a list item, a quote or a heading. What holds one is not one
 // formula, like two list items that each end in a literal `$$`.
 const BLOCK_START = /^[ \t]*(?:[-+*][ \t]+[^ \t\r\n]|\d{1,9}[.)][ \t]|>|#{1,6}[ \t])/m;
-const TEX_COMMENT = /(?<!\\)%/;
+// Up to and with the line break, which TeX drops too.
+const TEX_COMMENT = /(?<!\\)((?:\\\\)*)(%[^\n]*\n?)/g;
+// The lookbehinds find a comment's `%`, not a literal `\%`, on the line before.
+const OPERATOR_AFTER_COMMENT =
+  /(\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<=(?<!\\)(?:\\\\)*%[^\n]*\n)[ \t]*)([=-])([ \t]*(?:\r?\n[ \t]*)?)/g;
+const OPERATOR_BREAK = /\r?\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<!(?<!\\)(?:\\\\)*%[^\n]*\n)/g;
 const QUOTE_OR_HEADING_START = /^[ \t]*(?:>|#{1,6}[ \t])/;
 
 /** Whether an underline starts in `start..end`; asked in document order, so the scan is linear. */
@@ -25,23 +29,21 @@ function underlineFinder(text: string) {
   };
 }
 
-/** `markdown.slice(start, end)`, a formula's TeX, with each underline joined to the line before. */
-function joinedFormula(markdown: string, start: number, end: number): string {
-  let joined = "";
-  let from = start;
-  for (
-    let lineBreak = markdown.indexOf("\n", start);
-    lineBreak !== -1 && lineBreak < end;
-    lineBreak = markdown.indexOf("\n", lineBreak + 1)
-  ) {
-    const nextBreak = markdown.indexOf("\n", lineBreak + 1);
-    const lineEnd = nextBreak === -1 || nextBreak > end ? end : nextBreak;
-    if (!UNDERLINE.test(markdown.slice(lineBreak + 1, lineEnd))) continue;
-    const breakStart = Math.max(from, markdown[lineBreak - 1] === "\r" ? lineBreak - 1 : lineBreak);
-    joined += markdown.slice(from, breakStart) + " ".repeat(lineBreak + 1 - breakStart);
-    from = lineBreak + 1;
-  }
-  return joined + markdown.slice(from, end);
+const spaces = (text: string) => " ".repeat(text.length);
+
+/** A formula's TeX at the same length, with no lone operator left on a line of its own. */
+function joinedFormula(tex: string, inlineOnly: boolean): string {
+  // md4c hands a formula over with its line breaks as spaces, so a comment would run to the end.
+  // Other parsers keep them, and count bytes: there the operator joins the line after instead,
+  // with `-` moved up to its term, as `- y` would start a list.
+  const uncommented = inlineOnly
+    ? tex.replace(TEX_COMMENT, (_, before: string, comment: string) => before + spaces(comment))
+    : tex.replace(
+        OPERATOR_AFTER_COMMENT,
+        (_, before: string, operator: string, gap: string) =>
+          before + (operator === "-" ? spaces(gap) + operator : operator + spaces(gap)),
+      );
+  return uncommented.replace(OPERATOR_BREAK, spaces);
 }
 
 /**
@@ -99,15 +101,16 @@ export function markdownWithWholeDisplayMath(markdown: string, inlineOnly: boole
         );
         if (opener.trim() !== "$$" || closer.trim() !== "$$") continue;
       }
-      // Joining a comment's line would comment out the next, and a heading is one line long.
+      // A heading is one line long.
       if (
-        TEX_COMMENT.test(markdown.slice(start, token.index)) ||
         QUOTE_OR_HEADING_START.test(markdown.slice(lineStart, start - 2)) ||
         BLOCK_START.test(markdown.slice(lineEnd + 1, token.index))
       ) {
         continue;
       }
-      whole += markdown.slice(copied, start) + joinedFormula(markdown, start, token.index);
+      whole +=
+        markdown.slice(copied, start) +
+        joinedFormula(markdown.slice(start, token.index), inlineOnly);
       copied = token.index;
     }
   }
