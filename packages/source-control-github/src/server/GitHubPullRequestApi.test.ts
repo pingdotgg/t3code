@@ -1054,6 +1054,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         },
         baseRefName: "main",
         headRefName: `feat/${number}`,
+        headRefOid: `sha-${number}`,
         state: "OPEN",
         isDraft: false,
         mergeable: "MERGEABLE",
@@ -1128,6 +1129,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           mergeability: "mergeable",
         },
       );
+      assert.strictEqual(seven?.headSha, "sha-7");
       assert.strictEqual(eight?.headBranch, "feat/8");
       assert.deepStrictEqual(
         [seven?.stack, eight?.stack],
@@ -1254,6 +1256,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       author: null,
                       baseRefName: "main",
                       headRefName: "feat/eight",
+                      headRefOid: "sha-8",
                       state: "OPEN",
                       isDraft: false,
                       mergeable: "MERGEABLE",

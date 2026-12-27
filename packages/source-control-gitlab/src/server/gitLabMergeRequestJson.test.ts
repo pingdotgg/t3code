@@ -93,6 +93,18 @@ describe("decodeMergeRequestListJson", () => {
 });
 
 describe("decodeMergeRequestDetailJson", () => {
+  it("identifies the source project without attributing forks or unknown sources to the target", () => {
+    const source = (entry: Record<string, unknown>) =>
+      expectSuccess(
+        decodeMergeRequestDetailJson(detailJson({ target_project_id: 1, ...entry }), "acme/web"),
+      ).headRepositoryNameWithOwner;
+    expect(source({ source_project_id: 1 })).toBe("acme/web");
+    expect(
+      source({ source_project_id: 2, source_project: { path_with_namespace: "someone/web" } }),
+    ).toBe("someone/web");
+    expect(source({ source_project_id: 2 })).toBeNull();
+    expect(source({ source_project_id: null })).toBeNull();
+  });
   it("preserves a required rebase while CI is running or successful", () => {
     for (const status of ["running", "success"]) {
       const detail = expectSuccess(

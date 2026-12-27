@@ -108,6 +108,11 @@ const RawMergeRequestSchema = Schema.Struct({
   squash: Schema.optional(Schema.NullOr(Schema.Boolean)),
   /** Only detail reads with include_diverged_commits_count return this expensive count. */
   diverged_commits_count: Schema.optional(Schema.NullOr(Schema.Int)),
+  source_project: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ path_with_namespace: Schema.optional(Schema.NullOr(Schema.String)) }),
+    ),
+  ),
   source_project_id: Schema.optional(Schema.NullOr(Schema.Int)),
   target_project_id: Schema.optional(Schema.NullOr(Schema.Int)),
   /** Null on merge requests from the same project, where it means nothing. */
@@ -265,6 +270,7 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   /** Absent means not counted, not up to date. */
   readonly divergedCommits?: number;
   readonly headSha?: string;
+  readonly headRepositoryNameWithOwner?: string | null;
   readonly diffRefs?: GitLabDiffRefs;
   /** On a fork the pipeline often belongs to the source project, not the target. */
   readonly headPipeline?: { readonly id: number; readonly projectId: number };
@@ -584,9 +590,17 @@ function toListItem(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestL
   };
 }
 
-function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDetail {
+function toDetail(
+  raw: typeof RawMergeRequestSchema.Type,
+  repository?: string,
+): GitLabMergeRequestDetail {
   const listItem = toListItem(raw);
   const headSha = trimmed(raw.sha);
+  const source = trimmed(raw.source_project?.path_with_namespace);
+  const sameProject =
+    raw.source_project_id != null && raw.target_project_id != null
+      ? raw.source_project_id === raw.target_project_id
+      : undefined;
   const refs = raw.diff_refs;
   const diffRefs =
     refs && refs.base_sha !== null && refs.head_sha !== null && refs.start_sha !== null
@@ -628,6 +642,10 @@ function toDetail(raw: typeof RawMergeRequestSchema.Type): GitLabMergeRequestDet
       ? { autoMergeMethod: "squash" as const }
       : {}),
     ...(raw.diverged_commits_count == null ? {} : { divergedCommits: raw.diverged_commits_count }),
+    headRepositoryNameWithOwner:
+      sameProject === false && source?.toLowerCase() === repository?.toLowerCase()
+        ? null
+        : (source ?? (sameProject ? (repository ?? null) : null)),
     ...(headSha === null ? {} : { headSha }),
     ...(diffRefs === null ? {} : { diffRefs }),
     ...(raw.head_pipeline?.id == null || raw.head_pipeline.project_id == null
@@ -699,10 +717,11 @@ export function decodeMergeRequestListJson(
 
 export function decodeMergeRequestDetailJson(
   raw: string,
+  repository?: string,
 ): Result.Result<GitLabMergeRequestDetail, DecodeFailure> {
   const decoded = decodeMergeRequest(raw);
   return Result.isSuccess(decoded)
-    ? Result.succeed(toDetail(decoded.success))
+    ? Result.succeed(toDetail(decoded.success, repository))
     : Result.fail(decoded.failure);
 }
 

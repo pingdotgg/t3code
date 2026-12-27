@@ -1,7 +1,20 @@
 import { expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
+import {
+  makeThread,
+  makeRun,
+  threadCreatedEvent,
+  runEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as Projects from "../project/ProjectService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as Automation from "./IssueAutoFixService.ts";
 import {
   fixture,
@@ -193,5 +206,373 @@ it.effect("retries a transient issue link failure without starting a second thre
       status: "running",
       error: null,
     });
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect.each(["clean", "dirty", "shared", "running"] as const)(
+  "confirmed merge protects bindings and files in a %s Git worktree",
+  (scenario) => {
+    const f = fixture({ realWorkspace: true });
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const projects = yield* Projects.ProjectService;
+      const folders = yield* TaskFolders.TaskFolders;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-autofix-" }));
+      const cwd = path.join(root, "repo");
+      const checkout = path.join(root, "checkout");
+      yield* fs.makeDirectory(cwd);
+      const runGit = (...args: string[]) => git.execute({ operation: "autofix-test", cwd, args });
+      yield* runGit("init", "-b", "main");
+      yield* runGit(
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "base",
+      );
+      yield* projects.create({
+        projectId,
+        commandId: CommandId.make("create-project"),
+        title: "App",
+        workspaceRoot: cwd,
+      });
+      const { id: ruleId } = yield* service.upsertRule(rule);
+      const { runs } = yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      const threadId = runs[0]!.threadId!;
+      const branch = runs[0]!.branch;
+      yield* runGit("worktree", "add", "-b", branch, checkout);
+      const now = yield* DateTime.now;
+      yield* store.apply(
+        threadCreatedEvent(
+          "created",
+          makeThread(threadId, now, {
+            projectId,
+            branch,
+            worktreePath: checkout,
+            branchPullRequest: f.pr,
+          }),
+        ),
+      );
+      yield* store.apply(
+        runEvent(
+          "run",
+          "run.created",
+          makeRun(threadId, RunId.make("run"), now, {
+            status: scenario === "running" ? "running" : "completed",
+          }),
+        ),
+      );
+      const other = ThreadId.make("other");
+      if (scenario === "shared")
+        yield* store.apply(
+          threadCreatedEvent(
+            "shared",
+            makeThread(other, now, {
+              projectId,
+              branch,
+              worktreePath: checkout,
+              archivedAt: now,
+            }),
+          ),
+        );
+      const file = path.join(checkout, "uncommitted");
+      if (scenario === "dirty") yield* fs.writeFileString(file, "keep me");
+      expect(yield* folders.worktreeThreadIds(checkout)).toContain(threadId);
+      Object.assign(f.pr, { state: "merged" });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      const [run] = (yield* service.listRuns({ ruleId })).runs;
+      expect(run?.status).toBe("merged");
+      const clean = scenario === "clean";
+      expect(run?.error === null).toBe(clean);
+      expect(yield* fs.exists(checkout)).toBe(!clean);
+      expect((yield* store.getThreadShell(threadId))?.worktreePath).toBe(clean ? null : checkout);
+      if (clean) expect(yield* folders.worktreeThreadIds(checkout)).toEqual([]);
+      if (scenario === "dirty") expect(yield* fs.readFileString(file)).toBe("keep me");
+      if (scenario === "shared")
+        expect((yield* store.getThreadShell(other))?.worktreePath).toBe(checkout);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect.each(["fork/app", null, "", undefined])(
+  "refuses GitLab repair and merge without positive source identity (%s)",
+  (source) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: { autoMergeOnCiPass: true },
+      });
+      Object.assign(f.pr, {
+        provider: "gitlab",
+        url: "https://gitlab.com/acme/app/-/merge_requests/8",
+        headRepositoryNameWithOwner: source,
+        checks: [{ status: "success" }],
+      });
+      yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect((yield* service.listRuns({ ruleId })).runs[0]?.status).toBe("failed");
+      expect(f.watching).toEqual([]);
+      expect(f.actions).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect(
+  "rejects missing GitLab source identity even after merge before deleting the branch",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      Object.assign(f.pr, {
+        provider: "gitlab",
+        headRepositoryNameWithOwner: null,
+        state: "merged",
+      });
+      yield* service.enqueueIssues({ projectId, issueKeys: [7], skipDebounce: true });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.actions).toEqual([]);
+      expect(f.removedWorktrees).toEqual([]);
+      expect(f.changes).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect(
+  "revalidates GitHub head, source, blockers and checks from uncached detail before merge",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: { autoMergeOnCiPass: true, enablePrAutoFixCi: false },
+      });
+      yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      Object.assign(f.pr, { checks: [{ status: "success" }] });
+      const advance = TestClock.adjust("15 seconds").pipe(Effect.andThen(service.sweep()));
+      for (const change of [
+        { headSha: "b".repeat(40) },
+        { checks: [] },
+        { checks: [{ status: "failure" }] },
+        { headRepositoryNameWithOwner: null },
+        { headRepositoryNameWithOwner: "other/app" },
+        { baseBranch: "other" },
+        { headBranch: "other" },
+        { isDraft: true },
+        { state: "closed" },
+        { mergeability: "unknown" },
+        { mergeQueue: {} },
+        { reviewDecision: "changes-requested" },
+        { reviewDecision: "review-required" },
+        { rebaseRequired: true },
+        { unresolvedThreadsBlockMerge: true },
+        { viewerPermissions: { actions: [] } },
+        { mergeCapabilities: { squash: false } },
+      ]) {
+        Object.assign(f.fresh, change);
+        yield* advance;
+        expect(f.actions).toEqual([]);
+        for (const key of Object.keys(change)) Reflect.deleteProperty(f.fresh, key);
+      }
+      yield* advance;
+      expect(f.actions).toMatchObject([{ action: "merge", expectedHeadSha: f.pr.headSha }]);
+      Object.assign(f.fresh, { state: "merged" });
+      yield* advance;
+      expect((yield* service.listRuns({ ruleId })).runs[0]?.status).toBe("merged");
+      expect(f.actions.map((action) => action.action)).toEqual(["merge", "delete-branch"]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect.each(["bitbucket", "azure-devops", "gitlab"])(
+  "skips unattended merges that cannot pin the reviewed SHA on %s",
+  (provider) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: {
+          autoMergeOnCiPass: true,
+          enablePrAutoFixCi: false,
+          mergeMethod: provider === "gitlab" ? "rebase" : "squash",
+        },
+      });
+      Object.assign(f.pr, {
+        provider,
+        checks: [{ status: "success" }],
+        mergeCapabilities: { squash: true, rebase: true },
+      });
+      yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.actions).toEqual([]);
+      expect((yield* service.listRuns({ ruleId })).runs[0]).toMatchObject({
+        status: "pr_open",
+        error: expect.stringContaining("cannot pin"),
+      });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect("cancels queued and watching runs before a different project reuses the rule ID", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    f.entries.push(issue("9", "[BUG] Broken search"));
+    const { id: ruleId } = yield* service.upsertRule({
+      ...rule,
+      workflow: { autoMergeOnCiPass: true },
+      dedupe: { maxConcurrentRuns: 1 },
+    });
+    const { runs } = yield* service.enqueueIssues({
+      ruleId,
+      issueKeys: [7, 9],
+      skipDebounce: true,
+    });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.watching).toEqual([true]);
+    yield* service.deleteRule({ ruleId });
+    expect(f.watching).toEqual([true, false]);
+    yield* service.upsertRule({
+      ...rule,
+      id: ruleId,
+      projectId: ProjectId.make("another"),
+      matcher: { titlePrefixes: ["other"] },
+      workflow: { autoMergeOnCiPass: true },
+    });
+    Object.assign(f.pr, { checks: [{ status: "success" }] });
+    yield* TestClock.adjust("30 seconds");
+    yield* service.sweep();
+    expect((yield* service.listRuns({ ruleId })).runs.map((r) => r.status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+    for (const run of runs)
+      expect((yield* Effect.result(service.retryRun({ runId: run.id })))._tag).toBe("Failure");
+    expect(f.actions).toEqual([]);
+    expect(f.launches).toHaveLength(1);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect.each(["disable", "delete", "revoke"])(
+  "revokes merge and new repair authority on rule %s",
+  (change) => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: { autoMergeOnCiPass: true },
+      });
+      yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      if (change === "disable") yield* service.setRuleEnabled({ ruleId, enabled: false });
+      if (change === "delete") yield* service.deleteRule({ ruleId });
+      if (change === "revoke")
+        yield* service.upsertRule({ ...rule, id: ruleId, workflow: { autoMergeOnCiPass: false } });
+      Object.assign(f.pr, { checks: [{ status: "success" }] });
+      const advance = TestClock.adjust("15 seconds").pipe(Effect.andThen(service.sweep()));
+      yield* advance;
+      yield* advance;
+      expect(f.actions).toEqual([]);
+      expect(f.watching).toEqual([]);
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect("disarms existing repair immediately when the live merge permission is removed", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    const { id: ruleId } = yield* service.upsertRule({
+      ...rule,
+      workflow: { autoMergeOnCiPass: true },
+    });
+    yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.watching).toEqual([true]);
+    yield* service.upsertRule({ ...rule, id: ruleId, workflow: { autoMergeOnCiPass: false } });
+    expect(f.watching).toEqual([true, false]);
+    Object.assign(f.pr, { checks: [{ status: "success" }] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.actions).toEqual([]);
+    expect(f.watching).toEqual([true, false]);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect("records a tracker warning, continues cleanup and frees the merged run's slot", () => {
+  const f = fixture({ failClose: true });
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    f.entries.push(issue("9", "[BUG] Broken search"));
+    const { id: ruleId } = yield* service.upsertRule({ ...rule, dedupe: { maxConcurrentRuns: 1 } });
+    yield* service.enqueueIssues({ ruleId, issueKeys: [7, 9], skipDebounce: true });
+    Object.assign(f.pr, { state: "merged" });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(
+      (yield* service.listRuns({ ruleId })).runs.find((run) => run.issue.key === "7"),
+    ).toMatchObject({
+      status: "merged",
+      error: expect.stringContaining("issue could not be closed"),
+    });
+    expect(f.actions).toMatchObject([{ action: "delete-branch" }]);
+    expect(f.removedWorktrees).toHaveLength(1);
+    yield* TestClock.adjust("5 seconds");
+    yield* service.sweep();
+    expect(f.launches).toHaveLength(2);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect("rechecks an unchanged duplicate after cooldown when its original has closed", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    f.entries[0] = issue("7", "Crash on login");
+    f.entries.push(issue("9"));
+    const { id: ruleId } = yield* service.upsertRule({ ...rule, dedupe: { cooldownMinutes: 1 } });
+    yield* service.sweep();
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect((yield* service.listRuns({ ruleId })).runs[0]?.status).toBe("duplicate");
+    f.entries.shift();
+    expect((yield* service.triggerRuleNow({ ruleId })).runs).toEqual([]);
+    yield* TestClock.adjust("1 minute");
+    yield* service.sweep();
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.linked.map((link) => link.ref.key)).toEqual(["9"]);
+  }).pipe(Effect.provide(f.layer));
+});
+
+it.effect("rejects an issue that became read-only during debounce", () => {
+  const f = fixture();
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    const { id: ruleId } = yield* service.upsertRule(rule);
+    yield* service.sweep();
+    f.entries[0] = { ...issue("7"), writable: false };
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect((yield* service.listRuns({ ruleId })).runs[0]).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("read-only"),
+    });
+    expect(f.launches).toEqual([]);
   }).pipe(Effect.provide(f.layer));
 });

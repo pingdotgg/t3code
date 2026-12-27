@@ -77,6 +77,15 @@ it("counts nested checkouts once and keeps neighbouring project prefixes distinc
   const hub = layout!.hubs.find((h) => h.id === "/app")!;
   expect(worktreesInFocus(worktrees, projectStep(hub).focus)).toEqual(worktrees.slice(0, 3));
 });
+it("keeps the full project size when the host excluded its private .t3 checkout", () => {
+  const checkout = tree("/app", 16_384, { main: true });
+  const linked = tree("/app/.t3/worktrees/app/fix", 8_205);
+  const items = exclusiveSizes([checkout, linked], new Set([linked.path]));
+  expect(storageFootprint(items, new Set())).toMatchObject({
+    projectCheckoutBytes: 16_384,
+    worktreesBytes: 8_205,
+  });
+});
 it("packs crowded worktrees without overlap, loss or merging running and disposable entries", () => {
   const worktrees = Array.from({ length: 75 }, (_, i) =>
     tree(`/app/${i}`, i * 100, { dirty: i % 2 === 1 }),

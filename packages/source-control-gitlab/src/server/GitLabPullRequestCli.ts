@@ -1683,7 +1683,7 @@ export const make = Effect.gen(function* () {
       ])}`,
     }).pipe(
       Effect.flatMap((result) => {
-        const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
+        const decoded = decodeMergeRequestDetailJson(result.stdout.trim(), input.repository);
         return Result.isSuccess(decoded)
           ? Effect.succeed(decoded.success)
           : Effect.fail(
@@ -3022,7 +3022,7 @@ export const make = Effect.gen(function* () {
             method: "POST",
           });
           // The other actions run `glab mr`, which prints prose rather than the merge request.
-          const decoded = decodeMergeRequestDetailJson(result.stdout.trim());
+          const decoded = decodeMergeRequestDetailJson(result.stdout.trim(), input.repository);
           if (Result.isFailure(decoded)) return;
           // The decoder fills absent counts with zeros, which would be guesses here.
           const {

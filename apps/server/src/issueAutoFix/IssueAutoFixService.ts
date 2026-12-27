@@ -132,6 +132,16 @@ const make = Effect.gen(function* () {
     const snapshot = yield* encodeRule(rule);
     yield* sql`INSERT INTO issue_autofix_rules(id,project_id,enabled,next_poll,snapshot) VALUES(${rule.id},${rule.projectId},${Number(rule.enabled)},0,${snapshot})
       ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,next_poll=0,snapshot=excluded.snapshot`;
+    if (!rule.enabled || !rule.workflow.autoMergeOnCiPass || !rule.workflow.enablePrAutoFixCi) {
+      const watching = yield* sql<{ id: string }>`SELECT id FROM issue_autofix_runs
+        WHERE rule_id=${rule.id} AND project_id=${rule.projectId} AND status='ci_watching'`;
+      for (const { id } of watching) {
+        const { run, rule: original } = yield* load(id);
+        // Leave a failed stop in ci_watching so the sweep can retry it.
+        if ((yield* Effect.result(workflow.stopRepair(run)))._tag === "Success")
+          yield* save({ ...run, status: "pr_open" }, original);
+      }
+    }
     return rule;
   });
   const upsertRule = Effect.fn("IssueAutoFixService.upsertRule")(
@@ -141,14 +151,6 @@ const make = Effect.gen(function* () {
       if (previous && previous.projectId !== input.projectId)
         return yield* invalid("A rule cannot be moved to another project.");
       return yield* saveRule(yield* validate(resolveIssueAutoFixRule(input, id, previous)));
-    },
-    serial,
-    mapFailure,
-  );
-  const deleteRule = Effect.fn("IssueAutoFixService.deleteRule")(
-    function* ({ ruleId }: Input<"deleteRule">) {
-      const rows = yield* sql`DELETE FROM issue_autofix_rules WHERE id=${ruleId} RETURNING id`;
-      return { deleted: rows.length > 0 };
     },
     serial,
     mapFailure,
@@ -195,6 +197,37 @@ const make = Effect.gen(function* () {
         next_check=excluded.next_check, snapshot=excluded.snapshot, rule=excluded.rule`;
     return updated;
   });
+
+  const deleteRule = Effect.fn("IssueAutoFixService.deleteRule")(
+    function* ({ ruleId }: Input<"deleteRule">) {
+      const now = yield* Clock.currentTimeMillis;
+      const { deleted, runs } = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const outstanding = yield* sql<{
+            snapshot: string;
+          }>`SELECT snapshot FROM issue_autofix_runs
+            WHERE rule_id=${ruleId} AND next_check IS NOT NULL`;
+          const runs = yield* Effect.forEach(outstanding, (row) => decodeRun(row.snapshot));
+          yield* sql`UPDATE issue_autofix_runs SET next_check=NULL, status='cancelled', updated_at=${now},
+            snapshot=json_set(snapshot,'$.status','cancelled','$.updatedAt',${iso(now)})
+            WHERE rule_id=${ruleId} AND next_check IS NOT NULL`;
+          const rows = yield* sql`DELETE FROM issue_autofix_rules WHERE id=${ruleId} RETURNING id`;
+          return { deleted: rows.length > 0, runs };
+        }),
+      );
+      for (const run of runs)
+        yield* workflow
+          .stop(run)
+          .pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Could not stop a cancelled issue fix thread", { runId: run.id }),
+            ),
+          );
+      return { deleted };
+    },
+    serial,
+    mapFailure,
+  );
 
   const openIssues = Effect.fn("IssueAutoFixService.openIssues")(function* (
     rule: IssueAutoFixRule,
@@ -246,7 +279,7 @@ const make = Effect.gen(function* () {
         WHERE project_id=${rule.projectId}
           AND (issue_key=${threadIssueKeyOf(issue)} OR fingerprint=${normalizeIssueTitle(issue.title)})
           AND (next_check IS NOT NULL OR updated_at>=${(yield* Clock.currentTimeMillis) - rule.dedupe.cooldownMinutes * 60000}
-            OR status IN ('duplicate','cancelled','failed'))
+            OR status IN ('cancelled','failed'))
         ORDER BY updated_at DESC,rowid DESC`;
     return yield* Effect.forEach(rows, (row) => decodeRun(row.snapshot));
   });
@@ -330,6 +363,7 @@ const make = Effect.gen(function* () {
   ) {
     const now = yield* Clock.currentTimeMillis;
     if (
+      rule.projectId !== run.projectId ||
       !allowed(rule) ||
       (!rule.enabled && !run.manual) ||
       (rule.scope !== null && rule.scope !== run.issue.scope)
@@ -351,6 +385,7 @@ const make = Effect.gen(function* () {
       (!run.manual && !matchIssueAgainstRule(issue, rule.matcher))
     )
       return yield* save({ ...run, status: "cancelled" }, rule);
+    if (issue.writable !== true) return yield* invalid("Cannot start a fix for a read-only issue.");
     let current = run;
     if (run.status === "queued") {
       const cacheKey = rule.projectId + "\0" + (rule.scope ?? "");
@@ -452,7 +487,7 @@ const make = Effect.gen(function* () {
       !manual &&
       last &&
       ((last.ruleId === ruleId &&
-        (last.status === "duplicate" || last.status === "cancelled") &&
+        last.status === "cancelled" &&
         last.fingerprint === normalizeIssueTitle(issue.title) &&
         last.updatedAt >= issue.updatedAt) ||
         Date.parse(last.updatedAt) > now - rule.dedupe.cooldownMinutes * 60000)
@@ -552,6 +587,8 @@ const make = Effect.gen(function* () {
       const { run, rule: original } = yield* load(runId);
       if (active(run) || run.status === "queued") return yield* invalid("The run is still active.");
       const rule = run.ruleId ? yield* requireRule(run.ruleId) : original;
+      if (rule.projectId !== run.projectId)
+        return yield* invalid("The rule belongs to another project.");
       if (!allowed(rule))
         return yield* invalid("This environment is not allowed to retry the run.");
       const issue = yield* issues.detail({ ...run.issue, projectId: run.projectId, refresh: true });
@@ -573,13 +610,14 @@ const make = Effect.gen(function* () {
       for (const { id } of due) {
         const { run, rule } = yield* load(id);
         const live = run.ruleId ? yield* lookup(run.ruleId) : rule;
-        if (run.status === "queued" || run.status === "launching") {
-          if (!live) yield* save({ ...run, status: "cancelled" }, rule);
-          else yield* dispatch(run, live, undefined, batch);
+        if (!live || live.projectId !== run.projectId || rule.projectId !== run.projectId) {
+          yield* save({ ...run, status: "cancelled" }, rule);
+        } else if (run.status === "queued" || run.status === "launching") {
+          yield* dispatch(run, live, undefined, batch);
         } else {
           yield* sql`UPDATE issue_autofix_runs SET next_check=${now + 15000} WHERE id=${id}`;
-          if (!allowed(live ?? rule) || !allowed(rule)) continue;
-          const next = yield* workflow.observe(run, rule).pipe(
+          if (!allowed(live) || !allowed(rule)) continue;
+          const next = yield* workflow.observe(run, rule, live).pipe(
             Effect.catch((cause) =>
               Effect.succeed({
                 ...run,
