@@ -284,7 +284,11 @@ function SegmentPopover({
  * it currently describes.
  */
 type SegmentPayload = Omit<Parameters<typeof SegmentPopover>[0], "now" | "onRedeem" | "badgeText">;
-type UsageLimitTarget = { readonly accountKey: string; readonly windowId: string };
+type UsageLimitTarget = {
+  readonly accountKey: string;
+  readonly windowId: string;
+  readonly selection: number;
+};
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -313,8 +317,9 @@ function ActiveSegmentPopover({
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
+  const target = use(UsageTargetContext);
   const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
+    displayLimitWindows(pool, target?.windowId).some((window) =>
       window.members.some(
         (member) =>
           member.account.key === payload.account.key &&
@@ -830,7 +835,8 @@ function PoolSection({
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
+  const target = use(UsageTargetContext);
+  const windows = displayLimitWindows(pool, target?.windowId);
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -910,21 +916,21 @@ export function UsageLimitsPooled({
             </Fragment>
           ))}
         </SegmentPopoverContext>
+        <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
+          {({ payload }) =>
+            payload ? (
+              <ActiveSegmentPopover
+                handle={segmentPopover}
+                actions={segmentPopoverActions}
+                payload={payload}
+                pools={pools}
+                presentations={presentations}
+                now={now}
+              />
+            ) : null
+          }
+        </Popover>
       </UsageTargetContext>
-      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
-        {({ payload }) =>
-          payload ? (
-            <ActiveSegmentPopover
-              handle={segmentPopover}
-              actions={segmentPopoverActions}
-              payload={payload}
-              pools={pools}
-              presentations={presentations}
-              now={now}
-            />
-          ) : null
-        }
-      </Popover>
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

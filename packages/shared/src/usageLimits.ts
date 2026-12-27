@@ -660,13 +660,16 @@ function hasDuplicateCursorTotal(pool: LimitPool): boolean {
   );
 }
 
-export function displayLimitWindows(pool: LimitPool) {
+export function displayLimitWindows(pool: LimitPool, targetWindowId?: string) {
   if (pool.driver !== "cursor") return pool.windows;
   const hasAuto = pool.windows.some((window) => window.id === "autoPercentUsed");
   const hasApi = pool.windows.some((window) => window.id === "apiPercentUsed");
-  const hideTotal = (hasAuto && hasApi) || hasDuplicateCursorTotal(pool);
+  const duplicate = hasDuplicateCursorTotal(pool);
+  const showTotal = targetWindowId === "totalPercentUsed";
+  const hideTotal = !showTotal && ((hasAuto && hasApi) || duplicate);
   return pool.windows
     .filter((window) => !hideTotal || window.id !== "totalPercentUsed")
+    .filter((window) => !showTotal || !duplicate || window.id !== "autoPercentUsed")
     .sort((left, right) => cursorUsageWindowRank(left.id) - cursorUsageWindowRank(right.id));
 }
 

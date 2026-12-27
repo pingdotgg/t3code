@@ -1191,12 +1191,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   <Link
                     key={reading.id}
                     to="/usage"
-                    state={{
+                    state={(previous) => ({
                       usageLimitTarget: {
+                        selection: (previous.usageLimitTarget?.selection ?? 0) + 1,
                         accountKey: `${props.environmentId}:${selectedEntry.instanceId}`,
                         windowId: reading.id,
                       },
-                    }}
+                    })}
                     aria-label={[gt`Usage limits`, reading.description].join(", ")}
                     onClick={() => {
                       const preferences = readUsagePagePreferences();

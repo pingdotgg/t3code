@@ -22,7 +22,14 @@ export function modelPickerUsage(
   // Like Usage, keep the last reported balance at reset until the provider refreshes it.
   const windows = planUsageWindows(provider.driver, limits.windows).filter(
     (window) =>
-      !window.modelIds?.length && !window.providerIds?.length && windowLimitsModel(window, null),
+      window.modelIds === undefined &&
+      !window.providerIds?.length &&
+      windowLimitsModel(window, null) &&
+      !(provider.driver === "opencode" && window.id.startsWith("go_")) &&
+      !(
+        provider.driver === "cursor" &&
+        (window.id === "apiPercentUsed" || window.id === "autoPercentUsed")
+      ),
   );
   const poolOf = (id: string) =>
     provider.driver === "antigravity" ? antigravityUsagePool(id) : undefined;
