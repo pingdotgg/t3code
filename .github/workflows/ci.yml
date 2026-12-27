@@ -988,6 +988,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # GitHub's test merge brings in commits of main's that are newer than the
+          # baseline, and the Red Zone check would count them as ours.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           filter: blob:none
           sparse-checkout: |
