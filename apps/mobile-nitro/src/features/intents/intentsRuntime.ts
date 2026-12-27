@@ -111,6 +111,14 @@ function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise
   });
 }
 
+/** Resolves once the environment is connected. An action can open an app that is still reconnecting. */
+const waitForConnection = (environmentId: EnvironmentId) =>
+  waitForValue(
+    Atom.map(environmentPresentations.connectionPhaseAtom(environmentId), (phase) =>
+      phase === "connected" ? phase : null,
+    ),
+  );
+
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
@@ -137,6 +145,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           message: m(msg("That thread didn't load. Check that its environment is connected.")),
         };
       }
+      await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
       const outcome = await sendMessage({
         ...ref,
@@ -209,6 +218,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       };
     }
     case "runScheduledTask": {
+      await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
       const outcome = await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
         environmentId: request.environmentId,

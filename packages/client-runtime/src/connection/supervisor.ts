@@ -411,15 +411,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const clock = yield* Clock.Clock;
     let closed = appState.current() === "background";
     const track = () => {
-      if (closed && !isUsedInBackground(target.environmentId)) {
-        unusedSinceMs ??= clock.currentTimeMillisUnsafe();
-        return;
-      }
-      // Work that begins in a closed app connects at once. Opening the app is a wakeup.
-      if (closed && unusedSinceMs !== null) {
-        Queue.offerUnsafe(signals, { _tag: "ConnectRequested" });
-      }
-      unusedSinceMs = null;
+      const unused = closed && !isUsedInBackground(target.environmentId);
+      unusedSinceMs = unused ? (unusedSinceMs ?? clock.currentTimeMillisUnsafe()) : null;
     };
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -428,7 +421,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           closed = current === "background";
           track();
         });
-        const stopUse = onBackgroundUseChange(track);
+        const stopUse = onBackgroundUseChange(() => {
+          const wasUnused = unusedSinceMs !== null;
+          track();
+          // Work that begins in a closed app connects at once, and so does work that ends, since
+          // a retry delay from before could last longer than the time that is left to connect.
+          if (closed && wasUnused !== (unusedSinceMs !== null)) {
+            Queue.offerUnsafe(signals, { _tag: "ConnectRequested" });
+          }
+        });
         return () => {
           stopAppState();
           stopUse();
