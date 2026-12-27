@@ -1193,7 +1193,7 @@ const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, forms: boolean) => void,
+  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
 ) {
@@ -1213,7 +1213,6 @@ function visitLinkTails(
   );
   const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
-  let lastReferenceStart = -1;
   let boundaryIndex = 0;
   for (let match = bracket.exec(markdown); match; match = bracket.exec(markdown)) {
     while ((boundaries[boundaryIndex] ?? Infinity) <= match.index) {
@@ -1248,17 +1247,12 @@ function visitLinkTails(
       const image = opener.generation === undefined;
       if (!image && opener.generation !== generation) continue;
       const destination = scanDestination(match.index + 1);
-      if (!destination || destination.end > nextBoundary) {
-        if (!image) lastReferenceStart = opener.start;
-        continue;
-      }
+      if (!destination || destination.end > nextBoundary) continue;
       // Deactivate older links without dropping enclosing image labels.
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      // `[text]` may be a reference link, and a link inside the label stops the outer one forming.
-      const forms = image || lastReferenceStart < opener.start;
-      visit?.(href, match.index + 1, destination.end, opener.start, forms);
+      visit?.(href, match.index + 1, destination.end, opener.start, image);
     }
   }
 }
@@ -1299,12 +1293,23 @@ export function blankMarkdownCode(text: string): string {
   return blanked + source.markdown.slice(cursor);
 }
 
+// A bracket that does not open an image, a `<` or a table's `|` may keep the link from forming.
+const MAYBE_BROKEN_LINK_LABEL = /(?:^|[^!]|\\!)\[|[<|]/;
+// ASCII text right before a `[` may be a bare URL that takes the bracket in; `(` is the usual exception.
+const MAYBE_URL_END = /[!-')-~]/;
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, forms) => {
-    // Links in an image's alt text and images in a link's label are not links of their own.
-    if (forms) {
+  visitLinkTails(markdown, (href, from, _to, start, image) => {
+    // Images in a link's label show as text, so they are not links of their own.
+    if (
+      (hrefs.at(-1)?.offset ?? -Infinity) > start &&
+      (image ||
+        (!MAYBE_URL_END.test(markdown.charAt(start - 1)) &&
+          !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
+    ) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
     }
     if (href) hrefs.push({ href, offset: from });
