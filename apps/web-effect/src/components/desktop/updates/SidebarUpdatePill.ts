@@ -44,6 +44,7 @@ import {
   machinesSubscription,
   noticesSubscription,
   PostponeRestart,
+  providerCheckFailedToast,
   RefreshProviderUpdates,
   RestartToInstall,
   RetryFailedUpdates,
@@ -84,6 +85,7 @@ const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
   },
   Ticked: { now: Schema.Number },
   FinishedProviderCheck: {},
+  CheckedProviders: { lines: Schema.Array(Schema.String) },
   CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
   PressedConfirmEverything: {},
   PressedCancelEverything: {},
@@ -517,7 +519,7 @@ export const SidebarUpdatePill = Html.component({
               : opened;
           return checked
             .run(
-              RefreshProviderUpdates.make({}).pipe(
+              RefreshProviderUpdates.make({ locale: null }).pipe(
                 Command.map(() => SidebarUpdatePillMessage.FinishedProviderCheck()),
               ),
             )
@@ -548,7 +550,11 @@ export const SidebarUpdatePill = Html.component({
         // A check also looks for provider updates, as apps/web's does.
         return started
           .run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)))
-          .run(RefreshProviderUpdates.make({}).pipe(Command.asNoop));
+          .run(
+            RefreshProviderUpdates.make({ locale }).pipe(
+              Command.map((lines) => SidebarUpdatePillMessage.CheckedProviders({ lines })),
+            ),
+          );
       },
       ConfirmedInstall: ($) => {
         const expectedVersion = $.model.confirmingInstall?.subject;
@@ -566,6 +572,10 @@ export const SidebarUpdatePill = Html.component({
         return toast === null ? step : step.send(Toast.Owner, toast);
       },
       FinishedProviderCheck: ($) => $.evolve({ checkingProviders: false }),
+      CheckedProviders: ($, { lines }) =>
+        lines.length === 0
+          ? $.model
+          : $.send(Toast.Owner, providerCheckFailedToast(messagesFor($.reads.i18n.locale), lines)),
       CountedRunningThreads: ($, counts) => $.evolve({ running: counts }),
       PressedCancelEverything: ($) => $.evolve({ confirming: false }),
       PressedConfirmEverything: ($) => {

@@ -700,6 +700,32 @@ it.effect("a save that failed on one environment offers Try again, which saves i
   }).pipe(Effect.provide(previewTunnelApp(true, true))),
 );
 
+it.effect(
+  "a failed save's Try again still saves it after the user leaves Settings, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const servers = yield* PlayServers;
+      yield* openClients(play);
+      servers.get(BUILD_BOX).settings.failWrites(1);
+      yield* play.click(previewSwitch(true));
+      const toast = Locator.and(
+        Locator.attr("data-slot", "toast"),
+        Locator.not(Locator.attr("data-ending-style", "")),
+      );
+      yield* play.expect(toast).toHaveText(/Not saved on 1 environment/);
+      yield* router.navigate("/");
+      yield* play.expect(settingsSection).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
+      yield* play.expect(toast).toHaveCount(0);
+      yield* router.navigate("/settings/access");
+      yield* openClients(play);
+      yield* play.expect(previewSwitch(false)).toExist();
+      assert.isFalse(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+    }).pipe(Effect.provide(previewTunnelApp(true, true))),
+);
+
 it.effect("a switch still saving after a moment shows a spinner, and is busy until it saves", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

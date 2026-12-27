@@ -224,6 +224,10 @@ export const ServerUpdateActionProps = Schema.Struct({
   appearance: Schema.Literals(["button", "icon"]),
   /** The button's text when it is not a retry; "Update" when absent. */
   updateLabel: Schema.optionalKey(Schema.String),
+  /** A failed update's retry text; "Retry update" when absent. */
+  retryLabel: Schema.optionalKey(Schema.String),
+  /** The button's look; "outline" when absent. apps/web's composer banner passes "ghost". */
+  variant: Schema.optionalKey(Schema.Literals(["outline", "ghost"])),
   /**
    * The name the action's confirmation and toasts use; "{label} server" when absent. apps/web's
    * update notices pass the machine's own label.
@@ -442,7 +446,7 @@ export const ServerUpdateAction = Html.component({
             ? m(msg("Copy update command"))
             : m(msg("Copy relaunch command"))
           : view.state._tag === "Failed"
-            ? m(msg("Retry update"))
+            ? (h.props.retryLabel ?? m(msg("Retry update")))
             : (h.props.updateLabel ?? m(msg({ context: "verb, updates the server" })`Update`));
       const onPress: ActionMsg =
         manual !== null
@@ -465,7 +469,12 @@ export const ServerUpdateAction = Html.component({
                   .attr("aria-label", m(msg`${{ action: label }} for ${{ serverLabel }}`))
                   .children(LucideIcon(h, CircleArrowUp, { size: 14 })),
             })
-          : Button(h, { size: "xs", variant: "outline", disabled, onPress }).children(label),
+          : Button(h, {
+              size: "xs",
+              variant: h.props.variant ?? "outline",
+              disabled,
+              onPress,
+            }).children(label),
         ConfirmDialog.Root(h, {
           key: "server-update-confirm",
           m,

@@ -129,3 +129,74 @@ it.effect("a release the server already refused is not offered as an update, as 
     ),
   ),
 );
+
+const BEHIND = EnvironmentId.make("behind");
+const behindBoxApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/settings/connections",
+    saved: [
+      {
+        environmentId: BEHIND,
+        label: "Behind box",
+        transport: (host) => {
+          host.serverConfig = {
+            ...host.serverConfig,
+            environment: {
+              ...host.serverConfig.environment,
+              serverVersion: "0.0.1",
+              capabilities: { ...DEFAULT_CAPABILITIES, serverSelfUpdate: "respawn" },
+            },
+          };
+        },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+const failedUpdateNotice = Locator.text("Could not update Behind box server", { exact: false });
+
+/** Updates Behind box from Settings, fails, and opens its thread, whose composer reports it. */
+const failUpdateThenOpenThread = Effect.fn("failUpdateThenOpenThread")(function* (
+  reason: string,
+  options: { readonly refuse?: boolean } = {},
+) {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  const router = yield* Router.Router;
+  const server = (yield* PlayServers).get(BEHIND);
+  server.serverUpdates.failNextUpdate(reason, options);
+  yield* play.click(HtmlLocator.role("button", { name: "List" }));
+  yield* play.click(HtmlLocator.role("button", { name: "Update for Behind box server" }));
+  yield* router.navigate(`/${BEHIND}/thread-1`);
+  yield* play.expect(failedUpdateNotice).toExist();
+  yield* play.expect(Locator.text(reason, { exact: false })).toExist();
+  return { play, server };
+});
+
+it.effect(
+  "a failed server update's composer notice offers Retry, which updates it, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const { play, server } = yield* failUpdateThenOpenThread("The disk is full.");
+      yield* play.click(HtmlLocator.role("button", { name: "Retry" }));
+      yield* play.expect(failedUpdateNotice).toBeAbsent();
+      assert.strictEqual(server.host.serverConfig.environment.serverVersion, CLIENT_VERSION);
+    }).pipe(Effect.provide(behindBoxApp)),
+);
+
+it.effect("a failed update to a release the server refused offers no Retry, as apps/web", () =>
+  Effect.gen(function* () {
+    const reason = "Its launcher is too old.";
+    const { play } = yield* failUpdateThenOpenThread(reason, { refuse: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toHaveCount(0);
+    // The reason is the notice's description; no action repeats it.
+    yield* play
+      .expect(
+        Locator.inside(
+          Locator.attr("data-slot", "composer-banner"),
+          Locator.text(reason, { exact: false }),
+        ),
+      )
+      .toHaveCount(1);
+  }).pipe(Effect.provide(behindBoxApp)),
+);

@@ -18,12 +18,8 @@ import {
   tunnelOffQuestion,
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
-import {
-  environmentWriteFailure,
-  matrixState,
-  matrixStateLabel,
-} from "@t3tools/client-runtime/environment-matrix";
-import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import { AuthRelayReadScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -39,7 +35,6 @@ import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 import { CloudConfigured } from "../../cloud/publicConfig.ts";
-import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
@@ -53,122 +48,21 @@ import {
   GetCloudLinkStates,
 } from "../../queries/settings/GetAccessSettings.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
-import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
-import * as T3Connect from "../../services/T3Connect.ts";
-import {
-  Button,
-  ConfirmDialog,
-  Dialog,
-  Settings,
-  Spinner,
-  Switch,
-  Table,
-  Toast,
-} from "../../ui/index.ts";
+import { Button, ConfirmDialog, Dialog, Settings, Spinner, Switch, Table } from "../../ui/index.ts";
 import {
   CloudLinkTag,
   cloudAuthSubscription,
   OpenCloudSignIn,
 } from "../cloud/t3ConnectCommands.ts";
 import {
+  AccessSaveEvent,
   AccessSettingId as AccessSettingIdSchema,
-  AccessSettingRetries,
-  accessSettingRetryToastId,
-  parseAccessSettingRetryToastId,
-} from "./accessSettingRetry.ts";
+  AccessSettingSaves,
+  RequestAccessSave,
+} from "./accessSettingSaves.ts";
 
 /** The settings search target of the switches that write to every environment at once. */
 export const ACCESS_SETTINGS_SECTION_ID = "access-settings";
-
-const SaveTarget = Schema.Struct({ environmentId: EnvironmentId, throughTunnel: Schema.Boolean });
-
-const SaveResult = Schema.Struct({
-  saved: Schema.Array(EnvironmentId),
-  failed: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, reason: MarkedText })),
-});
-
-const OUT_OF_TUNNELS: MarkedText = [msg("Your T3 Connect account is out of tunnels.")];
-const UNREAD: MarkedText = [msg("Wait until the current T3 Connect settings can be read.")];
-
-/** apps/web's createAccessSettingWriter: one write per environment, all at once. */
-class SaveAccessSetting extends Command.Service<SaveAccessSetting>()(
-  "settings/AccessSettingsSection/SaveAccessSetting",
-  {
-    args: { id: AccessSettingIdSchema, on: Schema.Boolean, targets: Schema.Array(SaveTarget) },
-    success: SaveResult,
-    // A link write sends the settings it doesn't change too, so each waits for the one before.
-    mode: "queue",
-    invalidates: () => [CloudLinkTag],
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const connect = yield* T3Connect.T3Connect;
-      const context = yield* Effect.context<
-        EnvironmentServices.EnvironmentServices | SettingsAgentsApi.SettingsAgentsApi
-      >();
-      const saveSetting = (environmentId: EnvironmentId, id: "approval" | "preview", on: boolean) =>
-        EnvironmentServices.inEnvironment(environmentId)(
-          Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
-            api.saveServerSettings(
-              id === "approval"
-                ? { requireConnectDeviceApproval: on }
-                : { enablePreviewTunnel: on },
-            ),
-          ),
-        ).pipe(
-          Effect.provideContext(context),
-          Effect.as(null),
-          Effect.catch((error) =>
-            Effect.succeed<MarkedText>([SettingsAgentsApi.settingsAgentsErrorText(error)]),
-          ),
-        );
-      const saveLink = Effect.fn("SaveAccessSetting.saveLink")(function* (
-        environmentId: EnvironmentId,
-        id: "tunnel" | "activity" | "webhooks",
-        on: boolean,
-        throughTunnel: boolean,
-      ) {
-        // Read again first, so the write can't put back what another device changed.
-        const link = Option.getOrNull(yield* connect.linkState(environmentId).pipe(Effect.option));
-        if (link === null) return UNREAD;
-        const discovered = Option.getOrNull(yield* Stream.runHead(connect.discovery));
-        const kind = discovered?.environments.get(environmentId)?.environment.endpoint.providerKind;
-        const outcome = yield* connect.reconcile(environmentId, {
-          managedTunnel: id === "tunnel" ? on : isManagedTunnelActive(link, kind),
-          publish: id === "activity" ? on : link.publishAgentActivity,
-          ...(id === "webhooks" ? { holdWebhooksWhileOffline: on } : {}),
-          throughTunnel: id === "tunnel" && !on && throughTunnel,
-        });
-        if (outcome.ok) return null;
-        if (outcome.tunnelLimit !== null) return OUT_OF_TUNNELS;
-        return outcome.reason ?? outcome.error ?? [msg("Could not update T3 Connect access.")];
-      });
-      return ({ id, on, targets }) =>
-        Effect.forEach(
-          targets,
-          ({ environmentId, throughTunnel }) =>
-            Effect.map(
-              id === "approval" || id === "preview"
-                ? saveSetting(environmentId, id, on)
-                : saveLink(environmentId, id, on, throughTunnel),
-              (reason) => ({ environmentId, reason }),
-            ),
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.map((results) => ({
-            saved: results.flatMap(({ environmentId, reason }) =>
-              reason === null ? [environmentId] : [],
-            ),
-            failed: results.flatMap(({ environmentId, reason }) =>
-              reason === null ? [] : [{ environmentId, reason }],
-            ),
-          })),
-        );
-    }),
-  );
-}
 
 /** Reads every link again; one that failed shows its row until it answers. */
 class RetryLinks extends Command.Service<RetryLinks>()(
@@ -200,14 +94,8 @@ const AccessSettingsSectionMessage = UiSchema.TaggedEnum({
   ToggledSetting: { id: AccessSettingIdSchema, on: Schema.Boolean },
   ConfirmedTunnelOff: {},
   CancelledTunnelOff: {},
-  CompletedSave: {
-    save: Schema.Number,
-    id: AccessSettingIdSchema,
-    on: Schema.Boolean,
-    result: SaveResult,
-  },
+  ReceivedSaveEvent: { event: AccessSaveEvent },
   PressedRetryLinks: {},
-  PressedRetrySave: { toastId: Schema.String },
   TurnedSlow: { id: AccessSettingIdSchema, at: Schema.Number },
   EndedSlow: { id: AccessSettingIdSchema },
   PressedShowPermissions: {},
@@ -219,8 +107,6 @@ type H = Html.H<Msg>;
 const AccessSettingsSectionModel = Schema.Struct({
   auth: Schema.NullOr(CloudAuth.CloudAuthState),
   pending: Schema.Array(PendingChange),
-  /** Numbers each save, so a late answer settles only its own changes. */
-  saves: Schema.Number,
   confirmTunnelOff: ConfirmDialog.State(TunnelOff),
   permissionsOpen: Schema.Boolean,
   /** apps/web's delayed spinner: a save still running after a moment, and when it showed. */
@@ -312,45 +198,26 @@ const TITLES = {
 const SLOW_SAVE_MS = 500;
 const SLOW_MIN_VISIBLE_MS = 400;
 
-/** Starts a save: the picked value shows at once and the writes go out. */
-const startSave = (
-  model: Model,
+/** Asks App's saver to write the picked value; the section shows it from the save's start. */
+const requestSave = (
   entries: ReadonlyArray<AccessSettingsEnvironment>,
   id: AccessSettingId,
   on: boolean,
   environmentIds: ReadonlyArray<EnvironmentId>,
-) => {
-  const save = model.saves + 1;
-  const ids = new Set(environmentIds);
-  return {
-    model: {
-      ...model,
-      saves: save,
-      pending: [
-        ...model.pending.filter((change) => change.id !== id || !ids.has(change.environmentId)),
-        ...environmentIds.map((environmentId) => ({
-          save,
-          id,
-          environmentId,
-          on,
-          saving: true,
-        })),
-      ],
-    },
-    command: SaveAccessSetting.make({
+) =>
+  RequestAccessSave.make({
+    request: {
       id,
       on,
       targets: entries
-        .filter(({ environment }) => ids.has(environment.environmentId))
+        .filter(({ environment }) => environmentIds.includes(environment.environmentId))
         .map(({ environment, connection }) => ({
           environmentId: environment.environmentId,
+          label: environment.label,
           throughTunnel: connection.throughTunnel,
         })),
-    }).pipe(
-      Command.map((result) => AccessSettingsSectionMessage.CompletedSave({ save, id, on, result })),
-    ),
-  };
-};
+    },
+  });
 
 /** Switches that write to every environment at once, and what this client may do on each. */
 export const AccessSettingsSection = Html.component({
@@ -387,7 +254,6 @@ export const AccessSettingsSection = Html.component({
     init: () => ({
       auth: null,
       pending: [],
-      saves: 0,
       confirmTunnelOff: null,
       permissionsOpen: false,
       slow: [],
@@ -397,11 +263,11 @@ export const AccessSettingsSection = Html.component({
         AccessSettingsSectionMessage.ReceivedCloudAuth({ auth }),
       ),
       Subscription.make(
-        "access-settings-retries",
+        "access-settings-saves",
         Stream.unwrap(
-          Effect.map(AccessSettingRetries, (retries) =>
-            retries.retries.pipe(
-              Stream.map((toastId) => AccessSettingsSectionMessage.PressedRetrySave({ toastId })),
+          Effect.map(AccessSettingSaves, (saves) =>
+            saves.events.pipe(
+              Stream.map((event) => AccessSettingsSectionMessage.ReceivedSaveEvent({ event })),
             ),
           ),
         ),
@@ -470,29 +336,41 @@ export const AccessSettingsSection = Html.component({
             ),
           });
         }
-        const started = startSave($.model, entries, id, on, environmentIds);
-        return $.evolve(started.model).run(started.command);
+        return $.run(requestSave(entries, id, on, environmentIds));
       },
       ConfirmedTunnelOff: ($) => {
         const confirm = $.model.confirmTunnelOff;
         if (confirm === null || !confirm.open) return $.model;
         const m = messagesFor($.reads.i18n.locale);
         const entries = entriesOf($.model, $.queries, $.reads.cloud, m);
-        const started = startSave(
-          { ...$.model, confirmTunnelOff: ConfirmDialog.closed(confirm) },
-          entries,
-          "tunnel",
-          false,
-          confirm.subject.environmentIds,
+        return $.evolve({ confirmTunnelOff: ConfirmDialog.closed(confirm) }).run(
+          requestSave(entries, "tunnel", false, confirm.subject.environmentIds),
         );
-        return $.evolve(started.model).run(started.command);
       },
       CancelledTunnelOff: ($) =>
         $.evolve({ confirmTunnelOff: (confirm) => ConfirmDialog.closed(confirm) }),
-      CompletedSave: ($, { save, id, on, result }) => {
+      ReceivedSaveEvent: ($, { event }) => {
+        if (event._tag === "Started") {
+          const { save, id, on, environmentIds } = event;
+          return $.evolve({
+            pending: (pending) => [
+              ...pending.filter(
+                (change) => change.id !== id || !environmentIds.includes(change.environmentId),
+              ),
+              ...environmentIds.map((environmentId) => ({
+                save,
+                id,
+                environmentId,
+                on,
+                saving: true,
+              })),
+            ],
+          });
+        }
+        const { save, id, on, result } = event;
         const m = messagesFor($.reads.i18n.locale);
         const entries = entriesOf($.model, $.queries, $.reads.cloud, m);
-        const next = $.evolve({
+        return $.evolve({
           pending: (pending) =>
             pending.flatMap((change) => {
               if (change.save !== save) return [change];
@@ -507,51 +385,8 @@ export const AccessSettingsSection = Html.component({
                 : [{ ...change, saving: false, settledOver: settingSource(id, entry) }];
             }),
         });
-        const environment = (environmentId: EnvironmentId) =>
-          entries.find((entry) => entry.environment.environmentId === environmentId)
-            ?.environment ?? {
-            environmentId,
-            label: environmentId,
-            machine: "server" as const,
-            online: false,
-          };
-        const failure = environmentWriteFailure(
-          {
-            saved: result.saved.map(environment),
-            failed: result.failed.map(({ environmentId, reason }) => ({
-              environment: environment(environmentId),
-              reason: (resolve) => resolveMarkedText(reason, resolve),
-            })),
-          },
-          m,
-        );
-        return failure === null
-          ? next
-          : next.send(
-              Toast.Owner,
-              Toast.add({
-                id: accessSettingRetryToastId({
-                  id,
-                  on,
-                  environmentIds: result.failed.map(({ environmentId }) => environmentId),
-                }),
-                variant: "error",
-                title: failure.title,
-                description: failure.message,
-              }),
-            );
       },
       PressedRetryLinks: ($) => $.run(RetryLinks.make().pipe(Command.asNoop)),
-      PressedRetrySave: ($, { toastId }) => {
-        const retry = parseAccessSettingRetryToastId(toastId);
-        if (retry === null) return $.model;
-        const closed = $.send(Toast.Owner, Toast.close(toastId));
-        const m = messagesFor($.reads.i18n.locale);
-        const entries = entriesOf($.model, $.queries, $.reads.cloud, m);
-        if (isAccessSettingSaving(retry.id, entries)) return closed;
-        const started = startSave($.model, entries, retry.id, retry.on, retry.environmentIds);
-        return closed.evolve(started.model).run(started.command);
-      },
       TurnedSlow: ($, { id, at }) =>
         $.model.pending.some((change) => change.id === id && change.saving)
           ? $.evolve({ slow: (slow) => [...slow, { id, since: at }] })
@@ -669,7 +504,7 @@ export const AccessSettingsSection = Html.component({
       GetAccessAcrossEnvironments.layer,
       GetAccessSettings.layer,
       GetCloudLinkStates.layer,
-      SaveAccessSetting.layer,
+      RequestAccessSave.layer,
       RetryLinks.layer,
       OpenCloudSignIn.layer,
     ]),

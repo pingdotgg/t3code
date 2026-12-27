@@ -21,6 +21,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { playedSounds, storedLocally } from "../testkit/FakeBrowser.ts";
 import { DESKTOP_WINDOW, IDLE_UPDATE_STATE } from "../testkit/FakeDesktop.ts";
+import { CODEX_ENCODED, provider } from "../testkit/fixtures/ServerData.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const NIGHTLY = "9.9.0-nightly.20261130.1";
@@ -500,6 +501,43 @@ it.effect(
             ],
           },
         ),
+      ),
+    ),
+);
+
+it.effect(
+  "Settings → About's check names the machines that could not check provider updates, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(Locator.text("Check for Updates", { exact: false }));
+      const toast = Locator.attr("data-slot", "toast");
+      yield* play.expect(toast).toHaveText(/Could not check provider updates/);
+      yield* play.expect(toast).toHaveText(/: Codex/);
+    }).pipe(
+      Effect.provide(
+        desktopApp("/settings/about", updater([], IDLE_UPDATE_STATE), {
+          primary: {
+            serverConfig: {
+              providers: [
+                provider({
+                  ...CODEX_ENCODED,
+                  version: "0.50.0",
+                  versionAdvisory: {
+                    status: "unknown",
+                    currentVersion: "0.50.0",
+                    latestVersion: null,
+                    updateCommand: "npm install -g @openai/codex@latest",
+                    canUpdate: true,
+                    checkFailed: true,
+                    checkedAt: null,
+                    message: null,
+                  },
+                }),
+              ],
+            },
+          },
+        }),
       ),
     ),
 );

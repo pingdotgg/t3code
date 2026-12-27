@@ -401,9 +401,12 @@ export const ComposerEnvironmentNotices = Schema.Struct({
       status: Schema.Literals(["running", "failed"]),
       stage: Schema.Literals(["downloading", "installing", "resuming"]),
       targetVersion: Schema.String,
+      /** A failed update's reason, as marked text the view resolves. */
       message: Schema.NullOr(Schema.String),
       /** The environment's label when several are registered, so the title names the server. */
       serverName: Schema.NullOr(Schema.String),
+      /** A failed update can run again from here: apps/web's banner Retry. */
+      retry: Schema.Boolean,
     }),
   ),
 });

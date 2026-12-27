@@ -62,6 +62,8 @@ import {
   everythingCommandLayers,
   machinesSubscription,
   PlanTrackSwitch,
+  providerCheckFailedToast,
+  RefreshProviderUpdates,
   runSubscription,
   StartTrackSwitch,
   TrackSwitchPlan,
@@ -103,6 +105,7 @@ export const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   PressedReleaseNotes: { url: Schema.String },
   PickedUpdateTrack: { channel: DesktopUpdateChannelSchema },
   CompletedUpdateAction: { outcome: UpdateOutcome },
+  CheckedProviders: { lines: Schema.Array(Schema.String) },
   ReceivedMachines: { machines: FleetMachinesSchema },
   PressedCopyVersion: { version: Schema.String },
   CompletedCopyVersion: { failure: CopyVersionFailure },
@@ -272,12 +275,23 @@ export const DesktopUpdateSettingsRows = Html.component({
         }
         if (!canCheckForUpdate(state)) return $.model;
         const denial = managedUpdatesDenial(primaryPolicy($.model.machines), messagesFor(locale));
-        return started.run(
-          CheckForDesktopUpdate.make({ locale, denial: denial ?? null }).pipe(
-            Command.map(completed),
-          ),
-        );
+        // A check also looks for provider updates, as apps/web's does.
+        return started
+          .run(
+            CheckForDesktopUpdate.make({ locale, denial: denial ?? null }).pipe(
+              Command.map(completed),
+            ),
+          )
+          .run(
+            RefreshProviderUpdates.make({ locale }).pipe(
+              Command.map((lines) => DesktopUpdateSettingsRowsMessage.CheckedProviders({ lines })),
+            ),
+          );
       },
+      CheckedProviders: ($, { lines }) =>
+        lines.length === 0
+          ? $.model
+          : $.send(Toast.Owner, providerCheckFailedToast(messagesFor($.reads.i18n.locale), lines)),
       ConfirmedInstall: ($) => {
         const expectedVersion = $.model.confirmingInstall?.subject;
         if (expectedVersion === undefined) return $.model;

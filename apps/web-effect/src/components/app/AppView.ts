@@ -59,6 +59,7 @@ import {
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
 import { PermissionUpdateNotices } from "./PermissionUpdateNotices.ts";
+import { AccessSettingSaves } from "./AccessSettingSaves.ts";
 import { ProjectCloneToasts } from "./ProjectCloneToasts.ts";
 import { LegacyThreadMigrationToast } from "./LegacyThreadMigrationToast.ts";
 import { draftSessionProject } from "../sidebar/draftSessions.ts";
@@ -1194,6 +1195,7 @@ export function AppView(
           props: { viewingProject: draftProjectOf(model.route) },
           onEmit: (event) => AppMessage.RequestedNewThreadInProject({ project: event.project }),
         }),
+        AccessSettingSaves(h, { key: "access-setting-saves" }),
         AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
 
         ConfirmationsRelay(h, {}),
