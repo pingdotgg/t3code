@@ -30,9 +30,9 @@ export class DesktopQuitUi extends Context.Service<
   {
     /**
      * Asks what to do about working agents. Zero means their number is not known. Closing the
-     * dialog or going back to the app is a cancel. The quit shortcut requests another quit. `onOpen` runs right before the
-     * dialog shows; when it returns false, the app already exits another way and the answer is
-     * "stop".
+     * dialog or going back to the app is a cancel. The quit shortcut requests another quit.
+     * `onOpen` runs right before the dialog shows; when it returns false, the app already exits
+     * another way and the answer is "stop".
      */
     readonly ask: (
       agents: number,
