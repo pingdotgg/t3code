@@ -857,3 +857,40 @@ it.effect("a session that can't operate threads sees shared threads but can't st
     ),
   ),
 );
+
+it.effect(
+  "with no environment connected, Sharing & access shows no Settings, as apps/web (#66525)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* openClients(play);
+      yield* play.expect(Locator.text("Not shown while offline:", { exact: false })).toExist();
+      yield* play
+        .expect(
+          Locator.text("A change applies to every environment that is connected and allows it."),
+        )
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/access",
+            hosted: true,
+            saved: [
+              {
+                environmentId: EnvironmentId.make("box-a"),
+                label: "Box A",
+                transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
+              },
+              {
+                environmentId: EnvironmentId.make("box-b"),
+                label: "Box B",
+                transport: (host) => host.setWebSocketTicketFault({ status: 503 }),
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
