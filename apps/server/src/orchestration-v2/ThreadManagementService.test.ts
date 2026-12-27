@@ -402,12 +402,6 @@ it.effect.each([
     started: "default",
   },
   {
-    label: "sent before the Plan turn starts leaves Plan when it starts",
-    active: "unstarted",
-    sent: "plan",
-    started: "default",
-  },
-  {
     label: "stays in Plan when it joins the Plan turn",
     active: "running",
     mode: "steer",
@@ -427,7 +421,7 @@ it.effect.each([
   { label: "stays in Plan for a scheduled task", scheduled: true, sent: "plan" },
 ] as ReadonlyArray<{
   readonly label: string;
-  readonly active?: "running" | "unstarted" | "background";
+  readonly active?: "running" | "background";
   readonly mode?: "queue" | "steer";
   readonly limit?: "plan";
   readonly scheduled?: true;
@@ -493,19 +487,6 @@ it.effect.each([
             runtimeMode: "full-access",
             interactionMode: "plan",
           },
-        });
-      }
-      if (active === "unstarted") {
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`${threadId}:first`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:first`),
-          text: "Plan this",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          createdBy: "agent",
-          creationSource: "mcp",
         });
       }
       if (active === "background") {

@@ -4718,6 +4718,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: message.id,
         steerFollowUpOfRunId: run.id,
         steerFollowUpAfterRunOrdinal: afterRunOrdinal,
+        ...(steer?.leavesPlan === true ? { leavesPlan: true as const } : {}),
         ...(message.followsThreadSelection === true || isLaunchCompletion(message)
           ? {}
           : { modelSelection: steer?.modelSelection ?? run.modelSelection }),
@@ -8574,6 +8575,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               0,
               ...input.projection.runs.map((run) => run.ordinal),
             ),
+            ...(input.leavesPlan === true ? { leavesPlan: true as const } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
