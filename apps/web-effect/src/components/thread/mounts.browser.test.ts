@@ -598,8 +598,7 @@ const longThread = (() => {
         runId: `run-${index}`,
         type: "assistant_message",
         messageId: `msg-answer-${index}`,
-        // A thread link draws as one once the server's origin is known.
-        text: `Marker[${index}] reply\n\nSee [the thread](http://local.test/local/thread-1).`,
+        text: `Marker[${index}] reply`,
         streaming: false,
       }),
     ]),
@@ -640,14 +639,10 @@ it.live(
           [...container.querySelectorAll("p")].find(
             (paragraph) => paragraph.textContent === `Marker[${index}] reply`,
           ) ?? null;
-        // The reader selects once the timeline shows its rows, and the replies have drawn again for
-        // the server's origin, which replaces their text.
+        // The reader selects once the timeline shows its rows.
         yield* Effect.promise(async () => {
           await expectBrowser.poll(() => reply(79), { timeout: 20_000 }).not.toBe(null);
           await expectBrowser.element(reply(79)!, { timeout: 20_000 }).toBeVisible();
-          await expectBrowser
-            .poll(() => reply(79)!.parentElement!.querySelector("a")?.getAttribute("href")?.[0])
-            .toBe("/");
         });
         const start = reply(79)!.firstChild!;
         const selection = getSelection()!;

@@ -12,6 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown, renderWordsHtml, shiftSpeechOffsets } from "../wordsMarkdown.ts";
+import { MarkdownServerOrigin } from "./serverOrigin.ts";
 import {
   splitMarkdownBlocks,
   splitMarkdownStreamBlocks,
@@ -172,4 +173,70 @@ it.live("a streamed reply keeps its finished blocks drawn, so a selection in the
       }
     }),
   ).pipe(Effect.provide(makeBrowserApp())),
+);
+
+const OriginMessage = UiSchema.TaggedEnum({ ResolvedOrigin: {} });
+
+// A reply drawn before its server's origin is known, which a button then supplies.
+const LateOriginHost = Html.component({
+  name: "LateOriginMarkdownHost",
+  model: Schema.Struct({ origin: Schema.NullOr(Schema.String) }),
+  message: OriginMessage,
+})
+  .make({
+    init: () => ({ origin: null }),
+    update: { ResolvedOrigin: ($) => $.evolve({ origin: () => "http://server.test" }) },
+    view: (h, model) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              h.button.key("origin").on("click", () => OriginMessage.ResolvedOrigin()),
+              MarkdownServerOrigin(h, {
+                key: "origin-provider",
+                props: { origin: model.origin },
+                view: () =>
+                  ChatMarkdown(h, {
+                    key: "reply",
+                    props: {
+                      markdown:
+                        "Preserve this sentence.\n\nSee [the thread](http://server.test/local/thread-1).",
+                      theme: "dark",
+                      className: "t3-words-markdown t3-chat-markdown",
+                      findText: false,
+                    },
+                  }),
+              }),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
+
+it.live(
+  "a server origin that arrives after a reply draws redraws only its thread links, so a selection survives",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (element) => Effect.sync(() => element.remove()),
+        );
+        yield* Layer.build(BrowserHost.mount(LateOriginHost, {}, container));
+        const link = () => container.querySelector(".t3-chat-markdown a");
+        yield* Effect.promise(() =>
+          expect.poll(() => link()?.getAttribute("href")).toBe("http://server.test/local/thread-1"),
+        );
+        const sentence = container.querySelector(".t3-chat-markdown p")!;
+        const text = sentence.firstChild!;
+        document.getSelection()?.setBaseAndExtent(text, 0, text, 8);
+        container.querySelector("button")!.click();
+        yield* Effect.promise(() => expect.poll(() => link()?.getAttribute("href")?.[0]).toBe("/"));
+        expect(link()?.classList.contains("t3-chat-thread-link")).toBe(true);
+        expect(sentence.isConnected).toBe(true);
+        expect(sentence.firstChild).toBe(text);
+        expect(document.getSelection()?.toString()).toBe("Preserve");
+      }),
+    ).pipe(Effect.provide(makeBrowserApp())),
 );
