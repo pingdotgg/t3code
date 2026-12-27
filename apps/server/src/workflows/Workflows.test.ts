@@ -466,6 +466,7 @@ const control = [
       version: 1,
       payload: Schema.Struct({
         project: Schema.String,
+        environment: Schema.optional(Schema.String),
         timeout: Schema.optional(Schema.Literal("1 minute")),
         /** Says which thread the first agent's failure came back with. */
         thread: Schema.optional(Schema.Boolean),
@@ -479,6 +480,7 @@ const control = [
           brief: "Fix it.",
           project: payload.project,
           returns: output,
+          ...(payload.environment === undefined ? {} : { environment: payload.environment }),
           ...(payload.timeout === undefined ? {} : { timeout: payload.timeout }),
         });
         if (first.outcome === "done") return first.value.head;
@@ -3754,6 +3756,95 @@ it.effect("an item finds its runs past the newest 500 runs of every subject", ()
         assert.deepStrictEqual(
           byItem.runs.map((run) => run.runId),
           [quiet.runId],
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a linked agent keeps its turn when only the wait for it lost the link", () =>
+  Effect.gen(function* () {
+    let drops = 1;
+    let reads = 0;
+    let waitsOn: Deferred.Deferred<void> | undefined;
+    const { boot, agents } = yield* harness(undefined, ({ service }) => ({
+      ...service,
+      result: (turn, options) =>
+        Effect.suspend(() => {
+          // Only the linked machine is out of reach, not the one the fallback runs on.
+          if (turn.environment === undefined) return service.result(turn, options);
+          reads++;
+          const lost = Effect.fail(new WorkflowAgentError({ reason: "the link is down" }));
+          if (waitsOn !== undefined) return Effect.andThen(Deferred.await(waitsOn), lost);
+          return drops-- > 0 ? lost : service.result(turn, options);
+        }),
+    }));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        // The link is back by the next call, and the turn there never stopped working.
+        const { runId } = yield* workflows.start(
+          "fallback",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "blip" },
+        );
+        yield* agents.started(runId, "first/0");
+        yield* Effect.raceFirst(
+          agents.started(runId, "first/1"),
+          workflows
+            .waitFor(runId, (run) => run.detail === "agent first")
+            .pipe(
+              Effect.andThen(TestClock.adjust("5 minutes")),
+              Effect.andThen(agents.end(runId, "first/0", { output: { head: "abc" } })),
+              Effect.andThen(workflows.waitFor(runId, status("completed", "paused"))),
+            ),
+        );
+        assert.deepStrictEqual(agents.interrupted, []);
+        assert.equal((yield* workflows.get(runId)).run.result, "abc");
+
+        // A link that stays down is not waited on for ever. The step fails with its turn left
+        // alone, since a stop would reach a healthy turn once the link is back, and the workflow
+        // goes on to its fallback.
+        drops = Infinity;
+        const down = yield* workflows.start(
+          "fallback",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "down" },
+        );
+        yield* agents.started(down.runId, "second/0");
+        yield* agents.end(down.runId, "second/0", { output: { head: "def" } });
+        const fellBack = yield* workflows.waitFor(down.runId, status("completed", "paused"));
+        assert.deepStrictEqual(
+          [fellBack.result, reads, agents.interrupted],
+          [
+            "def after: the agent's turn was cut short: the link is down; its turn may still be running",
+            6,
+            [],
+          ],
+        );
+
+        // While the link is down the step is still running and the run keeps what it holds, so
+        // cancelling the run reaches the turn it has been watching all along.
+        const outage = yield* Deferred.make<void>();
+        waitsOn = outage;
+        const cancelled = yield* workflows.start(
+          "fallback",
+          { project: "p1", environment: "env-b" },
+          { idempotencyKey: "cancelled" },
+        );
+        yield* agents.started(cancelled.runId, "first/0");
+        const held = yield* workflows.waitFor(
+          cancelled.runId,
+          (run) => run.detail === "agent first",
+        );
+        assert.deepStrictEqual(
+          [held.status, (yield* workflows.get(cancelled.runId)).steps[0]?.status],
+          ["waiting", "running"],
+        );
+        yield* workflows.cancel(cancelled.runId);
+        assert.deepStrictEqual(
+          agents.interrupted.map((stop) => stop.turnId),
+          [`${cancelled.runId}/first/0`],
         );
       }),
     );
