@@ -4,6 +4,7 @@ import {
   MessageId,
   ProjectId,
   ThreadId,
+  type NodeId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -161,6 +162,55 @@ const make = Effect.gen(function* () {
     return found.value.id;
   });
 
+  // Stopping a child holds its queue for a later message. What the parent queued there is cancelled
+  // work, so only messages from anyone else stay.
+  const cancelQueuedFollowUps = Effect.fn("WorkflowAgentThreads.cancelQueuedFollowUps")(
+    function* (input: {
+      readonly parentThreadId: ThreadId;
+      readonly childThreadId: ThreadId;
+      readonly taskId: NodeId;
+      readonly commandId: CommandId;
+    }) {
+      const { parentThreadId, childThreadId, taskId, commandId } = input;
+      const { runs } = yield* threads.getThreadRecords(childThreadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      if (runs.length === 0) return;
+      const { messages, turnItems } = yield* threads.getThreadRecords(
+        childThreadId,
+        ["messages", "turnItems"],
+        {
+          messageRoles: ["user"],
+          messageIds: runs.map((run) => run.userMessageId),
+          turnItemTypes: ["user_input_request"],
+          turnItemStatuses: ["completed"],
+        },
+      );
+      // An answer's message has no sender, only its question says who gave it.
+      const sent = new Set<string>([
+        ...messages.flatMap((message) =>
+          message.senderThreadId === parentThreadId ? [message.id] : [],
+        ),
+        ...turnItems.flatMap((item) =>
+          item.type === "user_input_request" &&
+          item.answeredBy?.threadId === parentThreadId &&
+          (item.answeredBy.environmentId ?? here) === here
+            ? [`async-answer:${item.requestId}`]
+            : [],
+        ),
+      ]);
+      for (const run of runs) {
+        if (run.delegatedTaskId !== taskId && !sent.has(run.userMessageId)) continue;
+        yield* threads.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${commandId}:${run.id}`),
+          threadId: childThreadId,
+          runId: run.id,
+        });
+      }
+    },
+  );
+
   // Someone else can work in the same thread, so only what follows from the step's turn is stopped:
   // the turns its tasks woke, and the tasks any of these started.
   const stopDelegatedWork = Effect.fn("WorkflowAgentThreads.stopDelegatedWork")(function* (input: {
@@ -268,38 +318,12 @@ const make = Effect.gen(function* () {
                 remoteDispatch,
               }),
           });
-          // Stopping holds the child's queue for a later message. What this thread queued there is
-          // cancelled work, so only messages from anyone else stay.
-          const child = yield* threads.getThreadRecords(childThreadId, ["runs", "messages"], {
-            messageRoles: ["user"],
+          yield* cancelQueuedFollowUps({
+            parentThreadId: threadId,
+            childThreadId,
+            taskId: task.id,
+            commandId,
           });
-          const questions = yield* threads.getThreadRecords(childThreadId, ["turnItems"], {
-            turnItemTypes: ["user_input_request"],
-            turnItemStatuses: ["completed"],
-          });
-          // An answer's message has no sender, only its question says who gave it.
-          const sent = new Set<string>([
-            ...child.messages.flatMap((message) =>
-              message.senderThreadId === threadId ? [message.id] : [],
-            ),
-            ...questions.turnItems.flatMap((item) =>
-              item.type === "user_input_request" &&
-              item.answeredBy?.threadId === threadId &&
-              (item.answeredBy.environmentId ?? here) === here
-                ? [`async-answer:${item.requestId}`]
-                : [],
-            ),
-          ]);
-          for (const run of child.runs) {
-            if (run.status !== "queued") continue;
-            if (run.delegatedTaskId !== task.id && !sent.has(run.userMessageId)) continue;
-            yield* threads.dispatch({
-              type: "queued-run.cancel",
-              commandId: CommandId.make(`${commandId}:${run.id}`),
-              threadId: childThreadId,
-              runId: run.id,
-            });
-          }
         } else if (task.remoteChild !== undefined) {
           yield* threads.dispatch({
             type: "delegated_task.remote.complete",
