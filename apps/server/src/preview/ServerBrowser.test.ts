@@ -2858,6 +2858,14 @@ it.effect(
         expect(secondId).toBeTypeOf("string");
         expect(secondId).not.toBe(firstId);
 
+        yield* Effect.exit(
+          broker.invoke({
+            scope,
+            tabId,
+            operation: "dialog",
+            input: { accept: true, dialogId: firstId },
+          }),
+        );
         const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* viewer.input({ type: "takeControl" });
         yield* viewer.input({ type: "dialog", accept: true, dialogId: firstId });

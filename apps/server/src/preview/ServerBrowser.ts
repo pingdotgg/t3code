@@ -417,7 +417,7 @@ const recorderCrashed = (stage: string) =>
 
 interface DialogResponse {
   readonly accept: boolean;
-  /** Agents and older clients cannot name the dialog they answer. */
+  /** Older clients do not name the dialog they answer. */
   readonly dialogId?: string | undefined;
   readonly promptText?: string | undefined;
   readonly authChallengeId?: string | undefined;
@@ -753,18 +753,11 @@ const make = Effect.gen(function* () {
   const dialogStatus = (tab: ServerTab) =>
     tab.dialog
       ? {
+          dialogId: tab.dialog.dialogId,
           type: tab.dialog.type,
           message: graphemePrefix(tab.dialog.message, 4_000),
           defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
-        }
-      : null;
-
-  const viewerDialogStatus = (tab: ServerTab) =>
-    tab.dialog
-      ? {
-          dialogId: tab.dialog.dialogId,
-          ...dialogStatus(tab)!,
         }
       : null;
 
@@ -792,7 +785,7 @@ const make = Effect.gen(function* () {
                 ? "agent"
                 : "unclaimed",
         generation: tab.control.generation,
-        dialog: viewerDialogStatus(tab),
+        dialog: dialogStatus(tab),
       });
   };
 
@@ -3264,8 +3257,8 @@ const make = Effect.gen(function* () {
           message: "Enter HTTP sign-in credentials in the Browser panel.",
           reason: "dialogPending",
         });
-      const { accept, promptText, authChallengeId } = response;
-      await resolveDialog(tab, { accept, promptText, authChallengeId });
+      const { dialogId, accept, promptText, authChallengeId } = response;
+      await resolveDialog(tab, { dialogId, accept, promptText, authChallengeId });
       return statusWithTitle(tab, request.agentSessionId);
     }
     const agentSessionId = request.agentSessionId!;

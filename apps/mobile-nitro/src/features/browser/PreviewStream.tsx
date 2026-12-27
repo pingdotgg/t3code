@@ -9,7 +9,15 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import { msg } from "gt-i18n";
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
@@ -331,6 +339,7 @@ function PreviewStreamDocumentView(
     if (index === 1) command({ type: "dialog", dialogId, accept: true });
     else dismiss();
   };
+  const openDialog = useEffectEvent(answerDialog);
 
   useEffect(() => {
     // The alert stays up while disconnected.
@@ -341,10 +350,11 @@ function PreviewStreamDocumentView(
     shownDialog.current = shown;
     if (dialog === null) return;
     // Android drops the alert unanswered on rotation, so taking control again must ask again.
-    void answerDialog(dialog).finally(() => {
+    void openDialog(dialog).finally(() => {
       if (shownDialog.current === shown) shownDialog.current = null;
     });
-  });
+    // Not on every render: an answered dialog stays in `control` until the server replies.
+  }, [control, compact]);
 
   const onMessage = (data: string) => {
     if (!active.current || failed.current) return;
