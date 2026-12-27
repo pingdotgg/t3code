@@ -5051,6 +5051,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
             assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
+
+            const hidden = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+            const [uncommitted, branch] = hidden.sources;
+            assert.deepEqual(uncommitted!.files, []);
+            assert.include(branch!.diff, `-Subproject commit ${oldSubSha}\n`);
+            assert.include(branch!.diff, `+Subproject commit ${newSubSha}\n`);
           }),
         ),
     );
@@ -6980,6 +6986,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.deepStrictEqual(
           status.workingTree.files.map((file) => file.path),
           ["README.md"],
+        );
+      }),
+    );
+
+    it.effect("removes the lock a killed Git leaves beside the refreshed index copy", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let lockPath: string | undefined;
+        // A force-killed Git, as taskkill ends it on Windows, cannot remove its own lock.
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh")) {
+            return delegate.spawn(command);
+          }
+          lockPath = `${command.options.env?.GIT_INDEX_FILE}.lock`;
+          NodeFS.writeFileSync(lockPath, "");
+          return Effect.succeed(makeFailedHandle(""));
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        yield* driver.statusDetailsLocal(cwd);
+
+        assert.include(lockPath, "t3-refresh");
+        const names = yield* fileSystem.readDirectory(path.join(cwd, ".git"));
+        assert.deepStrictEqual(
+          names.filter((name) => name.includes("t3-refresh")),
+          [],
         );
       }),
     );

@@ -111,11 +111,6 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
 import {
-  currentUsageWindows,
-  exhaustedUsageWindow,
-  remainingPercent,
-} from "@t3tools/shared/usageLimits";
-import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
@@ -2104,26 +2099,6 @@ const make = Effect.gen(function* () {
 
   const loadProviders = providerRegistry.getProviders;
 
-  /** Warns without blocking: a reading can lag a reset. */
-  const usageWarning = Effect.fn("OrchestratorMcpService.usageWarning")(function* (
-    task: Pick<OrchestratorMcpDelegateTaskResult, "providerInstanceId" | "model">,
-  ) {
-    const visible = yield* serverSettings.getSettings.pipe(
-      Effect.map((settings) => settings.agentUsageLimitsVisible),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!visible) return {};
-    const provider = (yield* loadProviders).find(
-      ({ instanceId }) => instanceId === task.providerInstanceId,
-    );
-    const window = exhaustedUsageWindow(provider, yield* Clock.currentTimeMillis, task.model);
-    if (window === undefined) return {};
-    const until = window.resetsAt === undefined ? "" : ` until ${window.resetsAt}`;
-    return {
-      usageWarning: `${task.providerInstanceId} has used up its ${window.label} limit${until}. This task can stop before it finishes.`,
-    };
-  });
-
   /** The folder the composer's model picker scans for this thread. */
   const parentWorkspaceCwd = (parent: Pick<OrchestrationV2ThreadProjection, "thread">) =>
     parent.thread.worktreePath
@@ -3520,7 +3495,6 @@ const make = Effect.gen(function* () {
         toScan.length > 0 ? yield* loadProviders : machineProviders,
         cwd,
       );
-      const now = yield* Clock.currentTimeMillis;
       const inherited = parent?.thread.modelSelection;
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
@@ -3560,9 +3534,6 @@ const make = Effect.gen(function* () {
               (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
               isFavorite(model),
           });
-          const usageWindows = settings.agentUsageLimitsVisible
-            ? currentUsageWindows(provider, now)
-            : [];
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3583,19 +3554,6 @@ const make = Effect.gen(function* () {
             provider.supportedRuntimeModes.length === 0
               ? {}
               : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            ...(provider.usageLimits === undefined || usageWindows.length === 0
-              ? {}
-              : {
-                  usage: {
-                    checkedAt: provider.usageLimits.checkedAt,
-                    windows: usageWindows.map((window) => ({
-                      label: window.label,
-                      leftPercent: remainingPercent(window),
-                      ...(window.resetsAt === undefined ? {} : { resetsAt: window.resetsAt }),
-                      ...(window.overageAllowed ? { overageAllowed: true as const } : {}),
-                    })),
-                  },
-                }),
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
@@ -3829,11 +3787,9 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          const task = yield* input.mode === "wait"
+          return yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
-          if (isTerminalTaskStatus(task.status)) return task;
-          return { ...task, ...(yield* usageWarning(task)) };
         }),
       );
     }),
