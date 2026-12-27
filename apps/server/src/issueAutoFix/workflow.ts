@@ -281,11 +281,23 @@ export const makeWorkflow = Effect.gen(function* () {
       })
       .pipe(Effect.result);
     if (pushed._tag === "Success") return "released";
+    const pushTarget = yield* git
+      .execute({
+        cwd,
+        operation: "IssueAutoFixService.resolveClaimPushUrl",
+        args: ["remote", "get-url", "--push", "origin"],
+        timeoutMs: 10000,
+        maxOutputBytes: 4096,
+      })
+      .pipe(
+        Effect.map((result) => result.stdout.trim() || "origin"),
+        Effect.orElseSucceed(() => "origin"),
+      );
     const remote = yield* git
       .execute({
         cwd,
         operation: "IssueAutoFixService.verifyClaimOwner",
-        args: ["ls-remote", "--refs", "origin", claim.ref],
+        args: ["ls-remote", "--refs", pushTarget, claim.ref],
         timeoutMs: 15000,
         maxOutputBytes: 4096,
       })

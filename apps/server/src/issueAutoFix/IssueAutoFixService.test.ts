@@ -1158,6 +1158,76 @@ it.effect(
         "refs/heads/autofix/claims/8",
       );
       expect(stillOwned.stdout.trim()).toContain(replacementSha);
+
+      // 6. Pending claim cleanup must not consume concurrency slots, must survive rule deletion,
+      // and must verify against pushurl when fetch and push URLs differ.
+      a.entries.push(issue("9", "[BUG] Concurrency check"));
+      yield* serviceA.upsertRule({
+        ...rule,
+        id: goalRule,
+        name: "GoalRule",
+        defaultEnvironmentId: "A",
+        fallbackEnvironmentIds: ["B"],
+        dedupe: { maxConcurrentRuns: 1 },
+        workflow: { goalMode: false },
+      });
+      // Point pushurl to an unreachable path while keeping fetch URL reachable.
+      yield* runGit(
+        "-C",
+        "A",
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        path.join(root, "offline-push.git"),
+      );
+      const cancelledSplitUrl = yield* serviceA.cancelRun({ runId: retriedAfterOutage.id });
+      expect(cancelledSplitUrl.status).toBe("cancelled");
+      // Metadata must be retained because push destination was unreachable despite reachable fetch URL.
+      expect(cancelledSplitUrl.claimRef).toBe("refs/heads/autofix/claims/8");
+      expect(cancelledSplitUrl.claimCommitSha).toBe(replacementSha);
+
+      // Restore pushurl, launch issue #9 under maxConcurrentRuns=1 (must not be blocked by #8's pending cleanup).
+      yield* runGit("-C", "A", "remote", "set-url", "--push", "origin", origin);
+      const issue9Run = (yield* serviceA.enqueueIssues({
+        ruleId: goalRule,
+        issueKeys: [9],
+        skipDebounce: true,
+      })).runs[0]!;
+      expect(issue9Run.status).toBe("running");
+
+      // Cancel #9 offline, delete the rule, then restore origin and sweep: claim #9 must be cleaned up.
+      yield* runGit(
+        "-C",
+        "A",
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        path.join(root, "offline-push.git"),
+      );
+      yield* serviceA.deleteRule({ ruleId: goalRule });
+      yield* runGit("-C", "A", "remote", "set-url", "--push", "origin", origin);
+      yield* TestClock.adjust("20 seconds");
+      yield* serviceA.sweep();
+      const claim8AfterDeleteSweep = yield* runGit(
+        "-C",
+        "A",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/autofix/claims/8",
+      );
+      const claim9AfterDeleteSweep = yield* runGit(
+        "-C",
+        "A",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/autofix/claims/9",
+      );
+      expect(claim8AfterDeleteSweep.stdout.trim()).toBe("");
+      expect(claim9AfterDeleteSweep.stdout.trim()).toBe("");
     }).pipe(Effect.provide(a.layer));
   },
 );

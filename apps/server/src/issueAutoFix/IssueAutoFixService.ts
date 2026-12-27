@@ -124,7 +124,7 @@ const make = Effect.gen(function* () {
     const [state] = yield* sql<{ busy: number; claimed: number }>`
       WITH active AS (
         SELECT issue_key,rule_id,project_id,rule FROM issue_autofix_runs
-        WHERE next_check IS NOT NULL AND status!='queued'
+        WHERE status IN ('launching','linking','running','pr_open','ci_watching')
       )
       SELECT EXISTS(SELECT 1 FROM active WHERE issue_key=${key}) AS claimed,
         EXISTS(SELECT 1 FROM active WHERE json_extract(rule,'$.name')=${name}
@@ -309,17 +309,27 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const outstanding = yield* sql<{
             snapshot: string;
-          }>`SELECT snapshot FROM issue_autofix_runs
-            WHERE rule_id=${ruleId} AND next_check IS NOT NULL`;
-          const runs = yield* Effect.forEach(outstanding, (row) => decodeRun(row.snapshot));
-          yield* sql`UPDATE issue_autofix_runs SET next_check=NULL, status='cancelled', updated_at=${now},
-            snapshot=json_set(snapshot,'$.status','cancelled','$.updatedAt',${iso(now)})
-            WHERE rule_id=${ruleId} AND next_check IS NOT NULL`;
+            rule: string;
+          }>`SELECT snapshot, rule FROM issue_autofix_runs
+            WHERE rule_id=${ruleId} AND status IN ('queued','launching','linking','running','pr_open','ci_watching')`;
+          const runs = yield* Effect.forEach(outstanding, (row) =>
+            Effect.all({
+              run: decodeRun(row.snapshot),
+              rule: decodeRule(row.rule),
+            }),
+          );
+          // Preserve next_check for any run still holding a remote claim so sweep retries cleanup.
+          yield* sql`UPDATE issue_autofix_runs
+            SET next_check=CASE WHEN json_extract(snapshot,'$.claimRef') IS NOT NULL AND json_extract(snapshot,'$.claimCommitSha') IS NOT NULL THEN ${now + 15000} ELSE NULL END,
+                status='cancelled',
+                updated_at=${now},
+                snapshot=json_set(snapshot,'$.status','cancelled','$.updatedAt',${iso(now)})
+            WHERE rule_id=${ruleId} AND status IN ('queued','launching','linking','running','pr_open','ci_watching')`;
           const rows = yield* sql`DELETE FROM issue_autofix_rules WHERE id=${ruleId} RETURNING id`;
           return { deleted: rows.length > 0, runs };
         }),
       );
-      for (const run of runs)
+      for (const { run, rule } of runs) {
         yield* workflow
           .stop(run)
           .pipe(
@@ -327,6 +337,13 @@ const make = Effect.gen(function* () {
               Effect.logWarning("Could not stop a cancelled issue fix thread", { runId: run.id }),
             ),
           );
+        if (run.claimRef && run.claimCommitSha) {
+          const released = yield* releaseOwnedClaim({ ...run, status: "cancelled" });
+          if (released.claimRef !== run.claimRef) {
+            yield* save(released, rule).pipe(Effect.orElseSucceed(() => released));
+          }
+        }
+      }
       return { deleted };
     },
     serial,
@@ -487,7 +504,7 @@ const make = Effect.gen(function* () {
     if (run.status === "queued") {
       const [count] = yield* sql<{
         n: number;
-      }>`SELECT COUNT(*) AS n FROM issue_autofix_runs WHERE rule_id IS ${run.ruleId} AND project_id=${rule.projectId} AND next_check IS NOT NULL AND status!='queued'`;
+      }>`SELECT COUNT(*) AS n FROM issue_autofix_runs WHERE rule_id IS ${run.ruleId} AND project_id=${rule.projectId} AND status IN ('launching','linking','running','pr_open','ci_watching')`;
       if ((count?.n ?? 0) >= rule.dedupe.maxConcurrentRuns) {
         yield* sql`UPDATE issue_autofix_runs SET next_check=${now + 5000} WHERE id=${run.id}`;
         return run;
