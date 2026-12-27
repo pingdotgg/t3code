@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code failed to start",
   "eb7a98801da6a8d7": "This T3 home is unavailable",
+  "d2780db2e17691d1": "Couldn't sign in to CabriCode",
+  "30d6547aaf06615c": "The sign-in expired or the server didn't answer. Start again in the app.",
   "a296e790f9a214aa": ["Switch to ", ["requestedApp"], "?"],
   "0ce4afa127b42905": ["Switching will close ", ["runningApp"], ". Commands in local terminals will stop, and running agents may be interrupted."],
   "ca6445ddae9080f7": ["Switch to ", ["requestedApp"]],

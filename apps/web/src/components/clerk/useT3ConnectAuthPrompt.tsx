@@ -1,17 +1,24 @@
-import { useClerk } from "@clerk/react";
+import { useGT } from "gt-react";
 
-import { isElectron } from "../../env";
-import { resolveClerkSignInProps } from "./authRedirect";
+import { useCabriCodeAuth } from "../../cloud/cabricodeAuth";
+import { toastManager } from "../ui/toast";
 import { retryClerkLoad } from "./clerkLoadFailure";
 
 export function useT3ConnectAuthPrompt() {
-  const clerk = useClerk();
+  const { status, openSignIn } = useCabriCodeAuth();
+  const gt = useGT();
   const openAuthPrompt = () => {
-    if (clerk.status === "error") {
+    if (status === "error") {
       retryClerkLoad();
       return;
     }
-    clerk.openSignIn(resolveClerkSignInProps(window.location.href, isElectron));
+    openSignIn().catch(() => {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not open the sign-in page`,
+        description: gt`Try again.`,
+      });
+    });
   };
   return { openAuthPrompt };
 }

@@ -29,6 +29,10 @@ const SHELL_LESS_PATHS = new Set([
   "/connect",
   "/connect-agent",
   "/approve-agent",
+  "/sign-in",
+  "/accept-invitation",
+  "/setup",
+  "/oauth/consent",
   GUEST_PAGE_PATH,
 ]);
 

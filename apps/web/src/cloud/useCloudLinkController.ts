@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useAuth } from "@clerk/react";
 import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type CloudLinkDesiredState, reconcileCloudLink } from "@t3tools/client-runtime/cloud-link";
@@ -28,7 +27,7 @@ import {
   cloudChangeReplacesLink,
   isManagedTunnelActive,
 } from "@t3tools/client-runtime/t3-connect-state";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { useAuth } from "./cabricodeAuth";
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const m = useMessages();
@@ -111,7 +110,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
         readState: () => readCachedCloudLinkState(target),
         refreshState: cloudLinkState.refresh,
-        readClerkToken: () => getToken(resolveRelayClerkTokenOptions()),
+        readClerkToken: getToken,
         link: linkEnvironment,
         unlink: unlinkEnvironment,
         updatePreferences: updateEnvironmentPreferences,
@@ -119,7 +118,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         onTunnelsChanged: refreshManagedTunnelUsage,
       },
     );
-    // The caller shows an upgrade prompt instead of an error.
+    // The caller shows the tunnel limit instead of an error.
     if (change.kind === "tunnel-limit") setTunnelLimit(change.maxTunnels);
     else if (change.kind === "failed") {
       reportUpdateFailure(change.cause, change.reason === undefined ? undefined : m(change.reason));

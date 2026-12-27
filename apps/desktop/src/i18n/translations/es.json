@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code no pudo iniciarse",
   "eb7a98801da6a8d7": "Este directorio de T3 no está disponible",
+  "d2780db2e17691d1": "No se pudo iniciar sesión en CabriCode",
+  "30d6547aaf06615c": "El inicio de sesión caducó o el servidor no respondió. Empieza de nuevo en la aplicación.",
   "a296e790f9a214aa": ["¿Cambiar a ", ["requestedApp"], "?"],
   "0ce4afa127b42905": ["Al cambiar, se cerrará ", ["runningApp"], ". Los comandos de los terminales locales se detendrán y los agentes en ejecución podrían interrumpirse."],
   "ca6445ddae9080f7": ["Cambiar a ", ["requestedApp"]],

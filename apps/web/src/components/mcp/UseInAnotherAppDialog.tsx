@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,
@@ -24,6 +23,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { checkReachability, readLinkState } from "~/cloud/linkEnvironmentAtoms";
 import { isManagedTunnelActive } from "@t3tools/client-runtime/t3-connect-state";
+import { useAuth } from "~/cloud/cabricodeAuth";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { readCachedCloudLinkState } from "~/cloud/cloudLinkState";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
@@ -236,7 +236,7 @@ function useGrantableLevels(environment: EnvironmentPresentation) {
 
 function useGate(environment: EnvironmentPresentation) {
   const environmentId = environment.environmentId;
-  const { isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+  const { isSignedIn } = useAuth();
   const controller = useCloudLinkController(environmentId);
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const thisMachine =
@@ -403,7 +403,7 @@ function GateScreen({
             gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
           ]}
         >
-          {/* Clerk's sign-in is its own modal, so this dialog closes first. */}
+          {/* Signing in leaves this page or this app, so the dialog closes first. */}
           <Button
             onClick={() => {
               closeUseInAnotherApp();

@@ -49,6 +49,7 @@ function layerElectronApp(
     setName: () => Effect.void,
     setAboutPanelOptions: () => Effect.void,
     setAppUserModelId: () => Effect.void,
+    setAsDefaultProtocolClient: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
@@ -272,8 +273,8 @@ describe("DesktopLifecycle", () => {
         Effect.provideService(HostProcess.Arguments, [
           "/opt/T3 Code/t3code",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          "CABRICODE://pair?token=spent",
+          "cabricode://new?prompt=hello",
         ]),
       );
 

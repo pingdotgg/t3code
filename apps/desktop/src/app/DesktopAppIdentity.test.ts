@@ -57,6 +57,7 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
         calls.setAboutPanelOptions.push(options);
       }),
     setAppUserModelId: () => Effect.void,
+    setAsDefaultProtocolClient: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
     setDockIcon: (iconPath) =>
       Effect.sync(() => {

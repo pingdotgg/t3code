@@ -2,7 +2,6 @@ import {
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import {
@@ -11,6 +10,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 
+import { useAuth } from "~/cloud/cabricodeAuth";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "~/env";
 import {
@@ -54,7 +54,7 @@ export function LabsSettingsPanel() {
         <ThreadGroupTintRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
-        {/* Clerk is only mounted when this build has T3 Connect. */}
+        {/* The sign-in is only read when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
@@ -285,7 +285,7 @@ function GuestLinksRowWithSignIn() {
   const gt = useGT();
   const { isSignedIn } = useAuth();
   const { openAuthPrompt } = useT3ConnectAuthPrompt();
-  // `isSignedIn` is undefined until Clerk loads.
+  // `isSignedIn` is undefined until the session loads.
   if (isSignedIn !== false) return <GuestLinksRow />;
   return (
     <SettingsRow

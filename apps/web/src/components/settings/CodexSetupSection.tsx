@@ -622,7 +622,8 @@ function ManagedCodexSetup({
             flowId: auth.flowId,
           },
           import.meta.env.DEV,
-        )
+          // The shared link builder still writes the upstream scheme; this app answers to its own.
+        ).replace(/^t3code/, "cabricode")
       : null;
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (

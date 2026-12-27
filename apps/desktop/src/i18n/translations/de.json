@@ -1,6 +1,8 @@
 {
   "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
+  "d2780db2e17691d1": "Anmeldung bei CabriCode fehlgeschlagen",
+  "30d6547aaf06615c": "Die Anmeldung ist abgelaufen oder der Server hat nicht geantwortet. Starte sie in der App erneut.",
   "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
   "0ce4afa127b42905": ["Beim Wechsel wird ", ["runningApp"], " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."],
   "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],

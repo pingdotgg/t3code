@@ -47,7 +47,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
     ),
   })) as never,
 }));
-vi.mock(import("@clerk/react"), async (original) => ({
+vi.mock(import("./cabricodeAuth"), async (original) => ({
   ...(await original()),
   useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
 }));
@@ -91,11 +91,6 @@ vi.mock(import("./cloudLinkState"), async (original) => ({
     refresh: testState.refreshLink,
   })) as never,
 }));
-vi.mock(import("./publicConfig"), async (original) => ({
-  ...(await original()),
-  resolveRelayClerkTokenOptions: () => ({}) as never,
-}));
-
 import {
   CloudEnvironmentLinkError,
   type CloudLinkDesiredState,
@@ -156,7 +151,7 @@ function setup() {
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
-  testState.getToken.mockReset().mockResolvedValue("clerk-token");
+  testState.getToken.mockReset().mockResolvedValue("session-token");
   for (const command of [
     testState.link,
     testState.unlink,

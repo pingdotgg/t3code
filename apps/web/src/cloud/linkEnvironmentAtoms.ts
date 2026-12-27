@@ -4,7 +4,6 @@ import { getMessages } from "gt-react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { resolveCloudPublicConfig } from "./publicConfig";
-import { ensureRelayClientAvailable } from "./relayClientInstall";
 
 export const cloudLinkCommands = createCloudLinkCommands(
   connectionAtomRuntime,
@@ -14,7 +13,8 @@ export const cloudLinkCommands = createCloudLinkCommands(
     (m) => ({
       relayUrl: resolveCloudPublicConfig().relayUrl,
       m,
-      prepareTunnel: ensureRelayClientAvailable,
+      // CabriCode tunnels run inside the server, so there is no relay client to install first.
+      prepareTunnel: () => Effect.void,
     }),
   ),
 );

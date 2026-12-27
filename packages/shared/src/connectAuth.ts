@@ -9,6 +9,9 @@ const CONNECT_AUTHORIZE_PATH = "/connect";
 
 export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
 
+/** The public OAuth client the cloud registers for the CLI's loopback sign-in. */
+export const CONNECT_CLI_OAUTH_CLIENT_ID = "cabricode-cli";
+
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
 export interface ConnectAuthorizeRequest {
@@ -17,7 +20,7 @@ export interface ConnectAuthorizeRequest {
   readonly loopbackPort: number;
 }
 
-/** Route through /connect because Clerk's signed-out redirect can lose OAuth query parameters. */
+/** Route through /connect so a signed-out browser signs in before the OAuth request starts. */
 export function buildConnectAuthorizeRequestUrl(input: {
   readonly hostedAppUrl: string;
   readonly state: string;
@@ -52,20 +55,20 @@ function parseLoopbackPort(value: string): number | null {
   return port >= 1 && port <= 65535 ? port : null;
 }
 
-/** Must match the loopback redirect URI registered on the Clerk CLI OAuth app. */
+/** Must match the loopback redirect URI registered on the CLI OAuth client. */
 export function connectLoopbackRedirectUri(port: number): string {
   return `http://127.0.0.1:${port}${CONNECT_LOOPBACK_CALLBACK_PATH}`;
 }
 
-export function buildConnectClerkAuthorizeUrl(input: {
-  readonly authorizationEndpoint: string;
+export function buildConnectOAuthAuthorizeUrl(input: {
+  readonly relayUrl: string;
   readonly clientId: string;
   readonly redirectUri: string;
   readonly scopes: ReadonlyArray<string>;
   readonly state: string;
   readonly challenge: string;
 }): string {
-  const url = new URL(input.authorizationEndpoint);
+  const url = new URL("/api/auth/oauth2/authorize", input.relayUrl);
   url.searchParams.set("client_id", input.clientId);
   url.searchParams.set("redirect_uri", input.redirectUri);
   url.searchParams.set("response_type", "code");

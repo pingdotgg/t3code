@@ -175,7 +175,7 @@ function HostedPromptLinkLanding({
   const [lastChoice, setLastChoice] = useState(opener);
   const [rememberNextChoice, setRememberNextChoice] = useState(false);
   const remember = opener !== null || rememberNextChoice;
-  const deepLink = promptLinkDeepLink(appPath);
+  const deepLink = promptLinkDeepLink(appPath, "cabricode");
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 

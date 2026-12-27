@@ -62,6 +62,7 @@ export class ElectronApp extends Context.Service<
       options: Electron.AboutPanelOptionsOptions,
     ) => Effect.Effect<void>;
     readonly setAppUserModelId: (id: string) => Effect.Effect<void>;
+    readonly setAsDefaultProtocolClient: (scheme: string) => Effect.Effect<void>;
     readonly getAppMetrics: Effect.Effect<ReadonlyArray<Electron.ProcessMetric>>;
     readonly setDockIcon: (iconPath: string) => Effect.Effect<void>;
     readonly appendCommandLineSwitch: (switchName: string, value?: string) => Effect.Effect<void>;
@@ -196,6 +197,13 @@ export const make = ElectronApp.of({
       Electron.app.setAppUserModelId(id);
     });
   }),
+  setAsDefaultProtocolClient: Effect.fn("ElectronApp.setAsDefaultProtocolClient")(
+    function (scheme) {
+      return Effect.sync(() => {
+        Electron.app.setAsDefaultProtocolClient(scheme);
+      });
+    },
+  ),
   getAppMetrics: Effect.sync(() => Electron.app.getAppMetrics()),
   setDockIcon: Effect.fn("ElectronApp.setDockIcon")(function (iconPath) {
     return Effect.sync(() => {

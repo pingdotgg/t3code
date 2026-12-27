@@ -1,11 +1,10 @@
-import { useClerk } from "@clerk/react";
+import { useCabriCodeAuth } from "../../cloud/cabricodeAuth";
 
 export function useClerkLoadFailed() {
-  return useClerk().status === "error";
+  return useCabriCodeAuth().status === "error";
 }
 
 export function retryClerkLoad() {
-  // Clerk never retries a failed script load. managedAuth starts it over when the
-  // network returns; for any other failure a reload is the only recovery.
+  // The session is read again when the network returns; for any other failure this is the retry.
   window.location.reload();
 }

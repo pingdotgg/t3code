@@ -11,9 +11,10 @@ import {
   EnvironmentCloudEndpointUnavailableError,
   type EnvironmentCloudLinkStateResult,
 } from "@t3tools/contracts/environmentHttp";
-import type {
-  RelayEnvironmentLinkResponse,
-  RelayManagedEndpointProviderKind,
+import {
+  isManagedTunnelProviderKind,
+  type RelayEnvironmentLinkResponse,
+  type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
@@ -166,6 +167,7 @@ function endpointOrigin(httpBaseUrl: string) {
   };
 }
 
+// Asks for a relay-provisioned tunnel; the relay answers with whichever managed kind it runs.
 const MANAGED_ENDPOINT_PROVIDER_KIND =
   "cloudflare_tunnel" satisfies RelayManagedEndpointProviderKind;
 
@@ -182,7 +184,11 @@ function ensureLinkedEnvironmentMatches(
       message: m(msg("Relay returned credentials for a different environment.")),
     });
   }
-  if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
+  const { providerKind } = input.link.endpoint;
+  const matches = isManagedTunnelProviderKind(input.expectedProviderKind)
+    ? isManagedTunnelProviderKind(providerKind)
+    : providerKind === input.expectedProviderKind;
+  if (!matches) {
     return new CloudEnvironmentLinkError({
       message: m(msg("Relay returned credentials for a different endpoint provider.")),
     });
