@@ -303,6 +303,10 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Commands that died with the server, on the root thread until `reconcile` reports them. */
+  readonly lostShells: Array<
+    import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
+  >;
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
   pendingScriptDiscovery?: Set<string>;
   readonly imageJobs: Map<
@@ -1138,6 +1142,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       sessionId,
       providerThread,
       scriptJobs: new Set(),
+      lostShells: [],
       imageJobs: new Map(),
       goalRevision: 0,
       goalFresh: false,
@@ -2470,7 +2475,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
-      function* (state: ThreadState) {
+      function* (state: ThreadState, serverExited: boolean) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
@@ -2553,10 +2558,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
             );
             if (info === undefined) {
+              const root = rootOf(shell.state);
+              const lost = backgroundTasks(root).find((task) => task.taskId === id);
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
               shells.delete(id);
+              if (serverExited && lost !== undefined) root.lostShells.push(lost);
               return;
             }
             shell.startedAt = DateTime.makeUnsafe(info.time.started);
@@ -4914,7 +4922,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .filter(([, state]) => state.active !== undefined)
         .toSorted(([left], [right]) => callsAbove(right).length - callsAbove(left).length);
       const background = [...threads.values()].filter(
-        (state) => state.subagent === undefined && hasBackground(state),
+        (state) =>
+          state.subagent === undefined && (hasBackground(state) || state.lostShells.length > 0),
       );
       const marked = [...threads.values()].some((state) => state.unsettled);
       if (
@@ -4970,13 +4979,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         >,
       ) {
         // A server that only dropped its stream still reports a finished subagent to the agent.
-        if (!serverExited || tasks.length === 0) return;
+        const lost = [...(serverExited ? tasks : []), ...state.lostShells.splice(0)];
+        if (lost.length === 0) return;
         yield* emit({
           type: "background_work.lost",
           driver,
           threadId: state.providerThread.appThreadId ?? input.threadId,
           providerThreadId: state.providerThread.id,
-          tasks,
+          tasks: lost,
         });
       });
       for (const [sessionId, state] of running) {
@@ -5123,7 +5133,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
       for (const state of threads.values()) {
-        yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+        yield* recoverShells(state, serverExited).pipe(Effect.ignore({ log: true }));
       }
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
@@ -6593,7 +6603,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             );
           }
-          if (!loaded) yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+          if (!loaded) yield* recoverShells(state, false).pipe(Effect.ignore({ log: true }));
           if (!loaded && compareSemverVersions(connection.version, "2.3.1") >= 0) {
             if (!hasBackground(state)) state.sessionScopedBackground = true;
             state.pendingScriptDiscovery = new Set();
