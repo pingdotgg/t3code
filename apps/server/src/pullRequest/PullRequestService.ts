@@ -116,6 +116,7 @@ import {
   type ProviderRepositoryRef,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { checksOnlyWait } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
@@ -4233,30 +4234,37 @@ const make = Effect.gen(function* () {
   const summaryFromDetail = (
     detail: PullRequestDetail,
     previous: PullRequestSummary | undefined,
-  ): PullRequestSummary => ({
-    // Detail does not carry review/check summaries. Keep the last summary observation.
-    ...previous,
-    provider: detail.provider,
-    projectId: detail.projectId,
-    repository: detail.repository,
-    number: detail.number,
-    title: detail.title,
-    url: detail.url,
-    state: detail.state,
-    isDraft: detail.isDraft,
-    author: detail.author,
-    additions: detail.additions,
-    deletions: detail.deletions,
-    changedFiles: detail.changedFiles,
-    mergeability: detail.mergeability,
-    ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
-    headBranch: detail.headBranch,
-    baseBranch: detail.baseBranch,
-    closedAt: detail.closedAt,
-    mergedAt: detail.mergedAt,
-    updatedAt: detail.updatedAt,
-    observedAt: detail.observedAt,
-  });
+  ): PullRequestSummary => {
+    // Detail does not carry review/check summaries. Keep the last summary observation, except
+    // whether its pending checks only wait: these checks are newer and say that themselves.
+    const { checksWaiting: _held, ...kept } = previous ?? ({} as Partial<PullRequestSummary>);
+    return {
+      ...kept,
+      ...(kept.checksState === "pending" && checksOnlyWait(detail.checks)
+        ? { checksWaiting: true }
+        : {}),
+      provider: detail.provider,
+      projectId: detail.projectId,
+      repository: detail.repository,
+      number: detail.number,
+      title: detail.title,
+      url: detail.url,
+      state: detail.state,
+      isDraft: detail.isDraft,
+      author: detail.author,
+      additions: detail.additions,
+      deletions: detail.deletions,
+      changedFiles: detail.changedFiles,
+      mergeability: detail.mergeability,
+      ...(detail.rebaseRequired === undefined ? {} : { rebaseRequired: detail.rebaseRequired }),
+      headBranch: detail.headBranch,
+      baseBranch: detail.baseBranch,
+      closedAt: detail.closedAt,
+      mergedAt: detail.mergedAt,
+      updatedAt: detail.updatedAt,
+      observedAt: detail.observedAt,
+    };
+  };
   const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
     supersedesReading(lastGoodSummary.peek(key), next);
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
