@@ -243,3 +243,29 @@ it("highlights an inline-code path inside a link label as written, as apps/web (
   unregister();
   element.remove();
 });
+
+it("paints the reply being read in the window showing it, as a popped-out thread's, as apps/web (#66197)", async () => {
+  const { controller } = wordsController();
+  const highlight = createReadAloudHighlight(controller);
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const popout = frame.contentDocument!.defaultView!;
+  const element = popout.document.createElement("div");
+  element.textContent = "A reply to read.";
+  popout.document.body.append(element);
+  const unregister = highlight.root("reply", element);
+  const playing = new Promise<void>((resolve) => {
+    const unsubscribe = controller.subscribe(() => {
+      if (controller.getSnapshot().status !== "playing") return;
+      unsubscribe();
+      resolve();
+    });
+  });
+  void controller.start("reply", "A reply to read.", settings);
+  await playing;
+  expect(popout.CSS.highlights.has("t3-read-aloud-block")).toBe(true);
+  controller.stop();
+  expect(popout.CSS.highlights.has("t3-read-aloud-block")).toBe(false);
+  unregister();
+  frame.remove();
+});
