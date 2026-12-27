@@ -30,21 +30,12 @@ import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
-import {
-  Check,
-  ChevronRight,
-  Ellipsis,
-  Pencil,
-  Pin,
-  PinOff,
-  Plug,
-  Plus,
-  QrCode as QrCodeIcon,
-} from "lucide";
+import { Check, ChevronRight, Ellipsis, Pencil, Pin, PinOff, QrCode as QrCodeIcon } from "lucide";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
@@ -86,36 +77,21 @@ import { MACHINE_KIND_LABELS, MachineIcon } from "./AgentsMachineIcon.ts";
 import {
   AgentsCreatedPairing,
   type AgentsAccess,
-  type AgentsClientSession,
-  type AgentsConnectDevice,
   type AgentsPairingLink,
   AgentsEnvironmentTag,
   AgentsAccessTag,
 } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsAccess } from "../../queries/settings/GetAgentsAccess.ts";
 import { GetDeviceKey } from "../../queries/settings/GetAccessAcrossEnvironments.ts";
-import {
-  canRevokeOtherClients,
-  isConnectClientSession,
-  revokesConnectDevices,
-} from "@t3tools/client-runtime/environment-access";
-import {
-  type AccessEnvironment as MatrixAccessEnvironment,
-  buildAccessClientRows,
-  deviceRevocationCopy,
-  otherClientsRevocationCopy,
-  sessionRevocationCopy,
-} from "@t3tools/client-runtime/access-matrix";
 import { SharedThreadsSettings } from "./SharedThreadsSettings.ts";
-import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
-import { CREATE_LINK_TARGET } from "./AccessClientsSettings.ts";
+import { AccessClientsSettings, CREATE_LINK_TARGET } from "./AccessClientsSettings.ts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";
 import { READ_ONLY_SCOPES, STANDARD_SCOPES, TERMINAL_OPERATE_SCOPE } from "./AgentsScopes.ts";
-import { formatElapsedDurationLabel, formatExpiresInLabel } from "../../lib/time.ts";
+import { formatExpiresInLabel } from "../../lib/time.ts";
 import {
   AgentsBanner,
   formatAccessTimestamp,
@@ -292,7 +268,6 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
   PickedMachineIcon: { kind: EnvironmentMachineKind },
   ToggledPreviewTunnel: { enabled: Schema.Boolean },
   CompletedSaveSettings: { error: Schema.NullOr(Schema.String) },
-  ToggledClients: {},
   Ticked: { nowMs: Schema.Number },
   PressedUseInAnotherApp: {},
   ClosedUseInAnotherApp: {},
@@ -322,8 +297,8 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
   ElapsedCopyFeedback: { copy: Schema.Number },
   PressedRevoke: { action: AccessAction, id: Schema.String },
   PressedApproveDevice: { id: Schema.String },
-  PressedRevokeStep: { step: RevokeStep },
-  ClosedRevokeStep: {},
+  OpenedLink: { linkId: Schema.String },
+  ClosedLink: {},
   CompletedAccessAction: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
@@ -773,13 +748,6 @@ interface PairingRowContext {
   readonly copied: string | null;
 }
 
-const DEVICE_TYPE_LABELS = {
-  desktop: msg({ context: "kind of device a signed-in client runs on" })`Desktop`,
-  mobile: msg({ context: "kind of device a signed-in client runs on" })`Mobile`,
-  tablet: msg({ context: "kind of device a signed-in client runs on" })`Tablet`,
-  bot: msg({ context: "kind of device a signed-in client runs on" })`Bot`,
-};
-
 /** apps/web's copy button label: a check and "Copied" for a moment after a copy. */
 const copyLabel = (h: H, copied: boolean, label: string, m: Messages) =>
   copied ? [LucideIcon(h, Check, { size: 14 }), m(msg("Copied"))] : [label];
@@ -1088,205 +1056,64 @@ const RevealDialog = (
   });
 };
 
-const ClientRow = (
-  h: H,
-  session: AgentsClientSession,
-  revoke: RevokeSteps | null,
-  nowMs: number,
-  canWrite: boolean,
-  m: Messages,
-) => {
-  const live = session.current || session.connected;
-  const status = live
-    ? session.lastConnectedAt
-      ? m(
-          msg`Connected for ${{ duration: formatElapsedDurationLabel(session.lastConnectedAt, nowMs, m) }}`,
-        )
-      : m(msg("Connected"))
-    : session.lastConnectedAt
-      ? m(msg`Last connected at ${{ time: formatAccessTimestamp(session.lastConnectedAt) }}`)
-      : m(msg("Not connected yet."));
-  const deviceType =
-    session.deviceType === undefined || session.deviceType === "unknown"
-      ? null
-      : m(DEVICE_TYPE_LABELS[session.deviceType]);
-  const info =
-    session.deviceInfo === undefined
-      ? session.detail
-        ? [session.detail]
-        : []
-      : [...(deviceType === null ? [] : [deviceType]), ...session.deviceInfo];
-  return h.div
-    .key(`session:${session.sessionId}`)
-    .class(ITEM_ROW)
-    .children(
-      h.div.class(ITEM_ROW_INNER).children(
-        h.div
-          .attr("data-broadcast-private", "")
-          .class("min-w-0 flex-1 space-y-1")
-          .children(
-            h.div
-              .class("flex min-h-5 items-center gap-1.5")
-              .children(
-                StatusDot(
-                  h,
-                  `status:${session.sessionId}`,
-                  live ? "bg-success" : "bg-muted-foreground/30",
-                  status,
-                ),
-                h.h3.class("text-sm font-medium text-foreground").children(session.label),
-                session.current
-                  ? h.span
-                      .class(
-                        "rounded-md border border-border/50 bg-muted/50 px-1 py-0.5 text-3xs text-muted-foreground/80",
-                      )
-                      .children(m(msg("This device")))
-                  : null,
-              ),
-            h.p
-              .class("text-xs text-muted-foreground")
-              .children(
-                info.length > 0
-                  ? [info.join(" · "), h.span.attr("aria-hidden", "true").children(" · ")]
-                  : null,
-                ScopeSummary(
-                  h,
-                  `scopes:${session.sessionId}`,
-                  session.scopes,
-                  m(msg("Client scopes")),
-                  m,
-                ),
-              ),
-          ),
-        h.div.class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end").children(
-          session.current
-            ? null
-            : Button(h, {
-                size: "xs",
-                variant: "destructive-outline",
-                disabled: !canWrite,
-                onPress: revoke?.session(session.sessionId) ?? undefined,
-              })
-                .attr("aria-label", m(msg`Revoke ${{ name: session.label }}`))
-                .children(m(msg("Revoke"))),
-        ),
-      ),
-    );
-};
-
 const ConnectDevicesSection = (
   h: H,
   requests: ReadonlyArray<AgentsPairingLink>,
-  devices: ReadonlyArray<AgentsConnectDevice>,
   busy: string | null,
   canWrite: boolean,
-  revoke: RevokeSteps | null,
   m: Messages,
 ) =>
   Settings.Section(h, {
     id: "connect-devices",
     title: m(msg("T3 Connect devices")),
-    children: [
-      ...requests.map((request) =>
-        h.div
-          .key(`request:${request.id}`)
-          .class(ITEM_ROW)
-          .children(
-            h.div.class(ITEM_ROW_INNER).children(
-              h.div
-                .class("min-w-0 flex-1 space-y-1")
-                .children(
-                  h.p
-                    .class("text-sm font-medium text-foreground")
-                    .children(
-                      MonoText(
-                        h,
-                        m(msg`Waiting for approval · ${{ code: MONO_SLOT }}`),
-                        request.connectRequest?.verificationCode ?? "",
-                      ),
+    children: requests.map((request) =>
+      h.div
+        .key(`request:${request.id}`)
+        .class(ITEM_ROW)
+        .children(
+          h.div.class(ITEM_ROW_INNER).children(
+            h.div
+              .class("min-w-0 flex-1 space-y-1")
+              .children(
+                h.p
+                  .class("text-sm font-medium text-foreground")
+                  .children(
+                    MonoText(
+                      h,
+                      m(msg`Waiting for approval · ${{ code: MONO_SLOT }}`),
+                      request.connectRequest?.verificationCode ?? "",
                     ),
-                  h.p
-                    .class("text-xs text-muted-foreground")
-                    .children(
-                      m(
-                        msg`${{ client: request.connectRequest?.client ?? m(msg("Unknown device")) }}. Approve only if the device in front of you shows this code.`,
-                      ),
+                  ),
+                h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(
+                    m(
+                      msg`${{ client: request.connectRequest?.client ?? m(msg("Unknown device")) }}. Approve only if the device in front of you shows this code.`,
                     ),
-                ),
-              h.div
-                .class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end")
-                .children(
-                  Button(h, {
-                    size: "xs",
-                    variant: "destructive-outline",
-                    disabled: busy === request.id || !canWrite,
-                    onPress: AccessSettingsMessage.PressedRevoke({
-                      action: "revokePairingLink",
-                      id: request.id,
-                    }),
-                  }).children(m(msg("Deny"))),
-                  Button(h, {
-                    size: "xs",
-                    disabled: busy === request.id || !canWrite,
-                    onPress: AccessSettingsMessage.PressedApproveDevice({ id: request.id }),
-                  }).children(busy === request.id ? m(msg("Saving…")) : m(msg("Approve"))),
-                ),
-            ),
+                  ),
+              ),
+            h.div
+              .class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end")
+              .children(
+                Button(h, {
+                  size: "xs",
+                  variant: "destructive-outline",
+                  disabled: busy === request.id || !canWrite,
+                  onPress: AccessSettingsMessage.PressedRevoke({
+                    action: "revokePairingLink",
+                    id: request.id,
+                  }),
+                }).children(m(msg("Deny"))),
+                Button(h, {
+                  size: "xs",
+                  disabled: busy === request.id || !canWrite,
+                  onPress: AccessSettingsMessage.PressedApproveDevice({ id: request.id }),
+                }).children(busy === request.id ? m(msg("Saving…")) : m(msg("Approve"))),
+              ),
           ),
-      ),
-      ...devices.map((device) =>
-        h.div
-          .key(`device:${device.proofKeyThumbprint}`)
-          .class(ITEM_ROW)
-          .children(
-            h.div.class(ITEM_ROW_INNER).children(
-              h.div
-                .class("min-w-0 flex-1 space-y-1")
-                .children(
-                  h.p
-                    .class("text-sm font-medium text-foreground")
-                    .children(device.client ?? m(msg("Unknown device"))),
-                  h.p
-                    .class("text-xs text-muted-foreground")
-                    .children(
-                      h.span.class("font-mono tabular-nums").children(device.verificationCode),
-                      h.span.attr("aria-hidden", "true").children(" · "),
-                      m(msg`Trusted since ${{ time: formatAccessTimestamp(device.approvedAt) }}`),
-                    ),
-                ),
-              h.div
-                .class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end")
-                .children(
-                  Button(h, {
-                    size: "xs",
-                    variant: "destructive-outline",
-                    disabled: !canWrite,
-                    onPress: revoke?.device(device.proofKeyThumbprint) ?? undefined,
-                  }).children(m(msg("Revoke"))),
-                ),
-            ),
-          ),
-      ),
-    ],
-  });
-
-const summarize = (
-  sessions: ReadonlyArray<AgentsClientSession>,
-  links: ReadonlyArray<AgentsPairingLink>,
-  m: Messages,
-) =>
-  [
-    m(
-      msg`${plural({ count: sessions.length }, { one: gtPart`${{ count: sessions.length }} client`, other: gtPart`${{ count: sessions.length }} clients` })}`,
+        ),
     ),
-    links.length > 0
-      ? m(
-          msg`${plural({ count: links.length }, { one: gtPart`${{ count: links.length }} pairing link`, other: gtPart`${{ count: links.length }} pairing links` })}`,
-        )
-      : null,
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
+  });
 
 const CreateDialog = (
   h: H,
@@ -1448,305 +1275,63 @@ const CreateDialog = (
   });
 };
 
-const AuthorizedClients = (
-  h: H,
-  access: AsyncResult.AsyncResult<AgentsAccess, SettingsAgentsApi.SettingsAgentsError>,
-  model: typeof AccessSettingsModel.Type,
-  grants: SessionGrantsResult | null,
-  network: DesktopNetworkAccess | null,
-  broadcasting: boolean,
-  deviceKey: string | null,
-  revoke: RevokeSteps | null,
-  m: Messages,
-) => {
-  const canRead = grantsScope(grants, AuthAccessReadScope);
-  const canWrite = grantsScope(grants, AuthAccessWriteScope);
-  // apps/web: a broadcast can show the rows but not revoke them, so no click ends a session on air.
-  const canRevokeRow = canWrite && !broadcasting;
-  // apps/web leaves the section out for a session that can neither read nor change access.
-  if (!canRead && !canWrite) return null;
-  const value = AsyncResult.isSuccess(access) ? access.value : null;
-  // apps/web drops expired links and lists the newest first.
-  const links = (
-    value?.pairingLinks.filter(
-      (link) => link.connectRequest === undefined && Date.parse(link.expiresAt) > model.nowMs,
-    ) ?? []
-  ).toSorted((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-  const credentialFor = (id: string) =>
-    model.created?.id === id ? model.created.credential : null;
-  const newest =
-    value === null || model.created === null
-      ? null
-      : (links.find((link) => link.id === model.created!.id) ?? null);
-  const sessions =
-    value === null
-      ? []
-      : value.clientSessions.toSorted(
-          (left, right) =>
-            Number(right.current) - Number(left.current) ||
-            Number(right.connected) - Number(left.connected) ||
-            Date.parse(right.issuedAt) - Date.parse(left.issuedAt),
-        );
-  const context: PairingRowContext = {
-    endpoints: network?.endpoints ?? [],
-    endpointUrl: network?.exposure.endpointUrl ?? null,
-    servedByEnvironment: model.environment?.primary === true,
-    defaultKey: model.defaultEndpointKey,
-    pickedEndpoint: model.shareEndpoint,
-    revoking: model.revoking,
-    nowMs: model.nowMs,
-    canWrite: canRevokeRow,
-    canCopy: canCopyToClipboard(),
-    copied: model.copied?.text ?? null,
-  };
-  const linkRow = (link: AgentsPairingLink) =>
-    PairingLinkRow(h, context, link, credentialFor(link.id), model.sharing === link.id, m);
-  return h.section
-    .attr("id", "authorized-clients")
-    .class("outline-none")
-    .children(
-      h.div
-        .class(
-          "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
-        )
-        .children(
-          // Controls drop below the title once it and 2.5rem of summary no longer fit beside them.
-          h.div.class("flex flex-wrap items-center gap-x-4 px-3 sm:px-4").children(
-            h.button
-              .attr("type", "button")
-              .attr("aria-expanded", model.clientsOpen ? "true" : "false")
-              .class(
-                "flex min-h-11 min-w-0 flex-1 basis-auto cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              )
-              .on("click", AccessSettingsMessage.ToggledClients())
-              .children(
-                LucideIcon(h, ChevronRight, { size: 16 }).attr(
-                  "class",
-                  model.clientsOpen
-                    ? "shrink-0 text-muted-foreground transition-transform duration-150 rotate-90"
-                    : "shrink-0 text-muted-foreground transition-transform duration-150",
-                ),
-                h.span.class("shrink-0 text-sm font-medium").children(m(msg("Clients"))),
-                // apps/web: Loading until the access list arrives, never "0 clients" meanwhile.
-                value || AsyncResult.isInitial(access) || access.waiting
-                  ? h.span
-                      .class(
-                        "min-w-10 grow truncate text-xs text-muted-foreground contain-inline-size",
-                      )
-                      .children(
-                        value ? summarize(value.clientSessions, links, m) : m(msg("Loading…")),
-                      )
-                  : null,
-              ),
-            !canWrite
-              ? null
-              : h.div.class("ms-auto flex max-w-full items-center py-1.5").children(
-                  h.div.class("flex flex-wrap items-center justify-end gap-2").children(
-                    Button(h, {
-                      variant: "outline",
-                      size: "xs-multiline",
-                      onPress: AccessSettingsMessage.PressedUseInAnotherApp(),
-                    })
-                      .class("max-w-full")
-                      .children(
-                        LucideIcon(h, Plug, { size: 12 }).attr("class", "size-3 shrink-0"),
-                        m(msg("Use in another app (MCP)")),
-                      ),
-                    Button(h, {
-                      size: "xs-multiline",
-                      variant: "destructive-outline",
-                      // Other T3 Connect devices count too: they sign in again without a session.
-                      disabled:
-                        revoke === null ||
-                        !canRevokeOtherClients(canRead ? (value?.lists ?? null) : null, deviceKey),
-                      onPress: revoke?.others() ?? undefined,
-                    })
-                      .class("max-w-full")
-                      .children(m(msg("Sign out all other clients"))),
-                    Button(h, {
-                      size: "xs-multiline",
-                      variant: "default",
-                      onPress: AccessSettingsMessage.PressedCreateLink(),
-                    })
-                      .class("max-w-full")
-                      .children(
-                        LucideIcon(h, Plus, { size: 12 }).attr("class", "size-3 shrink-0"),
-                        m(msg("Create link")),
-                      ),
-                  ),
-                ),
-          ),
-          !model.clientsOpen && newest
-            ? h.div.class("border-t border-border/50").children(linkRow(newest))
-            : null,
-          model.clientsOpen
-            ? h.div
-                .class(
-                  "max-h-[22.5rem] overflow-y-auto border-t border-border/50 [&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border/50",
-                )
-                .children(
-                  !canRead
-                    ? [
-                        h.p
-                          .class("px-4 py-3 text-xs text-muted-foreground")
-                          .children(
-                            m(
-                              msg(
-                                "This connection can create access links but cannot view authorized clients.",
-                              ),
-                            ),
-                          ),
-                      ]
-                    : AsyncResult.match(access, {
-                        onInitial: () => [
-                          Settings.SkeletonRows(h, {
-                            label: m(msg("Loading access…")),
-                            controls: ["button", "button"],
-                          }),
-                        ],
-                        onFailure: () => [
-                          h.p
-                            .class("px-4 py-3 text-xs text-destructive")
-                            .children(
-                              Option.getOrElse(
-                                Option.map(
-                                  AsyncResult.error(access),
-                                  SettingsAgentsApi.settingsAgentsErrorText,
-                                ),
-                                () => "",
-                              ),
-                            ),
-                        ],
-                        onSuccess: () =>
-                          links.length === 0 && sessions.length === 0
-                            ? [
-                                h.div
-                                  .class(ITEM_ROW)
-                                  .children(
-                                    h.p
-                                      .class("text-xs text-muted-foreground/60")
-                                      .children(m(msg("No pairing links or client sessions."))),
-                                  ),
-                              ]
-                            : [
-                                ...links.map(linkRow),
-                                ...sessions.map((session) =>
-                                  ClientRow(h, session, revoke, model.nowMs, canRevokeRow, m),
-                                ),
-                              ],
-                      }),
-                )
-            : null,
-        ),
-    );
-};
-
 const accessAction = (action: typeof AccessAction.Type, id: string) =>
   RunAccessAction.make({ action, id }).pipe(
     agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
   );
 
-/**
- * What each revoke button asks before it writes, as apps/web's ConnectionsSettings builds its
- * AccessRevokeDialog steps. Approval for new devices is offered when the revoked device could
- * otherwise sign straight back in.
- */
-const revokeStepsFor = (
-  environment: AccessEnvironment,
-  lists: AgentsAccess["lists"],
-  canWrite: boolean,
-  deviceKey: string | null,
-  nowMs: number,
-  m: Messages,
-) => {
-  const { environmentId, label } = environment;
-  const target: MatrixAccessEnvironment = {
-    environmentId,
-    label,
-    machine: environment.machine,
-    online: true,
-    read: "ready",
-    failure: null,
-    retrying: false,
-    canWrite,
-    canCreateLink: false,
-    lists,
-    approvalRequired: environment.requireConnectDeviceApproval ?? undefined,
-    scopes: null,
-  };
-  const offer = (signsBackIn: boolean) =>
-    signsBackIn && environment.requireConnectDeviceApproval === false && canWrite
-      ? environmentId
-      : null;
-  const press = (step: RevokeStep) => AccessSettingsMessage.PressedRevokeStep({ step });
-  return {
-    session: (sessionId: string) => {
-      const session = lists?.clientSessions.find((each) => each.sessionId === sessionId);
-      if (session === undefined) return null;
-      const place = { environment: target, sessions: [session], approved: null };
-      return press({
-        ...sessionRevocationCopy(place, deviceKey, formatAccessTimestamp, m),
-        confirm: m(msg("Revoke")),
-        failed: false,
-        requireApproval: offer(isConnectClientSession(session)),
-        run: { _tag: "Session", environmentId, label, sessionId: session.sessionId },
-      });
-    },
-    others: () =>
-      press({
-        ...otherClientsRevocationCopy([target], m),
-        confirm: m(msg("Sign out all other clients")),
-        failed: false,
-        requireApproval: offer(revokesConnectDevices(lists)),
-        run: { _tag: "Others", targets: [{ environmentId, label }] },
-      }),
-    device: (proofKey: string) => {
-      const device = lists?.connectDevices?.find((each) => each.proofKeyThumbprint === proofKey);
-      if (device === undefined) return null;
-      // The Clients view's name for this device, as its revoke there says.
-      const row = buildAccessClientRows([target], deviceKey, nowMs, m).find(
-        (each) => each.proofKey === proofKey,
-      );
-      const revocation = {
-        proofKey,
-        name: row?.name ?? m(msg("Unknown device")),
-        targets: [target],
-        locked: [],
-        unknown: [],
-      };
-      return press({
-        ...deviceRevocationCopy(
-          revocation,
-          { places: [{ environment: target, sessions: [], approved: device }] },
-          m,
-        ),
-        failed: false,
-        requireApproval: offer(true),
-        run: {
-          _tag: "Device",
-          proofKey,
-          name: revocation.name,
-          targets: [{ environmentId, label }],
-        },
-      });
-    },
-  };
-};
-type RevokeSteps = ReturnType<typeof revokeStepsFor>;
-
+/** apps/web lists approved devices in the Clients table; only those waiting show here. */
 const connectDevicesSection = (
   h: H,
   access: AgentsAccess,
   busy: string | null,
   canWrite: boolean,
-  revoke: RevokeSteps | null,
   m: Messages,
 ) => {
   const requests = access.pairingLinks.filter((link) => link.connectRequest !== undefined);
-  return requests.length > 0 || access.connectDevices.length > 0
-    ? ConnectDevicesSection(h, requests, access.connectDevices, busy, canWrite, revoke, m)
-    : null;
+  return requests.length > 0 ? ConnectDevicesSection(h, requests, busy, canWrite, m) : null;
 };
+
+/** apps/web's LinkDetails: one of this environment's links, shared with the code it was given. */
+const LinkDialog = (
+  h: H,
+  context: PairingRowContext,
+  environmentLabel: string,
+  link: AgentsPairingLink | null,
+  credential: string | null,
+  shareOpen: boolean,
+  m: Messages,
+) =>
+  Dialog.Root(h, {
+    key: "access-pairing-link",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => AccessSettingsMessage.ClosedLink() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(m(msg("Pairing link"))),
+            Dialog.Description(h, dialog)
+              .attr("dir", textDirection(environmentLabel))
+              .children(
+                link === null
+                  ? m(msg("This pairing link has been used, revoked, or has expired."))
+                  : environmentLabel,
+              ),
+          ),
+          link === null
+            ? null
+            : Dialog.Panel(h).children(
+                h.div
+                  .class(
+                    "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
+                  )
+                  .children(PairingLinkRow(h, context, link, credential, shareOpen, m)),
+              ),
+        ],
+      }),
+  });
 
 const AccessSettingsModel = Schema.Struct({
   environment: Schema.NullOr(AccessEnvironment),
@@ -1756,7 +1341,8 @@ const AccessSettingsModel = Schema.Struct({
   renaming: Schema.NullOr(
     Schema.Struct({ draft: Schema.NullOr(Schema.String), saving: Schema.Boolean }),
   ),
-  clientsOpen: Schema.Boolean,
+  /** The pairing link whose page is open. */
+  openLink: Schema.NullOr(Schema.String),
   useInAnotherApp: Schema.Boolean,
   /** The clock "Expires in" and "Connected for" read, ticked while the clients list shows. */
   nowMs: Schema.Number,
@@ -1773,7 +1359,6 @@ const AccessSettingsModel = Schema.Struct({
   /** The default endpoint picked under Network access on this device. */
   defaultEndpointKey: Schema.NullOr(Schema.String),
   revoking: Schema.NullOr(Schema.String),
-  revokeStep: Schema.NullOr(RevokeStep),
   error: Schema.NullOr(Schema.String),
 });
 
@@ -1827,7 +1412,7 @@ export const AccessSettings = Html.component({
     copied: null,
     creating: false,
     revoking: null,
-    revokeStep: null,
+    openLink: null,
   }),
 })
   .make({
@@ -1836,7 +1421,7 @@ export const AccessSettings = Html.component({
       permissionsOpen: false,
       machineMenu: "closed",
       renaming: null,
-      clientsOpen: false,
+      openLink: null,
       useInAnotherApp: false,
       nowMs: 0,
       draft: null,
@@ -1848,7 +1433,6 @@ export const AccessSettings = Html.component({
       copied: null,
       defaultEndpointKey: defaultEndpointKey.read(),
       revoking: null,
-      revokeStep: null,
       error: null,
     }),
     subscriptions: ({ model, props }) => [
@@ -1858,7 +1442,7 @@ export const AccessSettings = Html.component({
           "create-link-jump",
           Stream.succeed(AccessSettingsMessage.PressedCreateLink()),
         ),
-      model.clientsOpen || model.created !== null
+      model.openLink !== null || model.created !== null
         ? Subscription.make(
             "access-clock",
             Stream.tick("1 second").pipe(
@@ -2010,8 +1594,8 @@ export const AccessSettings = Html.component({
           ),
         ),
       CompletedSaveSettings: ($, { error }) => (error === null ? $.model : $.evolve({ error })),
-      ToggledClients: ($) =>
-        $.evolve({ clientsOpen: (open) => !open, nowMs: appClockMs($.reads.now) }),
+      OpenedLink: ($, { linkId }) => $.evolve({ openLink: linkId, nowMs: appClockMs($.reads.now) }),
+      ClosedLink: ($) => $.evolve({ openLink: null, reveal: null }),
       Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: true }),
       ClosedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: false }),
@@ -2065,6 +1649,8 @@ export const AccessSettings = Html.component({
               creating: false,
               created,
               sharing: created.id,
+              // apps/web opens a new link for sharing as soon as the environment lists it.
+              openLink: created.id,
               draft: null,
               error: null,
             }),
@@ -2144,8 +1730,6 @@ export const AccessSettings = Html.component({
         $.model.revoking !== null
           ? $.model
           : $.evolve({ revoking: id, error: null }).run(accessAction(action, id)),
-      PressedRevokeStep: ($, { step }) => $.evolve({ revokeStep: step }),
-      ClosedRevokeStep: ($) => $.evolve({ revokeStep: null }),
       PressedApproveDevice: ($, { id }) =>
         $.model.revoking !== null
           ? $.model
@@ -2157,18 +1741,31 @@ export const AccessSettings = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const access = h.queries.access;
       const grants = Option.getOrNull(AsyncResult.value(h.queries.grants));
-      const deviceKey = Option.getOrNull(AsyncResult.value(h.queries.deviceKey));
-      const revoke =
-        model.environment === null
+      const canWrite = grantsScope(grants, AuthAccessWriteScope);
+      // The 1 s tick runs only while a link shows; else the app clock. The server stamps expiry
+      // times, so they are read against its clock.
+      const nowMs = ((now) =>
+        model.environment === null ? now : toServerClock(model.environment.environmentId, now))(
+        Math.max(model.nowMs, appClockMs(h.reads.now)),
+      );
+      const network = Option.getOrNull(AsyncResult.value(h.queries.network));
+      // apps/web counts a broadcast as on until the settings load.
+      const broadcasting = Option.match(AsyncResult.value(h.queries.client), {
+        onNone: () => true,
+        onSome: (settings) => settings.broadcastMode,
+      });
+      const openLink =
+        model.openLink === null
           ? null
-          : revokeStepsFor(
-              model.environment,
-              AsyncResult.isSuccess(access) ? access.value.lists : null,
-              grantsScope(grants, AuthAccessWriteScope),
-              deviceKey,
-              model.nowMs,
-              m,
-            );
+          : AsyncResult.isSuccess(access)
+            ? (access.value.pairingLinks.find(
+                (link) => link.id === model.openLink && Date.parse(link.expiresAt) > nowMs,
+              ) ?? null)
+            : null;
+      // A link just created opens once the environment lists it.
+      const linkPending =
+        openLink === null &&
+        (model.openLink === model.created?.id || !AsyncResult.isSuccess(access));
       return Settings.Page(h).children(
         model.renaming !== null && model.environment !== null
           ? RenameEnvironmentDialog(
@@ -2184,6 +1781,27 @@ export const AccessSettings = Html.component({
               m,
             )
           : null,
+        model.environment === null || !(canWrite || grantsScope(grants, AuthAccessReadScope))
+          ? null
+          : AccessClientsSettings(h, {
+              key: `access-clients:${model.environment.environmentId}`,
+              props: { environmentId: model.environment.environmentId },
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "PressedCreateLink":
+                    return AccessSettingsMessage.PressedCreateLink();
+                  case "PressedUseInAnotherApp":
+                    return AccessSettingsMessage.PressedUseInAnotherApp();
+                  case "OpenedLink":
+                    return AccessSettingsMessage.OpenedLink({ linkId: event.linkId });
+                  case "OpenedRequest":
+                    return undefined;
+                }
+              },
+            }),
+        AsyncResult.isSuccess(access) && grantsScope(grants, AuthAccessReadScope)
+          ? connectDevicesSection(h, access.value, model.revoking, canWrite, m)
+          : null,
         model.environment
           ? EnvironmentSection(
               h,
@@ -2198,31 +1816,31 @@ export const AccessSettings = Html.component({
               m,
             )
           : null,
-        AuthorizedClients(
-          h,
-          access,
-          // The 1 s tick runs only while the clients or a new link show; else the app clock. The
-          // server stamps expiry and connection times, so they are read against its clock.
-          {
-            ...model,
-            nowMs: ((nowMs) =>
-              model.environment === null
-                ? nowMs
-                : toServerClock(model.environment.environmentId, nowMs))(
-              Math.max(model.nowMs, appClockMs(h.reads.now)),
+        model.openLink === null || model.environment === null || (openLink === null && linkPending)
+          ? null
+          : LinkDialog(
+              h,
+              {
+                endpoints: network?.endpoints ?? [],
+                endpointUrl: network?.exposure.endpointUrl ?? null,
+                servedByEnvironment: model.environment.primary,
+                defaultKey: model.defaultEndpointKey,
+                pickedEndpoint: model.shareEndpoint,
+                revoking: model.revoking,
+                nowMs,
+                // apps/web: a broadcast shows the link but can't revoke it on air.
+                canWrite: canWrite && !broadcasting,
+                canCopy: canCopyToClipboard(),
+                copied: model.copied?.text ?? null,
+              },
+              model.environment.label,
+              openLink,
+              openLink !== null && model.created?.id === openLink.id
+                ? model.created.credential
+                : null,
+              openLink !== null && model.sharing === openLink.id,
+              m,
             ),
-          },
-          grants,
-          Option.getOrNull(AsyncResult.value(h.queries.network)),
-          // apps/web counts a broadcast as on until the settings load.
-          Option.match(AsyncResult.value(h.queries.client), {
-            onNone: () => true,
-            onSome: (settings) => settings.broadcastMode,
-          }),
-          deviceKey,
-          revoke,
-          m,
-        ),
         model.reveal === null
           ? null
           : RevealDialog(
@@ -2233,28 +1851,11 @@ export const AccessSettings = Html.component({
               model.copied?.text ?? null,
               m,
             ),
-        AsyncResult.isSuccess(access) && grantsScope(grants, AuthAccessReadScope)
-          ? connectDevicesSection(
-              h,
-              access.value,
-              model.revoking,
-              grantsScope(grants, AuthAccessWriteScope),
-              revoke,
-              m,
-            )
-          : null,
         model.environment?.guestShareList === true &&
           SharedThreadsSettings(h, {
             key: `shared-threads:${model.environment.environmentId}`,
             props: { environmentId: model.environment.environmentId },
           }),
-        model.revokeStep === null
-          ? null
-          : AccessRevokeDialog(h, {
-              key: "access-revoke",
-              props: { step: model.revokeStep },
-              onEmit: () => AccessSettingsMessage.ClosedRevokeStep(),
-            }),
         model.draft ? CreateDialog(h, model.draft, model.creating, grants?.scopes ?? [], m) : null,
         model.useInAnotherApp
           ? UseInAnotherAppDialog(h, {

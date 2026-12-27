@@ -15,15 +15,22 @@ import {
   deviceRevocation,
   deviceRevocationCopy,
   emptyAccessNote,
+  accessFailureMessage,
   hiddenAccessNote,
   offlineAccessNote,
+  openLinkLeft,
+  pairingLinksDeniedNote,
   otherClientsRevocationCopy,
   otherClientsTargets,
   sessionRevocationCopy,
   withUnansweredPlaces,
 } from "@t3tools/client-runtime/access-matrix";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { matrixState, matrixStateLabel } from "@t3tools/client-runtime/environment-matrix";
-import { revokesConnectDevices } from "@t3tools/client-runtime/environment-access";
+import {
+  isConnectClientSession,
+  revokesConnectDevices,
+} from "@t3tools/client-runtime/environment-access";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -32,18 +39,21 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { Bot, Globe, Monitor, Plus, Smartphone, Tablet } from "lucide";
+import { Bot, Globe, Link, Monitor, Plug, Plus, Smartphone, Tablet } from "lucide";
 
 import { AgentsAccessTag } from "../../domain/settings/AgentsModel.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { AppClock, appClockMs } from "../../lib/appClock.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import {
   AccessMember,
   GetAccessAcrossEnvironments,
   GetDeviceKey,
 } from "../../queries/settings/GetAccessAcrossEnvironments.ts";
-import { Button, Dialog, LucideIcon, Menu, Settings, Table } from "../../ui/index.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { Button, Dialog, LucideIcon, Menu, Settings, Table, Toast } from "../../ui/index.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import { AccessRevokeDialog, RevokeStep } from "./AccessRevokeDialog.ts";
 import { formatAccessTimestamp } from "./AgentsSettingsUi.ts";
@@ -76,15 +86,46 @@ class RetryAccess extends Command.Service<RetryAccess>()(
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
 
+/** Revokes a pairing link on the environment that made it. */
+class RevokePairingLink extends Command.Service<RevokePairingLink>()(
+  "settings/AccessClientsSettings/RevokePairingLink",
+  {
+    args: { environmentId: EnvironmentId, id: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsAccessTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<
+        SettingsAgentsApi.SettingsAgentsApi | EnvironmentServices.EnvironmentServices
+      >();
+      return ({ environmentId, id }) =>
+        EnvironmentServices.inEnvironment(environmentId)(
+          Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (api) => api.revokePairingLink(id)),
+        ).pipe(Effect.provideContext(context));
+    }),
+  );
+}
+
 export const AccessClientsEvents = UiSchema.TaggedEnum({
   /** A device waiting for approval: shown on its environment, where it can be approved. */
   OpenedRequest: { environmentId: EnvironmentId },
   /** A new pairing link for this environment: its own page opens with the dialog for one. */
   PressedCreateLink: { environmentId: EnvironmentId },
+  /** One environment's page: its "Use in another app (MCP)". */
+  PressedUseInAnotherApp: {},
+  /** One environment's page shares its own links, with the codes only it was given. */
+  OpenedLink: { linkId: Schema.String },
 });
 
 const AccessClientsMessage = UiSchema.TaggedEnum({
-  PressedRow: { key: Schema.String, request: Schema.NullOr(EnvironmentId) },
+  PressedRow: {
+    key: Schema.String,
+    request: Schema.NullOr(EnvironmentId),
+    link: Schema.NullOr(Schema.String),
+  },
   ClosedDetails: {},
   PressedRetry: {},
   PressedRevoke: { step: RevokeStep, last: Schema.Boolean },
@@ -93,6 +134,9 @@ const AccessClientsMessage = UiSchema.TaggedEnum({
   OpenedCreateMenu: {},
   ClosedCreateMenu: {},
   PickedCreateLink: { environmentId: EnvironmentId },
+  PressedUseInAnotherApp: {},
+  PressedRevokeLink: { environmentId: EnvironmentId, id: Schema.String, label: Schema.String },
+  CompletedRevokeLink: { error: Schema.NullOr(Schema.String) },
 });
 type Msg = typeof AccessClientsMessage.Type;
 type H = Html.H<Msg>;
@@ -120,6 +164,8 @@ const AccessClientsModel = Schema.Struct({
   ),
   /** The "Create link" menu, which asks which environment the link is for. */
   createMenuOpen: Schema.Boolean,
+  /** The pairing link being revoked from its page. */
+  revokingLink: Schema.NullOr(Schema.String),
 });
 
 /** Each environment's last answer: a ready one replaces what was seen, one that isn't keeps it. */
@@ -135,7 +181,10 @@ const rememberAnswers = (
 /** Every client once, with where it can connect. The other view manages one environment. */
 export const AccessClientsSettings = Html.component({
   name: "AccessClientsSettings",
-  props: Schema.Struct({}),
+  props: Schema.Struct({
+    /** One environment's own Clients, or null for every client across them. */
+    environmentId: Schema.NullOr(EnvironmentId),
+  }),
   model: AccessClientsModel,
   message: AccessClientsMessage,
   events: AccessClientsEvents,
@@ -143,22 +192,25 @@ export const AccessClientsSettings = Html.component({
   queries: {
     access: { query: GetAccessAcrossEnvironments, args: () => ({ connected: [] }) },
     deviceKey: { query: GetDeviceKey, args: () => ({}) },
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
   },
-  restore: (model) => ({ ...model, revoke: null, createMenuOpen: false }),
+  restore: (model) => ({ ...model, revoke: null, createMenuOpen: false, revokingLink: null }),
 })
   .make({
-    init: () => ({ open: null, revoke: null, createMenuOpen: false }),
+    init: () => ({ open: null, revoke: null, createMenuOpen: false, revokingLink: null }),
     update: {
-      PressedRow: ($, { key, request }) =>
+      PressedRow: ($, { key, request, link }) =>
         request !== null
           ? $.emit(AccessClientsEvents.OpenedRequest({ environmentId: request }))
-          : $.evolve({
-              open: {
-                key,
-                seen: Option.getOrElse(AsyncResult.value($.queries.access), () => []),
-                name: null,
-              },
-            }),
+          : link !== null && $.props.environmentId !== null
+            ? $.emit(AccessClientsEvents.OpenedLink({ linkId: link }))
+            : $.evolve({
+                open: {
+                  key,
+                  seen: Option.getOrElse(AsyncResult.value($.queries.access), () => []),
+                  name: null,
+                },
+              }),
       ClosedDetails: ($) => ($.model.revoke === null ? $.evolve({ open: null }) : $.model),
       PressedRetry: ($) => $.run(RetryAccess.make().pipe(Command.asNoop)),
       PressedRevoke: ($, { step, last }) => $.evolve({ revoke: { step, last } }),
@@ -174,10 +226,47 @@ export const AccessClientsSettings = Html.component({
         $.evolve({ createMenuOpen: false }).emit(
           AccessClientsEvents.PressedCreateLink({ environmentId }),
         ),
+      PressedUseInAnotherApp: ($) => $.emit(AccessClientsEvents.PressedUseInAnotherApp()),
+      PressedRevokeLink: ($, { environmentId, id, label }) =>
+        $.model.revokingLink !== null
+          ? $.model
+          : $.evolve({ revokingLink: id }).run(
+              RevokePairingLink.make({ environmentId, id }).pipe(
+                Command.match({
+                  onSuccess: () => AccessClientsMessage.CompletedRevokeLink({ error: null }),
+                  onFailure: (error) =>
+                    AccessClientsMessage.CompletedRevokeLink({
+                      error:
+                        accessFailureMessage(
+                          error._tag === "SettingsAgentsRequestError" ? error.cause : error,
+                          label,
+                          messagesFor($.reads.i18n.locale),
+                        ) ?? SettingsAgentsApi.settingsAgentsErrorText(error),
+                    }),
+                }),
+              ),
+            ),
+      CompletedRevokeLink: ($, { error }) => {
+        const step = $.evolve({ revokingLink: null });
+        if (error === null) return step;
+        const m = messagesFor($.reads.i18n.locale);
+        return step.send(
+          Toast.Owner,
+          Toast.add({
+            id: "access-clients:revoke-link",
+            variant: "error",
+            title: m(msg("Could not revoke pairing link")),
+            description: error,
+          }),
+        );
+      },
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const members = Option.getOrElse(AsyncResult.value(h.queries.access), () => []);
+      const single = h.props.environmentId;
+      const members = Option.getOrElse(AsyncResult.value(h.queries.access), () => []).filter(
+        (member) => single === null || member.environmentId === single,
+      );
       const retrying = h.queries.access.waiting;
       const environments = members.map((member) => environmentOf(member, retrying));
       const deviceKey = Option.getOrNull(AsyncResult.value(h.queries.deviceKey));
@@ -188,15 +277,21 @@ export const AccessClientsSettings = Html.component({
       const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
       const empty = emptyNote === null ? null : m(emptyNote);
       const notes = [
-        ...[offlineAccessNote(environments), hiddenAccessNote(environments)]
+        ...[
+          offlineAccessNote(environments),
+          hiddenAccessNote(environments),
+          pairingLinksDeniedNote(environments),
+        ]
           .flatMap((note) => (note === null ? [] : [m(note)]))
           .filter((note) => note !== empty),
-        m(
-          msg(
-            "Pick one environment above to change its own settings, such as network access and T3 Connect.",
-          ),
-        ),
-      ];
+        single !== null
+          ? null
+          : m(
+              msg(
+                "Pick one environment above to change its own settings, such as network access and T3 Connect.",
+              ),
+            ),
+      ].filter((note) => note !== null);
       const loading = AsyncResult.isInitial(h.queries.access);
       const revocable = otherClientsTargets(environments, deviceKey);
       const linkable = environments.filter(({ online, canCreateLink }) => online && canCreateLink);
@@ -205,6 +300,16 @@ export const AccessClientsSettings = Html.component({
           id: ALL_CLIENTS_SECTION_ID,
           title: m(msg("Clients")),
           headerAction: h.div.class("flex flex-wrap items-center justify-end gap-2").children(
+            single === null
+              ? null
+              : Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  onPress: AccessClientsMessage.PressedUseInAnotherApp(),
+                }).children(
+                  LucideIcon(h, Plug, { size: 12 }).attr("class", "size-3 shrink-0"),
+                  m(msg("Use in another app (MCP)")),
+                ),
             revocable.length === 0
               ? null
               : Button(h, {
@@ -212,7 +317,19 @@ export const AccessClientsSettings = Html.component({
                   variant: "destructive-outline",
                   onPress: revokeOthers(revocable, m),
                 }).children(m(msg("Sign out all other clients"))),
-            linkable.length === 0 ? null : CreateLinkMenu(h, linkable, model.createMenuOpen, m),
+            single === null
+              ? linkable.length === 0
+                ? null
+                : CreateLinkMenu(h, linkable, model.createMenuOpen, m)
+              : environments.some(({ canWrite }) => canWrite)
+                ? Button(h, {
+                    size: "xs",
+                    onPress: AccessClientsMessage.PickedCreateLink({ environmentId: single }),
+                  }).children(
+                    LucideIcon(h, Plus, { size: 12 }).attr("class", "size-3 shrink-0"),
+                    m(msg("Create link")),
+                  )
+                : null,
           ),
           description: m(
             msg(
@@ -262,7 +379,13 @@ export const AccessClientsSettings = Html.component({
           : null,
         model.open === null
           ? null
-          : ClientDetails(h, model, model.open, environments, rows, deviceKey, nowMs, m),
+          : ClientDetails(h, model, model.open, environments, rows, deviceKey, nowMs, m, {
+              // apps/web counts a broadcast as on until the settings load: nothing revokes on air.
+              broadcasting: Option.match(AsyncResult.value(h.queries.client), {
+                onNone: () => true,
+                onSome: (settings) => settings.broadcastMode,
+              }),
+            }),
         model.revoke === null
           ? null
           : AccessRevokeDialog(h, {
@@ -276,7 +399,13 @@ export const AccessClientsSettings = Html.component({
     },
   })
   .pipe(
-    Component.provide([GetAccessAcrossEnvironments.layer, GetDeviceKey.layer, RetryAccess.layer]),
+    Component.provide([
+      GetAccessAcrossEnvironments.layer,
+      GetDeviceKey.layer,
+      RetryAccess.layer,
+      RevokePairingLink.layer,
+      LiveClientSettings.layer,
+    ]),
   );
 
 /** apps/web's offerApproval: only one environment's own setting can be turned on first. */
@@ -357,8 +486,12 @@ const ClientsTable = (
   m: Messages,
 ) => {
   const groups = [
-    { title: m(msg("Devices")), rows: rows.filter(({ kind }) => kind !== "sessions") },
+    {
+      title: m(msg("Devices")),
+      rows: rows.filter(({ kind }) => kind !== "sessions" && kind !== "link"),
+    },
     { title: m(msg("Other clients")), rows: rows.filter(({ kind }) => kind === "sessions") },
+    { title: m(msg("Pairing links")), rows: rows.filter(({ kind }) => kind === "link") },
   ].filter((group) => group.rows.length > 0);
   return h.div
     .class(
@@ -422,7 +555,11 @@ const ClientsTable = (
                     row.kind === "request"
                       ? (row.places[0]?.environment.environmentId ?? null)
                       : null;
-                  const press = AccessClientsMessage.PressedRow({ key: row.key, request });
+                  const press = AccessClientsMessage.PressedRow({
+                    key: row.key,
+                    request,
+                    link: row.kind === "link" ? (row.link?.id ?? null) : null,
+                  });
                   // The name's button is what keyboards and screen readers use; its click lands here.
                   return Table.Row(h)
                     .key(row.key)
@@ -456,7 +593,9 @@ const ClientName = (h: H, row: AccessClientRow) =>
     h.span
       .class("shrink-0 text-muted-foreground")
       .attr("aria-hidden", "true")
-      .children(LucideIcon(h, CLIENT_ICONS[row.deviceType], { size: 16 })),
+      .children(
+        LucideIcon(h, row.kind === "link" ? Link : CLIENT_ICONS[row.deviceType], { size: 16 }),
+      ),
     h.span.class("min-w-0 flex-1").children(
       h.button
         .attr("type", "button")
@@ -511,6 +650,7 @@ const ClientDetails = (
   deviceKey: string | null,
   nowMs: number,
   m: Messages,
+  options: { readonly broadcasting: boolean },
 ) => {
   const listed = rows.find(({ key }) => key === open.key);
   const seenEnvironments = rememberAnswers(
@@ -541,25 +681,99 @@ const ClientDetails = (
                     .attr("dir", name === null ? undefined : textDirection(name))
                     .children(name ?? m(msg("Client"))),
                   Dialog.Description(h, dialog).children(
-                    m(msg("This client isn't listed by any connected environment.")),
+                    open.key.startsWith("link:")
+                      ? m(msg("This pairing link has been used, revoked, or has expired."))
+                      : m(msg("This client isn't listed by any connected environment.")),
                   ),
                 ),
               ]
-            : ClientPage(h, dialog, model, row, environments, deviceKey, nowMs, m),
+            : row.kind === "link"
+              ? LinkPage(h, dialog, model, row, nowMs, m, options)
+              : ClientPage(h, dialog, row, environments, deviceKey, nowMs, m, options),
       }),
   });
+};
+
+/** A link this page didn't create: its code was never given here, so it can only be revoked. */
+const LinkPage = (
+  h: H,
+  dialog: Parameters<Parameters<typeof Dialog.Root>[1]["view"]>[0],
+  model: typeof AccessClientsModel.Type,
+  row: AccessClientRow,
+  nowMs: number,
+  m: Messages,
+  { broadcasting }: { readonly broadcasting: boolean },
+) => {
+  const environment = row.places[0]?.environment;
+  const link = row.link;
+  if (environment === undefined || link === null) return [];
+  const revoking = model.revokingLink === link.id;
+  return [
+    Dialog.Header(h).children(
+      Dialog.Title(h, dialog).children(m(msg("Pairing link"))),
+      Dialog.Description(h, dialog)
+        .attr("dir", textDirection(environment.label))
+        .children(environment.label),
+    ),
+    Dialog.Panel(h).children(
+      h.div
+        .attr("data-broadcast-private", "")
+        .class(
+          "flex items-center gap-3 rounded-xl border border-border/60 bg-card/40 px-3 py-3 text-foreground shadow-xs/5 sm:px-4",
+        )
+        .children(
+          h.div
+            .class("min-w-0 flex-1 space-y-1")
+            .children(
+              h.p
+                .class("text-sm font-medium")
+                .attr("dir", textDirection(row.name))
+                .children(row.name),
+              h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(
+                    openLinkLeft(
+                      Date.parse(link.expiresAt) - toServerClock(environment.environmentId, nowMs),
+                    ),
+                  ),
+                ),
+              h.p
+                .class("text-2xs text-muted-foreground/70")
+                .children(m(msg("Create a new link to share from this client."))),
+            ),
+          environment.canWrite && !broadcasting
+            ? Button(h, {
+                size: "xs",
+                variant: "destructive-outline",
+                disabled: revoking,
+                onPress: AccessClientsMessage.PressedRevokeLink({
+                  environmentId: environment.environmentId,
+                  id: link.id,
+                  label: environment.label,
+                }),
+              })
+                .attr("aria-label", m(msg`Revoke ${{ name: row.name }}`))
+                .children(revoking ? m(msg("Revoking…")) : m(msg("Revoke")))
+            : null,
+        ),
+    ),
+  ];
 };
 
 const ClientPage = (
   h: H,
   dialog: Parameters<Parameters<typeof Dialog.Root>[1]["view"]>[0],
-  _model: typeof AccessClientsModel.Type,
   row: AccessClientRow,
   environments: ReadonlyArray<AccessEnvironment>,
   deviceKey: string | null,
   nowMs: number,
   m: Messages,
+  { broadcasting }: { readonly broadcasting: boolean },
 ) => {
+  const signsBackIn = row.places.some(
+    ({ approved, sessions }) => approved !== null || sessions.some(isConnectClientSession),
+  );
   const revocation = deviceRevocation(row, environments, deviceKey);
   const note = clientPageNote(row, revocation, m);
   const deviceStep = (device: DeviceRevocation, targets: ReadonlyArray<AccessEnvironment>) => {
@@ -569,7 +783,7 @@ const ClientPage = (
       step: {
         ...deviceRevocationCopy(confirmed, row, m),
         failed: false,
-        requireApproval: null,
+        requireApproval: approvalOffer(targets, signsBackIn),
         run: {
           _tag: "Device",
           proofKey: device.proofKey,
@@ -586,7 +800,10 @@ const ClientPage = (
         ...sessionRevocationCopy(place, deviceKey, formatAccessTimestamp, m),
         confirm: m(msg("Revoke")),
         failed: false,
-        requireApproval: null,
+        requireApproval: approvalOffer(
+          [place.environment],
+          isConnectClientSession(place.sessions[0]!),
+        ),
         run: {
           _tag: "Session",
           environmentId: place.environment.environmentId,
@@ -614,9 +831,10 @@ const ClientPage = (
         .children(
           row.places.map((place) => {
             const { environment, sessions } = place;
-            const revoke =
-              row.kind === "sessions"
-                ? environment.canWrite && environment.read === "ready"
+            const revoke = broadcasting
+              ? null
+              : row.kind === "sessions" || (row.kind === "device" && revocation === null)
+                ? environment.canWrite && environment.read === "ready" && sessions.length > 0
                   ? sessionStep(place)
                   : null
                 : revocation?.targets.includes(environment)
@@ -639,7 +857,7 @@ const ClientPage = (
             .attr("dir", textDirection(note))
             .children(note),
     ),
-    revocation !== null && revocation.targets.length > 1
+    revocation !== null && revocation.targets.length > 1 && !broadcasting
       ? Dialog.Footer(h).children(
           Button(h, {
             variant: "destructive-outline",

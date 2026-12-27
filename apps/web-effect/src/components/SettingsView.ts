@@ -211,8 +211,9 @@ const followAccessTarget = <S extends { emit: (event: SettingsEvents) => S }>(
 
 /** Where an all-environments target is when Sharing & access shows one environment. */
 const ONE_ENVIRONMENT_TARGETS: Readonly<Record<string, string>> = {
-  [ALL_CLIENTS_SECTION_ID]: "authorized-clients",
-  [CREATE_LINK_TARGET]: "authorized-clients",
+  // Where the clients list was before it became the Clients table.
+  "authorized-clients": ALL_CLIENTS_SECTION_ID,
+  [CREATE_LINK_TARGET]: ALL_CLIENTS_SECTION_ID,
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
 };
 
@@ -1922,15 +1923,17 @@ const SettingsViewBase = SettingsDef.make({
                 : showsClients
                   ? Settings.Page(h, { width: settingsSectionWidth(activeSection) }).children(
                       AccessClientsSettings(h, {
-                        props: {},
+                        props: { environmentId: null },
                         onEmit: (event) =>
                           event._tag === "OpenedRequest"
                             ? SettingsMessage.OpenedAccessRequest({
                                 environmentId: event.environmentId,
                               })
-                            : SettingsMessage.OpenedAccessCreateLink({
-                                environmentId: event.environmentId,
-                              }),
+                            : event._tag === "PressedCreateLink"
+                              ? SettingsMessage.OpenedAccessCreateLink({
+                                  environmentId: event.environmentId,
+                                })
+                              : undefined,
                       }),
                       AccessSettingsSection(h, { props: {} }),
                     )
