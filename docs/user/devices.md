@@ -25,7 +25,7 @@ On macOS and Windows, T3 Code requests the host GPU for smoother Android emulato
 
 ## Typing in an iOS Simulator
 
-Your keyboard types the same characters in the simulator, even when the two use different layouts. iOS keeps the layout an app had at its first key press, so if an app types wrong characters after you switch the simulator's keyboard, restart that app. T3 Code cannot read the layout of Expo and Simlock simulators, so keep those on the US keyboard.
+Your keyboard types the same characters in the simulator, even when the two use different layouts. iOS keeps the layout an app had at its first key press, so if an app types wrong characters after you switch the simulator's keyboard, restart that app. T3 Code cannot read the layout of Expo and Simlock simulators, so set those to the same layout as your keyboard.
 
 ## Agents and devices
 

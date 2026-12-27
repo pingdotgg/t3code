@@ -120,7 +120,7 @@ describe("native iOS simulator viewer", () => {
     },
   );
 
-  it("asks React Native for new access when a layout lookup is refused", async () => {
+  it("asks React Native for new access when the lookup of the app in front is refused", async () => {
     const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
       throw new Error("Safari before 17.4 does not have this.");
     });
@@ -132,14 +132,16 @@ describe("native iOS simulator viewer", () => {
       screen.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA" }));
       await vi.waitFor(() => expect(posted).toContainEqual({ type: "renewAccess" }));
       expect(posted).not.toContainEqual({ type: "unauthorized" });
-      expect(requested).not.toContain("/api/device-hub/keyboard-layout");
+      const layoutReads = () =>
+        requested.filter((path) => path.endsWith("/keyboard-layout")).length;
+      expect(layoutReads()).toBe(1);
       accessRenewed({
         httpBase: "https://environment.test/api/device-hub",
         wsBase: "wss://environment.test/api/device-hub",
         credentials: false,
         query: { wsTicket: "renewed" },
       });
-      await vi.waitFor(() => expect(requested).toContain("/api/device-hub/keyboard-layout"));
+      await vi.waitFor(() => expect(layoutReads()).toBe(2));
     } finally {
       any.mockRestore();
       stop();

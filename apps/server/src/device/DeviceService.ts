@@ -73,7 +73,6 @@ import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
 import { readDeviceDetail, readIosKeyboardLayout, runDeviceAction } from "./DeviceActions.ts";
-import { US_KEYBOARD_KEYS } from "./iosKeyboardLayout.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -1376,9 +1375,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     "DeviceService.keyboardLayout",
   )(function* (input) {
     const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
-    if (device.platform !== "ios") return null;
-    // Cloud hosts cannot run the commands that read it, and iOS starts in US English.
-    if (ready.upstream) return US_KEYBOARD_KEYS;
+    // Cloud hosts, which have an upstream, cannot run the commands that read it.
+    if (device.platform !== "ios" || ready.upstream) return null;
     return yield* readIosKeyboardLayout(ready.run, device.id);
   });
 

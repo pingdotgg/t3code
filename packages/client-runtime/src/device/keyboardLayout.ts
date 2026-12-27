@@ -48,6 +48,8 @@ export function createKeyboardLayout({ levels, deadKeys }: DeviceKeyboardKeys) {
   }
 
   return {
+    /** Equal for equal layouts. */
+    id: JSON.stringify([levels, deadKeys]),
     /** The keys that type `character` in turn. Empty when the layout cannot type it. */
     keysFor: (character: string): ReadonlyArray<LayoutKey> => {
       const key = keys.get(character);

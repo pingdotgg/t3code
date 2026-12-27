@@ -432,6 +432,14 @@ const IOS_TOUCH_GAP_MS = 150;
 // iOS fixes an app's layout at its first hardware key, until the app restarts, and does not report
 // it. Kept outside the client, so an app is still known after the panel closes and opens.
 const iosAppLayouts = new Map<string, KeyboardLayout | null>();
+const MAX_IOS_APP_LAYOUTS = 100;
+const rememberIosAppLayout = (app: string, layout: KeyboardLayout | null) => {
+  iosAppLayouts.delete(app);
+  iosAppLayouts.set(app, layout);
+  const [oldest] = iosAppLayouts.keys();
+  if (iosAppLayouts.size > MAX_IOS_APP_LAYOUTS && oldest !== undefined)
+    iosAppLayouts.delete(oldest);
+};
 
 export function createDeviceStreamClient(
   target: DeviceStreamTarget,
@@ -463,18 +471,21 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
-  // Undefined until the first key asks for it. Null when it is not known, so keys go by position.
-  let iosKeyboardLayout: KeyboardLayout | null | undefined;
+  // Simlock serves no route that tells the layout or the app in front.
+  const canReadIosLayout = platform === "ios" && !serveSimOnly;
+  // Undefined until it is read once. Null when it is not known, so keys go by position.
+  let iosKeyboardLayout: KeyboardLayout | null | undefined = serveSimOnly ? null : undefined;
+  let firstIosLayout: Promise<void> | null = null;
   let iosApp: string | null = null;
-  let iosAppMayHaveChanged = platform === "ios";
+  let iosAppMayHaveChanged = canReadIosLayout;
   let unconfirmedIosApp: string | null = null;
   let iosConfirmation: AbortController | null = null;
   let iosKeySent = false;
   let iosLookupFailed = false;
-  let iosLookupRetry: AbortController | null = null;
+  let iosBackgroundLookup: AbortController | null = null;
   let iosKeyboardRequest: AbortController | null = null;
-  // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
-  // does not end up in a field the user taps next.
+  // Typing waits here when its layout must be looked up first. Input that comes after it waits too,
+  // so text does not end up in a field the user taps next.
   type Input = { run: () => void; kind: "typing" | "touch" | "release" | "other"; at: number };
   const waitingInput: Array<Input> = [];
   let lastInput = { kind: "other", at: -Infinity, ranAt: -Infinity };
@@ -1275,15 +1286,32 @@ export function createDeviceStreamClient(
     return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
   };
 
+  // Hosts can have the same device and process IDs. Renewed access can have another URL.
+  const iosDeviceKey = () =>
+    `${target.environmentId ?? target.access.httpBase} ${access.query.hostId ?? ""} ${deviceId} `;
+
+  /** Whether the user switched keyboards, so the app in front decides the layout. */
+  const iosAppsDiffer = () => {
+    const layouts = new Set<string | undefined>();
+    for (const [app, layout] of iosAppLayouts)
+      if (app.startsWith(iosDeviceKey())) layouts.add(layout?.id);
+    return layouts.size > 1;
+  };
+
+  /** Read when input connects, so the first key rarely waits for it. */
+  const readFirstIosLayout = () =>
+    (firstIosLayout ??= readIosKeyboardLayout(new AbortController().signal, 4_000).then(
+      (layout) => {
+        if (iosKeyboardLayout === undefined) iosKeyboardLayout = layout ?? null;
+      },
+    ));
+
   const findIosAppLayout = async (cancel: AbortSignal, layoutTimeoutMs?: number) => {
     const foreground = decodeForegroundApp(
       await fetchJson(() => httpUrl(`/helper/${device}/foreground`), 2_000, cancel),
     );
     if (cancel.aborted) return;
-    // Hosts can have the same device and process IDs. Renewed access can have another URL.
-    iosApp = Option.isSome(foreground)
-      ? `${target.environmentId ?? target.access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
-      : null;
+    iosApp = Option.isSome(foreground) ? `${iosDeviceKey()}${foreground.value.pid}` : null;
     if (iosApp !== unconfirmedIosApp) unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
@@ -1298,25 +1326,34 @@ export function createDeviceStreamClient(
   };
 
   const findIosKeyboardLayout = async () => {
-    // A retry for the app that was in front would overwrite this one's answer.
-    iosLookupRetry?.abort();
+    // A lookup for the app that was in front would overwrite this one's answer.
+    iosBackgroundLookup?.abort();
     const request = new AbortController();
     iosKeyboardRequest = request;
-    iosAppMayHaveChanged = false;
-    // Typing and taps wait for this, so a stuck host must not hold them back for long. A retry
-    // while typing has more time.
-    await findIosAppLayout(request.signal, 4_000);
+    // Typing and taps wait for this, so a stuck host must not hold them back for long.
+    if (iosKeyboardLayout === undefined) await readFirstIosLayout();
+    else {
+      iosAppMayHaveChanged = false;
+      await findIosAppLayout(request.signal, 4_000);
+    }
     if (request.signal.aborted) return;
     iosKeyboardRequest = null;
     runWaitingInput();
   };
 
-  /** Typing does not wait for this one, because the host can be stuck. */
-  const retryIosLookup = () => {
+  const lookUpIosAppInBackground = async () => {
+    iosBackgroundLookup?.abort();
+    const lookup = new AbortController();
+    iosBackgroundLookup = lookup;
+    await findIosAppLayout(lookup.signal);
+    return !lookup.signal.aborted;
+  };
+
+  /** Once per lookup, so a host that never answers is not asked again for every character. */
+  const retryIosLookup = async () => {
     if (!iosLookupFailed || !iosKeySent) return;
     iosLookupFailed = false;
-    iosLookupRetry = new AbortController();
-    void findIosAppLayout(iosLookupRetry.signal);
+    if (await lookUpIosAppInBackground()) iosLookupFailed = false;
   };
 
   // iOS saves a newly picked keyboard after 2 seconds, or as soon as it gets a character. So the
@@ -1329,7 +1366,7 @@ export function createDeviceStreamClient(
     iosConfirmation = confirmation;
     const layout = await readIosKeyboardLayout(confirmation.signal);
     if (layout === undefined || confirmation.signal.aborted) return;
-    iosAppLayouts.set(app, layout);
+    rememberIosAppLayout(app, layout);
     if (iosApp === app) iosKeyboardLayout = layout;
   };
 
@@ -1338,11 +1375,11 @@ export function createDeviceStreamClient(
     unconfirmedIosApp = null;
     iosLookupFailed = false;
     iosConfirmation?.abort();
-    iosLookupRetry?.abort();
+    iosBackgroundLookup?.abort();
   };
   /** For input that can also open another app. */
   const forgetIosApp = () => {
-    iosAppMayHaveChanged = platform === "ios";
+    iosAppMayHaveChanged = canReadIosLayout;
     forgetUnconfirmedIosApp();
   };
 
@@ -1371,6 +1408,7 @@ export function createDeviceStreamClient(
       if (socket !== ws || stopped || bytes.length < 1) return;
       if (bytes[0] === IOS_TAG_INPUT_ADMITTED) {
         iosInputAdmitted = true;
+        if (canReadIosLayout) void readFirstIosLayout();
         if (inputOpen()) iosKeyboard.reopen();
         events.onInputConnected(!iosInputUnavailable);
         return;
@@ -1602,16 +1640,25 @@ export function createDeviceStreamClient(
     (!avcc || (iosInputAdmitted && !iosInputUnavailable)) &&
     socket?.readyState === WebSocket.OPEN;
 
+  // Apps share a layout unless the user switched keyboards, so typing goes on with the last one.
+  const mustWaitForIosLayout = () =>
+    iosAppMayHaveChanged && (iosKeyboardLayout === undefined || iosAppsDiffer());
+
   const runWaitingInput = (now = performance.now()) => {
     while (iosKeyboardRequest === null && inputTimer === null) {
       const [next] = waitingInput;
       if (!next) return;
-      if (next.kind === "typing" && iosAppMayHaveChanged && inputOpen()) {
+      if (next.kind === "typing" && mustWaitForIosLayout() && inputOpen()) {
         // iOS repeats a key that stays down, so no release waits for the lookup. Each one also runs
         // again in its turn, for a press that still waits.
         for (const { kind, run } of waitingInput) if (kind === "release") run();
         void findIosKeyboardLayout();
         return;
+      }
+      if (next.kind === "typing" && iosAppMayHaveChanged && inputOpen()) {
+        iosAppMayHaveChanged = false;
+        unconfirmedIosApp = null;
+        void lookUpIosAppInBackground();
       }
       // Input that waited keeps the time the user left around a touch.
       const nearTouch = next.kind === "touch" || lastInput.kind === "touch";
@@ -1659,7 +1706,7 @@ export function createDeviceStreamClient(
   const iosKeyboard = createIosKeyboard((type, usage) => {
     // The app gets its layout with its first key, not when a key that sends nothing asks for it.
     if (type === "down" && unconfirmedIosApp !== null && iosKeyboardLayout !== undefined)
-      iosAppLayouts.set(unconfirmedIosApp, iosKeyboardLayout);
+      rememberIosAppLayout(unconfirmedIosApp, iosKeyboardLayout);
     if (!isModifierUsage(usage)) iosKeySent = true;
     sendNow(taggedJson(IOS_MSG_KEY, { type, usage }));
   }, inputOpen);
@@ -1677,7 +1724,8 @@ export function createDeviceStreamClient(
     }
     // The key can be the accent and the letter together, as in "^b".
     const isNamedKey = !isTypedText(event.key);
-    const isTextFieldInput = event.isComposing || (event.keyCode === 229 && !isNamedKey);
+    // Only Android can take text from an input method. iOS gets the keys, as from a real keyboard.
+    const isTextFieldInput = !avcc && (event.isComposing || (event.keyCode === 229 && !isNamedKey));
     if (!isTextFieldInput && (!deadKeyBefore || isNamedKey || isKeyChord(event))) return false;
     accentedKey = event;
     return true;
@@ -1710,11 +1758,11 @@ export function createDeviceStreamClient(
     // Ctrl+Space picks another keyboard, but this app keeps its own.
     if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
     else if (isTypedText(character) && !isKeyChord(event)) {
-      retryIosLookup();
+      void retryIosLookup();
       void confirmIosKeyboardLayout();
     }
     // Spotlight opens an app with Enter and closes with Escape. Cmd shortcuts switch apps too.
-    if (platform === "ios" && (event.metaKey || event.key === "Enter" || event.key === "Escape"))
+    if (canReadIosLayout && (event.metaKey || event.key === "Enter" || event.key === "Escape"))
       iosAppMayHaveChanged = true;
   };
 
@@ -1830,7 +1878,7 @@ export function createDeviceStreamClient(
         }, "typing");
         return true;
       }
-      const isLookupDue = iosAppMayHaveChanged || waitingInput.length > 0;
+      const isLookupDue = mustWaitForIosLayout() || waitingInput.length > 0;
       const sendsCharacters =
         platform === "ios" ? iosKeyboardLayout !== null || isLookupDue || deadKey !== null : !avcc;
       if (sendsCharacters && waitsForAccent(event, usage)) {
@@ -1846,12 +1894,13 @@ export function createDeviceStreamClient(
     },
     typeText: (text) => {
       if (!avcc) sendText(text);
-      else {
+      // Text without a dead key is from an input method, whose keys were already sent.
+      else if (deadKey || accentedKey) {
         runInOrder(() => {
           if (!iosKeyboardLayout) return;
           iosKeySent = false;
           iosKeyboard.typeText(text, iosKeyboardLayout);
-          retryIosLookup();
+          void retryIosLookup();
           void confirmIosKeyboardLayout();
         }, "typing");
       }

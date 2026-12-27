@@ -451,7 +451,7 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
     }),
   );
 
-  it.effect("answers a cloud simulator's keyboard layout itself", () =>
+  it.effect("does not guess the keyboard layout of a cloud simulator", () =>
     Effect.gen(function* () {
       const { handler, issueBearer, requests } = yield* makeProxyFixture({
         upstream: () => Effect.succeed(null),
@@ -468,14 +468,7 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
         );
       const response = yield* readLayout("udid-1");
       expect(response.status).toBe(200);
-      expect(yield* Effect.promise(() => response.json())).toMatchObject({
-        levels: [
-          expect.stringMatching(/^abcdefghijklmnop/),
-          expect.any(String),
-          expect.any(String),
-          expect.any(String),
-        ],
-      });
+      expect(yield* Effect.promise(() => response.json())).toBeNull();
       expect((yield* readLayout("%20")).status).toBe(400);
       expect(requests).toEqual([]);
     }),

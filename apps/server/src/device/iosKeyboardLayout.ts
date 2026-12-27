@@ -106,21 +106,3 @@ export const decodeIosKeyboardLayout = (bytes: Buffer): DeviceKeyboardKeys => {
     deadKeys: Object.fromEntries(deadKeys),
   };
 };
-
-/** iOS's "US" layout, for hosts that cannot run commands. */
-export const US_KEYBOARD_KEYS: DeviceKeyboardKeys = {
-  levels: [
-    "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\;'`,./§",
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:"~<>?±',
-    "å∫ç∂ ƒ©˙ ∆˚¬µ øπœ®ß† √∑≈¥Ω¡™£¢∞§¶•ªº–≠“‘«…æ ≤≥÷§",
-    // oxlint-disable-next-line t3code/no-em-dash-copy -- A character table, not copy.
-    "ÅıÇÎ´Ï˝ÓˆÔ\uf8ffÒÂ˜Ø∏Œ‰Íˇ¨◊„˛Á¸⁄€‹›ﬁﬂ‡°·‚—±”’»ÚÆ`¯˘¿±",
-  ],
-  deadKeys: {
-    100: " ´aáAÁeéEÉiíIÍoóOÓuúUÚ",
-    104: " ˆaâAÂeêEÊiîIÎoôOÔuûUÛ",
-    109: " ˜aãAÃnñNÑoõOÕ",
-    116: " ¨aäAÄeëEËiïIÏoöOÖuüUÜyÿYŸ",
-    139: " `aàAÀeèEÈiìIÌoòOÒuùUÙ",
-  },
-};
