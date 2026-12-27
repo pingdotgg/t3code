@@ -1296,28 +1296,51 @@ export function blankMarkdownCode(text: string): string {
 // A bracket that does not open an image, a `<` or a table's `|` may keep the link from forming.
 const MAYBE_BROKEN_LINK_LABEL = /(?:^|[^!]|\\!)\[|[<|]/;
 // A preceding GFM bare URL (`http://…`, `https://…`, `www.…`) can continue into `[` until whitespace or `<`.
-const PRECEDING_BARE_URL = /(?:^|[^A-Za-z])https?:\/\/[^\p{P}]|(?:^|[\s(*_[\]~])www\./iu;
-
-function hasPrecedingBareUrl(markdown: string, start: number): boolean {
-  let cursor = start;
-  while (cursor > 0 && !/[\s<]/.test(markdown[cursor - 1]!)) cursor--;
-  if (cursor === start) return false;
-  return PRECEDING_BARE_URL.test(markdown.slice(Math.max(0, cursor - 1), start));
-}
+const PRECEDING_BARE_URL_START = /^(?:https?:\/\/[^\p{P}]|www\.)/iu;
+const PRECEDING_BARE_URL = /[^A-Za-z]https?:\/\/[^\p{P}]|[\s(*_[\]~]www\./iu;
+const PRECEDING_BARE_URL_OVERLAP = 12;
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(markdown, (href, from, _to, start, image) => {
+  let urlScanned = 0;
+  let urlRunBoundary = -1;
+  let urlRunMatches = false;
+  const matchesBareUrl = (from: number, end: number) =>
+    (from === 0 && PRECEDING_BARE_URL_START.test(markdown.slice(0, end))) ||
+    PRECEDING_BARE_URL.test(markdown.slice(from, end));
+  const hasPrecedingBareUrl = (start: number): boolean => {
+    if (start <= urlScanned) return false;
+    let sep = start - 1;
+    while (sep >= urlScanned && !/[\s<]/.test(markdown[sep]!)) sep--;
+    if (sep >= urlScanned) {
+      urlRunBoundary = sep;
+      urlRunMatches = sep + 1 < start && matchesBareUrl(sep, start);
+    } else if (!urlRunMatches) {
+      const from = Math.max(
+        urlRunBoundary === -1 ? 0 : urlRunBoundary,
+        urlScanned - PRECEDING_BARE_URL_OVERLAP,
+      );
+      urlRunMatches = matchesBareUrl(from, start);
+    }
+    urlScanned = start;
+    return urlRunMatches;
+  };
+  visitLinkTails(markdown, (href, from, to, start, image) => {
     // Images in a link's label show as text, so they are not links of their own.
     if (
       (hrefs.at(-1)?.offset ?? -Infinity) > start &&
       (image ||
-        (!hasPrecedingBareUrl(markdown, start) &&
+        (!hasPrecedingBareUrl(start) &&
           !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
     ) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
+      if (!image) {
+        urlScanned = to;
+        urlRunBoundary = to - 1;
+        urlRunMatches = false;
+      }
     }
     if (href) hrefs.push({ href, offset: from });
   });
