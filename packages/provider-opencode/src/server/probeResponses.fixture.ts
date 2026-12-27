@@ -27,6 +27,11 @@ export const OPENCODE_2_RESPONSES = {
 } satisfies Record<string, RecordedResponse>;
 
 export const OPENCODE_2_WORKSPACE_RESPONSES = {
+  "/api/plugin": {
+    status: 200,
+    contentType: "application/json",
+    body: '{"location":{"directory":"/work"},"data":[{"id":"opencode.config.mcp","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}]}',
+  },
   "/api/command": {
     status: 200,
     contentType: "application/json",

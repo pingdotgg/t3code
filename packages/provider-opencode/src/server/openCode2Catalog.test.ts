@@ -10,6 +10,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe } from "vite-plus/test";
 
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import { OPENCODE_2_WORKSPACE_RESPONSES } from "./probeResponses.fixture.ts";
 import { makeOpenCode2ModelLoader, readSettledOpenCode2Catalog } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
@@ -19,6 +20,8 @@ const PROVIDERS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"open
 
 const PLUGINS_ACTIVATING_BODY =
   '{"_tag":"ServiceUnavailableError","message":"Location plugins did not finish activating","service":"plugin"}';
+
+const NO_PLUGINS_BODY = `{"location":{"directory":"/project"},"data":[]}`;
 
 type Reply = string | { readonly status: number; readonly body: string };
 
@@ -156,6 +159,36 @@ describe("loadOpenCode2DirectoryCatalog", () => {
 
       const settled = yield* Fiber.join(fiber);
       assert.strictEqual(Option.getOrThrow(settled).length, 2);
+    }),
+  );
+
+  // regression: #66526 a cold location's startup catalog lists models the user's config removes
+  it.effect("settles a cold location on the catalog its plugins leave", () =>
+    Effect.gen(function* () {
+      const activatedAt = (yield* Clock.currentTimeMillis) + 2_000;
+      const activated = Effect.map(Clock.currentTimeMillis, (now) => now >= activatedAt);
+      const startup = JSON.parse(MODELS_BODY);
+      const read = readCatalog(
+        {
+          "/api/plugin": Effect.map(activated, (done) =>
+            done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/plugin"].body : NO_PLUGINS_BODY,
+          ),
+          "/api/model": Effect.map(activated, (done) =>
+            done ? JSON.stringify({ ...startup, data: startup.data.slice(1) }) : MODELS_BODY,
+          ),
+          "/api/provider": PROVIDERS_BODY,
+        },
+        [],
+        loadOpenCode2DirectoryCatalog,
+      );
+      const fiber = yield* Effect.forkChild(readSettledOpenCode2Catalog(read));
+      yield* TestClock.adjust("10 seconds");
+
+      const settled = Option.getOrThrow(yield* Fiber.join(fiber));
+      assert.deepStrictEqual(
+        settled.map((model) => model.providerID),
+        ["opencode"],
+      );
     }),
   );
 
