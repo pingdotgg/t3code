@@ -277,6 +277,8 @@ export function WorkingSectionSettings() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const workingShelfEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.workingShelfEnabled !== false;
+  const workingShelfFirst =
+    AsyncResult.isSuccess(preferences) && preferences.value.workingShelfFirst === true;
 
   return (
     <View className="gap-3">
@@ -288,6 +290,14 @@ export function WorkingSectionSettings() {
           onValueChange={(value) => {
             void savePreferences({ workingShelfEnabled: value });
           }}
+        />
+        <SettingsSwitchRow
+          icon="arrow.up.circle"
+          label={gt`Show Working first`}
+          subtitle={gt`Place Working above Pinned and Active.`}
+          value={workingShelfFirst}
+          disabled={!workingShelfEnabled || preferences.value.boringSidebarEnabled === true}
+          onValueChange={(value) => void savePreferences({ workingShelfFirst: value })}
         />
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">

@@ -146,6 +146,13 @@ export function GeneralScreen() {
           value={preferences.workingShelfEnabled}
           onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
         />
+        <ToggleRow
+          title={m(msg("Show Working first"))}
+          description={m(msg("Place Working above Pinned and Active."))}
+          value={preferences.workingShelfFirst}
+          disabled={!preferences.workingShelfEnabled || preferences.boringSidebarEnabled}
+          onChange={(workingShelfFirst) => void savePreferences({ workingShelfFirst })}
+        />
       </GroupedSection>
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow

@@ -104,6 +104,7 @@ describe("decodePreferences", () => {
         },
       ],
       workingShelfEnabled: false,
+      workingShelfFirst: true,
       boringSidebarEnabled: true,
       foldBackgroundUpdates: true,
       labsWarningAccepted: true,

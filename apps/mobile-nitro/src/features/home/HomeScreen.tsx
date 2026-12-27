@@ -892,6 +892,7 @@ function ChatsContent() {
   const now = useThreadListNow(threads, focused);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
+  const workingShelfFirst = preferences.workingShelfFirst;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
   const activeReorderDisabled = workingShelfEnabled || boringSidebarEnabled;
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
@@ -1084,6 +1085,7 @@ function ChatsContent() {
         pendingTasks,
         projectFolders: layout.projectFolders,
         workingCount: layout.workingCount,
+        workingShelfFirst,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
         snoozedCount: layout.snoozedCount,
@@ -1100,6 +1102,7 @@ function ChatsContent() {
     [
       layout,
       pendingTasks,
+      workingShelfFirst,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1445,7 +1448,9 @@ function ChatsContent() {
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
-    (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
+    ((!workingShelfFirst && layout.workingCount > 0) ||
+      layout.snoozedCount > 0 ||
+      layout.settledCount > 0);
   const topInset = useSafeArea(
     ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
   ).top;
@@ -1650,7 +1655,9 @@ function ChatsContent() {
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
     if (gap > 0) {
-      const firstShelf = next.findIndex((row) => row.type === "shelf");
+      const firstShelf = next.findIndex(
+        (row) => row.type === "shelf" && (!workingShelfFirst || row.data.kind !== "working"),
+      );
       if (firstShelf >= 0) {
         next.splice(firstShelf, 0, { type: "shelfGap", key: "shelf-gap", height: gap, data: null });
       }
@@ -1702,6 +1709,7 @@ function ChatsContent() {
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
+    workingShelfFirst,
     emptyTitle,
     emptyDetail,
     settledShelfExpanded,

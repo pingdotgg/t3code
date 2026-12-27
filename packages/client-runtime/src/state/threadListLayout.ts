@@ -36,6 +36,7 @@ import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   filterVisibleThreadListThreads,
+  orderThreadListSections,
   partitionThreadList,
   resolveThreadListSection,
   searchThreadList,
@@ -1110,6 +1111,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListLayout["projectFolders"];
   readonly workingCount?: number;
+  readonly workingShelfFirst?: boolean;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
   readonly snoozedCount?: number;
@@ -1200,27 +1202,30 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const folders = input.projectFolders;
   // Folders list only the active section, whose rows have no headings.
   const pinnedEnd = folders?.[0]?.startIndex ?? activeEnd;
-  const result: ThreadListRowItem<P>[] = [
-    ...pendingItems,
-    ...(folders != null
+  const pinnedAndActive =
+    folders != null
       ? [
           ...section(0, pinnedEnd, ["pinned"]),
           ...spliceProjectFolderListItems(threadItems, activeEnd, folders, shelfDisabled).slice(
             pinnedEnd,
           ),
         ]
-      : section(0, activeEnd, ["pinned", "active"])),
-  ];
+      : section(0, activeEnd, ["pinned", "active"]);
+  const working: ThreadListRowItem<P>[] = [];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
-    result.push({
+    working.push({
       type: "list-working-shelf",
       key: "list-working-shelf",
       count: workingCount,
       expanded: input.workingShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
+    working.push(...section(workingShelfHeaderIndex, workingEnd, ["working"]));
   }
+  const result = [
+    ...pendingItems,
+    ...orderThreadListSections(pinnedAndActive, working, input.workingShelfFirst === true),
+  ];
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
       type: "list-snoozed-shelf",

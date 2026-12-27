@@ -38,6 +38,14 @@ export const THREAD_LIST_SETTLED_PAGE_COUNT = 25;
 
 export type ThreadListSection = "pinned" | "active" | "working" | "snoozed" | "settled";
 
+export function orderThreadListSections<T>(
+  pinnedAndActive: readonly T[],
+  working: readonly T[],
+  workingFirst: boolean,
+): T[] {
+  return workingFirst ? [...working, ...pinnedAndActive] : [...pinnedAndActive, ...working];
+}
+
 export type VisibleThreadListThread = Pick<
   EnvironmentThreadShell,
   "archivedAt" | "environmentId" | "id" | "lineage"
