@@ -249,7 +249,7 @@ export class PullRequestCursorInvalidError extends Schema.TaggedError<PullReques
   {},
 ) {
   override get message(): string {
-    return "Use a cursor from the same PR. Repeat its URL or repository and number.";
+    return "This cursor is not from this tool. Pass a nextCursor from its last result.";
   }
 }
 
