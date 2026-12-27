@@ -84,6 +84,30 @@ export const THREAD_DETAILS_CARD_GROUP_BLOCKS: Record<
   usage: ["usage", "context", "machineLoad"],
 };
 
+const CARD_GROUP_BY_BLOCK: Readonly<Record<ThreadDetailsBlockId, ThreadDetailsGroupId>> =
+  Object.fromEntries(
+    Object.entries(THREAD_DETAILS_CARD_GROUP_BLOCKS).flatMap(([groupId, blockIds]) =>
+      blockIds.map((blockId) => [blockId, groupId]),
+    ),
+  ) as Record<ThreadDetailsBlockId, ThreadDetailsGroupId>;
+
+/**
+ * Consecutive blocks from one card group, in the given order. Saved order is global, so a block
+ * dragged across groups keeps its drop destination and renders under its own group's header.
+ */
+export function resolveThreadDetailsCardRuns(
+  blockIds: ReadonlyArray<ThreadDetailsBlockId>,
+): Array<{ groupId: ThreadDetailsGroupId; blockIds: ThreadDetailsBlockId[] }> {
+  const runs: Array<{ groupId: ThreadDetailsGroupId; blockIds: ThreadDetailsBlockId[] }> = [];
+  for (const blockId of blockIds) {
+    const groupId = CARD_GROUP_BY_BLOCK[blockId];
+    const last = runs.at(-1);
+    if (last && last.groupId === groupId) last.blockIds.push(blockId);
+    else runs.push({ groupId, blockIds: [blockId] });
+  }
+  return runs;
+}
+
 /** Groups that start collapsed on the card; the glanceable Workspace and Version control stay open. */
 const DEFAULT_COLLAPSED_THREAD_DETAILS_GROUPS: ReadonlyArray<ThreadDetailsGroupId> = [
   "activity",

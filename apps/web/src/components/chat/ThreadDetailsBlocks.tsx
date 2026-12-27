@@ -26,17 +26,20 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS } from "./threadDetailsPanelStyles";
 import {
   moveThreadDetailsBlock,
+  resolveThreadDetailsCardRuns,
   resolveThreadDetailsCollapsedGroups,
   resolveThreadDetailsGroupCounts,
   resolveThreadDetailsVisibility,
   setThreadDetailsCollapsedGroup,
   THREAD_DETAILS_BLOCKS,
-  THREAD_DETAILS_CARD_GROUP_BLOCKS,
   THREAD_DETAILS_GROUPS,
   type ThreadDetailsBlockId,
 } from "./threadDetailsItems";
 
 type Block = (typeof THREAD_DETAILS_BLOCKS)[number];
+
+const GROUP_BY_ID = new Map(THREAD_DETAILS_GROUPS.map((group) => [group.id, group]));
+const GROUP_ORDER = new Map(THREAD_DETAILS_GROUPS.map((group, index) => [group.id, index]));
 
 // A new items array re-renders every grip through the sortable context, and the card renders
 // often, so each list of ids is reused while it stays the same.
@@ -71,18 +74,20 @@ export function ThreadDetailsBlocks(props: {
   const shown = props.order
     .filter((id) => props.blocks[id] !== null)
     .map((id) => THREAD_DETAILS_BLOCKS.find((block) => block.id === id)!);
-  // Blocks render inside their card group, in saved order within the group. A block dragged
-  // across groups lands in its own group on drop; collapsed groups stay mounted but hidden,
-  // so the drag layer's zero-size skip keeps them out of the way.
-  const groups = THREAD_DETAILS_GROUPS.map((group) => ({
-    group,
-    blocks: shown.filter((block) =>
-      (THREAD_DETAILS_CARD_GROUP_BLOCKS[group.id] as ReadonlyArray<string>).includes(block.id),
-    ),
-  }))
-    // Keep the header when a group has visible items even if their blocks render nothing, so
-    // its collapse control stays reachable and the expanded state can be undone in place.
-    .filter((entry) => entry.blocks.length > 0 || groupCounts[entry.group.id].on > 0);
+  // Blocks render in saved order as consecutive card-group runs, so a block dragged across
+  // groups lands at its drop destination under that group's header. Collapsed groups stay
+  // mounted but hidden, so the drag layer's zero-size skip keeps them out of the way.
+  const runs = resolveThreadDetailsCardRuns(shown.map((block) => block.id)).map((run) => ({
+    group: GROUP_BY_ID.get(run.groupId)!,
+    blocks: run.blockIds.map((id) => shown.find((block) => block.id === id)!),
+  }));
+  // Keep a header-only run when a group has visible items even if their blocks render nothing,
+  // so its collapse control stays reachable and the expanded state can be undone in place.
+  for (const group of THREAD_DETAILS_GROUPS) {
+    if (runs.some((run) => run.group.id === group.id) || groupCounts[group.id].on === 0) continue;
+    const at = runs.findIndex((run) => GROUP_ORDER.get(run.group.id)! > GROUP_ORDER.get(group.id)!);
+    runs.splice(at === -1 ? runs.length : at, 0, { group, blocks: [] });
+  }
   // A block that renders nothing is hidden by CSS. Left in the list, its zero-size box throws
   // its neighbors' drag offsets off the card, so a drag skips it. Content can come and go mid-drag.
   const syncHiddenBlocks = () => {
@@ -160,8 +165,12 @@ export function ThreadDetailsBlocks(props: {
         strategy={() => null}
       >
         <div ref={listRef} className="contents">
-          {groups.map((entry, index) => {
+          {runs.map((entry, index) => {
             const { group, blocks } = entry;
+            // A group split by a cross-group drag renders one header per run; later runs suffix theirs.
+            const occurrence = runs
+              .slice(0, index)
+              .filter((other) => other.group.id === group.id).length;
             const collapsed = collapsedByGroup[group.id];
             const rows = blocks.map((block, blockIndex) => (
               // Plain DOM around the block: a wrapper component would re-render with every card render,
@@ -181,10 +190,10 @@ export function ThreadDetailsBlocks(props: {
             ));
             return (
               <div
-                key={group.id}
+                key={`${group.id}-${occurrence}`}
                 data-thread-details-unit
-                // A divider follows only a group that shows; the inner section hides itself when
-                // its blocks render nothing, while this header stays reachable (see filter above).
+                // A divider follows only a run that shows; the inner section hides itself when
+                // its blocks render nothing, while this header stays reachable (see runs above).
                 className={cn(index > 0 && "border-t border-border/65")}
               >
                 <button
@@ -221,7 +230,11 @@ export function ThreadDetailsBlocks(props: {
                 </button>
                 <div hidden={collapsed}>
                   <ThreadDetailsSection
-                    headingId={`thread-details-${group.id}-group-heading`}
+                    headingId={
+                      occurrence === 0
+                        ? `thread-details-${group.id}-group-heading`
+                        : `thread-details-${group.id}-${occurrence + 1}-group-heading`
+                    }
                     title={m(group.label)}
                     showHeading={false}
                     separated={false}

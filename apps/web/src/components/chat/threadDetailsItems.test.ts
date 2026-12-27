@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   moveThreadDetailsBlock,
+  resolveThreadDetailsCardRuns,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   setThreadDetailsItem,
@@ -91,6 +92,26 @@ describe("thread details items", () => {
     expect(moveThreadDetailsBlock(order, "environment", "workspace").slice(0, 2)).toEqual([
       "workspace",
       "environment",
+    ]);
+  });
+
+  it("keeps saved cross-group order as consecutive card runs", () => {
+    expect(
+      resolveThreadDetailsCardRuns(["branch", "environment", "workspace", "git", "servers"]),
+    ).toEqual([
+      { groupId: "versionControl", blockIds: ["branch"] },
+      { groupId: "workspace", blockIds: ["environment", "workspace"] },
+      { groupId: "versionControl", blockIds: ["git"] },
+      { groupId: "activity", blockIds: ["servers"] },
+    ]);
+    const defaultOrder = resolveThreadDetailsOrder({ threadDetailsOrder: [] });
+    expect(resolveThreadDetailsCardRuns(defaultOrder).map((run) => run.groupId)).toEqual([
+      "workspace",
+      "versionControl",
+      "activity",
+      "relationships",
+      "activity",
+      "usage",
     ]);
   });
 
