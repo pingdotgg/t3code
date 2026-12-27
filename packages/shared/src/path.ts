@@ -236,8 +236,9 @@ function isPastedFolderPath(value: string): boolean {
 /**
  * What a folder box holds after a change. A full path pasted into it replaces the box, even after
  * the text already there, because `~/'/a b'` would create that nested folder.
+ * `platform` is the destination's, as `navigator.platform` or a server's `os` names it.
  */
-export function resolvePastedPath(previous: string, next: string): string {
+export function resolvePastedPath(previous: string, next: string, platform = ""): string {
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
     : previous.startsWith(next);
@@ -259,13 +260,14 @@ export function resolvePastedPath(previous: string, next: string): string {
   const path = afterFolder ? next.slice(previous.length) : next;
   if (!isPastedFolderPath(path)) {
     // `/a/` replaced by `/a/b\ c` looks the same as `b\ c` pasted after it. A backslash can belong to
-    // a name (`b\#1`), so only an escaped space marks shell text. `~/` may be a Windows home, where
-    // `\` separates folders.
+    // a name (`b\#1`), so only an escaped space marks shell text. In a Windows home `\` separates
+    // folders, so `~/` needs a destination known to be POSIX.
+    const isPosixFolder =
+      previous.endsWith("/") &&
+      (isPosixAbsolutePath(previous) ||
+        (previous.startsWith("~/") && /^(?:darwin|mac|linux)/i.test(platform)));
     const isEscaped =
-      afterFolder &&
-      isPosixAbsolutePath(previous) &&
-      /\\\s/.test(path) &&
-      SHELL_ESCAPED_TEXT.test(path);
+      afterFolder && isPosixFolder && /\\\s/.test(path) && SHELL_ESCAPED_TEXT.test(path);
     return isEscaped ? previous + path.replace(SHELL_ESCAPE, "$1") : next;
   }
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.

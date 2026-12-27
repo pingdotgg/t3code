@@ -417,7 +417,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 dir="ltr"
                 value={destinationPath}
                 onChange={(event) => {
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  setPathOverride(
+                    resolvePastedPath(
+                      destinationPath,
+                      event.target.value,
+                      targetEnvironment?.serverConfig?.environment.platform.os,
+                    ),
+                  );
                   setError(null);
                 }}
                 spellCheck={false}

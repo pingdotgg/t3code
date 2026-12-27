@@ -871,9 +871,8 @@ function OpenCommandPaletteDialog(props: {
           input: {},
         }),
   );
-  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
-    browseEnvironment?.serverConfig?.environment.platform.os,
-  );
+  const browseEnvironmentOs = browseEnvironment?.serverConfig?.environment.platform.os;
+  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(browseEnvironmentOs);
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
   const pinnedCloneDirectoryName =
@@ -1174,7 +1173,9 @@ function OpenCommandPaletteDialog(props: {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
     }
-    const resolvedQuery = canBrowsePaths ? resolvePastedPath(query, nextQuery) : nextQuery;
+    const resolvedQuery = canBrowsePaths
+      ? resolvePastedPath(query, nextQuery, browseEnvironmentOs)
+      : nextQuery;
     // A rewritten paste has no matching offsets, so its caret lands at the end.
     if (
       source instanceof HTMLInputElement &&

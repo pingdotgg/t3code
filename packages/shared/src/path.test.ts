@@ -66,10 +66,19 @@ describe("resolvePastedPath", () => {
     ["mixed UNC share separator", "", "//host\\share\\team\\,notes"],
     ["mixed UNC prefix", "", "/\\host/share/team\\,notes/repo"],
     ["Windows separators", "", "C:\\Users\\me\\code"],
-    ["Windows separators after the home folder", "~/", "~/code\\ Docs"],
+    ["a name ending in a backslash", "/work/a\\", "/work/a\\b\\ c"],
     ["a backslash in a folder name", "/work/", "/work/data\\#1"],
   ])("keeps %s", (_case, previous, next) => {
     expect(resolvePastedPath(previous, next)).toBe(next);
+  });
+
+  it.each([
+    ["darwin", "~/My App"],
+    ["Linux", "~/My App"],
+    ["windows", "~/My\\ App"],
+    ["", "~/My\\ App"],
+  ])("reads an escaped path over the home folder on platform '%s' as %s", (platform, expected) => {
+    expect(resolvePastedPath("~/", "~/My\\ App", platform)).toBe(expected);
   });
 
   it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(

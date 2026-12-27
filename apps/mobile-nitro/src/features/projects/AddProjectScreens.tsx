@@ -412,7 +412,7 @@ function usePathInput(environment: AddProjectEnvironment | null, cloneDirectoryP
   };
   const onTextChanged = (text: string) => {
     // The field echoes browseTo's own setText.
-    if (text !== path) commit(resolvePastedPath(path, text));
+    if (text !== path) commit(resolvePastedPath(path, text, environment?.platform));
   };
   // Registered roots are absolute and `~` expands on the host, so ask the host for its home.
   const resolveHomePath = async (value: string): Promise<string> => {
