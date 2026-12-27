@@ -153,20 +153,20 @@ export function exhaustedUsageWindow(
   }
 }
 
-export function resolveNewThreadModelSelection(input: {
-  readonly defaultSelection: ModelSelection | null;
-  readonly explicitSelection?: ModelSelection | null;
+export function resolveFallbackModelSelection(input: {
+  readonly selection: ModelSelection | null;
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
 }) {
-  const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
-  if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
-  const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
+  const unchanged = { selection: input.selection, fallback: null };
+  if (!input.selection || !input.fallbackSelection) return unchanged;
+  const provider = input.providers.find(
+    (entry) => entry.instanceId === input.selection?.instanceId,
+  );
+  const window = exhaustedUsageWindow(provider, input.now, input.selection.model);
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
   );
@@ -190,6 +190,27 @@ export function resolveNewThreadModelSelection(input: {
     selection: input.fallbackSelection,
     fallback: { provider, resetsAt: window.resetsAt ?? null },
   };
+}
+
+export function resolveNewThreadModelSelection(input: {
+  readonly defaultSelection: ModelSelection | null;
+  readonly explicitSelection?: ModelSelection | null;
+  readonly fallbackSelection: ModelSelection | null;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings?: ServerSettings;
+  readonly projectId?: ProjectId | null;
+}) {
+  const selection = input.explicitSelection ?? input.defaultSelection;
+  if (input.explicitSelection) return { selection, fallback: null };
+  return resolveFallbackModelSelection({
+    selection,
+    fallbackSelection: input.fallbackSelection,
+    providers: input.providers,
+    now: input.now,
+    ...(input.settings === undefined ? {} : { settings: input.settings }),
+    ...(input.projectId === undefined ? {} : { projectId: input.projectId }),
+  });
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
