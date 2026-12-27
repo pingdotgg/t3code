@@ -470,10 +470,12 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         );
     }),
     pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return withPullCheckoutLease(
-        "GitWorkflowService.pullCurrentBranch",
-        cwd,
-        git.pullCurrentBranch(cwd),
+      return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
+        Effect.flatMap(({ repository }) =>
+          git.pullCurrentBranch(cwd, {
+            withCheckout: (checkout) => withCheckoutLease(repository.rootPath, checkout),
+          }),
+        ),
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
@@ -496,7 +498,9 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
               return "checkout-changed" as const;
             if (!local.isDefaultBranch) return "not-on-default-branch" as const;
             if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
+            // Callers already refreshed remote status outside the checkout lease; avoid a
+            // redundant unbounded network fetch while holding turnStartLease.
+            return yield* git.pullCurrentBranch(cwd, { fetch: false, expectedBranch });
           }),
         );
       },

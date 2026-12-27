@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -184,6 +185,153 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
             ),
           ),
           Effect.provide(layerGitWorkflow(onWslDrive)),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not hold turnStartLease during pull fetches, and auto-pull fast-forwards without fetching",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const fixture = yield* fileSystem.realPath(
+          yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-pull-lease-" }),
+        );
+        const remote = path.join(fixture, "remote");
+        const cwd = path.join(fixture, "repo");
+        const nonGit = path.join(fixture, "plain");
+        const fetchStarted = yield* Deferred.make<void>();
+        const releaseFetch = yield* Deferred.make<void>();
+        const mergeStarted = yield* Deferred.make<void>();
+        const releaseMerge = yield* Deferred.make<void>();
+        const events: string[] = [];
+        let gatePullCommands = false;
+        let fetchCountDuringAutoPull = 0;
+        let countingAutoPull = false;
+
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (!ChildProcess.isStandardCommand(command)) return handle;
+            if (countingAutoPull && command.args[0] === "fetch") {
+              fetchCountDuringAutoPull++;
+            }
+            if (gatePullCommands && command.args[0] === "fetch") {
+              events.push("fetch-start");
+              yield* Deferred.succeed(fetchStarted, undefined);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: Deferred.await(releaseFetch).pipe(Effect.andThen(handle.exitCode)),
+              });
+            }
+            if (gatePullCommands && command.args[0] === "merge") {
+              events.push("merge-start");
+              yield* Deferred.succeed(mergeStarted, undefined);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: Deferred.await(releaseMerge).pipe(
+                  Effect.andThen(handle.exitCode),
+                  Effect.tap(() => Effect.sync(() => void events.push("merge-exit"))),
+                ),
+              });
+            }
+            return handle;
+          }),
+        );
+
+        const platformLayer = Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner);
+        yield* Effect.gen(function* () {
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const workflow = yield* GitWorkflowService.GitWorkflowService;
+          const git = (targetCwd: string, args: ReadonlyArray<string>) =>
+            driver
+              .execute({
+                operation: "test.setupRepo",
+                cwd: targetCwd,
+                args: ["-c", "user.email=t@t", "-c", "user.name=t", ...args],
+              })
+              .pipe(Effect.map((result) => result.stdout.trim()));
+
+          yield* fileSystem.makeDirectory(nonGit, { recursive: true });
+          const nonGitError = yield* Effect.flip(workflow.pullCurrentBranch(nonGit));
+          assert.equal(nonGitError.operation, "GitWorkflowService.pullCurrentBranch");
+
+          yield* git(fixture, ["init", "--bare", "-b", "main", "remote"]);
+          yield* git(fixture, ["init", "-b", "main", "repo"]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "base"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "upstream-1"]);
+          yield* git(cwd, ["push", "-u", "origin", "main"]);
+          const upstream1 = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+
+          // Auto-pull fast-forwards to the already-fetched tracking ref without hitting the network.
+          countingAutoPull = true;
+          const autoResult = yield* workflow.autoPullDefaultBranch(cwd, "main");
+          countingAutoPull = false;
+          assert.notEqual(typeof autoResult, "string");
+          assert.equal(fetchCountDuringAutoPull, 0);
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), upstream1);
+
+          // Advance upstream again so manual pull must fetch and merge.
+          yield* git(cwd, ["commit", "--allow-empty", "-m", "upstream-2"]);
+          yield* git(cwd, ["push", "origin", "main"]);
+          const upstream2 = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+
+          gatePullCommands = true;
+          const pullFiber = yield* workflow
+            .pullCurrentBranch(cwd)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(fetchStarted);
+
+          // Turn startup must not block while pull is waiting on the remote fetch.
+          yield* withTurnStartLease(
+            cwd,
+            Effect.sync(() => {
+              events.push("turn-during-fetch");
+            }),
+          );
+
+          // Once fetch completes and local merge starts, turn startup waits for the checkout.
+          yield* Deferred.succeed(releaseFetch, undefined);
+          yield* Deferred.await(mergeStarted);
+          let turnStartedDuringMerge = false;
+          const blockedTurn = yield* withTurnStartLease(
+            cwd,
+            Effect.sync(() => {
+              turnStartedDuringMerge = true;
+              events.push("turn-after-merge");
+            }),
+          ).pipe(Effect.forkChild({ startImmediately: true }));
+          // Verify HEAD stays put and the turn remains blocked well past realpath resolution.
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), upstream1);
+          assert.isFalse(turnStartedDuringMerge);
+          assert.isUndefined(blockedTurn.pollUnsafe());
+
+          yield* Deferred.succeed(releaseMerge, undefined);
+          const pullResult = yield* Fiber.join(pullFiber);
+          yield* Fiber.join(blockedTurn);
+          assert.equal(pullResult.status, "pulled");
+          assert.isTrue(turnStartedDuringMerge);
+          assert.deepEqual(events, [
+            "fetch-start",
+            "turn-during-fetch",
+            "merge-start",
+            "merge-exit",
+            "turn-after-merge",
+          ]);
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), upstream2);
+        }).pipe(
+          Effect.ensuring(
+            Effect.all([
+              Deferred.succeed(releaseFetch, undefined),
+              Deferred.succeed(releaseMerge, undefined),
+            ]),
+          ),
+          Effect.provide(layerGitWorkflow(platformLayer)),
         );
       }).pipe(Effect.scoped),
   );

@@ -1056,8 +1056,7 @@ function checkoutFailureDetail(
 // paths too, so only these fixed diagnoses may replace the generic failure message.
 const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
   [
-    // With `pull.rebase` set, Git refuses uncommitted changes before it looks at the files.
-    /^error: (?:Your local changes to the following files would be overwritten by merge:|cannot pull with rebase: )/m,
+    /^error: Your local changes to the following files would be overwritten by merge:/m,
     "Your local changes are blocking the pull. Commit, stash, or discard them, then pull again.",
   ],
   [
@@ -1065,7 +1064,7 @@ const PULL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
     "Untracked files would be overwritten by the pull. Commit, move, or delete them, then pull again.",
   ],
   [
-    /^(?:error|fatal): (?:Pulling is not possible because you have unmerged files|You have not concluded your )/m,
+    /^(?:error|fatal): (?:Merging is not possible because you have unmerged files|You have not concluded your )/m,
     "There are unresolved conflicts or an unfinished merge or cherry-pick. Finish or abort it, then pull again.",
   ],
   [
@@ -2179,7 +2178,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const makeRepositoryLock = () => {
     const locks = new Map<string, Semaphore.Semaphore>();
-    return <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    return <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
       resolveRepositoryPaths(cwd).pipe(
         Effect.orElseSucceed(() => null),
         Effect.flatMap((repositoryPaths) => {
@@ -2198,9 +2197,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // and would pick the same folder, which the loser's failed checkout then deletes.
   const worktreeCreationLocks = yield* KeyedLock.make<string>();
   const withWorktreeCreationLock = worktreeCreationLocks.withLock;
-  // Pulls from one checkout share FETCH_HEAD, so concurrent ones (several projects in
-  // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
+  // Serialize local fast-forward checkouts (index.lock / HEAD) separately from pull fetches so
+  // a slow remote fetch in one worktree cannot block a local merge in another.
   const withPullLock = makeRepositoryLock();
+  const withPullFetchLock = makeRepositoryLock();
 
   const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
     executeRaw(input).pipe(
@@ -7147,9 +7147,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
-  const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
-    "pullCurrentBranch",
-  )(function* (cwd) {
+  const fetchLowSpeedEnv = (baseEnv: NodeJS.ProcessEnv = {}) =>
+    Effect.map(HostProcess.Environment, (hostEnv) => {
+      const merged = { ...hostEnv, ...baseEnv };
+      const lowSpeedLimitEnv = gitConfigEnv(
+        merged,
+        "http.lowSpeedLimit",
+        FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
+        hostPlatform,
+      );
+      return {
+        ...baseEnv,
+        ...lowSpeedLimitEnv,
+        ...gitConfigEnv(
+          { ...merged, ...lowSpeedLimitEnv },
+          "http.lowSpeedTime",
+          FETCH_REMOTE_LOW_SPEED_SECONDS,
+          hostPlatform,
+        ),
+      };
+    });
+
+  // Helper already covered by its caller's fetch/pull span.
+  const resolvePullTarget = Effect.fnUntraced(function* (cwd: string, expectedBranch?: string) {
     const [refName, currentUpstreamRef] = yield* Effect.all(
       [
         readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd),
@@ -7157,9 +7177,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ],
       { concurrency: 2 },
     );
+    if (expectedBranch !== undefined && refName !== expectedBranch) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pullCurrentBranch.pull",
+          cwd,
+          args: ["merge", "--ff-only", "--", "@{upstream}"],
+        }),
+        detail: "The checked-out branch changed before the pull could finish.",
+      });
+    }
     let upstreamRef = currentUpstreamRef;
-    // `@{upstream}` needs the tracking ref, which `git pull` fetches when it is missing
-    // (an unborn branch's first pull, or a deleted or pruned ref).
+    // `@{upstream}` needs the tracking ref, which fetch creates when it is missing
+    // (an unborn branch's first pull, a deleted/pruned ref, or a single-branch clone).
     if (upstreamRef === null && refName) {
       const [configuredRemote, mergeRef] = yield* Effect.all([
         readConfigValue(cwd, `branch.${refName}.remote`),
@@ -7190,94 +7220,193 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Current branch has no upstream configured. Push with upstream first.",
       });
     }
+    return { refName, upstreamRef };
+  });
+
+  const fetchPullUpstream = Effect.fn("fetchPullUpstream")(function* (cwd: string) {
+    const { refName } = yield* resolvePullTarget(cwd);
     const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
-    // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
-    // fetch must still run after it.
-    let fetchedUpstreamOnly = false;
-    if (remote) {
-      const gitCommonDir = yield* resolveGitCommonDir(cwd);
-      const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
-      // The status wait can finish while its fetch still owns reference locks.
-      // Let our existing writer finish before starting the pull's fetch.
-      if (pending) {
-        const claimed = yield* Effect.uninterruptible(
-          Effect.gen(function* () {
-            if (pending.state.phase !== "queued") return false;
-            pending.state.phase = "claimed";
-            yield* Effect.addFinalizer((exit) =>
-              Deferred.succeed(
-                pending.state.finished,
-                Exit.isSuccess(exit) && !fetchedUpstreamOnly,
-              ),
-            );
-            yield* Deferred.succeed(pending.state.claimed, undefined);
-            return true;
-          }),
-        );
-        if (!claimed) yield* Fiber.await(pending.fiber);
-      }
+    if (!remote || remote === ".") {
+      return { refName, mergeTarget: "@{upstream}" };
     }
+    return yield* withPullFetchLock(
+      cwd,
+      Effect.gen(function* () {
+        // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
+        // fetch must still run after it. Keep the claim until the enclosing pull scope finishes
+        // so status waiters observe the post-merge HEAD instead of stale behindCount.
+        let fetchedUpstreamOnly = false;
+        let fetchSucceeded = false;
+        const gitCommonDir = yield* resolveGitCommonDir(cwd);
+        const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
+        // The status wait can finish while its fetch still owns reference locks.
+        // Let our existing writer finish before starting the pull's fetch.
+        if (pending) {
+          const claimed = yield* Effect.uninterruptible(
+            Effect.gen(function* () {
+              if (pending.state.phase !== "queued") return false;
+              pending.state.phase = "claimed";
+              yield* Effect.addFinalizer(() =>
+                Deferred.succeed(pending.state.finished, fetchSucceeded && !fetchedUpstreamOnly),
+              );
+              yield* Deferred.succeed(pending.state.claimed, undefined);
+              return true;
+            }),
+          );
+          if (!claimed) yield* Fiber.await(pending.fiber);
+        }
+        const stallBoundedEnv = yield* fetchLowSpeedEnv();
+        const runFetch = (fetchArgs: ReadonlyArray<string>) => {
+          const run = (env?: NodeJS.ProcessEnv) =>
+            executeGitWithStableDiagnostics(
+              "GitVcsDriver.pullCurrentBranch.fetch",
+              cwd,
+              fetchArgs,
+              {
+                timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+                allowNonZeroExit: true,
+                ...(env === undefined ? {} : { env }),
+              },
+            );
+          return run(stallBoundedEnv).pipe(
+            Effect.filterOrElse(
+              (result) => result.exitCode === 0 || !isHttpTransferFailure(result.stderr),
+              // The low-speed limit also aborts a remote that is slow but alive, so one rerun drops it.
+              () => run(),
+            ),
+          );
+        };
+        const readConfiguredMergeRefs = () =>
+          runGitStdout(
+            "GitVcsDriver.pullCurrentBranch.mergeRefs",
+            cwd,
+            ["config", "--get-all", `branch.${refName}.merge`],
+            true,
+          ).pipe(Effect.map((stdout) => trimAsciiWhitespace(stdout).split("\n").filter(Boolean)));
+        let args: ReadonlyArray<string> = [
+          "fetch",
+          "--quiet",
+          "--no-write-fetch-head",
+          "--",
+          remote,
+        ];
+        let result = yield* runFetch(args);
+        if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
+          const [mergeRefs, currentBranch] = yield* Effect.all([
+            readConfiguredMergeRefs(),
+            runGitStdout(
+              "GitVcsDriver.pullCurrentBranch.currentBranch",
+              cwd,
+              ["symbolic-ref", "--quiet", "HEAD"],
+              true,
+            ).pipe(Effect.map(branchNameFromHeadRef)),
+          ]);
+          // A full fetch can fail on an unrelated branch's lock. Keep that fetch as the
+          // default, but retry only the configured upstream ref.
+          const [mergeRef] = mergeRefs;
+          if (mergeRef && mergeRefs.length === 1 && currentBranch === refName) {
+            const normalizedMergeRef = mergeRef.startsWith("refs/")
+              ? mergeRef
+              : `refs/heads/${mergeRef}`;
+            args = ["fetch", "--quiet", "--no-write-fetch-head", "--", remote, normalizedMergeRef];
+            fetchedUpstreamOnly = true;
+            result = yield* runFetch(args);
+          }
+        }
+        if (result.exitCode !== 0) {
+          const reason = classifyGitFailure(result.stderr);
+          return yield* new GitCommandError({
+            ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch.fetch", cwd, args }),
+            ...(reason === null ? {} : { reason }),
+            detail: pullFailureDetail(result.stderr),
+            exitCode: result.exitCode,
+            stdoutLength: result.stdout.length,
+            stderrLength: result.stderr.length,
+          });
+        }
+        // Shallow/--single-branch clones and URL remotes have no remote.<name>.fetch mapping for
+        // new branches, so `@{upstream}` stays unresolvable; fetch the configured merge ref into
+        // a private temp ref for the local fast-forward and drop it when the pull scope exits.
+        let mergeTarget = "@{upstream}";
+        const trackingUpstream = yield* readCurrentUpstreamRef(cwd, refName);
+        if (trackingUpstream === null) {
+          const mergeRefs = yield* readConfiguredMergeRefs();
+          const [mergeRef] = mergeRefs;
+          if (mergeRef && mergeRefs.length === 1) {
+            const normalizedMergeRef = mergeRef.startsWith("refs/")
+              ? mergeRef
+              : `refs/heads/${mergeRef}`;
+            const fetchedRef = `refs/t3/fetch-ref/${yield* random.uuidV4()}`;
+            yield* Effect.addFinalizer(() =>
+              executeGit(
+                "GitVcsDriver.pullCurrentBranch.dropRef",
+                cwd,
+                ["update-ref", "-d", fetchedRef],
+                { allowNonZeroExit: true },
+              ).pipe(Effect.ignore({ log: true })),
+            );
+            const directArgs = [
+              "fetch",
+              "--quiet",
+              "--no-tags",
+              "--no-write-fetch-head",
+              "--",
+              remote,
+              `+${normalizedMergeRef}:${fetchedRef}`,
+            ];
+            const directResult = yield* runFetch(directArgs);
+            if (directResult.exitCode !== 0) {
+              const reason = classifyGitFailure(directResult.stderr);
+              return yield* new GitCommandError({
+                ...gitCommandContext({
+                  operation: "GitVcsDriver.pullCurrentBranch.fetch",
+                  cwd,
+                  args: directArgs,
+                }),
+                ...(reason === null ? {} : { reason }),
+                detail: pullFailureDetail(directResult.stderr),
+                exitCode: directResult.exitCode,
+                stdoutLength: directResult.stdout.length,
+                stderrLength: directResult.stderr.length,
+              });
+            }
+            mergeTarget = fetchedRef;
+          }
+        }
+        fetchSucceeded = true;
+        return { refName, mergeTarget };
+      }),
+    );
+  });
+
+  // Helper already covered by `pullCurrentBranch`.
+  const fastForwardCurrentBranch = Effect.fnUntraced(function* (
+    cwd: string,
+    expectedBranch: string | undefined,
+    mergeTarget: string,
+  ) {
+    const { refName, upstreamRef } = yield* resolvePullTarget(cwd, expectedBranch);
     const beforeSha = yield* runGitStdout(
       "GitVcsDriver.pullCurrentBranch.beforeSha",
       cwd,
       ["rev-parse", "HEAD"],
       true,
     ).pipe(Effect.map((stdout) => stdout.trim()));
-    // After a successful pull, HEAD before and after decides the result, so its output is not
-    // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
-    // pull Git applied.
+    // After a successful fast-forward, HEAD before and after decides the result, so its output is
+    // not needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
+    // merge Git applied.
     // A deadline would kill git mid-checkout (e.g. a slow LFS smudge) and strand a half-updated tree.
-    const options = {
-      timeoutMs: null,
-      appendTruncationMarker: true,
-      allowNonZeroExit: true,
-    };
-    let args = ["pull", "--ff-only"];
-    let result = yield* executeGitWithStableDiagnostics(
+    const args = ["merge", "--ff-only", "--", mergeTarget];
+    const result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
       cwd,
       args,
-      options,
+      {
+        timeoutMs: null,
+        appendTruncationMarker: true,
+        allowNonZeroExit: true,
+      },
     );
-    if (result.exitCode !== 0 && isRefLockFailure(result.stderr)) {
-      const [remote, mergeRefs, currentBranch, currentSha] = yield* Effect.all([
-        readConfigValue(cwd, `branch.${refName}.remote`),
-        runGitStdout(
-          "GitVcsDriver.pullCurrentBranch.mergeRefs",
-          cwd,
-          ["config", "--get-all", `branch.${refName}.merge`],
-          true,
-        ).pipe(Effect.map((stdout) => trimAsciiWhitespace(stdout).split("\n").filter(Boolean))),
-        runGitStdout(
-          "GitVcsDriver.pullCurrentBranch.currentBranch",
-          cwd,
-          ["symbolic-ref", "--quiet", "HEAD"],
-          true,
-        ).pipe(Effect.map(branchNameFromHeadRef)),
-        runGitStdout("GitVcsDriver.pullCurrentBranch.currentSha", cwd, ["rev-parse", "HEAD"]).pipe(
-          Effect.map((stdout) => stdout.trim()),
-        ),
-      ]);
-      // A full fetch can fail on an unrelated branch's lock. Keep that fetch as the
-      // default, but retry only the configured upstream before any checkout movement.
-      const [mergeRef] = mergeRefs;
-      if (
-        remote &&
-        mergeRef &&
-        mergeRefs.length === 1 &&
-        currentBranch === refName &&
-        currentSha === beforeSha
-      ) {
-        args = ["pull", "--ff-only", "--", remote, mergeRef];
-        fetchedUpstreamOnly = true;
-        result = yield* executeGitWithStableDiagnostics(
-          "GitVcsDriver.pullCurrentBranch.pull",
-          cwd,
-          args,
-          options,
-        );
-      }
-    }
     if (result.exitCode !== 0) {
       const reason = classifyGitFailure(result.stderr);
       return yield* new GitCommandError({
@@ -7304,6 +7433,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       refName,
       upstreamRef,
     };
+  });
+
+  const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
+    "pullCurrentBranch",
+  )(function* (cwd, options) {
+    let expectedBranch = options?.expectedBranch;
+    let mergeTarget = "@{upstream}";
+    if (options?.fetch !== false) {
+      const fetched = yield* fetchPullUpstream(cwd);
+      expectedBranch ??= fetched.refName;
+      mergeTarget = fetched.mergeTarget;
+    }
+    const runMerge = withPullLock(cwd, fastForwardCurrentBranch(cwd, expectedBranch, mergeTarget));
+    return yield* options?.withCheckout ? options.withCheckout(runMerge) : runMerge;
   }, Effect.scoped);
 
   const readRangeContext: GitVcsDriver.GitVcsDriver["Service"]["readRangeContext"] = Effect.fn(
@@ -11847,23 +11990,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
-    const hostEnv = yield* HostProcess.Environment;
-    const lowSpeedLimitEnv = gitConfigEnv(
-      { ...hostEnv, ...options.env },
-      "http.lowSpeedLimit",
-      FETCH_REMOTE_LOW_SPEED_BYTES_PER_SECOND,
-      hostPlatform,
-    );
-    const stallBoundedEnv = {
-      ...options.env,
-      ...lowSpeedLimitEnv,
-      ...gitConfigEnv(
-        { ...hostEnv, ...options.env, ...lowSpeedLimitEnv },
-        "http.lowSpeedTime",
-        FETCH_REMOTE_LOW_SPEED_SECONDS,
-        hostPlatform,
-      ),
-    };
+    const stallBoundedEnv = yield* fetchLowSpeedEnv(options.env);
     const runFetch = (fetchArgs: readonly string[]) => {
       const run = (env: NodeJS.ProcessEnv) =>
         executeGitWithStableDiagnostics("GitVcsDriver.fetchRemote", input.cwd, fetchArgs, {
@@ -12763,8 +12890,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
-    pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
+    pullCurrentBranch: Effect.fnUntraced(function* (cwd, options) {
+      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd, options));
     }),
     readRangeContext,
     getReviewBranchCommits,

@@ -333,6 +333,15 @@ export interface GitFetchRemoteTrackingBranchInput {
   remoteBranch: string;
 }
 
+export interface GitPullCurrentBranchOptions {
+  /** Skip network fetch and fast-forward to the already-fetched upstream ref. */
+  readonly fetch?: boolean;
+  /** Abort if HEAD moved off this branch before the local fast-forward starts. */
+  readonly expectedBranch?: string;
+  /** Wrap the local fast-forward checkout (runs after any network fetch). */
+  readonly withCheckout?: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<A, E>;
+}
+
 export interface GitFetchRemoteInput {
   cwd: string;
   remoteName: string;
@@ -555,7 +564,10 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (
+      cwd: string,
+      options?: GitPullCurrentBranchOptions,
+    ) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

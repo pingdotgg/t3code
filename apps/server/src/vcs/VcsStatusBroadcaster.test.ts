@@ -919,22 +919,30 @@ describe("VcsStatusBroadcaster", () => {
       let manualEntered = false;
       const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
         ...driver,
-        pullCurrentBranch: (pullCwd) =>
-          Effect.gen(function* () {
-            if (pullCwd === cwd) {
-              // Model Git holding the index lock during a fast-forward checkout.
-              yield* Effect.acquireUseRelease(
-                fs.writeFileString(indexLock, ""),
-                () =>
-                  Deferred.succeed(autoStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseAuto)),
-                  ),
-                () => fs.remove(indexLock).pipe(Effect.orDie),
-              ).pipe(Effect.orDie);
-            }
-            if (pullCwd === nested) manualEntered = true;
-            return yield* driver.pullCurrentBranch(pullCwd);
-          }),
+        pullCurrentBranch: (pullCwd, options) => {
+          const enterCheckout = <A, E>(checkout: Effect.Effect<A, E>) =>
+            Effect.gen(function* () {
+              if (pullCwd === cwd) {
+                // Model Git holding the index lock during a fast-forward checkout.
+                yield* Effect.acquireUseRelease(
+                  fs.writeFileString(indexLock, ""),
+                  () =>
+                    Deferred.succeed(autoStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseAuto)),
+                    ),
+                  () => fs.remove(indexLock).pipe(Effect.orDie),
+                ).pipe(Effect.orDie);
+              }
+              if (pullCwd === nested) manualEntered = true;
+              return yield* checkout;
+            });
+          return options?.withCheckout
+            ? driver.pullCurrentBranch(pullCwd, {
+                ...options,
+                withCheckout: (checkout) => options.withCheckout!(enterCheckout(checkout)),
+              })
+            : enterCheckout(driver.pullCurrentBranch(pullCwd, options));
+        },
       });
       const vcsDriver = yield* GitVcsDriver.makeVcsDriver.pipe(Effect.provide(VcsProcess.layer));
       const repositories = new Map(
@@ -987,7 +995,6 @@ describe("VcsStatusBroadcaster", () => {
             }),
           ),
         ),
-        // Keep the manual call synchronous through checkout lookup so forkChild reaches the lock.
         Layer.provide(
           Layer.succeed(FileSystem.FileSystem, {
             ...fs,
@@ -1004,11 +1011,11 @@ describe("VcsStatusBroadcaster", () => {
         const manual = yield* workflow
           .pullCurrentBranch(nested)
           .pipe(Effect.forkChild({ startImmediately: true }));
+        assert.equal((yield* workflow.pullCurrentBranch(sibling)).status, "pulled");
         assert.isFalse(
           manualEntered,
           "manual Pull entered Git while automatic Pull held index.lock",
         );
-        assert.equal((yield* workflow.pullCurrentBranch(sibling)).status, "pulled");
         yield* Deferred.succeed(releaseAuto, undefined);
         assert.equal((yield* Fiber.join(manual)).status, "skipped_up_to_date");
         assert.equal((yield* Fiber.join(auto)).behindCount, 0);
