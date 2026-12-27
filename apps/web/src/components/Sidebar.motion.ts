@@ -1,7 +1,7 @@
 const motionTiming = { duration: 150, easing: "ease-out" };
 const rowTravel = (height: number) => Math.min(height, 40);
 // Fades clone removed rows and animate clones and entries; intervening layout reads force reflows.
-const MAX_FADED_ROWS_PER_UPDATE = 40;
+export const MAX_FADED_ROWS_PER_UPDATE = 40;
 
 type RowPosition = {
   top: number;
@@ -76,6 +76,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
   const fadeOut = (node: HTMLElement, position: RowPosition, travel: number, shift: number) => {
     if (position.height === 0) return;
+    const top = position.top + remainingOffset(node) + shift;
+    if (!crossesView(top, position.height, travel)) return;
     const clone = node.cloneNode(true) as HTMLElement;
     for (const element of [clone, ...clone.querySelectorAll("*")]) {
       for (const attribute of Array.from(element.attributes)) {
@@ -93,7 +95,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     clone.inert = true;
     Object.assign(clone.style, {
       position: "absolute",
-      top: `${position.top + remainingOffset(node) + shift}px`,
+      top: `${top}px`,
       left: `${position.left}px`,
       width: `${position.width}px`,
       height: `${position.height}px`,
@@ -135,11 +137,22 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     positions = null;
     released = null;
   };
-  const move = (node: HTMLElement, offset: number) => {
+  // Bounds of the scroll viewport in the list's coordinates.
+  let view = { top: Number.NEGATIVE_INFINITY, bottom: Number.POSITIVE_INFINITY };
+  const measureView = () => {
+    if (scroller === null) return;
+    const top = scroller.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+    view = { top, bottom: top + scroller.clientHeight };
+  };
+  // Animating a row costs style and layer work even off screen, and an update can shift every row.
+  const crossesView = (top: number, height: number, travel: number) =>
+    top + Math.min(travel, 0) < view.bottom && top + height + Math.max(travel, 0) > view.top;
+  const move = (node: HTMLElement, position: RowPosition, offset: number) => {
     cancel(node);
     const entry = entering.get(node);
     if (entry) entry.travel = 0;
     if (offset === 0 && !entry) return;
+    if (!crossesView(position.top, position.height, offset)) return;
     const animation = node.animate(
       [{ transform: `translateY(${offset}px)` }, { transform: "translateY(0px)" }],
       motionTiming,
@@ -214,6 +227,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         if (scrollTop > max && scroller.scrollTop >= max - 1)
           shift = scroller.scrollTop - scrollTop;
       }
+      if (shouldAnimate || released !== null) measureView();
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
@@ -270,6 +284,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
                 (n) => positions!.has(n) && !crossed.has(n),
               );
               const travel = delta === undefined ? -rowTravel(position.height) : delta;
+              if (!crossesView(position.top, position.height, travel)) continue;
               const animation = node.animate(
                 [
                   { opacity: 0, transform: `translateY(${travel}px)` },
@@ -291,14 +306,14 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
           const delta = movedDelta.get(node);
           // Computed progress includes easing; carry forward only our translation, never dnd-kit's
           // transforms.
-          if (delta !== undefined) move(node, delta);
+          if (delta !== undefined) move(node, position, delta);
         }
       }
       if (released !== null) {
         if (!reducedMotion?.matches) {
           for (const [node, position] of next) {
             const top = released.tops.get(node);
-            if (top !== undefined) move(node, top - position.top);
+            if (top !== undefined) move(node, position, top - position.top);
           }
         }
         released = null;

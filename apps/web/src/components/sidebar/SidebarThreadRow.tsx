@@ -123,6 +123,7 @@ import {
   useSidebarRowSubscriptionLease,
   setFileDragActive,
 } from "../Sidebar.logic";
+import { SKIPS_OFFSCREEN } from "../Sidebar.rowVisibility";
 import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   ThreadLinkedIssueBadgeControl,
@@ -623,6 +624,14 @@ export const SIDEBAR_GROUP_DRAG_OFFSET = "--sidebar-group-drag-y";
 export const SIDEBAR_SORTABLE_DRAG_DISABLED = { draggable: true } as const;
 export const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 
+// dnd-kit's way to say "no transition". A row shows it for one render after rows are added, which
+// would render every row twice more.
+const NO_SORTABLE_TRANSITION = CSS.Transition.toString({
+  property: "transform",
+  duration: 0,
+  easing: "linear",
+});
+
 // Takes the row's props rather than a render function: a closure from the
 // sidebar body is new on every sidebar render, which rebuilt the bag and
 // re-rendered every memoized row with it.
@@ -654,7 +663,12 @@ export function SortableThreadRow(
     // A drag gives every row a zero offset when it finds its first target. Null keeps the rows
     // that stay in place from rendering again.
     transform: contextDrag || (transform?.y === 0 && transform.scaleY === 1) ? null : transform,
-    transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
+    transition:
+      contextDrag && isDragging
+        ? "transform 150ms ease-out"
+        : transition === NO_SORTABLE_TRANSITION
+          ? undefined
+          : transition,
     isDragging: isDragging && !contextDrag,
   };
   // Quiet shells skip opens increments and running streaming-tick count/preview churn.
@@ -1919,6 +1933,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       <li
         data-thread-item={threadKey}
         data-sidebar-section={props.section}
+        {...(outline ? null : SKIPS_OFFSCREEN)}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
@@ -1964,6 +1979,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               role="button"
               tabIndex={0}
               data-sidebar-row={threadKey}
+              {...(outline ? SKIPS_OFFSCREEN : null)}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-current={accessibility.current}
@@ -2185,6 +2201,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <li
       data-thread-item={threadKey}
       data-sidebar-section={props.section}
+      {...SKIPS_OFFSCREEN}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
       // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows

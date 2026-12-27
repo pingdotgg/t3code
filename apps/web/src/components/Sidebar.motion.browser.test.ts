@@ -33,4 +33,32 @@ describe("sidebar list motion", () => {
     expect(viewport.scrollTop).toBe(0);
     motion.dispose();
   });
+
+  // regression: #66758 every row below an insert animated, so one new thread froze a long list
+  it("animates only the rows that cross the viewport", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 300px; overflow: auto";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0";
+    const addRow = () => {
+      const row = document.createElement("li");
+      row.style.cssText = "display: block; height: 40px";
+      list.prepend(row);
+    };
+    for (let index = 0; index < 200; index++) addRow();
+    viewport.append(list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    motion.update(false);
+
+    addRow();
+    motion.update(true);
+
+    const animated = Array.from(list.children, (row) => row.getAnimations().length > 0);
+    // Eight rows are in view after the insert, and a ninth slides out of it.
+    expect(animated).toEqual(animated.map((_, index) => index < 9));
+    motion.dispose();
+  });
 });

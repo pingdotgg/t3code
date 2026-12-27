@@ -92,6 +92,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -195,6 +196,7 @@ import {
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { SidebarListItems } from "./sidebar/SidebarListItems";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -243,6 +245,7 @@ import {
 } from "./Sidebar.drag";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
+import { createSidebarRowVisibility } from "./Sidebar.rowVisibility";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
@@ -2073,6 +2076,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     motion.update(false);
     const shiftGuard = createSidebarShiftGuard(node);
     shiftGuardRef.current = shiftGuard;
+    const rowVisibility = createSidebarRowVisibility(node);
     return () => {
       // Search replaces this list while the Sidebar stays mounted, and a drag
       // whose rows are gone can never drop. The compiler memoizes this callback
@@ -2080,10 +2084,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       dragSensorRef.current?.cancel();
       motion.dispose();
       shiftGuard.dispose();
+      rowVisibility.dispose();
       if (listMotionRef.current === motion) listMotionRef.current = null;
       if (shiftGuardRef.current === shiftGuard) shiftGuardRef.current = null;
       if (threadListRef.current === node) threadListRef.current = null;
     };
+  };
+
+  const listFillingRef = useRef(false);
+  const handleListFillingChange = (filling: boolean) => {
+    const filled = listFillingRef.current && !filling;
+    listFillingRef.current = filling;
+    if (!filled) return;
+    shiftGuardRef.current?.update();
+    listMotionRef.current?.update(false);
   };
 
   const attachTreeRef = (node: HTMLUListElement) => {
@@ -2644,7 +2658,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
     previousShelfLayoutKeyRef.current = shelfLayoutKey;
-    listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+    listMotionRef.current?.update(
+      listMotionPass.animate && shelvesUnchanged && !listFillingRef.current,
+    );
   }, [listMotionPass, shelfLayoutKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
     const target = event.over
@@ -4191,7 +4207,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
-                    const items: ReactNode[] = [
+                    const items: ReactElement[] = [
                       <SidebarDraftBlock
                         key="draft-sessions"
                         draftIds={draftIds}
@@ -4466,7 +4482,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           break;
                       }
                     }
-                    return items;
+                    return (
+                      <SidebarListItems
+                        items={items}
+                        mountAll={dragState !== null}
+                        onFillingChange={handleListFillingChange}
+                      />
+                    );
                   })()}
                   {settledShelfExpanded && hiddenSettledCount > 0 ? (
                     <li className="list-none">
