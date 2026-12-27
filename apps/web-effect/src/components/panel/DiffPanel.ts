@@ -3323,7 +3323,7 @@ export const DiffPanelNoDeps = Html.component({
             ? m(msg("Loading commit..."))
             : m(msg("Loading changes..."));
     const toolCall = toolCallOf(props, model.scope);
-    const recordedContent = toolCall === null ? null : toolCallDiff(toolCall).content;
+    const recordedContent = toolCall === null ? null : toolCallDiff(toolCall, props.cwd).content;
     const turnTruncated =
       gitSource === null && all.at(-1)?.patch.diffStr.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
     const truncated = diff !== null && (diff.truncated || turnTruncated === true);
