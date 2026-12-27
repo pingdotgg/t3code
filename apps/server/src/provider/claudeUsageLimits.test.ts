@@ -149,24 +149,23 @@ describe("claudeRateLimitEventToUpdate", () => {
     ]);
   });
 
-  it("applies overage only to the named model when the weekly account limit is also full", () => {
+  it("applies overage only to the reported window and leaves an exhausted sibling as it was", () => {
     const event = {
       status: "rejected",
       rateLimitType: "seven_day_overage_included",
       utilization: 1,
       overageStatus: "allowed",
       unifiedWindows: {
-        five_hour: { utilization: "unknown" },
+        five_hour: { utilization: 0.4 },
         seven_day: { utilization: 1, status: "rejected" },
         seven_day_overage_included: { utilization: 0.9 },
       },
     } as const;
     const update = claudeRateLimitEventToUpdate(event, { overageIncluded: "Fable" });
     expect(update?.windows).toEqual([
-      expect.objectContaining({ id: "seven_day", usedPercent: 100 }),
+      expect.objectContaining({ id: "five_hour", usedPercent: 40 }),
       expect.objectContaining({ id: "seven_day_fable", usedPercent: 100, overageAllowed: true }),
     ]);
-    expect(update?.windows[0]?.overageAllowed).toBeUndefined();
   });
 
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
