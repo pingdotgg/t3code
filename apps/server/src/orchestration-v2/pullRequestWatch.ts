@@ -138,6 +138,10 @@ function isReviewAcknowledgement(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+function watchDigest(value: unknown): string {
+  return NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("base64url");
+}
+
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
@@ -153,6 +157,7 @@ export function evaluatePullRequestWatch(
     | "viewer"
     | "author"
     | "rebaseRequired"
+    | "reviewDecision"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
@@ -362,10 +367,47 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
+  // A run URL can stay the same across retries. Even skipped jobs need an
+  // attempt ID, and a set of skips alone provides no evidence of success.
+  const bot = fresh.length === 1 ? fresh[0] : undefined;
+  let botUpdate: ThreadPullRequestWatch["botUpdate"];
+  if (
+    (bot !== undefined || watch.botUpdate !== undefined) &&
+    remarks !== null &&
+    detail.headSha !== undefined &&
+    detail.reviewDecision !== undefined &&
+    detail.mergeability === "mergeable" &&
+    !detail.rebaseRequired &&
+    !unread &&
+    checks.some((check) => check.status === "success") &&
+    checks.every(
+      (check) =>
+        (check.status === "success" || check.status === "skipped") && check.attemptId !== undefined,
+    )
+  ) {
+    const evidence = watchDigest([
+      detail.headSha,
+      detail.reviewDecision,
+      checks,
+      detail.mergeQueueRemoval,
+    ]);
+    if (bot?.kind === "issue-comment" && bot.author?.isBot === true && bot.body.trim() !== "") {
+      botUpdate = { evidence, comment: watchDigest({ ...bot, editedAt: null }) };
+    } else if (fresh.length === 0 && watch.botUpdate?.evidence === evidence) {
+      botUpdate = watch.botUpdate;
+    }
+  }
+  const repeated =
+    bot?.editedAt != null &&
+    botUpdate !== undefined &&
+    botUpdate.evidence === watch.botUpdate?.evidence &&
+    botUpdate.comment === watch.botUpdate.comment &&
+    !headMoved &&
+    changes.length === 0;
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = fresh.filter(
-    (remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures),
-  );
+  const actionable = repeated
+    ? []
+    : fresh.filter((remark) => !isReviewAcknowledgement(remark, watch.reportedPreMergeFailures));
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
     const digest = preMergeFailuresDigest(remark.body);
@@ -427,6 +469,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(botUpdate !== undefined && { botUpdate }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
