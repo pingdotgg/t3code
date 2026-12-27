@@ -1,13 +1,15 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   atomCommandFailureMessage,
-  executeAtomQuery,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { getThreadListOrderedSection } from "@t3tools/client-runtime/state/thread-list";
-import { canCancelPendingThreadCreation } from "@t3tools/client-runtime/state/thread-outbox";
+import {
+  canCancelPendingThreadCreation,
+  deleteQueuedThreadCreation,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -198,41 +200,36 @@ async function removeLocalPendingCreation(
   clearPendingThreadCreationOutcome(key);
 }
 
-/**
- * Deletes a launching thread whose creation the caller holds; returns why it failed, or null. The
- * queue survives a restart and a lost reply, so the server says whether an earlier send already
- * created the thread. The thread list cannot: it leaves archived threads out.
- */
+/** Deletes a launching thread whose creation the caller holds; returns why it failed, or null. */
 async function deletePendingCreation(
   m: M,
   thread: EnvironmentThreadShell,
   queued: ReadonlyArray<QueuedThreadMessage>,
-  deleteOnServer: () => Promise<AtomCommandResult<unknown, unknown>>,
+  deleteMutation: (input: {
+    readonly environmentId: EnvironmentThreadShell["environmentId"];
+    readonly input: { readonly threadId: EnvironmentThreadShell["id"] };
+  }) => Promise<AtomCommandResult<unknown, unknown>>,
 ): Promise<string | null> {
-  const fallback = m(ACTION_FAILURES.delete);
-  const { environmentId } = thread;
-  const lookup = await executeAtomQuery(
-    appAtomRegistry,
-    orchestrationEnvironment.threadLinkMetadata({
-      environmentId,
-      input: { threadIds: [thread.id] },
-    }),
-    { refresh: true, reportFailure: false },
-  );
-  if (lookup._tag === "Failure") return causeErrorText(lookup.cause, fallback, m);
-  if (lookup.value[thread.id] !== undefined) {
-    if (!hasThreadOperationPermission(thread)) {
-      return m(msg("This connection cannot change threads."));
-    }
-    const result = await deleteOnServer();
-    if (result._tag === "Failure") return causeErrorText(result.cause, fallback, m);
-    refreshArchivedThreadsForEnvironment(environmentId);
-  }
+  const { environmentId, id: threadId } = thread;
   try {
-    await removeLocalPendingCreation(thread, queued);
+    await deleteQueuedThreadCreation({
+      registry: appAtomRegistry,
+      threadLinkMetadata: orchestrationEnvironment.threadLinkMetadata,
+      environmentId,
+      threadId,
+      deleteOnServer: async () => {
+        if (!hasThreadOperationPermission(thread)) {
+          throw new Error(m(msg("This connection cannot change threads.")));
+        }
+        const result = await deleteMutation({ environmentId, input: { threadId } });
+        if (result._tag === "Failure") throw Cause.squash(result.cause);
+        refreshArchivedThreadsForEnvironment(environmentId);
+      },
+      removeLocally: () => removeLocalPendingCreation(thread, queued),
+    });
     return null;
   } catch (error) {
-    return errorText(error, fallback, m);
+    return errorText(error, m(ACTION_FAILURES.delete), m);
   }
 }
 
@@ -306,13 +303,7 @@ function useThreadActionExecutor(
           onStarted?.();
           return withThreadDismissal(
             key,
-            () =>
-              deletePendingCreation(m, thread, localQueued, () =>
-                deleteMutation({
-                  environmentId: thread.environmentId,
-                  input: { threadId: thread.id },
-                }),
-              ),
+            () => deletePendingCreation(m, thread, localQueued, deleteMutation),
             (reason) => reason === null,
           );
         });
@@ -1864,17 +1855,12 @@ export function useThreadListActions(): {
             await Promise.all(
               permitted.map(async ({ thread, localQueued, releaseCancellation }) => {
                 const key = scopedThreadKey(thread.environmentId, thread.id);
-                const deleteOnServer = () =>
-                  deleteMutation({
-                    environmentId: thread.environmentId,
-                    input: { threadId: thread.id },
-                  });
                 if (localQueued !== null) {
                   const failure = await deletePendingCreation(
                     m,
                     thread,
                     localQueued,
-                    deleteOnServer,
+                    deleteMutation,
                   ).finally(() => releaseCancellation?.());
                   if (failure !== null) {
                     failures.push(failure);
@@ -1885,7 +1871,10 @@ export function useThreadListActions(): {
                   deletedKeys.add(key);
                   return;
                 }
-                const result = await deleteOnServer();
+                const result = await deleteMutation({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id },
+                });
                 if (result._tag === "Failure") {
                   failures.push(causeErrorText(result.cause, m(ACTION_FAILURES.delete), m));
                   return;

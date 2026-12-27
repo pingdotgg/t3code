@@ -6,10 +6,15 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
 } from "@t3tools/contracts/providerPolicy";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
+import { executeAtomQuery } from "./runtime.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
 
@@ -51,8 +56,7 @@ export function resolveThreadOutboxDeliveryAction(input: {
 /**
  * Whether deleting a launching thread can cancel its queued creation. False once the server lists
  * the thread or acknowledged it, and while `startTurn` is on the wire. True does not mean the server
- * lacks the thread: a creation sent before a restart or a lost reply is still queued, so the caller
- * asks the server before dropping it.
+ * lacks the thread, so the caller drops the creation through `deleteQueuedThreadCreation`.
  */
 export function canCancelPendingThreadCreation(input: {
   readonly serverShellExists: boolean;
@@ -66,6 +70,34 @@ export function canCancelPendingThreadCreation(input: {
     input.hasQueuedCreation &&
     !input.startInFlight
   );
+}
+
+/**
+ * Deletes a launching thread whose creation the caller keeps from sending; rejects with the reason
+ * when a step fails, leaving the creation queued. The queue survives a restart and a lost reply, so
+ * the server says whether an earlier send already created the thread. The thread list cannot: it
+ * leaves archived threads out.
+ */
+export async function deleteQueuedThreadCreation(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly threadLinkMetadata: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: { readonly threadIds: ReadonlyArray<ThreadId> };
+  }) => Atom.Atom<AsyncResult.AsyncResult<Readonly<Record<ThreadId, unknown>>, unknown>>;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly deleteOnServer: () => Promise<void>;
+  readonly removeLocally: () => Promise<void>;
+}): Promise<void> {
+  const { environmentId, threadId } = input;
+  const lookup = await executeAtomQuery(
+    input.registry,
+    input.threadLinkMetadata({ environmentId, input: { threadIds: [threadId] } }),
+    { refresh: true, reportFailure: false },
+  );
+  if (lookup._tag === "Failure") throw Cause.squash(lookup.cause);
+  if (lookup.value[threadId] !== undefined) await input.deleteOnServer();
+  await input.removeLocally();
 }
 
 function errorMessage(error: unknown): string | null {

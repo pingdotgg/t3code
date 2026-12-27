@@ -3,13 +3,10 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  executeAtomQuery,
-  provideAtomRuntime,
-  runAtomCommand,
-} from "@t3tools/client-runtime/state/runtime";
+import { provideAtomRuntime, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   canCancelPendingThreadCreation,
+  deleteQueuedThreadCreation,
   pendingThreadCreationShell,
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
@@ -699,34 +696,24 @@ export function cancelLaunchingChat(
   return cancellation;
 }
 
-/**
- * The outbox survives a restart and a lost reply, so the server says whether an earlier send
- * already created the thread. The thread list cannot: it leaves archived threads out.
- */
-async function threadExistsOnServer({ environmentId, threadId }: QueuedNewChat): Promise<boolean> {
-  const lookup = await executeAtomQuery(
-    appAtomRegistry,
-    orchestrationEnvironment.threadLinkMetadata({
-      environmentId,
-      input: { threadIds: [threadId] },
-    }),
-    { refresh: true, reportFailure: false },
-  );
-  if (lookup._tag === "Failure") throw Cause.squash(lookup.cause);
-  return lookup.value[threadId] !== undefined;
-}
-
 async function removeLaunchingChat(target: QueuedNewChat, deleteOnServer: () => Promise<void>) {
   const { messageId } = target;
   deliveryControllers.get(messageId)?.abort();
   try {
-    if (await threadExistsOnServer(target)) await deleteOnServer();
-    await runSerialized(async () => {
-      const next = readOutbox().filter((entry) => entry.messageId !== messageId);
-      await writeOutbox(next);
-      attempts.delete(messageId);
-      toggle(retryingAtom, messageId, false);
-      publishOutbox(next);
+    await deleteQueuedThreadCreation({
+      registry: appAtomRegistry,
+      threadLinkMetadata: orchestrationEnvironment.threadLinkMetadata,
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      deleteOnServer,
+      removeLocally: () =>
+        runSerialized(async () => {
+          const next = readOutbox().filter((entry) => entry.messageId !== messageId);
+          await writeOutbox(next);
+          attempts.delete(messageId);
+          toggle(retryingAtom, messageId, false);
+          publishOutbox(next);
+        }),
     });
     releaseSavedModelPick(target, target.modelSelection);
     discardAttachmentFiles(target.attachments);
