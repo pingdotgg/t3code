@@ -115,7 +115,7 @@ import {
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
-import { readMacProcessSessions } from "../../process/macProcessEnvironment.ts";
+import * as MacProcessEnvironment from "../../process/macProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -691,14 +691,44 @@ function findProcessRootInTable(
   return current;
 }
 
-function spareMacOsAppBundles(
+/**
+ * Selects the processes in a session one of `leaders` led. Each leader has the second it ended, or
+ * Infinity while its session cannot have been replaced. A pid is not reused while its session has
+ * members, so one that started before the leader ended proves the session is still that leader's.
+ */
+export function selectMacOsSessionJobs(
   rows: ReadonlyArray<ClaudeProcessRow>,
-  marked: ReadonlySet<number>,
+  sessions: ReadonlyMap<number, number>,
+  leaders: ReadonlyMap<number, number>,
+): ReadonlySet<number> {
+  const jobs = new Set<number>();
+  for (const [leader, members] of Map.groupBy(rows, (row) => sessions.get(row.pid))) {
+    const endedAt = leader === undefined ? undefined : leaders.get(leader);
+    if (endedAt === undefined || !members.some((row) => row.startTimeSeconds <= endedAt)) continue;
+    for (const row of members) jobs.add(row.pid);
+  }
+  return jobs;
+}
+
+/**
+ * Selects macOS processes carrying `marker` in `ps -E` output or listed in `inSession`, except
+ * LaunchServices-launched `.app` bundles (`ppid === 1` with an executable under
+ * `.app/Contents/MacOS/`) and their descendants in `rows`. A launchd root whose executable is
+ * unknown is spared too.
+ */
+export function selectMarkedMacOsDescendants(
+  rows: ReadonlyArray<ClaudeProcessRow>,
+  psEnvOutput: string,
+  marker: string,
   readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
+  inSession: ReadonlySet<number> = new Set(),
 ): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
+  const marked = parseMarkedMacOsPsPids(psEnvOutput, marker);
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const candidates = rows.flatMap((row) =>
-    marked.has(row.pid) ? [{ row, root: findProcessRootInTable(row, byPid) }] : [],
+    marked.has(row.pid) || inSession.has(row.pid)
+      ? [{ row, root: findProcessRootInTable(row, byPid) }]
+      : [],
   );
   const launchdRoots = new Set(
     candidates.flatMap(({ root }) => (root.ppid === 1 ? [root.pid] : [])),
@@ -717,20 +747,6 @@ function spareMacOsAppBundles(
       });
     }),
   );
-}
-
-/**
- * Selects macOS processes carrying `marker` in `ps -E` output, except LaunchServices-launched
- * `.app` bundles (`ppid === 1` with an executable under `.app/Contents/MacOS/`) and their
- * descendants in `rows`. A launchd root whose executable is unknown is spared too.
- */
-export function selectMarkedMacOsDescendants(
-  rows: ReadonlyArray<ClaudeProcessRow>,
-  psEnvOutput: string,
-  marker: string,
-  readExecutables: (pids: ReadonlyArray<number>) => Effect.Effect<string>,
-): Effect.Effect<ReadonlyArray<ClaudeProcessRow>> {
-  return spareMacOsAppBundles(rows, parseMarkedMacOsPsPids(psEnvOutput, marker), readExecutables);
 }
 
 function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
@@ -850,8 +866,6 @@ export function makeClaudeDescendantPoll(
     ),
     track: (cliPid: number) => {
       const tracker = makeClaudeDescendantTracker(cliPid);
-      // Helper pids leave `commands` on exit; leftover jobs still carry that session id.
-      const sessionRoots = new Set<number>([cliPid]);
       let exited = false;
       const refresh = read((rows) => void tracker.record(rows, !exited));
       const retire = () => {
@@ -861,7 +875,6 @@ export function makeClaudeDescendantPoll(
       return {
         tracked: tracker.tracked,
         commands: tracker.commands,
-        sessionRoots,
         refresh,
         /** Polls this CLI from now until its turn settles. */
         work: () => {
@@ -1803,6 +1816,7 @@ export const makeClaudeQueryRunner = (
     // On Linux the server's spawner is the process launcher, so the CLI never forks the server.
     const launchChild = platform === "linux" ? LaunchedChild.makeLaunch(spawner) : undefined;
     const hostEnvironment = yield* HostProcess.Environment;
+    const clock = yield* Clock.Clock;
     const portDiscovery = yield* PortScanner.PortDiscovery;
     const processRunner = yield* ProcessRunner.make();
     const psProcessTable = processRunner
@@ -1860,23 +1874,14 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
-    const readMacExecutables = (pids: ReadonlyArray<number>) =>
-      processRunner
-        .run({
-          command: "ps",
-          args: ["-ww", "-o", "pid=,comm=", "-p", pids.join(",")],
-          timeout: "5 seconds",
-        })
-        // `ps -p` exits 1 when any pid has exited but still lists the rest.
-        .pipe(
-          Effect.map((comm) => comm.stdout),
-          Effect.orElseSucceed(() => ""),
-        );
-    /** Which rows still carry `marker` (`NAME=value`) in their launch environment. */
+    /**
+     * Which rows still carry `marker` (`NAME=value`) in their launch environment. On macOS also
+     * those in a session of `leaders`: Apple's own binaries, like `sleep` and `sh`, hide theirs.
+     */
     const withMarker = (
       rows: ReadonlyArray<ClaudeProcessRow>,
       marker: string,
-      sessionRoots?: ReadonlySet<number>,
+      leaders: ReadonlyMap<number, number>,
     ) => {
       if (rows.length === 0) return Effect.succeed([]);
       if (platform === "linux") {
@@ -1891,38 +1896,40 @@ export const makeClaudeQueryRunner = (
         ).pipe(Effect.map((marked) => marked.flat()));
       }
       // macOS `ps -E` appends each process's launch environment to its argv with spaces.
-      // Apple binaries hide that environment, but a detached job keeps the CLI session.
-      const markedByEnv = processRunner
-        .run({
-          command: "ps",
-          args: ["-E", "-ww", "-o", "pid=,command=", "-p", rows.map((row) => row.pid).join(",")],
-          timeout: "5 seconds",
-          maxOutputBytes: 8 * 1024 * 1024,
-        })
-        .pipe(
-          Effect.flatMap((result) =>
-            selectMarkedMacOsDescendants(rows, result.stdout, marker, readMacExecutables),
+      const pids = rows.map((row) => row.pid);
+      return Effect.all([
+        processRunner
+          .run({
+            command: "ps",
+            args: ["-E", "-ww", "-o", "pid=,command=", "-p", pids.join(",")],
+            timeout: "5 seconds",
+            maxOutputBytes: 8 * 1024 * 1024,
+          })
+          .pipe(
+            Effect.map((result) => result.stdout),
+            Effect.orElseSucceed(() => ""),
           ),
-          Effect.orElseSucceed(() => []),
-        );
-      if (sessionRoots === undefined || sessionRoots.size === 0) return markedByEnv;
-      return markedByEnv.pipe(
-        Effect.flatMap((marked) =>
-          Effect.gen(function* () {
-            const markedPids = new Set(marked.map((row) => row.pid));
-            const unmarked = rows.filter((row) => !markedPids.has(row.pid));
-            if (unmarked.length === 0) return marked;
-            const sessions = yield* readMacProcessSessions(unmarked.map((row) => row.pid));
-            const owned = new Set(
-              unmarked.flatMap((row) => {
-                const sid = sessions.get(row.pid);
-                return sid !== undefined && sessionRoots.has(sid) ? [row.pid] : [];
-              }),
-            );
-            if (owned.size === 0) return marked;
-            const sessioned = yield* spareMacOsAppBundles(unmarked, owned, readMacExecutables);
-            return [...marked, ...sessioned];
-          }),
+        MacProcessEnvironment.readMacProcessSessions(pids),
+      ]).pipe(
+        Effect.flatMap(([psEnvOutput, sessions]) =>
+          selectMarkedMacOsDescendants(
+            rows,
+            psEnvOutput,
+            marker,
+            (roots) =>
+              processRunner
+                .run({
+                  command: "ps",
+                  args: ["-ww", "-o", "pid=,comm=", "-p", roots.join(",")],
+                  timeout: "5 seconds",
+                })
+                // `ps -p` exits 1 when any pid has exited but still lists the rest.
+                .pipe(
+                  Effect.map((comm) => comm.stdout),
+                  Effect.orElseSucceed(() => ""),
+                ),
+            selectMacOsSessionJobs(rows, sessions, leaders),
+          ),
         ),
       );
     };
@@ -1956,17 +1963,19 @@ export const makeClaudeQueryRunner = (
     };
     const trackDescendants = (cliPid: number, marker: string) => {
       const tracker = descendantPoll.track(cliPid);
+      // The CLI and each gateway command are spawned detached, so each leads a session.
+      const leaders = new Map([[cliPid, Infinity]]);
       const work = () => {
         tracker.work();
         startPolling();
       };
       work();
       // A detached job (`nohup … &`) can leave the tree before a poll sees it and sit in its dead
-      // shell's group, so what started since the CLI is also checked for the CLI's marker.
+      // shell's group, so what started since the CLI is also checked for its marker and session.
       const stop = tracker.leftovers.pipe(
         Effect.flatMap(({ tracked, startedSince }) =>
           killUnlessContainerHelper(tracked).pipe(
-            Effect.andThen(withMarker(startedSince, marker, tracker.sessionRoots)),
+            Effect.andThen(withMarker(startedSince, marker, leaders)),
           ),
         ),
         Effect.flatMap(killUnlessContainerHelper),
@@ -1977,8 +1986,15 @@ export const makeClaudeQueryRunner = (
         settle: tracker.settle,
         retire: tracker.retire,
         stop,
-        commands: tracker.commands,
-        sessionRoots: tracker.sessionRoots,
+        /** Tracks a gateway command until the returned function is told whether its CLI goes on. */
+        command: (pid: number) => {
+          tracker.commands.add(pid);
+          leaders.set(pid, Infinity);
+          return (cliGoesOn: boolean) => {
+            tracker.commands.delete(pid);
+            if (cliGoesOn) leaders.set(pid, Math.floor(clock.currentTimeMillisUnsafe() / 1000));
+          };
+        },
       };
     };
 
@@ -2191,10 +2207,9 @@ export const makeClaudeQueryRunner = (
                 startedStdio = true;
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
-                descendants?.commands.add(pid);
-                descendants?.sessionRoots.add(pid);
+                const release = descendants?.command(pid);
                 return () => {
-                  descendants?.commands.delete(pid);
+                  release?.(!closed && !processExited);
                   unregister?.();
                 };
               },
@@ -2206,9 +2221,8 @@ export const makeClaudeQueryRunner = (
                   cli,
                   `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
                 ));
-                tracker.commands.add(pid);
-                tracker.sessionRoots.add(pid);
-                return () => tracker.commands.delete(pid);
+                const release = tracker.command(pid);
+                return () => release(!closed && !processExited);
               },
             }).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),

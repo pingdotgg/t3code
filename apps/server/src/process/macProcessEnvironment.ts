@@ -29,34 +29,6 @@ export const NativeBinding = Context.Reference<Pick<
   },
 });
 
-/** macOS `ps` prints 0 for the session even when `getsid` can read it. */
-export const readMacProcessSessions = Effect.fn("process.readMacProcessSessions")(function* (
-  pids: ReadonlyArray<number>,
-) {
-  const sessions = new Map<number, number>();
-  if (pids.length === 0) return sessions;
-  const binding = yield* NativeBinding;
-  if (binding === null) return sessions;
-  yield* Effect.sync(() => {
-    try {
-      const { DataType, load } = binding;
-      for (const pid of pids) {
-        const sid = load({
-          library: LIB_SYSTEM,
-          funcName: "getsid",
-          retType: DataType.I32,
-          paramsType: [DataType.I32],
-          paramsValue: [pid],
-        });
-        if (sid > 0) sessions.set(pid, sid);
-      }
-    } catch {
-      // Keep the sessions already read and leave the rest to marker-based cleanup.
-    }
-  });
-  return sessions;
-});
-
 type Binding = NonNullable<(typeof NativeBinding)["Service"]>;
 
 /** Reads each process's `KERN_PROCARGS2` buffer; processes that cannot be read are left out. */
@@ -96,6 +68,34 @@ function readProcessArguments<A>(
   }
   return processes;
 }
+
+/** Reads each process's session with `getsid`; processes that cannot be read are left out. */
+function readSessions({ DataType, load }: Binding, pids: ReadonlyArray<number>) {
+  const sessions = new Map<number, number>();
+  try {
+    for (const pid of pids) {
+      const session = load({
+        library: LIB_SYSTEM,
+        funcName: "getsid",
+        retType: DataType.I32,
+        paramsType: [DataType.I32],
+        paramsValue: [pid],
+      });
+      if (session > 0) sessions.set(pid, session);
+    }
+  } catch {
+    // Sessions read before the failure are kept.
+  }
+  return sessions;
+}
+
+/** The session each process is in, which macOS `ps` prints as 0. */
+export const readMacProcessSessions = Effect.fn("process.readMacProcessSessions")(function* (
+  pids: ReadonlyArray<number>,
+) {
+  const binding = yield* NativeBinding;
+  return binding === null ? new Map<number, number>() : readSessions(binding, pids);
+});
 
 /**
  * Each process's NUL-separated arguments and launch environment, as `ps -E` reads them. Setting

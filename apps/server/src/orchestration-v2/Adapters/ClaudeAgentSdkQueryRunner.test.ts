@@ -39,6 +39,7 @@ import {
   layerQueryRunner,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
+  selectMacOsSessionJobs,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
 } from "./ClaudeAdapter.ts";
@@ -959,6 +960,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       );
     }),
   );
+
+  it("stops macOS jobs by session, never one that took an ended helper's pid", () => {
+    const rows = [
+      processRow(1100, 1, 20), // the CLI's job
+      processRow(2100, 1, 4), // left by a helper that ended at 5
+      processRow(2101, 1, 20), // started later by that job
+      processRow(3000, 10, 20), // a terminal whose shell got the pid of a helper that ended at 5
+      processRow(3100, 3000, 21),
+      processRow(4100, 1, 20), // another session
+    ];
+    const sessions = new Map([
+      [1100, 1000],
+      [2100, 2000],
+      [2101, 2000],
+      [3000, 3000],
+      [3100, 3000],
+      [4100, 4000],
+    ]);
+    const leaders = new Map([
+      [1000, Infinity],
+      [2000, 5],
+      [3000, 5],
+    ]);
+    assert.deepStrictEqual(
+      [...selectMacOsSessionJobs(rows, sessions, leaders)],
+      [1100, 2100, 2101],
+    );
+  });
 
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
