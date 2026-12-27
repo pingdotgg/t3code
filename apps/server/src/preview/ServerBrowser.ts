@@ -866,6 +866,14 @@ const make = Effect.gen(function* () {
     ]);
   };
 
+  /** Chromium holds input until an open dialog is answered, so waiting on it ends at a dialog. */
+  const settleOnDialog = (tab: ServerTab, work: Promise<unknown>) =>
+    ServerBrowserPage.orDialog(
+      tab.page,
+      tab.dialog ? Promise.race([work, undefined]) : work,
+      Function.constVoid,
+    );
+
   // A tab's page starts on about:blank; going back there shows a blank page under the old URL.
   const canGoBack = (history: { currentIndex: number; entries: Array<{ url: string }> } | null) =>
     history !== null &&
@@ -2391,6 +2399,18 @@ const make = Effect.gen(function* () {
       timer = setTimeout(() => resolve(late()), STATUS_READ_MS);
     });
     return Promise.race([read, deadline]).finally(() => clearTimeout(timer));
+  };
+
+  /**
+   * Chromium answers a resize only once an open dialog or busy script is done. It still applies
+   * then, so later work need not wait for it.
+   */
+  const dropViewerSize = async (tab: ServerTab) => {
+    if (tab.closing) return;
+    await withinStatusDeadline(
+      applySetting(tab, tab.setting).catch(Function.constVoid),
+      Function.constVoid,
+    );
   };
 
   const statusUrlOf = (tab: ServerTab, loadError = loadErrorOf(tab)): string | null => {
@@ -4098,10 +4118,18 @@ const make = Effect.gen(function* () {
       () =>
         Effect.promise(async () => {
           tab.viewers.delete(viewer);
-          await tab.control.disconnect(viewer.id, async () => {
+          const leaving = tab.control.disconnect(viewer.id, async () => {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
+            // Without an agent, a returning viewer controls the tab at once and would resize it back.
+            if (!tab.desktop && tab.control.agentId !== null) await dropViewerSize(tab);
           });
+          // This cleanup waits for the answer, so the viewers who can give it hear first.
+          if (tab.dialog) {
+            broadcastControl(tab);
+            reportLiveTabs();
+          }
+          await leaving;
           syncPainting(tab);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
@@ -4109,7 +4137,7 @@ const make = Effect.gen(function* () {
         }),
     );
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
-      yield* Effect.promise(() => tab.control.take(viewer.id));
+      yield* Effect.promise(() => settleOnDialog(tab, tab.control.take(viewer.id)));
     }
     broadcastControl(tab);
     pushFileChooser(tab);
@@ -4269,8 +4297,7 @@ const make = Effect.gen(function* () {
               const releasing = tab.control.release(viewer.id, async () => {
                 await releaseViewerInput(viewer, session);
                 viewer.requestedSize = null;
-                // The released viewer's size no longer applies to a hidden desktop tab.
-                if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+                await dropViewerSize(tab);
               });
               broadcastControl(tab);
               await releasing;
