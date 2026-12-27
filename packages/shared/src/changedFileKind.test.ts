@@ -37,6 +37,8 @@ describe("classifyChangedFile", () => {
     ["exercises/practice/bob/BobTests.fs", "tests"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
+    [".kiro/specs/login/requirements.md", "docs"],
+    ["spec/models/user_spec_helper.rb", "tests"],
     ["test/fixtures/pr.json", "mocks"],
     ["src/MockTransport.ts", "mocks"],
     ["pnpm-lock.yaml", "generated"],

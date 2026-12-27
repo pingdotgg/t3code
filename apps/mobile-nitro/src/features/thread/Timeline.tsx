@@ -1799,7 +1799,11 @@ const WorkRow = memo(function WorkRow(props: {
           fontSize={14}
           fontWeight="medium"
           color={
-            mcpSignIn.signedIn ? theme.online : mcpSignIn.turnedOff ? theme.muted : theme.primary
+            mcpSignIn.signedIn
+              ? theme.online
+              : mcpSignIn.turnedOff
+                ? theme.muted
+                : theme.primaryText
           }
         >
           {mcpSignIn.signedIn
