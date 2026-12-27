@@ -95,7 +95,7 @@ import {
   type TimelineRow,
   type TimelineWorkEntry,
 } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
+import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp, LiveActivityLabel } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -340,6 +340,7 @@ type WorkEntryRowProps = {
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
   groupAnchorKey?: string;
+  running?: boolean;
   live?: boolean;
 };
 
@@ -379,7 +380,11 @@ function ReasoningRow(props: WorkEntryRowProps) {
   const line = (
     <TraceLine status={props.live ? "running" : undefined}>
       <TraceIcon>{props.live ? <CircleDotIcon /> : <CircleCheckIcon />}</TraceIcon>
-      <TraceTitle>{props.live ? gt`Thinking…` : gt`Thought`}</TraceTitle>
+      <TraceTitle>
+        <LiveActivityLabel active={props.running === true}>
+          {props.live ? gt`Thinking…` : gt`Thought`}
+        </LiveActivityLabel>
+      </TraceTitle>
     </TraceLine>
   );
   const item = entry.projectedItem?.item;
@@ -442,9 +447,19 @@ function TerminalRow(
               <TerminalIcon />
             </TraceIcon>
             <TraceTitle wrap={expanded}>
-              <bdi dir="ltr" className="font-mono whitespace-pre-wrap select-text">
-                {expanded ? <ShellCommandText code={code} /> : code}
-              </bdi>
+              <LiveActivityLabel
+                active={props.running === true && !failed}
+                wrap={expanded}
+                overlay={
+                  <bdi dir="ltr" className="font-mono whitespace-pre-wrap">
+                    {code}
+                  </bdi>
+                }
+              >
+                <bdi dir="ltr" className="font-mono whitespace-pre-wrap select-text">
+                  {expanded ? <ShellCommandText code={code} /> : code}
+                </bdi>
+              </LiveActivityLabel>
             </TraceTitle>
             {exit !== undefined && exit !== 0 ? (
               <TraceDescription>
@@ -590,13 +605,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const opensFileName = expanded && item?.type === "file_change";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
-    const label = labelRef.current;
+    const container = labelRef.current;
+    const label = props.running
+      ? (container?.querySelector("[data-activity-label]") ?? container)
+      : container;
     const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;
     if (!label || !measures || !previewText) return;
     const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
     measure();
     return observeResize(label, measure);
-  }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
+  }, [labelOnly, expanded, opensFileName, labelCutOff, previewText, props.running]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
   const threadNames =
@@ -924,10 +942,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 </>
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
-              ) : (
+              ) : item?.type === "notification" ? (
                 threadNames.parts.map((part) =>
                   typeof part === "string" ? part : threadLink(part),
                 )
+              ) : (
+                <LiveActivityLabel
+                  active={
+                    props.running === true &&
+                    !showFailedIndicator &&
+                    !showWarningIndicator &&
+                    !showDestructiveRowStyle
+                  }
+                  wrap={wrapLabel}
+                >
+                  {previewText}
+                </LiveActivityLabel>
               )}
             </span>
             {answerPreview ? (

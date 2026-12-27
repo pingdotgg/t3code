@@ -1,5 +1,6 @@
 import { useMessages } from "gt-react";
 import { createContext, type ReactNode } from "react";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -55,6 +56,7 @@ export function ActivityShimmerOverlay({
   return (
     <span
       aria-hidden
+      inert
       className="live-activity-focus pointer-events-none absolute inset-y-0 select-none"
     >
       <span className="live-activity-focus-counter block">
@@ -62,6 +64,34 @@ export function ActivityShimmerOverlay({
           {children}
         </span>
       </span>
+    </span>
+  );
+}
+
+export function LiveActivityLabel({
+  active,
+  children,
+  wrap = false,
+  overlay = children,
+}: {
+  active: boolean;
+  children: ReactNode;
+  wrap?: boolean;
+  overlay?: ReactNode;
+}) {
+  if (!active) return children;
+  return (
+    <span
+      ref={observeVisibleAnimation}
+      className={cn(
+        "relative block w-fit max-w-full overflow-hidden text-muted-foreground",
+        !wrap && "truncate",
+      )}
+    >
+      <span data-activity-label className={wrap ? "block" : "block truncate"}>
+        {children}
+      </span>
+      <ActivityShimmerOverlay className={wrap ? "" : "truncate"}>{overlay}</ActivityShimmerOverlay>
     </span>
   );
 }

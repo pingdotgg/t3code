@@ -23,6 +23,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import { cn } from "~/lib/utils";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
+import { LiveActivityLabel } from "./TimelineRowParts";
 import { WorkLogRow } from "./WorkLog";
 
 interface WorktreeSetupCardProps {
@@ -132,7 +133,9 @@ function SetupHeaderRow({
           tone,
         )}
       >
-        <span className="min-w-0 truncate">{text}</span>
+        <span className="min-w-0 truncate">
+          <LiveActivityLabel active={running}>{text}</LiveActivityLabel>
+        </span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground empty:hidden">
           <Elapsed
             environmentId={environmentId}
@@ -181,7 +184,11 @@ function StageRow({
           <StageIcon status={stage.status} />
         </span>
       }
-      label={<span className={cn("block truncate", stageRowClassName(stage.status))}>{label}</span>}
+      label={
+        <span className={cn("block truncate", stageRowClassName(stage.status))}>
+          <LiveActivityLabel active={running && setupRunning}>{label}</LiveActivityLabel>
+        </span>
+      }
       trailing={
         <>
           {trailing ? (

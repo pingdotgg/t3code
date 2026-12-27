@@ -147,7 +147,7 @@ import {
 } from "./timelineRowContext";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
-import { TimelineRowTimestamp } from "./TimelineRowParts";
+import { TimelineRowTimestamp, LiveActivityLabel } from "./TimelineRowParts";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -2351,8 +2351,10 @@ function ContextCompactionTimelineRow({
         />
       }
       label={
-        <span className={cn(row.failed ? "text-destructive" : row.active && "text-foreground")}>
-          {content}
+        <span className={cn(row.failed && "text-destructive")}>
+          <LiveActivityLabel active={row.active && !row.failed} wrap>
+            {content}
+          </LiveActivityLabel>
         </span>
       }
       wrapLabel

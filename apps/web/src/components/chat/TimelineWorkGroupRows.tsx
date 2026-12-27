@@ -49,7 +49,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp } from "./TimelineRowParts";
+import { TimelineRowTimestamp, LiveActivityLabel } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -83,6 +83,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   displayLabel?: string | undefined;
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
+  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const gt = useGT();
   const nonEmptyEntries = groupedEntries.filter(
     (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
@@ -109,6 +110,11 @@ export const WorkGroupSection = memo(function WorkGroupSection({
       key={workEntry.id}
       workEntry={workEntry}
       workspaceRoot={workspaceRoot}
+      running={
+        isWorking &&
+        workEntry.runId === latestRunId &&
+        workEntry.toolLifecycleStatus === "inProgress"
+      }
       displayLabel={displayLabel}
       groupAnchorKey={anchorKey}
     />
@@ -299,6 +305,9 @@ function ExpandedWorkGroupEntries({
         key={item.id}
         workEntry={item}
         workspaceRoot={workspaceRoot}
+        running={
+          isWorking && item.runId === latestRunId && item.toolLifecycleStatus === "inProgress"
+        }
         live={isWorking && item.runId === latestRunId && showsLiveDetail(item)}
       />
     </div>
@@ -367,6 +376,7 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkDisclosure({
+  running = false,
   expanded,
   loading,
   onToggle,
@@ -375,6 +385,7 @@ export function WorkDisclosure({
   headline,
 }: {
   headline?: string | undefined;
+  running?: boolean;
   expanded: boolean;
   loading?: boolean;
   onToggle: () => void;
@@ -397,14 +408,16 @@ export function WorkDisclosure({
           <ListChecksIcon />
         </TraceIcon>
         <TraceTitle>
-          {label}
-          {!expanded && count > 0 ? (
-            <>
-              {" "}
-              ·{" "}
-              {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
-            </>
-          ) : null}
+          <LiveActivityLabel active={running}>
+            {label}
+            {!expanded && count > 0 ? (
+              <>
+                {" "}
+                ·{" "}
+                {gt`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`}
+              </>
+            ) : null}
+          </LiveActivityLabel>
         </TraceTitle>
       </TraceLine>
       <TraceIndicator expanded={expanded} />
@@ -444,6 +457,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       >
         {agents ? (
           <WorkDisclosure
+            running
             label={label}
             expanded={agents.expanded}
             agents={agents}
@@ -454,7 +468,9 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             <TraceIcon>
               <ListChecksIcon />
             </TraceIcon>
-            <TraceTitle>{label}</TraceTitle>
+            <TraceTitle>
+              <LiveActivityLabel active>{label}</LiveActivityLabel>
+            </TraceTitle>
           </TraceLine>
         )}
         {backgroundWorktreeSetup ? (
@@ -627,8 +643,8 @@ function LiveActivityRow({
         ) : null
       }
       label={
-        <span className={cn("block truncate", highlighted && "text-foreground")} dir={dir}>
-          {label}
+        <span className="block truncate" dir={dir}>
+          <LiveActivityLabel active={highlighted}>{label}</LiveActivityLabel>
         </span>
       }
       trailing={
@@ -699,6 +715,7 @@ export function LiveWorkEntryTimelineRow({
             workEntry={entry}
             workspaceRoot={ctx.workspaceRoot}
             groupAnchorKey={row.id}
+            running={row.active && entry.toolLifecycleStatus === "inProgress"}
             live={row.active && showsLiveDetail(entry)}
           />
         ))}
