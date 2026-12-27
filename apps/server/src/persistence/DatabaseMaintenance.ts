@@ -145,8 +145,7 @@ type RepairTarget = {
   readonly autoVacuum: number;
 };
 
-type ReclaimRequest = {
-  readonly file: FileSystem.File.Info;
+type ReclaimRequest = RepairTarget & {
   readonly requestedAt: number;
   readonly restart: Effect.Effect<void>;
 };
@@ -369,10 +368,8 @@ const make = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
-        // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
         const onExit = "requestedAt" in target;
-        const expectedMode = onExit ? 0 : target.autoVacuum;
-        if (storage.autoVacuum !== expectedMode) {
+        if (storage.autoVacuum !== target.autoVacuum) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);

@@ -10,7 +10,7 @@ import {
   CLAUDE_AGENT_SDK_REPLAY_PROTOCOL,
 } from "../src/orchestration-v2/Adapters/ClaudeAdapter.testkit.ts";
 import { claudeRuntimeQueryPolicyForRuntimePolicy } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { RuntimePolicyV2Override } from "../src/orchestration-v2/RuntimePolicy.ts";
 import { makeCheckpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -63,6 +63,7 @@ import {
   TOOL_CALL_DENIED_WRITE_TARGET,
 } from "../testkit/fixtures/tool_call_denied_write/input.ts";
 import { CLAUDE_AUTO_MODE_PROMPT } from "../testkit/fixtures/claude_auto_mode/input.ts";
+import { CLAUDE_AUTO_MODE_BLOCKED_PROMPTS } from "../testkit/fixtures/claude_auto_mode_blocked/input.ts";
 import { CLAUDE_AUTO_MODE_UNAVAILABLE_WORKSPACE_FILES } from "../testkit/fixtures/claude_auto_mode_unavailable/input.ts";
 import {
   validateClaudeReplayRecordingSelection,
@@ -273,6 +274,14 @@ const CLAUDE_RECORDINGS = {
   claude_auto_mode: {
     prompts: [CLAUDE_AUTO_MODE_PROMPT],
     defaultTranscriptFile: "fixtures/claude_auto_mode/claude_transcript.ndjson",
+    queryMode: "streaming",
+    enableTools: true,
+    runtimeMode: "auto",
+  },
+  // Record with ANTHROPIC_BASE_URL at a scripted model whose auto mode check blocks the script.
+  claude_auto_mode_blocked: {
+    prompts: CLAUDE_AUTO_MODE_BLOCKED_PROMPTS,
+    defaultTranscriptFile: "fixtures/claude_auto_mode_blocked/claude_transcript.ndjson",
     queryMode: "streaming",
     enableTools: true,
     runtimeMode: "auto",

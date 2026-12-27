@@ -16,6 +16,21 @@ export function useBottomInset(): number {
 
 const BOTTOM_EDGE = ["bottom"] as const;
 
+// The Duo sidebar's search and compose toolbar rests on the rail line. Its glass, and the touches it
+// takes above that, reach higher than the safe area UIKit reports for it.
+const SIDEBAR_TOOLBAR_HEIGHT = 48;
+const SIDEBAR_TOOLBAR_TOUCH_SLOP = 24;
+
+/** How high the unfolded Duo sidebar's toolbar reaches, or undefined on screens without it. */
+function useSidebarToolbarTop(): number | undefined {
+  const barLine = useBarLineBeside();
+  const splitExpanded = useIsSplitExpanded();
+  const role = useSplitRole();
+  return barLine !== undefined && role === "sidebar" && splitExpanded
+    ? barLine + SIDEBAR_TOOLBAR_HEIGHT
+    : undefined;
+}
+
 /**
  * Bottom padding for a List or ScrollView whose content insets adjust automatically: `extra` room
  * below the last row, or enough to scroll it above floating chrome reaching `clearing` from the
@@ -23,7 +38,9 @@ const BOTTOM_EDGE = ["bottom"] as const;
  */
 export function useListBottomPadding(extra = 0, clearing = 0): number {
   const bottom = useBottomInset();
-  return Math.max(bottom + extra, clearing) - (Platform.OS === "ios" ? bottom : 0);
+  const toolbarTop = useSidebarToolbarTop();
+  const toolbar = toolbarTop === undefined ? 0 : toolbarTop + SIDEBAR_TOOLBAR_TOUCH_SLOP;
+  return Math.max(bottom + extra, clearing, toolbar) - (Platform.OS === "ios" ? bottom : 0);
 }
 
 /**
@@ -33,7 +50,10 @@ export function useListBottomPadding(extra = 0, clearing = 0): number {
  */
 export function useFloatingBottom(gap: number, minInset = 0): number {
   const bottom = useBottomInset();
-  return useBarLineBeside() ?? Math.max(bottom, minInset) + gap;
+  const barLine = useBarLineBeside();
+  const toolbarTop = useSidebarToolbarTop();
+  if (toolbarTop !== undefined) return toolbarTop + gap;
+  return barLine ?? Math.max(bottom, minInset) + gap;
 }
 
 /** The tab bar's line when it sits beside this screen rather than below it. */

@@ -1,7 +1,13 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  EnvironmentId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
@@ -138,7 +144,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         canSteer: readThreadCanSteer(ref),
       });
       if (outcome?._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
     }
@@ -209,7 +215,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         input: { id: request.taskId },
       });
       if (outcome._tag === "Failure") {
-        return { ok: false, message: String(squashAtomCommandFailure(outcome)) };
+        return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Started ${{ title: outcome.value.task.title }}.`) };
     }
