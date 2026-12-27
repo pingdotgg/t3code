@@ -373,17 +373,22 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Rpc.expectPings(hostB, 3),
         Rpc.expectPings(hostC, 2),
 
-        // Host B is gone. Host C still answers, but not on this socket.
+        // Host A's replies are late. Host B is gone. Host C answers, but not on this socket.
+        Connection.setEndpoint(hostA, { suppressPong: true, socketOpenDelay: "4 seconds" }),
         Connection.setEndpoint(hostB, { httpSilent: true, socketSilent: true }),
         Connection.setEndpoint(hostC, { suppressPong: true }),
-        Story.Host.setProbeBehavior(hostC, { mode: "silent" }),
         Connection.watchPhases(hostC),
-        Story.advance("15 seconds"),
+        Story.advance("14900 millis"),
         Story.Client.expectConnected(hostC, { generation: 1 }),
-        Story.advance("1 second"),
+        Story.advance("300 millis"),
+        Story.Host.configure(hostA, "a late Pong on the first socket", (h) => {
+          h.sockets[0]!.sendPong();
+        }),
+        Story.advance("800 millis"),
         Story.Client.expectConnected(hostC, { generation: 2 }),
         Connection.expectWatchedPhases(hostC, { all: "connected" }),
         Story.advance("3999 millis"),
+        Story.Client.expectConnected(hostA, { generation: 1 }),
         Story.Client.expectConnected(hostB, { generation: 1 }),
         Story.advance("1 millis"),
         Story.Client.awaitPhase(hostB, "connecting"),

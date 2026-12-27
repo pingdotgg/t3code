@@ -123,11 +123,8 @@ type SupervisorSignal =
   | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string };
 
 // What a connected lease reacts to: a queued signal, or its own check finding
-// a request that the socket never answered or a socket silent for too long.
-type ConnectedLeaseSignal =
-  | SupervisorSignal
-  | { readonly _tag: "RequestUnanswered" }
-  | { readonly _tag: "SocketQuiet" };
+// a request that the socket never answered.
+type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -1015,6 +1012,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // The replacement connected before the live socket answered, so the session
   // on screen stays until the next attempt publishes its successor.
   let replacementReady = false;
+  // A replacement is connecting beside a silent socket. If that socket closes
+  // first, the next attempt adopts the replacement without a backoff.
+  let replacingSilentSocket = false;
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
@@ -1254,7 +1254,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? QUICK_CONNECTION_PROBE_TIMEOUT
           : CONNECTION_PROBE_TIMEOUT;
       case "RequestUnanswered":
-      case "SocketQuiet":
         return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":
       case "DisconnectRequested":
@@ -1265,6 +1264,48 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const isForegroundProbe = (next: ConnectedLeaseSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
+
+  // The session only counts frames.
+  const awaitFrameAfter = (lease: ConnectedLease, framesBefore: number) =>
+    Effect.sleep(FRAME_CHECK_EVERY).pipe(
+      Effect.andThen(lease.session.inboundFrames),
+      Effect.repeat({ while: (frames) => frames === framesBefore }),
+    );
+
+  // On a weak signal a silent socket often still works, so phones keep it past
+  // the usual limit. A replacement connects beside it meanwhile: any frame
+  // cancels that, and only a replacement that is ready ends the socket early.
+  const replaceSilentSocket = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    for (;;) {
+      yield* lease.session.awaitSilence ?? Effect.never;
+      const framesBefore = yield* lease.session.inboundFrames;
+      // A resume may already be connecting one, and its probe decides about it.
+      if (replacement === undefined) {
+        replacingSilentSocket = true;
+        yield* Ref.set(replacementSynchronizedRoutes, 0);
+        const connecting = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+        replacement = connecting;
+        const ready = yield* Effect.raceFirst(
+          Fiber.await(connecting).pipe(
+            Effect.flatMap((exit) =>
+              Exit.isSuccess(exit) && replacement === connecting
+                ? Effect.succeed(true)
+                : Effect.never,
+            ),
+          ),
+          awaitFrameAfter(lease, framesBefore).pipe(Effect.as(false)),
+        );
+        if (ready) {
+          replacementReady = true;
+          return true;
+        }
+        replacingSilentSocket = false;
+        if (replacement === connecting) yield* cancelLosingReplacement;
+      } else {
+        yield* awaitFrameAfter(lease, framesBefore);
+      }
+    }
+  });
 
   // Ends "silent" when the host answers a fresh request while the socket
   // delivers nothing, as when iOS kills a suspended socket without a close
@@ -1288,13 +1329,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const socketSilent = lease.session.inboundFrames.pipe(
       Effect.map((frames) => frames === framesBefore),
     );
-    // The session only counts frames, so a host check slower than the probe
-    // deadline would otherwise hide a frame until after the socket is replaced.
-    const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
-      Effect.andThen(socketSilent),
-      Effect.repeat({ while: (silent) => silent }),
-      Effect.as("alive" as const),
-    );
+    // A host check slower than the probe deadline would otherwise hide a frame
+    // until after the socket is replaced.
+    const frameArrives = awaitFrameAfter(lease, framesBefore).pipe(Effect.as("alive" as const));
     const hostAnswersWhileSilent = Effect.gen(function* () {
       // A radio still waking up or a stale pooled connection can fail one check.
       let checkedAt = yield* Clock.monotonicTimeNanos;
@@ -1337,7 +1374,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
-    const awaitSilence = lease.session.awaitSilence ?? Effect.never;
     // Skip idle ticks. Keep the same sampling times so a request must still
     // span two checks without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
@@ -1358,11 +1394,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
     });
     for (;;) {
-      const next: ConnectedLeaseSignal = yield* Effect.raceAllFirst([
-        takeSignal,
-        requestUnanswered,
-        awaitSilence.pipe(Effect.as({ _tag: "SocketQuiet" } as const)),
-      ]);
+      const next: ConnectedLeaseSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
       const end = yield* connectedLeaseEnd(next, lease);
       if (end !== undefined) {
         return end === "reset";
@@ -1436,11 +1468,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ),
           ),
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
-            Effect.as({ _tag: "ReplacementDue" as const }),
-          ),
-          // On a weak signal a silent socket can still work, so it stays until
-          // the replacement is ready or its own ping limit ends it.
-          (replacement ? Effect.never : awaitSilence).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
           // A replacement that fails decides nothing: the probe still does.
@@ -1729,7 +1756,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* requestBetterRouteCheck(connectedLease);
     }
 
-    const connectedExit = yield* Effect.raceFirst(
+    const connectedExit = yield* Effect.raceAllFirst([
       connectedLease.session.closed.pipe(
         Effect.mapError((error): TracedAttemptFailure => ({
           error,
@@ -1742,7 +1769,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           attemptSpan: active.attemptSpan,
         })),
       ),
-    ).pipe(Effect.exit);
+      replaceSilentSocket(connectedLease),
+    ]).pipe(Effect.exit);
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     const stable = connectedForMs >= BACKOFF_RESET_AFTER_MS;
     if (Exit.isSuccess(connectedExit)) {
@@ -1879,7 +1907,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       );
       replacing = false;
-      const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      const failedProbe = (yield* Ref.getAndSet(probeUnanswered, false)) || replacingSilentSocket;
+      replacingSilentSocket = false;
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
