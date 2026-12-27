@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ServerProviderResetCreditOption,
+  ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
 import {
@@ -10,6 +10,7 @@ import {
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
 import { claudeScopedWindowId, type LimitAccount } from "@t3tools/shared/usageLimits";
+import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -76,46 +77,53 @@ const legacyClaudeResetWindows = new Map([
 
 type ResetAccount = Pick<LimitAccount, "driver" | "limits">;
 
-function creditsForUsageBars({ driver, limits }: ResetAccount) {
-  const credits = limits.resetCredits;
-  if (!credits?.availableCount || credits.options?.length === 0) return undefined;
-  // A total from an older Claude server could be entirely Fable credits. Only the
-  // account-level composer can offer it without implying that it resets a specific bar.
-  if (driver === "claudeAgent" && !credits.options) return undefined;
-  return credits;
-}
-
-function resetWindowId(account: ResetAccount, option: ServerProviderResetCreditOption) {
-  return (
-    option.displayWindowId ??
-    (account.driver === "claudeAgent" ? legacyClaudeResetWindows.get(option.label) : undefined)
-  );
-}
-
-/** A single account can show one total in its heading unless the choices differ by bar. */
+/** A single account shows one heading total only when every bar has the same choices. */
 export function resetCountInHeading(account: ResetAccount): number {
-  const credits = creditsForUsageBars(account);
-  return credits?.options?.some((option) => resetWindowId(account, option) !== undefined)
-    ? 0
-    : (credits?.availableCount ?? 0);
+  return resetCreditsForWindow(account, null)?.availableCount ?? 0;
 }
 
 export function resetCreditsForWindow(
-  account: ResetAccount,
-  windowId: string,
+  { driver, limits }: ResetAccount,
+  windowId: string | null,
 ): ServerProviderResetCredits | undefined {
-  const credits = creditsForUsageBars(account);
-  if (!credits?.options) return credits;
-  const options = credits.options.filter((option) => {
-    const target = resetWindowId(account, option);
+  const credits = limits.resetCredits;
+  if (!credits?.availableCount) return undefined;
+  // A bare Claude total could be entirely Fable credits. Keep it in the account composer.
+  if (!credits.options) return driver === "claudeAgent" ? undefined : credits;
+
+  const options = credits.options.filter(({ displayWindowId, label }) => {
+    const target =
+      displayWindowId ??
+      (driver === "claudeAgent" ? legacyClaudeResetWindows.get(label) : undefined);
     return target === undefined || target === windowId;
   });
   if (options.length === 0) return undefined;
   if (options.length === credits.options.length) return credits;
+  if (windowId === null) return undefined;
   return {
     options,
     availableCount: options.reduce((total, option) => total + option.availableCount, 0),
   };
+}
+
+export interface ResetCreditPanelProps {
+  readonly environmentId: EnvironmentId;
+  readonly input: ProviderConsumeResetCreditInput;
+  readonly credits: ServerProviderResetCredits | undefined;
+  readonly now: number;
+}
+
+export function resetCreditPanel(
+  { credits, input, now }: ResetCreditPanelProps,
+  busyKey: string | null,
+  status: string | null,
+  m: M,
+) {
+  const choices = credits?.availableCount ? resetCreditChoices(credits, input, now, false, m) : [];
+  if (!choices.length && !busyKey && !status) return null;
+  // A refresh can remove the button showing progress before the result arrives.
+  const showProgress = busyKey !== null && !choices.some((choice) => choice.key === busyKey);
+  return { choices, showProgress };
 }
 
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */

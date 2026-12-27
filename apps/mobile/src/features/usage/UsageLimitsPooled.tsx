@@ -282,9 +282,7 @@ function PoolWindowRow({
             </Text>
           ) : null)}
         <Text className="text-base font-t3-medium tabular-nums text-foreground">{quotaLabel}</Text>
-        {single && count > 0 && !resetCountInHeading(single.account) ? (
-          <CreditCount count={count} />
-        ) : null}
+        {single && !resetCountInHeading(single.account) ? <CreditCount count={count} /> : null}
         {single ? (
           <SymbolView
             name="chevron.right"

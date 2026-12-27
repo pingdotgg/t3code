@@ -188,7 +188,7 @@ function SegmentPopover({
       : account.sourceLabel;
   const credits = resetCreditsForWindow(account, window.id);
   const choices =
-    redeem && account.redeem && credits?.availableCount
+    redeem && account.redeem && credits
       ? resetCreditChoices(credits, account.redeem.input, now, true, m)
       : [];
   return (

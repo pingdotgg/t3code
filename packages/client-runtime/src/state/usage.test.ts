@@ -21,26 +21,20 @@ import {
   resetCreditsForWindow,
 } from "./usage.ts";
 
-it("keeps older Claude servers' Fable grants out of the weekly reset choices", () => {
-  const fable = {
-    creditId: "fb",
-    label: "Fable reset",
-    description: "Refills Fable",
-    availableCount: 2,
-  };
+it("keeps Fable credits off Weekly even when an older Claude server sends only labels or a total", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const fable = { creditId: "fb", label: "Fable reset", description: "Fable", availableCount: 2 };
   const weekly = {
     creditId: "wk",
     label: "Weekly reset",
-    description: "Refills weekly",
+    description: "Weekly",
     availableCount: 1,
   };
+  const total = { availableCount: 3, nextCreditId: "fb" };
+  const limits = { checkedAt: "2026-09-05T12:00:00Z", windows: [], resetCredits: total };
   const account = {
-    driver: ProviderDriverKind.make("claudeAgent"),
-    limits: {
-      checkedAt: "2026-09-05T12:00:00Z",
-      windows: [],
-      resetCredits: { availableCount: 3, nextCreditId: "fb", options: [fable, weekly] },
-    },
+    driver,
+    limits: { ...limits, resetCredits: { ...total, options: [fable, weekly] } },
   };
   expect(resetCountInHeading(account)).toBe(0);
   expect(resetCreditsForWindow(account, "five_hour")).toBeUndefined();
@@ -52,12 +46,8 @@ it("keeps older Claude servers' Fable grants out of the weekly reset choices", (
     availableCount: 2,
     options: [fable],
   });
-
-  const total = { availableCount: 1, nextCreditId: "fb" };
-  const limits = { ...account.limits, resetCredits: total };
-  const untyped = { ...account, limits };
-  expect(resetCountInHeading(untyped)).toBe(0);
-  expect(resetCreditsForWindow(untyped, "seven_day")).toBeUndefined();
+  expect(resetCountInHeading({ driver, limits })).toBe(0);
+  expect(resetCreditsForWindow({ driver, limits }, "seven_day")).toBeUndefined();
   const codex = { driver: ProviderDriverKind.make("codex"), limits };
   expect(resetCreditsForWindow(codex, "seven_day")).toEqual(total);
 });

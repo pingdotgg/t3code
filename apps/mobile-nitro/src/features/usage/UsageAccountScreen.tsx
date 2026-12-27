@@ -1,14 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { resetCreditFailureText, resetCreditsForWindow } from "@t3tools/client-runtime/state/usage";
+import {
+  resetCreditFailureText,
+  resetCreditPanel,
+  type ResetCreditPanelProps,
+  resetCreditsForWindow,
+} from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type {
-  ProviderConsumeResetCreditInput,
-  ProviderConsumeResetCreditOutcome,
-  ServerProviderResetCredits,
-} from "@t3tools/contracts/providerUsageLimits";
+import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
 import {
   collectLimitAccounts,
   collectLimitPools,
@@ -17,7 +18,6 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -84,13 +84,7 @@ function PillButton(props: {
 }
 
 /** apps/mobile confirms in an alert; Nitro has none, so the confirmation opens in place. */
-export function ResetCredits(props: {
-  readonly environmentId: EnvironmentId;
-  readonly input: ProviderConsumeResetCreditInput;
-  readonly credits: ServerProviderResetCredits | undefined;
-  readonly inCard?: boolean;
-  readonly now: number;
-}) {
+export function ResetCredits(props: ResetCreditPanelProps & { readonly inCard?: boolean }) {
   const theme = useTheme();
   const m = useMessages();
   const canManage = useAtomValue(
@@ -101,7 +95,6 @@ export function ResetCredits(props: {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const { credits, input, now } = props;
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
@@ -121,14 +114,13 @@ export function ResetCredits(props: {
     );
   };
 
-  const choices = credits?.availableCount ? resetCreditChoices(credits, input, now, false, m) : [];
+  const panel = resetCreditPanel(props, busyKey, status, m);
+  if (!panel) return null;
   const using = m(msg({ context: "reset credit is being used" })`Using…`);
-  // A refresh can remove the last matching choice before the redemption result arrives.
-  const feedback = busyKey && !choices.some((choice) => choice.key === busyKey) ? using : status;
-  if (choices.length === 0 && !feedback) return null;
+  const feedback = panel.showProgress ? using : status;
   const content = (
     <View layout={{ gap: 8 }}>
-      {choices.map((choice) => (
+      {panel.choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
