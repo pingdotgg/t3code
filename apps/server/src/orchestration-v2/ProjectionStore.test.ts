@@ -2574,7 +2574,11 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     ["no-delivery", settledRun, "interrupted", null],
     ["running", settledRun, "running", null],
     ["active-run-delivered", activeRun, "completed", "delivered"],
+    ["native", settledRun, "completed", null],
+    ["active-run-native", activeRun, "completed", null],
   ] as const;
+  const originOf = (name: string) =>
+    name.endsWith("native") ? ("provider_native" as const) : ("app_owned" as const);
   // A follow-up reuses its task's child thread.
   const childThreadIds: Partial<Record<(typeof subagents)[number][0], ThreadId>> = {
     delivered: ThreadId.make("thread:settled-subagents:child-a"),
@@ -2596,7 +2600,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
           title: name,
           completedAt: status === "running" ? null : now,
           subagentId: id,
-          origin: "app_owned",
+          origin: originOf(name),
           driver,
           providerInstanceId,
           childThreadId,
@@ -2619,7 +2623,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         threadId,
         runId: run.id,
         parentNodeId: run.rootNodeId!,
-        origin: "app_owned",
+        origin: originOf(name),
         createdBy: "agent",
         driver,
         providerInstanceId,
@@ -2675,7 +2679,14 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     (provider_session_id, thread_id) VALUES (${sharedSessionId}, ${threadId})`;
   // A command drops the node and the provider thread of each task it drops. The provider thread
   // in the shared session stays: detaching that session probes it for background work.
-  const kept = ["active-run-delivered", "claimed", "no-delivery", "pending-delivery", "running"];
+  const kept = [
+    "active-run-delivered",
+    "active-run-native",
+    "claimed",
+    "no-delivery",
+    "pending-delivery",
+    "running",
+  ];
   const commandTrace = traceSqlStatements();
   const commandRecords = yield* store
     .getThreadRecords(threadId, ["nodes", "providerThreads"], {
@@ -2735,7 +2746,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     ["sqlite_autoindex_orchestration_v2_projection_provider_threads_1", "5531 1"],
     ["orchestration_v2_projection_provider_threads_thread_idx", "5531 1"],
     ["orchestration_v2_projection_provider_threads_owner_idx", "5531 5531"],
-    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766"],
+    ["orchestration_v2_projection_provider_threads_session_idx", "5531 2766 1"],
   ] as const) {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
@@ -2759,7 +2770,9 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       "provider_threads",
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
-        "provider_threads_session_idx (provider_session_id=?)",
+        // A shared session can hold every provider thread of the server: read no row of either table.
+        "SEARCH shared USING COVERING INDEX orchestration_v2_projection_provider_threads_session_idx (provider_session_id=?)",
+        "USING COVERING INDEX orchestration_v2_projection_subagents_provider_thread_idx (provider_thread_id=? AND thread_id=?)",
         ...unsettledTaskSeeks,
       ],
     ],
@@ -2782,7 +2795,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     subagentNames(
       yield* store.getThreadRecords(threadId, ["subagents"], { omitSettledSubagents: true }),
     ),
-    ["active-run-delivered", "claimed", "no-delivery", "pending-delivery", "running"],
+    kept,
   );
   assert.deepEqual(
     subagentNames(yield* store.getThreadRecords(threadId, ["subagents"])),
@@ -2797,6 +2810,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
   });
   assert.deepEqual(subagentNames(forTask), [
     "active-run-delivered",
+    "active-run-native",
     "claimed",
     "delivered",
     "no-delivery",
@@ -4914,6 +4928,35 @@ it.effect("a fork reads older local history without indexing its parent", () =>
     assert.deepEqual((yield* read()).items, exact.items);
     yield* append(1);
     assert.lengthOf((yield* read()).items, older.items.length - 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("changes a tool's active status without rewriting its position indexes", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:tool-status");
+    const itemId = TurnItemId.make("item:tool-status");
+    const item = makeDynamicToolItem(threadId, itemId, now, { status: "running" });
+    yield* store.apply(turnItemUpdatedEvent("event:start", item));
+    yield* sql`
+      CREATE TEMP TRIGGER reject_position_rewrite
+      BEFORE UPDATE OF thread_id, run_id, ordinal ON orchestration_v2_projection_turn_items
+      BEGIN
+        SELECT RAISE(ABORT, 'Tool status changes must reuse the existing position');
+      END
+    `;
+    const statuses = ["pending", "running", "waiting", "running"] as const;
+    for (const [index, status] of statuses.entries()) {
+      const next = { ...item, status, output: { index } };
+      yield* store.apply(turnItemUpdatedEvent(`event:update:${index}`, next));
+      assert.deepEqual(yield* store.getTurnItem({ threadId, itemId }), next);
+      assert.deepEqual(
+        yield* sql`SELECT status FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${itemId}`,
+        [{ status }],
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -8154,6 +8197,124 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       // Later tests in this shared store expect only listed threads in awareness snapshots.
       yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = ${stepId}`;
+    }),
+  );
+
+  it.effect("lists a thread's status without its shell only where the shell would agree", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:known-status");
+      const at = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
+      const watch = {
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+        url: "https://github.com/acme/web/pull/1",
+        source: "manual",
+        linkedAt: DateTime.formatIso(at),
+        snapshot: null,
+        stack: null,
+        watch: {
+          startedAt: DateTime.formatIso(at),
+          headSha: null,
+          failedChecks: [],
+          passed: false,
+          remarksThrough: DateTime.formatIso(at),
+          remarkIds: [],
+          conflicting: false,
+          wakes: 0,
+        },
+      };
+      // Each run is [status, completion minute]; null means only the shell can tell.
+      const cases = [
+        { name: "idle", runs: [], known: "idle" },
+        {
+          name: "completed",
+          runs: [
+            ["failed", 1],
+            ["completed", 2],
+          ],
+          known: "completed",
+        },
+        { name: "interrupted", runs: [["interrupted", 1]], known: "interrupted" },
+        { name: "cancelled", runs: [["cancelled", 1]], known: "cancelled" },
+        {
+          name: "failed",
+          runs: [
+            ["completed", 1],
+            ["failed", 2],
+          ],
+          known: "failed",
+        },
+        {
+          name: "failed-last",
+          runs: [
+            ["failed", 2],
+            ["completed", 1],
+          ],
+          known: null,
+        },
+        {
+          name: "running",
+          runs: [
+            ["completed", 1],
+            ["running", null],
+          ],
+          known: null,
+        },
+        { name: "archived", runs: [["completed", 1]], known: "completed", archived: true },
+        {
+          name: "archived-watch",
+          runs: [["completed", 1]],
+          known: null,
+          archived: true,
+          watched: true,
+        },
+      ] as const;
+      for (const entry of cases) {
+        const id = ThreadId.make(`thread:known-status:${entry.name}`);
+        yield* store.apply(threadCreatedEvent(`event:${id}`, makeThread(id, at, { projectId })));
+        for (const [index, [status, minute]] of entry.runs.entries()) {
+          const completedAt = minute === null ? null : `2026-09-01T00:0${minute}:00.000Z`;
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+            (run_id, thread_id, ordinal, provider, provider_instance_id, status, requested_at, completed_at, payload_json)
+            VALUES (${`${id}:${index}`}, ${id}, ${index + 1}, ${driver}, ${providerInstanceId}, ${status},
+              ${DateTime.formatIso(at)}, ${completedAt}, ${`{"startedAt":"2026-09-01T00:00:00.000Z"}`})`;
+        }
+        if ("archived" in entry) {
+          yield* sql`UPDATE orchestration_v2_projection_threads
+            SET archived_at = ${DateTime.formatIso(at)},
+              payload_json = json_set(payload_json, '$.archivedAt', ${DateTime.formatIso(at)}
+                ${"watched" in entry ? sql`, '$.pullRequests', json(${JSON.stringify([watch])})` : sql``})
+            WHERE thread_id = ${id}`;
+        }
+      }
+      const everyStatus = ["idle", "completed", "interrupted", "cancelled", "failed"] as const;
+      const listed = [
+        ...(yield* store.listActiveThreads(projectId, false, undefined, false, everyStatus)),
+        ...(yield* store.listActiveThreads(projectId, false, undefined, true, everyStatus)),
+      ];
+      const failed = yield* store.listActiveThreads(projectId, false, undefined, false, ["failed"]);
+      assert.sameMembers(
+        failed.map((entry) => entry.id.split(":").at(-1)),
+        ["failed", "failed-last", "running"],
+      );
+      assert.deepEqual(
+        Object.fromEntries(listed.map((entry) => [entry.id, entry.knownStatus ?? null])),
+        Object.fromEntries(cases.map(({ name, known }) => [`thread:known-status:${name}`, known])),
+      );
+      const snapshot = yield* store.getShellSnapshot({ projectId });
+      const shells = new Map(
+        [...snapshot.threads, ...snapshot.archivedThreads].map((shell) => [shell.id, shell]),
+      );
+      for (const { id, knownStatus } of listed) {
+        if (knownStatus !== undefined) assert.equal(shells.get(id)?.status, knownStatus);
+      }
+      // Later tests in this shared store read every thread.
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id LIKE 'thread:known-status:%'`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${DateTime.formatIso(at)}
+        WHERE project_id = ${projectId}`;
     }),
   );
 
@@ -11636,6 +11797,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               makeTurnItem(threadId, item.id, at, {
                 type: "command_execution",
                 runId: item.runId,
+                nodeId: NodeId.make(`node:${item.id}`),
                 providerThreadId: item.providerThreadId,
                 ordinal: item.ordinal,
                 status: item.status,
@@ -11653,7 +11815,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           currentProviderThreadId: pt1,
           currentRunOrdinal: 3,
         });
-        assert.deepEqual(routes, [{ id: matchId, runId: interruptedRun }]);
+        assert.deepEqual(routes, [
+          { id: matchId, runId: interruptedRun, nodeId: NodeId.make(`node:${matchId}`) },
+        ]);
       }),
   );
 
