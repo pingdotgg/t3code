@@ -13,28 +13,40 @@ protocol ComposerParagraphRange {
 // The caret has already collapsed by textViewDidChange. Net length misses replacements.
 final class ComposerEdit: NSObject, NSTextStorageDelegate {
   private(set) var range = NSRange()
+  private var replacedText = false
 
   func proseDirection(
     _ resolved: NSWritingDirection?, in paragraphs: [some ComposerParagraphRange],
-    sourceOffset: Int, lineStart: Int
+    lineStart: Int, textView: UITextView, sourceOffset: (Int) -> Int
   ) -> NSWritingDirection? {
-    if let index = paragraphs.lastIndex(where: { $0.start <= sourceOffset }) {
+    let offset = sourceOffset(lineStart)
+    if let index = paragraphs.lastIndex(where: { $0.start <= offset }) {
       let paragraph = paragraphs[index]
-      if paragraph.block == "end" && sourceOffset < paragraph.end { return nil }
+      if paragraph.block == "end" && offset < paragraph.end { return nil }
       if paragraph.block == "body" {
         // A replacement or a new line above the opening fence can inherit its stale offset.
         let continuation = index > 0 && paragraphs[index - 1].block == "body"
-        if resolved == nil || continuation || lineStart != range.location || sourceOffset > paragraph.start { return nil }
+        if continuation || lineStart != range.location || offset > paragraph.start { return nil }
+        if resolved == nil && !replacedText { return nil }
       }
     }
-    return resolved ?? paragraphs.last(where: { $0.start < sourceOffset && $0.block == nil })?.writingDirection ?? .leftToRight
+    if let resolved { return resolved }
+    // The previous line may be newer than the ranges. Only skip a block at its actual closing line.
+    return textView.precedingDirection(before: lineStart) { previousStart in
+      let previous = sourceOffset(previousStart)
+      guard let prior = paragraphs.last(where: { $0.start <= previous }),
+            prior.start == previous, prior.block == "end" else { return nil }
+      return paragraphs.last(where: { $0.start < previous && $0.block == nil })?.writingDirection ?? .leftToRight
+    }
   }
 
   func textStorage(
     _ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
     range editedRange: NSRange, changeInLength delta: Int
   ) {
-    if editedMask.contains(.editedCharacters) { range = editedRange }
+    guard editedMask.contains(.editedCharacters) else { return }
+    range = editedRange
+    replacedText = editedRange.length > delta
   }
 }
 
@@ -71,9 +83,12 @@ extension UITextView {
     }
   }
 
-  func precedingDirection(before start: Int) -> NSWritingDirection {
+  func precedingDirection(
+    before start: Int, blockDirection: (Int) -> NSWritingDirection? = { _ in nil }
+  ) -> NSWritingDirection {
     guard start > 0 else { return .natural }
     let previous = (textStorage.string as NSString).paragraphRange(for: NSRange(location: start - 1, length: 1))
+    if let direction = blockDirection(previous.location) { return direction }
     let style = textStorage.attribute(.paragraphStyle, at: previous.location, effectiveRange: nil) as? NSParagraphStyle
     return style?.baseWritingDirection ?? .natural
   }

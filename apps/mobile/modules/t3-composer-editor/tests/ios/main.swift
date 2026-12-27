@@ -140,6 +140,14 @@ do {
   afterCode.editor.deleteBackward()
   check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Deletion inherited the code fence")
 
+  afterCode.editor.selectedRange = NSRange(location: 5, length: 11)
+  afterCode.editor.insertText("1")
+  check(afterCode.editor.caretRect(for: afterCode.editor.endOfDocument).minX > afterCode.bounds.midX, "Replacing a fence kept its style")
+
+  let fast = paragraphEditor("שלום\n", caret: 5, ranges: [hebrew, ["start": 5, "end": 5, "direction": "rtl"]])
+  for part in ["Hello", "\n", "1"] { fast.editor.insertText(part) }
+  check(fast.editor.caretRect(for: fast.editor.endOfDocument).minX < fast.bounds.midX, "Digits ignored the latest English line")
+
   let inherited = paragraphEditor("שלום\n12 ", caret: 8, ranges: [hebrew, ["start": 5, "end": 8, "direction": "rtl"]])
   inherited.editor.insertText("H")
   inherited.editor.deleteBackward()

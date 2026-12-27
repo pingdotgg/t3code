@@ -1528,9 +1528,9 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         guard direction == .rightToLeft || clearParagraphStyles else { return nil }
         clearParagraphStyles = true
       } else {
-        let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
         guard let prose = composerEdit.proseDirection(
-          resolved, in: paragraphDirections, sourceOffset: offset, lineStart: lineStart
+          resolved, in: paragraphDirections, lineStart: lineStart, textView: textView,
+          sourceOffset: self.textView.sourceOffset(forDisplayOffset:)
         ) else { return nil }
         direction = prose
       }

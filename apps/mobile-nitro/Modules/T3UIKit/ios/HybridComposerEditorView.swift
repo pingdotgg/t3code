@@ -1114,9 +1114,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
         guard direction == .rightToLeft || clearDirections else { return nil }
         clearDirections = true
       } else {
-        let offset = self.textView.sourceOffset(forDisplayOffset: lineStart)
         guard let prose = composerEdit.proseDirection(
-          resolved, in: paragraphs, sourceOffset: offset, lineStart: lineStart
+          resolved, in: paragraphs, lineStart: lineStart, textView: textView,
+          sourceOffset: self.textView.sourceOffset(forDisplayOffset:)
         ) else { return nil }
         direction = prose
       }
