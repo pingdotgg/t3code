@@ -35,6 +35,8 @@ export class OpenCodeServerOwner extends Context.Service<
     readonly closeIdle: Effect.Effect<void>;
     /** Lends this server to no one again and closes it on its last release, without the idle TTL. */
     readonly retire: (server: OpenCodeRuntime.OpenCodeServerProcess) => Effect.Effect<void>;
+    /** Stops this server now, even while borrowed; its borrowers see the process exit. */
+    readonly stop: (url: string) => Effect.Effect<void>;
     /** Whether a borrow would reuse a server, borrowed or in its idle TTL; never starts one. */
     readonly isRunning: Effect.Effect<boolean>;
   }
@@ -229,6 +231,15 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
 
   return OpenCodeServerOwner.of({
     closeIdle,
+    stop: Effect.fn("OpenCodeServerOwner.stop")((url) =>
+      mutex.withPermit(
+        Effect.gen(function* () {
+          if (state.server?.url !== url) return;
+          yield* cancelIdleClose();
+          yield* closeServer();
+        }),
+      ),
+    ),
     // Skips the mutex: the next borrow may already hold it, and must not get this server.
     retire: Effect.fn("OpenCodeServerOwner.retire")((server) =>
       Effect.sync(() => {
