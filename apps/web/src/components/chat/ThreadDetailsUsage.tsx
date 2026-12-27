@@ -142,6 +142,8 @@ export function ThreadDetailsUsage({
     const labelKey = JSON.stringify([driver, accountLabel]);
     return { key, labelKey, group, limits, weeklyLimits };
   });
+  // An ellipsis can hide the only part that differs between two accounts, such as the end of an ID.
+  const wrapNames = groups.filter(({ group }) => group[0].accountKey).length > 1;
   const [saved, setCollapsed] = useLocalStorage(
     `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
     {},
@@ -198,6 +200,8 @@ export function ThreadDetailsUsage({
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
           const overflow = (weekly ? weeklyLimits : limits).length - summary.length;
+          const wraps = wrapNames && accountLabel !== undefined;
+          const nameClass = wraps ? "whitespace-normal wrap-anywhere" : "truncate";
           return (
             <Collapsible
               key={key}
@@ -207,7 +211,10 @@ export function ThreadDetailsUsage({
               }
               className="col-span-3 min-w-0"
             >
-              <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
+              <CollapsibleTrigger
+                render={<ThreadDetailsControl multiline={wraps} />}
+                className="group/limits"
+              >
                 {driver ? (
                   <ProviderInstanceIcon
                     driverKind={driver}
@@ -215,9 +222,14 @@ export function ThreadDetailsUsage({
                     iconClassName="size-4"
                   />
                 ) : null}
-                <span className="flex min-w-0 items-baseline gap-1.5">
+                <span
+                  className={cn(
+                    "flex min-w-0 items-baseline gap-x-1.5",
+                    wraps && "flex-wrap text-start",
+                  )}
+                >
                   {qualifier ? <span className="sr-only">{label}</span> : null}
-                  <span className="truncate" dir={qualifier ? "auto" : undefined}>
+                  <span className={nameClass} dir={qualifier ? "auto" : undefined}>
                     {qualifier ?? label}
                   </span>
                   {weekly ? (
@@ -226,7 +238,7 @@ export function ThreadDetailsUsage({
                     </span>
                   ) : null}
                   {accountLabel ? (
-                    <span className="truncate text-xs font-normal text-muted-foreground">
+                    <span className={cn(nameClass, "text-xs font-normal text-muted-foreground")}>
                       {accountLabel}
                     </span>
                   ) : count > 1 ? (
