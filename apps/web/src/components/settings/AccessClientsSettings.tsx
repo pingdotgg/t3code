@@ -115,8 +115,6 @@ function useAccessClients(environmentId: EnvironmentId | null) {
   const reported = useAtomValue(accessEnvironmentsAtom);
   const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends a link, and its code must then leave memory
-  useEffect(() => forgetEndedLinks(reported, nowMs), [reported, nowMs]);
   // Two machines can share a name; the picker tells them apart the same way.
   const inScope =
     environmentId === null
@@ -587,6 +585,12 @@ function ClientDetails(props: {
   const created = useAtomValue(createdPairingLinksAtom).find(
     ({ environmentId, id }) => linkRowKey(environmentId, id) === props.clientKey,
   );
+  const reported = useAtomValue(accessEnvironmentsAtom);
+  // Only this dialog shows a created link, so nothing needs to follow it while the dialog is closed.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server ends a link, and it must not come back when the connection drops
+  useEffect(() => {
+    if (created !== undefined) forgetEndedLinks(reported, nowMs);
+  }, [created, reported, nowMs]);
   const currentName = row?.name ?? (created && (created.label ?? gt`Pairing link`));
   // Keeps the title once the client is revoked.
   const [name, setName] = useState(currentName);

@@ -1,9 +1,10 @@
 import type { AuthAccessSnapshot } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import {
   createdPairingLinksAtom,
@@ -12,6 +13,8 @@ import {
 } from "./createdPairingLinks.ts";
 
 it("keeps a link's code until the link is used, expires or its environment is removed, however long its page is closed", () => {
+  vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00Z") });
+  using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
   const registry = AtomRegistry.make();
   const environmentId = EnvironmentId.make("mac");
   const at = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
@@ -30,20 +33,27 @@ it("keeps a link's code until the link is used, expires or its environment is re
     new Map([[environmentId, null]]),
   ).pipe(Atom.keepAlive);
   const beforeCreating = snapshot();
+  const accessChanges = Atom.make(
+    AsyncResult.success({
+      version: 1 as const,
+      revision: 1,
+      type: "snapshot" as const,
+      payload: beforeCreating,
+    }),
+  );
   const remember = (id: string) =>
     rememberCreatedPairingLink(
       registry,
+      { accessChanges: () => accessChanges, presentationsAtom: presentations },
       {
         id,
         environmentId,
         credential: `code-${id}`,
-        label: undefined,
+        label: "",
         scopes: [],
-        expiresAt,
-        staleSnapshot: beforeCreating,
+        expiresAt: DateTime.makeUnsafe(expiresAt),
+        canRead: true,
       },
-      300_000,
-      presentations,
     );
   const kept = (state: AuthAccessSnapshot | null, now: string) => {
     forgetEndedPairingLinks(registry, () => ({ snapshot: state, serverNowMs: Date.parse(now) }));

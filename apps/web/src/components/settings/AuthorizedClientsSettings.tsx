@@ -22,7 +22,6 @@ import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
-import * as DateTime from "effect/DateTime";
 import { CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -36,7 +35,6 @@ import {
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
-import { rereadAuthAccess } from "@t3tools/client-runtime/state/auth";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -573,25 +571,19 @@ export const CreatePairingLink = memo(function CreatePairingLink({
     });
     if (result._tag === "Success") {
       const watched = dialogSession === pairingDialogSessionRef.current;
-      const { id, credential, expiresAt } = result.value;
       rememberCreatedPairingLink(
         appAtomRegistry,
         {
-          id,
-          environmentId,
-          credential,
-          label: trimmedLabel || undefined,
-          scopes: selectedScopes,
-          expiresAt: DateTime.formatIso(expiresAt),
-          staleSnapshot: readEnvironmentScope(environmentId, AuthAccessReadScope)
-            ? rereadAuthAccess(
-                appAtomRegistry,
-                authEnvironment.accessChanges({ environmentId, input: null }),
-              )
-            : null,
+          accessChanges: authEnvironment.accessChanges,
+          presentationsAtom: environmentPresentations.presentationsAtom,
         },
-        DateTime.toEpochMillis(expiresAt) - toServerClock(environmentId, Date.now()),
-        environmentPresentations.presentationsAtom,
+        {
+          ...result.value,
+          environmentId,
+          label: trimmedLabel,
+          scopes: selectedScopes,
+          canRead: readEnvironmentScope(environmentId, AuthAccessReadScope),
+        },
       );
       onPairingLinkCreated(result.value, watched);
       if (watched) handlePairingDialogOpenChange(false);

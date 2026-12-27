@@ -25,6 +25,6 @@ export const accessEnvironmentsAtom = createAccessEnvironmentsAtom({
 export const refreshAccess = (environmentId: EnvironmentId) =>
   refreshAccessEnvironment(appAtomRegistry, accessReads, environmentId);
 
-/** Drops the codes of links made here that were used, revoked or have expired. */
+/** Drops the links made here that were used, revoked or have expired. */
 export const forgetEndedLinks = (environments: ReadonlyArray<AccessEnvironment>, nowMs: number) =>
   forgetEndedAccessLinks(appAtomRegistry, accessReads, environments, nowMs);
