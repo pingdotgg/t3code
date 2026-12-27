@@ -459,6 +459,9 @@ describe("iOS key protocol", () => {
       setKeys(FRENCH_KEYS);
       expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
       await vi.waitFor(() => expect(tap("KeyA", "A", ["Shift"])).toEqual(["+14", "-14"]));
+      openApp(newerApp);
+      tap("KeyA", "A", ["Shift"]);
+      await expectTyped(["+14", "-14"]);
     } finally {
       client.stop();
     }
