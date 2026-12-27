@@ -717,7 +717,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
-  it.effect("interrupts a turn that starts after Stop again when the provider refuses once", () => {
+  it.effect("keeps interrupting a turn that starts after Stop until it ends", () => {
     const t1 = Thread.ref("stop-late-turn-refused");
     const refused = Story.fail(
       Provider.interruptTurn,
