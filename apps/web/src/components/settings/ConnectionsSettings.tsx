@@ -195,8 +195,6 @@ const CLIENTS_FALLBACKS = {
 const ENVIRONMENT_FALLBACKS = {
   ...CLIENTS_FALLBACKS,
   [ACCESS_SETTINGS_SECTION_ID]: "connections-environment",
-  // Hidden while nothing is shared.
-  "shared-threads": "connections-environment",
 };
 
 function AccessSettings() {
@@ -1156,7 +1154,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               canWrite={canWriteAccess}
             />
           ) : null}
-          <SharedThreadsSettings environmentId={accessEnvironmentId} />
+          {accessEnvironment?.connection.phase === "connected" ? (
+            <SharedThreadsSettings environmentId={accessEnvironmentId} />
+          ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={

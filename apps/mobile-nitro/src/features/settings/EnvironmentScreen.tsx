@@ -95,7 +95,7 @@ export function EnvironmentScreen() {
           }}
         />
       </GroupedSection>
-      <SharedThreadsSection environmentId={environmentId} />
+      {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
       {outdated ? (
         <ServerUpdateSection environmentId={environmentId} connected={connected} outdated />
       ) : null}

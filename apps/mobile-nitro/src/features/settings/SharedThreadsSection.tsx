@@ -29,8 +29,7 @@ function SharedThreads({ environmentId }: { readonly environmentId: EnvironmentI
   const { stopSharing, busy } = useStopGuestSharing(useAtomRefresh(sharesAtom));
   if (error === null && shares.length === 0) return null;
   return (
-    <GroupedSection title={m(msg("Shared threads"))}>
-      {error === null ? null : <GroupedRow title={error} />}
+    <GroupedSection title={m(msg("Shared threads"))} problem={error ?? undefined}>
       {shares.map(({ threadId, shareId, title, guestName }) => (
         <GroupedRow
           key={threadId}

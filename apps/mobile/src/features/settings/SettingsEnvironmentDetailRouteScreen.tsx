@@ -270,7 +270,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onPress={() => navigation.navigate("SettingsAccess", { scope: environmentId })}
               />
             </SettingsSection>
-            <SharedThreadsSection environmentId={environmentId} />
+            {connected ? <SharedThreadsSection environmentId={environmentId} /> : null}
             {outdated ? (
               <OutdatedServerUpdateSection
                 environmentId={environmentId}

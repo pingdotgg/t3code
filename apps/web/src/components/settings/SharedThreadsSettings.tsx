@@ -29,7 +29,9 @@ export function SharedThreadsSettings({
   if (error === null && !data?.shares.length) return null;
   return (
     <SettingsSection {...searchableSetting("shared-threads")}>
-      {error === null ? null : <SettingsRow title={error} />}
+      {error === null ? null : (
+        <SettingsRow title={<span className="text-destructive">{error}</span>} />
+      )}
       {(error === null ? data?.shares : null)?.map(({ threadId, shareId, title, guestName }) => (
         <SettingsRow
           key={threadId}
