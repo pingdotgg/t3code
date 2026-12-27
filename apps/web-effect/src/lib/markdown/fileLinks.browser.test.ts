@@ -128,17 +128,31 @@ it("an editable task after a dollar file link keeps its place in the message", (
   expect(template.content.querySelector("a")?.getAttribute("href")).toBe("/r/$id.ts");
 });
 
+const INLINE_DRIVES = "See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`.";
+const PROSE_DRIVES = "See C:\\ci\\src\\app.ts, c:\\x\\app.ts and `src/app.ts`.";
 it.each([
-  { windowsDrivePaths: false, shown: ["C:\\ci\\src\\app.ts", "c:\\x\\app.ts"] },
-  { windowsDrivePaths: true, shown: ["app.ts · ci/src", "app.ts · c:/x"] },
+  {
+    markdown: INLINE_DRIVES,
+    windowsDrivePaths: false,
+    shown: ["C:\\ci\\src\\app.ts", "c:\\x\\app.ts"],
+  },
+  { markdown: INLINE_DRIVES, windowsDrivePaths: true, shown: ["app.ts · ci/src", "app.ts · c:/x"] },
+  // Prose drive paths follow the host too, while an explicit link stays a chip.
+  {
+    markdown: PROSE_DRIVES,
+    windowsDrivePaths: false,
+    shown: ["C:\\ci\\src\\app.ts", "c:\\x\\app.ts"],
+  },
+  { markdown: PROSE_DRIVES, windowsDrivePaths: true, shown: ["app.ts · ci/src", "app.ts · c:/x"] },
+  {
+    markdown: "See [C:\\ci\\src\\app.ts](file:///C:/ci/src/app.ts) and `src/app.ts`.",
+    windowsDrivePaths: false,
+    shown: ["app.ts · ci/src"],
+  },
 ])(
-  "find in a long Markdown preview keeps inline drive paths as code where the host can't open them, as apps/web (#56323): $windowsDrivePaths",
-  ({ windowsDrivePaths, shown }) => {
-    const text = markdownFindText(
-      renderWordsHtml("See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`."),
-      "/repo",
-      windowsDrivePaths,
-    );
+  "find in a long Markdown preview keeps drive paths as text where the host can't open them, as apps/web (#56323): $markdown $windowsDrivePaths",
+  ({ markdown, windowsDrivePaths, shown }) => {
+    const text = markdownFindText(renderWordsHtml(markdown), "/repo", windowsDrivePaths);
     for (const label of shown) expect(text).toContain(label);
   },
 );

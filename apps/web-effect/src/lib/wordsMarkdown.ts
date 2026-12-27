@@ -809,6 +809,8 @@ export function markdownFindText(
   const root = document.createElement("div");
   root.innerHTML = html;
   fileLinkImages(root, cwd);
+  // As the preview draws it: a prose path is a chip where the host can open it.
+  autolink(root, absoluteFilePathLinks(windowsDrivePaths));
   fileChips(
     root,
     cwd,
