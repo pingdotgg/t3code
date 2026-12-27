@@ -15,9 +15,11 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -63,6 +65,7 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { chooseAudioDestination } from "~/speech/voiceConsent";
 import {
   addPreparingComposerImages,
   removePreparingComposerImages,
@@ -160,6 +163,46 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
     },
   };
 });
+
+// While set, voice input records nothing and this is its transcript.
+const dictation = vi.hoisted(() => ({
+  transcript: null as Promise<string> | null,
+  locales: ["en-US"],
+  noLocales: [] as string[],
+}));
+vi.mock(import("~/speech/appleSpeech"), async (original) => ({
+  ...(await original()),
+  useAppleSpeechLocales: () => (dictation.transcript ? dictation.locales : dictation.noLocales),
+}));
+vi.mock(import("~/speech/browserVoiceInput"), async (original) => ({
+  ...(await original()),
+  createAppleSpeechVoiceInputPlatform: () => ({
+    recorder: {
+      uri: "blob:dictation",
+      prepareToRecordAsync: async () => {},
+      record() {},
+      stop: async () => {},
+    },
+    transcriber: {
+      prepare: async () => ({ locale: "en", transcribe: async () => dictation.transcript ?? "" }),
+    },
+    cancelRecording() {},
+    deleteRecording() {},
+  }),
+}));
+
+function holdTranscript() {
+  const transcript = Promise.withResolvers<string>();
+  dictation.transcript = transcript.promise;
+  chooseAudioDestination({ kind: "device" });
+  return {
+    resolve: transcript.resolve,
+    [Symbol.dispose]: () => {
+      dictation.transcript = null;
+      localStorage.removeItem("t3code:voice-audio-grant:v1");
+    },
+  };
+}
 
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
@@ -1835,4 +1878,109 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
   );
   await expect.element(search).not.toBeInTheDocument();
+});
+
+// regression: #66795
+it("a dictated message still sends after leaving for Wrapped while it transcribes", async () => {
+  const thread = threadWithHistory("dictated-message", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using transcript = holdTranscript();
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Start voice input" }));
+  await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await expect.element(page.getByRole("button", { name: "Transcribing…" })).toBeVisible();
+  await app.router.navigate({ to: "/wrapped" });
+  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+
+  transcript.resolve("Dictated message");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: thread.id,
+        text: "Dictated message",
+      }),
+    ),
+  );
+});
+
+// regression: #66795
+it("a dictated answer still sends after switching threads while it transcribes", async () => {
+  const history = threadWithHistory("dictated-answer", 1);
+  const other = threadWithHistory("dictated-answer-other", 1);
+  const requestId = RuntimeRequestId.make("dictated-answer-request");
+  const nodeId = NodeId.make("dictated-answer-node");
+  const asked = history.items[0]!;
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("dictated-answer-item"),
+        threadId: history.id,
+        runId: null,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: asked.startedAt,
+        completedAt: asked.completedAt,
+        updatedAt: asked.updatedAt,
+        type: "user_input_request" as const,
+        requestId,
+        questions: [
+          {
+            id: "readme",
+            header: "Readme",
+            question: "What should the readme say?",
+            options: [{ label: "Short", description: "One line" }],
+            multiSelect: false,
+          },
+        ],
+      },
+    ],
+    runtimeRequests: [
+      {
+        id: requestId,
+        nodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input" as const,
+        status: "pending" as const,
+        responseCapability: { type: "message" as const },
+        createdAt: asked.updatedAt,
+        resolvedAt: null,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread, other], { acceptCommands: true });
+  using transcript = holdTranscript();
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText("What should the readme say?")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Start voice input" }));
+  await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Submit", exact: true, disabled: false }));
+  await expect.element(page.getByRole("button", { name: "Transcribing…" })).toBeVisible();
+  await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
+
+  transcript.resolve("Dictated answer");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "runtime-request.respond",
+        threadId: thread.id,
+        requestId,
+        answers: { readme: "Dictated answer" },
+      }),
+    ),
+  );
 });
