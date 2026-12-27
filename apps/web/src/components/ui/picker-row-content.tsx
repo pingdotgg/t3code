@@ -15,15 +15,16 @@ export function PickerRowContent({
   className?: string;
   variant?: "default" | "palette";
 }) {
+  const hasIcon = icon !== undefined && icon !== null && typeof icon !== "boolean";
   return (
     <span
       className={cn(
         "grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center",
-        icon !== undefined && "gap-x-2",
+        hasIcon && "gap-x-2",
         className,
       )}
     >
-      {icon !== undefined ? <span className="flex min-h-5 items-center">{icon}</span> : null}
+      {hasIcon ? <span className="flex min-h-5 items-center">{icon}</span> : null}
       <span
         className={cn(
           "col-start-2 flex min-w-0 items-center gap-1.5",

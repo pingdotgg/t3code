@@ -224,6 +224,9 @@ export async function writeTextToClipboard(
     await focusedClipboard().writeText(value);
     return true;
   } catch (cause) {
+    if (!options?.requireHtml && writeTextWithExecCommand(value, extraFlavors)) {
+      return true;
+    }
     throw new ClipboardWriteError({ ...clipboardTargetFields(target, "failure"), cause });
   }
 }

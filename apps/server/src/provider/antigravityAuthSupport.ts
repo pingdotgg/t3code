@@ -1,7 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
 
-import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
@@ -130,13 +131,13 @@ export function antigravityAuthConfigIssue(auth: AntigravityAuthConfig): string 
     case "oauth-business":
       return auth.gcpProject && auth.gcpLocation
         ? null
-        : "Gemini Enterprise needs a GCP project and location in the Antigravity provider settings.";
+        : "Gemini Enterprise needs a Google Cloud project and region in the Antigravity provider settings.";
     case "gemini-api-key":
       return auth.apiKey ? null : "Enter a Gemini API key in the Antigravity provider settings.";
     case "agent-platform":
       return auth.apiKey || (auth.gcpProject && auth.gcpLocation)
         ? null
-        : "Agent Platform needs an API key, or a GCP project and location, in the Antigravity provider settings.";
+        : "Agent Platform needs an API key, or a Google Cloud project and region, in the Antigravity provider settings.";
   }
 }
 
@@ -161,8 +162,24 @@ export interface AntigravityAuthorizationUrl {
   readonly state: string;
 }
 
-function authSupportError(detail: string) {
-  return new AcpErrors.AcpTransportError({ detail, cause: undefined });
+function authSupportError(detail: string, cause?: unknown) {
+  return new AcpErrors.AcpTransportError({ detail, cause });
+}
+
+const AntigravityHelperResourceCode = Schema.Literals(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
+const isHelperResourceFailure = Schema.is(Schema.Struct({ code: AntigravityHelperResourceCode }));
+
+export const ANTIGRAVITY_HELPER_RESOURCE_MESSAGE =
+  "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.";
+
+/** The OS had no process, file or memory capacity to launch the browser helper. */
+export class AntigravityHelperResourceError extends Schema.TaggedError<AntigravityHelperResourceError>()(
+  "AntigravityHelperResourceError",
+  { code: AntigravityHelperResourceCode, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return ANTIGRAVITY_HELPER_RESOURCE_MESSAGE;
+  }
 }
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
@@ -507,26 +524,17 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
         )),
   ] as const) {
     yield* Effect.gen(function* () {
-      if (link === links[0] || link === links[1]) {
-        if (yield* isSymlink(fs, path.dirname(link))) return;
+      const parentDir = path.dirname(link);
+      if (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) return;
+      const retireSkillLink =
+        !input.linkSkillDirectories && (link === links[0] || link === links[1]);
+      if (retireSkillLink || !(yield* fs.exists(target))) {
+        // We create absolute links. Normalizing a custom link can collapse ".." across a symlink.
         const previous = yield* fs.readLink(link).pipe(Effect.option);
-        if (Option.isSome(previous) && previous.value !== target) return;
-        if (!input.linkSkillDirectories) {
-          if (Option.isSome(previous)) yield* fs.remove(link);
-          return;
-        }
-      }
-      // The harness creates these folders itself, and mkdir fails on a dangling link.
-      if (!(yield* fs.exists(target))) {
-        const linked = yield* fs.readLink(link).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (linked) yield* fs.remove(link);
+        if (Option.isSome(previous) && previous.value === target) yield* fs.remove(link);
         return;
       }
       const existing = yield* fs.readLink(link).pipe(
-        Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
         // An empty folder or file is the harness's placeholder from a launch without the link
         // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
@@ -544,11 +552,8 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
           ),
         ),
       );
-      if (existing === target) return;
-      if (existing !== undefined) {
-        yield* fs.remove(link);
-      }
-      yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+      if (existing !== undefined) return;
+      yield* fs.makeDirectory(parentDir, { recursive: true });
       yield* Effect.tryPromise({
         try: () => NodeFSP.symlink(target, link, type),
         catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
@@ -587,6 +592,14 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
+        const parentDir = path.dirname(link);
+        if (
+          (parentDir !== input.profileDirectory && (yield* isSymlink(fs, parentDir))) ||
+          (yield* isSymlink(fs, link))
+        ) {
+          delete copies[key];
+          return;
+        }
         const current = yield* readOptional(link);
         if (current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
@@ -598,7 +611,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        yield* fs.makeDirectory(path.dirname(link), { recursive: true });
+        yield* fs.makeDirectory(parentDir, { recursive: true });
         yield* fs.writeFileString(link, source);
         copies[key] = source;
       }).pipe(
@@ -681,13 +694,23 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
   yield* Effect.gen(function* () {
-    const child = yield* spawner.spawn(
-      ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
-        env: environment,
-        extendEnv: false,
-        shell: false,
-      }),
-    );
+    const child = yield* spawner
+      .spawn(
+        ChildProcess.make(
+          helperExecutable,
+          ["-e", browserHelperSource, "--", browserPreflightUrl],
+          { env: environment, extendEnv: false, shell: false },
+        ),
+      )
+      .pipe(
+        Effect.mapError((cause) => {
+          if (!isHelperResourceFailure(cause.cause)) return cause;
+          return authSupportError(
+            ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+            new AntigravityHelperResourceError({ code: cause.cause.code, cause }),
+          );
+        }),
+      );
     const [stdout, stderr, exitCode] = yield* Effect.all(
       [
         collectUint8StreamText({ stream: child.stdout, maxBytes: 4_096 }),
@@ -715,7 +738,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     Effect.mapError((error) =>
       error._tag === "AcpTransportError"
         ? error
-        : authSupportError("Antigravity browser suppression could not be verified."),
+        : authSupportError("Antigravity browser suppression could not be verified.", error),
     ),
   );
 

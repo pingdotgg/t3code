@@ -46,8 +46,15 @@ extension HybridT3UIKit {
     -> any Promise<AttachmentPickResult>
   {
     let picks = fileURLs.compactMap(URL.init(string:)).filter(\.isFileURL).map { url in
-      PendingPick(name: url.lastPathComponent) { destination in
-        try FileManager.default.copyItem(at: url, to: destination)
+      // A pasted document was staged for this import alone, so it moves; it also stays a file
+      // when it is a picture the composer could not load as an image.
+      let isPastedDocument = ComposerPasteStaging.isDocument(url)
+      return PendingPick(name: url.lastPathComponent, isDocument: isPastedDocument) { destination in
+        guard isPastedDocument else {
+          return try FileManager.default.copyItem(at: url, to: destination)
+        }
+        defer { try? FileManager.default.removeItem(at: url) }
+        try FileManager.default.moveItem(at: url, to: destination)
       }
     }
     return .async {
@@ -59,6 +66,7 @@ extension HybridT3UIKit {
 /// A pick still in the picker's hands: copies it to `destination` while its file is readable.
 private struct PendingPick: Sendable {
   let name: String
+  var isDocument = false
   let copy: @Sendable (_ destination: URL) async throws -> Void
 }
 
@@ -177,7 +185,7 @@ private enum AttachmentPicker {
         attachments.append(
           try describe(
             destination, name: pick.name, id: id, directory: directory, options: options,
-            fromDocuments: fromDocuments))
+            fromDocuments: fromDocuments || pick.isDocument))
       } catch {
         try? FileManager.default.removeItem(at: destination)
         failedNames.append(pick.name)
@@ -296,9 +304,10 @@ private enum AttachmentPicker {
     let data = NSMutableData()
     let type = (png ? UTType.png : UTType.jpeg).identifier as CFString
     guard let destination = CGImageDestinationCreateWithData(data, type, 1, nil) else { return nil }
-    CGImageDestinationAddImage(
-      destination, image,
-      png ? nil : [kCGImageDestinationLossyCompressionQuality: jpegQuality] as CFDictionary)
+    // ImageIO can return a 16-bit thumbnail for a screenshot, doubling the upload.
+    let properties: [CFString: Any] =
+      png ? [kCGImagePropertyDepth: 8] : [kCGImageDestinationLossyCompressionQuality: jpegQuality]
+    CGImageDestinationAddImage(destination, image, properties as CFDictionary)
     return CGImageDestinationFinalize(destination) ? data as Data : nil
   }
 

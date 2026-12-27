@@ -85,7 +85,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  first=$(first_t3 "$path")',
     "  printf 'distro:%s\\n' \"${WSL_DISTRO_NAME:-}\"",
     '  [ -z "$installed" ] || printf \'installed:%s\\n\' "$installed"',
-    '  if [ -n "$first" ] && [ "$first" = "$installed" ]; then',
+    '  if [ -n "$first" ] && [ "$first" -ef "$installed" ]; then',
     "    printf 'onPath:1\\n'",
     '  elif [ -n "$first" ] && ! is_ours "$first"; then',
     "    printf 'shadowedBy:%s\\n' \"$first\"",
@@ -101,7 +101,7 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
           "path=$(login_path)",
           "target=$(installed_at)",
           'first=$(first_t3 "$path")',
-          'if [ -n "$first" ] && [ "$first" != "$target" ] && ! is_ours "$first"; then',
+          'if [ -n "$first" ] && [ ! "$first" -ef "$target" ] && ! is_ours "$first"; then',
           '  fail "Another t3 at $first runs first in a new terminal. Remove it, then install again."',
           "fi",
           // Prefer a folder a new terminal already searches; never replace a t3 the app did not write.

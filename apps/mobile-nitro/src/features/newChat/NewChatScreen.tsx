@@ -1,3 +1,4 @@
+import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -6,13 +7,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  AuthFilesystemReadScope,
-  type OrchestrationMessageContext,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { truncate } from "@t3tools/shared/String";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -20,6 +20,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -47,6 +48,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
@@ -55,12 +57,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
-import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
@@ -135,7 +137,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
@@ -146,7 +149,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
     (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
-  const openingScratchRef = useRef(false);
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      if (pendingScratchRef.current === null) return;
+      pendingScratchRef.current.abort();
+      pendingScratchRef.current = null;
+      setOpeningScratch(false);
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+  }, [navigation]);
   const context = useNewChatContext(draft);
   const {
     target,
@@ -166,15 +183,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
-  // The model chip and picker read the draft's project for its default model.
+  const screenFocused = useIsFocused();
+  // The model chip and picker read the draft's project for its default model. A pushed picker may
+  // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
-    if (draft.projectId === null && fallbackProject !== null) {
+    if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
       updateNewChat({
         environmentId: fallbackProject.environmentId,
         projectId: fallbackProject.id,
       });
     }
-  }, [draft.projectId, fallbackProject]);
+  }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
@@ -237,23 +256,45 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     baseBranch,
   };
   const threadRef = environmentId === null ? null : { environmentId, threadId: draft.threadId };
+  const prepareWorktree = () => {
+    if (workspaceMode !== "worktree" || draft.pullRequestReference) return;
+    createWorktreeWhileTyping(
+      appAtomRegistry,
+      vcsEnvironment,
+      context.config,
+      project,
+      baseBranch,
+      context.startFromOrigin,
+    );
+  };
 
   const addProject = () => {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
   const selectScratch = async () => {
-    if (environmentId === null || !scratchReady || openingScratchRef.current) return;
-    openingScratchRef.current = true;
+    if (
+      environmentId === null ||
+      !scratchReady ||
+      !navigation.isFocused() ||
+      pendingScratchRef.current !== null ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     setOpeningScratch(true);
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
       { environmentId, input: {} },
-      { reportFailure: false },
+      { reportFailure: false, signal: request.signal },
     );
-    openingScratchRef.current = false;
+    if (request.signal.aborted || pendingScratchRef.current !== request) return;
+    pendingScratchRef.current = null;
     setOpeningScratch(false);
+    if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -312,6 +353,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       });
       if (result.failure !== null) {
         setSubmitting(false);
+        if (result.discardDraft) {
+          resetNewChat({ ...effective, environmentId: null, projectId: null });
+          return null;
+        }
         return result.failure;
       }
       if (result.queued || environmentId === null) {
@@ -338,9 +383,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
   const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
   const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
+  // A machine with Thread groups off starts the thread ungrouped, so the draft names no group.
+  const groupLabel =
+    draft.group !== undefined && context.config?.settings.threadGroupsEnabled === true
+      ? m(msg`In group ${{ name: draft.group.name }}`)
+      : null;
+  const groupNote =
+    groupLabel === null ? null : (
+      <Text fontSize={15} color={theme.secondary} numberOfLines={1}>
+        {groupLabel}
+      </Text>
+    );
   const contextProjectLabel = isScratchDraft ? m(msg("No project")) : (projectLabel ?? "");
   const environmentLabel = target?.label ?? m(msg("Environment"));
-  const machineIcon = ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
+  const machineIcon = MACHINE_SYMBOLS[resolveEnvironmentMachineKind(context.config)];
   const offlineDot =
     target?.connected === false ? (
       <View
@@ -569,6 +625,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {groupNote}
           </View>
         ) : (
           <View layout={{ alignItems: "center", gap: 24 }}>
@@ -584,6 +641,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 </Pressable>
                 <Text {...headingText}>{headingAfter}</Text>
               </View>
+              {groupNote}
             </View>
             {environmentControl}
           </View>
@@ -598,22 +656,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             paddingBottom: 8,
           }}
         >
-          <ProjectCloneBanner
-            clone={clone}
-            project={project}
-            onRemoved={() =>
-              updateNewChat({ projectId: null, baseBranch: null, repositories: null })
-            }
-          />
+          <ProjectCloneBanner clone={clone} project={project} />
         </View>
       ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
-          bottomInset={insets.bottom}
+          bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
+          onEdit={prepareWorktree}
           onSend={send}
         />
       )}

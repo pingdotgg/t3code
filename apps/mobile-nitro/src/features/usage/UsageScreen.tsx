@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -13,7 +15,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
@@ -32,15 +34,19 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { useUsage } from "../../state/usage.ts";
+import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
+import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import type { UsageRoutes } from "../../routes.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -49,11 +55,13 @@ import {
   useRefreshLimits,
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
+import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
@@ -99,23 +107,22 @@ function useIsFocused(): boolean {
 
 export function UsageScreen() {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
+  const isWrappedUnopened = useWrappedUnopened();
   const m = useMessages();
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const insets = useSafeArea(
-    ...(Platform.OS === "android"
-      ? (["left", "right", "bottom"] as const)
-      : (["left", "right"] as const)),
-  );
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(18);
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState<{
     readonly days: number;
     readonly window: ReturnType<typeof makeWindow>;
   } | null>(null);
   const showingLimits = view === "limits";
+  const accessPending = useAtomValue(usageAccessPendingAtom);
+  const loadsUsage = !showingLimits || accessPending;
   const resolvedWindowSelection =
-    !showingLimits && windowSelection === null
-      ? { days: 30, window: makeWindow(30) }
-      : windowSelection;
+    loadsUsage && windowSelection === null ? { days: 30, window: makeWindow(30) } : windowSelection;
   const windowDays = resolvedWindowSelection?.days ?? 30;
   const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
@@ -128,7 +135,15 @@ export function UsageScreen() {
     window,
     selectedEnvironmentIds,
     hiddenProviders,
-    !showingLimits,
+    loadsUsage,
+  );
+  const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
+    environment.accessRequests.map(({ instanceId, driver }) => ({
+      environmentId: environment.environmentId,
+      environmentLabel: environment.label,
+      instanceId,
+      driver,
+    })),
   );
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(selectedEnvironmentIds, isFocused && showingLimits);
@@ -205,6 +220,7 @@ export function UsageScreen() {
       id === null ? null : toggleUsageEnvironment(selected, environments, id),
     );
 
+  const symbolOf = useEnvironmentSymbol();
   const environmentFilter = {
     items: [
       {
@@ -216,6 +232,7 @@ export function UsageScreen() {
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
         title: environment.label,
+        systemImage: symbolOf(environment.environmentId),
         group: m(msg("Environments")),
         on: selectedEnvironmentIds?.has(environment.environmentId) ?? false,
       })),
@@ -264,6 +281,50 @@ export function UsageScreen() {
       </Text>,
     );
 
+  add(
+    "wrapped",
+    <View layout={{ paddingBottom: 12 }}>
+      <Pressable
+        onPress={() => navigation.navigate("Wrapped")}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingLeft: 16,
+          paddingRight: 16,
+          paddingTop: 14,
+          paddingBottom: 14,
+          gap: 12,
+        }}
+        style={{
+          background: theme.groupedCard,
+          cornerRadius: 24,
+          cornerCurve: "continuous",
+        }}
+      >
+        <View layout={{ flex: 1, gap: 2 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
+              {m(msg("Wrapped 2026"))}
+            </Text>
+            {isWrappedUnopened ? (
+              <View
+                layout={{ width: 8, height: 8 }}
+                style={{ background: theme.primary, cornerRadius: 4 }}
+              />
+            ) : null}
+          </View>
+          <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
+            {m(msg("See your year across connected machines"))}
+          </Text>
+        </View>
+        <Text fontSize={14} fontWeight="medium" color={theme.tertiary}>
+          ›
+        </Text>
+      </Pressable>
+    </View>,
+  );
+
   const viewBlock = useMemo(
     () => (
       <SegmentedControl
@@ -288,7 +349,9 @@ export function UsageScreen() {
 
   add("view", viewBlock);
 
-  if (showingLimits) {
+  if (accessPrompts.length > 0) {
+    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+  } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {
     add(
@@ -438,7 +501,7 @@ export function UsageScreen() {
           left: insets.left + 20,
           right: insets.right + 20,
           top: 8,
-          bottom: Platform.OS === "android" ? insets.bottom + 88 : 18,
+          bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
         {...(showingLimits || canReadDiagnostics
@@ -762,9 +825,9 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     },
     {
       label: m(msg("Cache savings")),
-      value: formatUsd(merged.costQuality.cacheSavingsUsd, locale),
+      value: formatCacheSavings(merged.costQuality, m, locale),
       detail:
-        merged.costUsd > 0
+        merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
           ? m(
               msg`${{
                 ratio: new Intl.NumberFormat(locale, {

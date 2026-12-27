@@ -1,16 +1,20 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {
   readonly fields: Readonly<Record<string, Schema.Top>>;
 } & Schema.Top;
 
-export interface ProviderEnvironmentField {
+/** A secret the provider reads from its environment in place of a sign-in. */
+export interface ProviderSignInKey {
   readonly name: string;
   readonly label: string;
   readonly description?: string;
-  readonly placeholder?: string;
-  readonly sensitive?: boolean;
+  readonly placeholder: string;
+  /** Names the choice to use it, such as "Use API key". */
+  readonly action: string;
+  /** Said while neither is set up, such as "Sign in, or use an API key." */
+  readonly choice: string;
 }
 
 export interface ProviderIcon {
@@ -39,7 +43,9 @@ export interface ProviderClientDefinition {
   /** Model-name family prefixes the provider's own icon already shows, e.g. "Claude ". */
   readonly modelFamilies?: ReadonlyArray<string>;
   readonly settingsSchema: ProviderSettingsSchema;
-  readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
+  readonly signInKey?: ProviderSignInKey;
+  /** Installs the provider's program in any terminal, where one command does. */
+  readonly installCommand?: string;
   readonly hasDefaultInstance?: boolean;
   readonly badgeLabel?: string;
   /** `false` lists the provider under Add provider's "Show more" instead of up front. */

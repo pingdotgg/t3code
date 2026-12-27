@@ -61,6 +61,7 @@ describe("buildProposedPlanMarkdownFilename", () => {
     ["# Café Résumé Plan\n", "cafe-resume-plan.md"],
     ["# 修复登录问题\n", "修复登录问题.md"],
     ["# Исправить вход\n", "исправить-вход.md"],
+    ["# Σχέδιο για τον Κόσμος\n", "σχέδιο-για-τον-κόσμος.md"],
   ])("keeps the readable title of %j", (markdown, filename) => {
     expect(buildProposedPlanMarkdownFilename(markdown)).toBe(filename);
   });

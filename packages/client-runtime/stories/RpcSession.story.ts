@@ -1,14 +1,17 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  type ServerConfig as ServerConfigType,
+} from "@t3tools/contracts/server";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
-  UsageLimitSourceId,
-  WS_METHODS,
   diffServerSettingsWire,
-  type ServerConfig as ServerConfigType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   KEYBINDINGS_DEFAULTS_DIGEST,
@@ -323,6 +326,59 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         Story.advance("1 millis"),
         Rpc.expectDirectClosed(host, { tag: "ConnectionTransientError", reason: "transport" }),
         Rpc.closeDirect(host),
+      );
+    },
+  );
+
+  it.effect(
+    "coalesces idle pings across staggered environments without losing suppression or timeout timing",
+    () => {
+      const hostA = Rpc.box("rpc-coalesce-a");
+      const hostB = Rpc.box("rpc-coalesce-b");
+      const hostC = Rpc.box("rpc-coalesce-c");
+
+      return Story.make({
+        name: "rpc-coalesced-pings",
+        hosts: [hostA, hostB, hostC],
+        connection: { pingInterval: "10 seconds" },
+      })(
+        Story.Client.registerBearer(hostA, { bearerToken: "token-a" }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+
+        Story.advance("4 seconds"),
+        Story.Client.registerBearer(hostB, { bearerToken: "token-b" }),
+        Story.Client.awaitConnected(hostB, { minGeneration: 1 }),
+
+        Story.advance("5500 millis"),
+        Story.Client.registerBearer(hostC, { bearerToken: "token-c" }),
+        Story.Client.awaitConnected(hostC, { minGeneration: 1 }),
+
+        Rpc.expectPings(hostA, 0),
+        Rpc.expectPings(hostB, 0),
+        Rpc.expectPings(hostC, 0),
+
+        Story.advance("500 millis"),
+        Rpc.expectPings(hostA, 1),
+        Rpc.expectPings(hostB, 1),
+        Rpc.expectPings(hostC, 0),
+
+        Story.advance("9500 millis"),
+        Rpc.expectPings(hostA, 2),
+        Rpc.expectPings(hostB, 2),
+        Rpc.expectPings(hostC, 1),
+
+        Story.advance("10 seconds"),
+        Rpc.expectPings(hostA, 3),
+        Rpc.expectPings(hostB, 3),
+        Rpc.expectPings(hostC, 2),
+
+        Story.Host.configure(hostB, "suppress automatic Pong", (h) => {
+          h.endpointBehavior(h.httpBaseUrl).suppressPong = true;
+        }),
+        Story.advance("14999 millis"),
+        Story.Client.awaitPhase(hostB, "connected"),
+        Story.advance("1 millis"),
+        Story.Client.awaitPhase(hostB, "backoff"),
       );
     },
   );
@@ -841,6 +897,124 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (c) => c.environment.label === "Recovered After Auth Error",
           (c) => expect(c.environmentThemes).toEqual(firstThemes),
         ),
+      );
+    },
+  );
+
+  it.effect(
+    "reuses cached ServerConfig via knownConfigDigest on reconnect, keeps live settingsPatched working, and tolerates old servers",
+    () => {
+      const host = Rpc.box("rpc-known-digest-host");
+      const initialSettings = { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true };
+      let emulateOldServer = false;
+      let nextServerTime = T0;
+      let currentProviders: ServerConfigType["providers"] = [TEST_PROVIDER];
+      const answers: Array<"snapshot" | "snapshotUnchanged"> = [];
+
+      return Story.make({
+        name: "rpc-known-config-digest",
+        hosts: [host],
+        connection: DELTA_OPTS,
+      })(
+        Story.Host.configure(host, "seed initial config", (h) => {
+          h.serverConfig = {
+            ...h.serverConfig,
+            keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+            providers: currentProviders,
+            settings: initialSettings,
+            serverTime: nextServerTime,
+          };
+        }),
+        Rpc.serveConfig(host, ({ config, input }) => {
+          const current: ServerConfigType = {
+            ...config,
+            providers: currentProviders,
+            serverTime: nextServerTime,
+          };
+          if (
+            !emulateOldServer &&
+            typeof input.knownConfigDigest === "string" &&
+            input.knownConfigDigest === serverConfigSnapshotDigest(current)
+          ) {
+            answers.push("snapshotUnchanged");
+            return serverConfigSnapshotUnchangedEvent(current);
+          }
+          answers.push("snapshot");
+          return Rpc.compactSnapshot(current, {
+            providers: current.providers,
+            settings: current.settings,
+          });
+        }),
+
+        Story.Client.registerBearer(host, { bearerToken: "digest-token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        Rpc.openDurableConfig(host, DELTA_OPTS),
+        Rpc.expectDurableConfig(
+          host,
+          "loads initial settings",
+          (c) => c.settings.defaultAutoPull === true,
+          (c) => expect(c.settings.defaultAutoPull).toBe(true),
+        ),
+        Story.advance("1 second"),
+
+        Story.Host.configure(host, "bump provider checkedAt and serverTime", () => {
+          nextServerTime = T1;
+          currentProviders = [{ ...TEST_PROVIDER, checkedAt: T1 }];
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 2 }),
+        Rpc.expectRequests(
+          host,
+          WS_METHODS.subscribeServerConfig,
+          "reconnect sends knownConfigDigest",
+          (reqs) => {
+            expect(reqs[0]!.payload).toMatchObject({
+              knownConfigDigest: expect.stringMatching(/^[0-9a-f]{16}$/),
+            });
+          },
+        ),
+        Rpc.expectSession(
+          host,
+          "expands snapshotUnchanged with fresh stamps",
+          ({ initialConfig }) => {
+            expect(answers).toEqual(["snapshot", "snapshotUnchanged"]);
+            expect(initialConfig.serverTime).toBe(T1);
+            expect(initialConfig.providers[0]?.checkedAt).toBe(T1);
+            expect(initialConfig.settings.defaultAutoPull).toBe(true);
+          },
+        ),
+        Rpc.sendConfig(host, {
+          chunks: [
+            {
+              version: 1,
+              type: "settingsPatched",
+              payload: diffServerSettingsWire(initialSettings, {
+                ...initialSettings,
+                sidebarAutoSettleOnMerge: false,
+              }),
+            },
+          ],
+        }),
+        Rpc.expectDurableConfig(
+          host,
+          "applies live settingsPatched after snapshotUnchanged",
+          (c) => c.settings.sidebarAutoSettleOnMerge === false,
+          (c) => expect(c.settings.sidebarAutoSettleOnMerge).toBe(false),
+        ),
+
+        Story.Host.configure(host, "emulate older server ignoring knownConfigDigest", () => {
+          emulateOldServer = true;
+        }),
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Story.advance("5 seconds"),
+        Story.Client.awaitConnected(host, { minGeneration: 3 }),
+        Rpc.expectSession(host, "accepts full snapshot from older server", ({ initialConfig }) => {
+          expect(answers).toEqual(["snapshot", "snapshotUnchanged", "snapshot"]);
+          expect(initialConfig.settings.defaultAutoPull).toBe(true);
+        }),
       );
     },
   );

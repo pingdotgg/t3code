@@ -3,7 +3,8 @@ import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 // The stack lets provider credentials through by this tag; @alchemy.run/axiom does not add it as
 // the Cloudflare, AWS and GitHub packages do, so the Axiom providers' Credentials would not type.
