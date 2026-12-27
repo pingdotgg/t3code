@@ -142,7 +142,7 @@ function ProviderModels(props: {
   if (provider === null) {
     return (
       <ModelsNotice
-        title={gt`This provider instance is no longer available on this device.`}
+        title={gt`This provider is no longer available on this device.`}
         description=""
       />
     );
