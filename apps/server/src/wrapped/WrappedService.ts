@@ -245,17 +245,25 @@ const make = Effect.gen(function* () {
     let earliestAt = Infinity;
     const days = new Map<
       number,
-      { at: number; counted: number; missed: number; items: Map<string, SpendTotal> }
+      {
+        at: number;
+        counted: number;
+        uncounted: Map<string, number>;
+        items: Map<string, SpendTotal>;
+      }
     >();
     const dayAt = (endedAt: number) => {
       const dayMs = Math.floor(endedAt / DAY_MS) * DAY_MS;
-      const day = days.get(dayMs) ?? { at: endedAt, counted: 0, missed: 0, items: new Map() };
+      const day = days.get(dayMs) ?? {
+        at: endedAt,
+        counted: 0,
+        uncounted: new Map(),
+        items: new Map(),
+      };
       day.at = Math.min(day.at, endedAt);
       days.set(dayMs, day);
       return day;
     };
-    const countsFrom = new Map<string | null, number>();
-    const uncounted: Array<{ readonly ranBy: string | null; readonly endedAt: number }> = [];
 
     for (const row of turnRows) {
       const endedAt = Date.parse(row.endedAt);
@@ -264,7 +272,9 @@ const make = Effect.gen(function* () {
       }
       if (rateTable === null || row.localCommand === 1) continue;
       if (row.usageStatus !== "complete") {
-        uncounted.push({ ranBy: row.ranBy, endedAt });
+        const { uncounted } = dayAt(endedAt);
+        const driver = row.ranBy ?? "";
+        uncounted.set(driver, (uncounted.get(driver) ?? 0) + 1);
         continue;
       }
       if (row.model === null) continue;
@@ -296,7 +306,6 @@ const make = Effect.gen(function* () {
       if (Number.isFinite(endedAt)) {
         const day = dayAt(endedAt);
         day.counted += 1;
-        countsFrom.set(row.ranBy, Math.min(countsFrom.get(row.ranBy) ?? Infinity, endedAt));
         addSpend(day.items, key, item);
         const dayMs = Math.floor(endedAt / DAY_MS) * DAY_MS;
         const dayKey = `${t}:${dayMs}`;
@@ -304,11 +313,6 @@ const make = Effect.gen(function* () {
         if (existingDay) existingDay.usd += usd;
         else dayTotals.set(dayKey, { t, dayMs, usd });
       }
-    }
-
-    // A provider with no counted turn has no start to date the period by.
-    for (const { ranBy, endedAt } of uncounted) {
-      if (endedAt < (countsFrom.get(ranBy) ?? 0)) dayAt(endedAt).missed += 1;
     }
 
     const spend: WrappedHistory["spend"] =
@@ -320,7 +324,12 @@ const make = Effect.gen(function* () {
             byDay: Array.from(dayTotals.values())
               .map(({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const)
               .filter(([, , usd]) => usd > 0),
-            days: Array.from(days.values(), (day) => ({ ...day, items: spendItems(day.items) })),
+            days: Array.from(days.values(), ({ at, counted, uncounted, items }) => ({
+              at,
+              counted,
+              uncounted: Array.from(uncounted, ([d, turns]) => ({ d, turns })),
+              items: spendItems(items),
+            })),
           };
 
     const prompts = promptRows

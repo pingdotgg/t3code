@@ -1909,7 +1909,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
             </b>{" "}
             of your <Var>{format.dollars(machines.usd, locale)}</Var> in T3 Code.
           </T>
-        ) : (
+        ) : spend.recentUsd === undefined ? undefined : (
           <T>
             You spent at least{" "}
             <b>

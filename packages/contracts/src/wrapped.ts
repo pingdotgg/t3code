@@ -85,16 +85,16 @@ export const WrappedHistory = Schema.Struct({
         ),
       ),
       /**
-       * `items` by UTC day, to leave out days from before the machine's providers stored counts.
-       * `missed` turns have no counts and ran before their provider's first counted one.
+       * `items` by UTC day, to leave out days from before providers stored counts. `uncounted` has
+       * the turns without counts by provider: another machine may know when its counts began.
        */
       days: Schema.optionalKey(
         Schema.Array(
           Schema.Struct({
-            /** When the day's first counted or missed turn ended. */
+            /** When the day's first turn ended. */
             at: WrappedMillis,
             counted: NonNegativeInt,
-            missed: NonNegativeInt,
+            uncounted: Schema.Array(Schema.Struct({ d: Schema.String, turns: NonNegativeInt })),
             items: Schema.Array(WrappedSpendItem),
           }),
         ),

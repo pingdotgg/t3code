@@ -216,8 +216,9 @@ export interface WrappedReport {
     readonly models: ReadonlyArray<{ readonly model: WrappedModel; readonly usd: number }>;
     /** Everything beyond the top 3 models (including unlisted models). */
     readonly restUsd: number;
-    /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
-    readonly recentUsd: number;
+    /** What the compared days cost. Missing when the period leaves out some of it. */
+    readonly recentUsd?: number;
+    /** The place of all the compared days' counted spend among everyone's, if in the top 10%. */
     readonly topPercent?: number;
     /** Single highest-spend day across all machines. */
     readonly peakDay?: { readonly day: string; readonly usd: number };
@@ -645,21 +646,41 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
 }
 
 /**
- * The histories with spend only from when T3 Code really counted it. Providers began to store
- * counts at different times, so one early turn could date a period that lacks most of its spend.
- * It starts on the day from which counted turns outnumber missed ones the most, on all machines
- * together. `byDay` stays whole for the compared days.
+ * Providers began to store counts at different times, so spend starts on the day from which counted
+ * turns outnumber missed ones the most. Turns are missed before their machine first counted their
+ * provider, or always when only another machine has. `byDay` stays whole for the ranking.
  */
 export function withCountedSpend(
   histories: ReadonlyArray<WrappedHistory>,
 ): ReadonlyArray<WrappedHistory> {
-  const turnsByDay = new Map<number, number>();
+  const machines: Array<{
+    readonly days: NonNullable<NonNullable<WrappedHistory["spend"]>["days"]>;
+    readonly countsFrom: ReadonlyMap<string, number>;
+  }> = [];
+  const countedAnywhere = new Set<string>();
   for (const { spend } of histories) {
     if (!spend) continue;
     // An older server does not say what it missed, and its spend cannot be cut to a period.
     if (!spend.days) return histories;
-    for (const { at, counted, missed } of spend.days) {
+    const countsFrom = new Map<string, number>();
+    for (const { at, items } of spend.days) {
       const day = Math.floor(at / DAY_MS);
+      for (const { d = "" } of items) {
+        countsFrom.set(d, Math.min(day, countsFrom.get(d) ?? Infinity));
+        countedAnywhere.add(d);
+      }
+    }
+    machines.push({ days: spend.days, countsFrom });
+  }
+  const turnsByDay = new Map<number, number>();
+  for (const { days, countsFrom } of machines) {
+    for (const { at, counted, uncounted } of days) {
+      const day = Math.floor(at / DAY_MS);
+      const missed = uncounted.reduce(
+        (total, { d, turns }) =>
+          countedAnywhere.has(d) && day < (countsFrom.get(d) ?? Infinity) ? total + turns : total,
+        0,
+      );
       turnsByDay.set(day, (turnsByDay.get(day) ?? 0) + counted - missed);
     }
   }
@@ -858,7 +879,9 @@ function spendReport(
   return {
     since: dayOf(sinceAt),
     until: Array.from(dailySpend.keys()).reduce((a, b) => (b > a ? b : a), dayOf(sinceAt)),
-    recentUsd,
+    ...(byDay.some(({ dayMs }) => dayMs >= COMPARED_FROM_MS && dayMs + DAY_MS <= sinceAt)
+      ? {}
+      : { recentUsd }),
     ...(place !== null && place <= 10 ? { topPercent: place } : {}),
     totalUsd,
     models: topModels,
