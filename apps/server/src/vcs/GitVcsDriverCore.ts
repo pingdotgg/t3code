@@ -6599,6 +6599,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
           const args = [
             ...(selection ? ["-c", "core.abbrev=no"] : []),
+            // The real index can still need a shared base that this commit would expire.
+            ...(selectionEnv
+              ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
+              : []),
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit",
