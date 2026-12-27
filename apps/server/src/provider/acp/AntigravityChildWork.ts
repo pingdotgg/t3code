@@ -1111,7 +1111,7 @@ interface SubagentTranscript {
   readonly model?: string | undefined;
 }
 
-/** agy names the model a session ran only on its `PLANNER_RESPONSE` transcript steps. */
+/** The model a session last replied with; the swarm roster has a newer one after a switch. */
 function latestPlannerModel(contents: string): string | undefined {
   const lines = contents.split("\n");
   for (let index = lines.length - 1; index >= 0; index -= 1) {
@@ -1148,13 +1148,18 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
         Math.floor(BATCH_TRANSCRIPT_BYTES / Math.max(1, children.length)),
       );
       const multiChild = children.length > 1;
+      const swarmMembers = await readDiskSwarmMembersByConversationId(
+        profileRoot,
+        input.rootSessionId,
+      );
       const perChild = await Promise.all(
         children.map(async (child, index) => {
+          const rosterModel = swarmMembers.get(child.conversationId)?.model;
           const raw = await readChildTranscriptRaw(profileRoot, child, byteCap).catch(
             () => undefined,
           );
           if (raw === undefined || raw.contents.length === 0)
-            return { entries: [], model: undefined };
+            return { entries: [], model: rosterModel };
           const launch = launches[index];
           // Prefix even a lone child, so its item ids hold when a sibling appears later.
           const entries = transcriptToSubagentEntries(raw.contents, {
@@ -1164,7 +1169,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
             finalize: input.finalize,
             truncated: raw.truncated,
           }).map((entry) => ({ ...entry, childKey: child.conversationId }));
-          return { entries, model: latestPlannerModel(raw.contents) };
+          return { entries, model: rosterModel ?? latestPlannerModel(raw.contents) };
         }),
       );
       // A batch's children share one subagent record, so it names a model only when they agree.
@@ -1500,6 +1505,7 @@ const decodeSwarmRoster = Schema.decodeUnknownOption(
             desired_state: Schema.optional(Schema.String),
             phase: Schema.optional(Schema.String),
             wake_mode: Schema.optional(Schema.String),
+            applied_model: Schema.optional(Schema.String),
           }),
         ),
       ),
@@ -1514,6 +1520,7 @@ interface DiskSwarmMember {
   readonly parked: boolean;
   readonly stopped: boolean;
   readonly working: boolean;
+  readonly model: string | undefined;
 }
 
 const BACKGROUND_TASK_STARTED = /^Tool is running as a background task with task id: (\S+)$/mu;
@@ -1619,7 +1626,8 @@ async function readDiskSwarmMembersByConversationId(
       member.wake_mode === "working" &&
       (member.desired_state === undefined || member.desired_state === "RUNNING") &&
       (member.phase === undefined || member.phase === "RUNNING");
-    byConversation.set(convId, { name, role, killed, parked, stopped, working });
+    const model = member.applied_model?.trim() || undefined;
+    byConversation.set(convId, { name, role, killed, parked, stopped, working, model });
   }
   return byConversation;
 }
@@ -1958,6 +1966,8 @@ interface AntigravityChildrenAtWork {
   readonly parked: ReadonlyArray<string>;
   readonly ended: ReadonlyArray<string>;
   readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
+  /** Roster model of each launch whose swarm workers all run the same one. */
+  readonly models?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -2017,6 +2027,11 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           const launch = detachedLaunchCall(message, input.rootSessionId);
           return launch !== undefined && input.toolCallIds.includes(launch.id) ? [launch.id] : [];
         });
+      const workerModels = new Map<string, Set<string | undefined>>();
+      const rememberModel = (taskId: string, member: DiskSwarmMember | undefined) => {
+        if (member === undefined) return;
+        workerModels.set(taskId, (workerModels.get(taskId) ?? new Set()).add(member.model));
+      };
       const directIds = new Set(
         [...taskIdsByChildSessionId.values()]
           .flat()
@@ -2034,7 +2049,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           launchLookups -= 1;
           direct.push(...launchTaskIds(await readInbox(profileRoot, childId).catch(() => [])));
         }
-        for (const taskId of direct) ended.add(taskId);
+        for (const taskId of direct) {
+          ended.add(taskId);
+          rememberModel(taskId, swarmMembers.get(childId));
+        }
       };
       const parkedTaskIds = new Set(input.parkedTaskIds);
       const childIds = new Set<string>();
@@ -2109,6 +2127,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
         }
         for (const taskId of direct) {
           if (swarmMember !== undefined) rememberWorker(taskId, childId);
+          rememberModel(taskId, swarmMember);
           matched.add(taskId);
         }
         if (swarmMember !== undefined && direct.length > 0) continue;
@@ -2128,8 +2147,13 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           )
             continue;
           if (swarmMember !== undefined) rememberWorker(launch.id, childId);
+          rememberModel(launch.id, swarmMember);
           matched.add(launch.id);
         }
+      }
+      const models = new Map<string, string>();
+      for (const [taskId, [model, ...others]] of workerModels) {
+        if (model !== undefined && others.length === 0) models.set(taskId, model);
       }
       // One launch can add several workers; the task is at work while any of them is.
       return {
@@ -2142,6 +2166,7 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
             (workerIds.get(taskId)?.every((id) => dead.has(id)) ?? true),
         ),
         ...(workerIds.size > 0 ? { workerIds } : {}),
+        ...(models.size > 0 ? { models } : {}),
       };
     };
     return yield* Effect.tryPromise({

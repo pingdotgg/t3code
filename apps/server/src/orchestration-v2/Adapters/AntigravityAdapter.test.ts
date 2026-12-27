@@ -222,7 +222,12 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
       "transcript.jsonl",
       `${lines.map((l) => encodeJson(l)).join("\n")}\n`,
     );
-  const writeMembers = (workerId: string, wakeMode: "working" | "mentions", name = "author") =>
+  const writeMembers = (
+    workerId: string,
+    wakeMode: "working" | "mentions",
+    name = "author",
+    appliedModel?: string,
+  ) =>
     writeJson(SESSION_ID, "swarm", "members.json", {
       title: "Swarm test",
       members: {
@@ -233,6 +238,7 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
           desired_state: "RUNNING",
           phase: "RUNNING",
           wake_mode: wakeMode,
+          applied_model: appliedModel,
         },
       },
     });
@@ -2912,6 +2918,21 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         const afterTurn1 = agy.harness.events().length;
         const turn2 = yield* agy.thread.startTurn("round 2");
+        // regression: #66830 a parked worker's row belongs to the ended run and has no follower.
+        yield* profile.writeMembers("worker-1", "mentions", "author", "gemini-test-switched");
+        yield* agy.send(
+          u.tc("call_swarm_model", "Run swarm", "other", "completed", {
+            action: "model",
+            name: "author",
+            model: "gemini-test-switched",
+          }),
+        );
+        const switched = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.model === "gemini-test-switched",
+        );
+        assert.deepInclude(switched.subagent, { status: "idle", parked: true });
+        assert.isTrue(switched.sessionScoped);
         yield* profile.writeTranscript("worker-1", [
           ...roundOneSteps,
           tStep(
