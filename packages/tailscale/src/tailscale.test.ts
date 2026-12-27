@@ -435,11 +435,17 @@ describe("tailscale", () => {
 
   // regression: #66883 - a name on this server's port may be another machine, so its route stays
   // as it is; the tailnet URL answering as this server, not a guess here, says whose it is.
-  it.effect.each(["http://nas.example:3773", "http://localhost:3773"])(
-    "manageTailscaleServe leaves a root route to %s as it is",
-    (root) =>
+  it.effect.each([
+    { root: "http://nas.example:3773", rival: false, kept: true },
+    { root: "http://localhost:3773", rival: true, kept: true },
+    { root: "http://localhost:3773", rival: false, kept: false },
+    { root: "http://localhost:3773", rival: true, holdsBothLoopbacks: true, kept: false },
+  ])(
+    "manageTailscaleServe keeps a root route that may be another app's: $root, $rival, $kept",
+    ({ root, rival, holdsBothLoopbacks = false, kept }) =>
       Effect.gen(function* () {
         const changes: Array<ReadonlyArray<string>> = [];
+        let probes = 0;
         const layer = Layer.mergeAll(
           layerMockSpawner((_command, args) => {
             if (args[0] === "status") return { stdout: tailscaleStatusJson };
@@ -455,20 +461,33 @@ describe("tailscale", () => {
             return { stdout: "" };
           }),
           Layer.mock(NetService.NetService, {
-            hasListenerOnHost: () => Effect.die("an ambiguous root is not probed"),
+            hasListenerOnHost: (_port, host) =>
+              Effect.sync(() => {
+                probes += 1;
+                return host === "::1" && rival;
+              }),
           }),
         );
 
         const scope = yield* Scope.make("sequential");
-        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
-          Scope.provide(scope),
-          Effect.provide(layer),
-        );
+        const published = yield* manageTailscaleServe({
+          localPort: 3773,
+          servePort: 8443,
+          holdsBothLoopbacks,
+        }).pipe(Scope.provide(scope), Effect.provide(layer));
+        const startupProbes = probes;
+        const startupChanges = [...changes];
         yield* TestClock.adjust(Duration.seconds(30));
-        yield* Scope.close(scope, Exit.void);
 
-        assert.isFalse(published);
-        assert.deepEqual(changes, []);
+        assert.equal(published, !kept);
+        assert.deepEqual(
+          startupChanges,
+          kept ? [] : [["serve", "--bg", "--https=8443", "http://127.0.0.1:3773"]],
+        );
+        // The idle repair never dials the other loopback address.
+        assert.equal(startupProbes, root.includes("localhost") ? 1 : 0);
+        if (kept) assert.equal(probes, startupProbes);
+        yield* Scope.close(scope, Exit.void);
       }),
   );
 

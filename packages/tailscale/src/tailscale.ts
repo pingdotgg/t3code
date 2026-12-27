@@ -797,14 +797,17 @@ const readTailscaleServeRootHolders = (
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
  * unclean exit leaves one), another live server or app, or an `unknown` one, both left alone.
- * `otherLoopback` settles a `localhost` or `[::]` route: the server holds that address too
- * (`ours`), or `probe` it for another app, a connection startup does not wait for.
+ * A `localhost` or `[::]` route is unknown too unless `ownsRival` is given: then the other
+ * loopback address is dialed, and it says whether a listener found there is this server.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (
+  function* <R = never>(
     servePort: number,
     target: { readonly host: string; readonly port: number },
-    otherLoopback?: "ours" | "probe",
+    ownsRival?: (rival: {
+      readonly host: string;
+      readonly port: number;
+    }) => Effect.Effect<boolean, never, R>,
   ) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
@@ -815,12 +818,13 @@ export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleSe
       holder.ours || holder.rival === undefined ? [] : [holder.rival],
     );
     if (rivals.length > 0) {
-      if (otherLoopback === undefined) return "unknown" as const;
-      if (otherLoopback === "ours") return "ours" as const;
-      const taken = yield* Effect.forEach(rivals, (rival) =>
-        net.hasListenerOnHost(rival.port, rival.host),
+      if (ownsRival === undefined) return "unknown" as const;
+      const ours = yield* Effect.forEach(rivals, (rival) =>
+        net
+          .hasListenerOnHost(rival.port, rival.host)
+          .pipe(Effect.flatMap((taken) => (taken ? ownsRival(rival) : Effect.succeed(true)))),
       );
-      return taken.includes(true) ? ("other" as const) : ("ours" as const);
+      return ours.includes(false) ? ("other" as const) : ("ours" as const);
     }
     const live = yield* Effect.forEach(holders, (holder) =>
       holder.ours || holder.loopback === undefined
@@ -865,6 +869,8 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   readonly localPort: number;
   readonly servePort: number;
   readonly localHost?: string;
+  /** The server is bound to `::` and so listens on 127.0.0.1 and ::1 alike. */
+  readonly holdsBothLoopbacks?: boolean;
 }): Effect.fn.Return<
   boolean,
   never,
@@ -883,16 +889,28 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const platform = yield* HostProcess.Platform;
   // A repair can publish after a failed startup. An interrupted publish may also have taken effect.
   let mayOwnRoute = false;
-  const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
-    Effect.tap((holder) =>
-      Effect.sync(() => {
-        if (holder !== "other" && holder !== "unknown") mayOwnRoute = true;
-      }),
+  const noteHolder = <E, R>(
+    read: Effect.Effect<"none" | "ours" | "dead" | "other" | "unknown", E, R>,
+  ) =>
+    read.pipe(
+      Effect.tap((holder) =>
+        Effect.sync(() => {
+          if (holder !== "other" && holder !== "unknown") mayOwnRoute = true;
+        }),
+      ),
+    );
+  const readHolder = noteHolder(readTailscaleServeRootHolder(route.servePort, target));
+  // Only startup dials the other loopback address; the repair leaves a `localhost` route alone.
+  const readStartupHolder = noteHolder(
+    readTailscaleServeRootHolder(route.servePort, target, () =>
+      Effect.succeed(input.holdsBothLoopbacks === true),
     ),
   );
   const configured = yield* Effect.acquireRelease(
     Effect.gen(function* () {
-      const holder = yield* readHolder.pipe(Effect.orElseSucceed(() => "unreadable" as const));
+      const holder = yield* readStartupHolder.pipe(
+        Effect.orElseSucceed(() => "unreadable" as const),
+      );
       if (holder === "other" || holder === "unreadable") {
         yield* Effect.logWarning(
           holder === "other"

@@ -33,6 +33,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as NetAddress from "effect/net/NetAddress";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -1256,6 +1257,9 @@ export const layerApplication = Layer.unwrap(
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),
+                holdsBothLoopbacks:
+                  NetAddress.isIpv6Address(address.address) &&
+                  NetAddress.isUnspecified(address.address),
               });
             }).pipe(
               Effect.onExit((exit) =>

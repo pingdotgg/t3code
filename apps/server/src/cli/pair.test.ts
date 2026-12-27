@@ -198,6 +198,8 @@ describe("t3 pair", () => {
     { route: "another app's port", proxy: "", host: "127.0.0.1" },
     { route: "another machine", proxy: "nas.example", host: "127.0.0.1" },
     { route: "localhost, taken on ::1", proxy: "localhost", host: "127.0.0.1", rival: "::1" },
+    { route: "localhost, taken on ::1, default bind", proxy: "localhost", rival: "::1" },
+    { route: "localhost, own on both", proxy: "localhost", host: "::", rival: "::1", published: 1 },
     { route: "localhost, own", proxy: "localhost", host: "0:0:0:0:0:0:0:1", published: 1 },
     { route: "[::], own", proxy: "[::]", host: "127.0.0.1", published: 1 },
   ])(
@@ -278,10 +280,7 @@ describe("t3 pair", () => {
                   Effect.provideService(HostProcess.Platform, "linux"),
                   Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
                     const url = new URL(String(input));
-                    // The runtime state may spell this server's address another way.
-                    if (url.port === new URL(origin).port) {
-                      return fetch(new URL(url.pathname, origin), init);
-                    }
+                    if (url.port === new URL(origin).port) return fetch(input, init);
                     throw new TypeError(`getaddrinfo ENOTFOUND ${url.hostname}`);
                   }),
                   Effect.exit,
@@ -297,10 +296,10 @@ describe("t3 pair", () => {
                 }
               }),
             rival ?? "127.0.0.1",
-            { ...testDescriptor, environmentId: "another-app" },
+            host === "::" ? testDescriptor : { ...testDescriptor, environmentId: "another-app" },
             rival === undefined ? 0 : Number(new URL(origin).port),
           ),
-        host === "127.0.0.1" ? host : "::1",
+        host === "0:0:0:0:0:0:0:1" ? "::1" : "127.0.0.1",
       ).pipe(Effect.provide(layerCliRuntime)),
   );
 

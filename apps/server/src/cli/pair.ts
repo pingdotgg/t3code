@@ -6,11 +6,7 @@ import {
 } from "@t3tools/contracts/environment";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  formatHostForUrl,
-  isWildcardHost,
-  normalizeHostname,
-} from "@t3tools/shared/hostClassification";
+import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
@@ -525,14 +521,21 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
         host: (localTarget.localHost ?? "127.0.0.1").replace(/^\[|\]$/gu, ""),
         port: localTarget.localPort,
       },
-      // A `localhost` or `[::]` root goes to an app on the other loopback address before this
-      // server, unless the server holds both or the tailnet URL above already answered as it.
-      existing._tag === "descriptor" ||
-        (input.target.state.devUrl === undefined &&
-          (input.target.state.host === undefined ||
-            normalizeHostname(input.target.state.host) === "::"))
-        ? "ours"
-        : "probe",
+      // A `localhost` or `[::]` root goes to a listener on the other loopback address before this
+      // server, so that listener has to answer as this environment, as a server bound to `::`
+      // does, unless the tailnet URL above already did.
+      (rival) =>
+        existing._tag === "descriptor"
+          ? Effect.succeed(true)
+          : probeEnvironmentDescriptor(
+              `http://${formatHostForUrl(rival.host)}:${String(rival.port)}`,
+            ).pipe(
+              Effect.map(
+                (probed) =>
+                  probed._tag === "descriptor" &&
+                  probed.descriptor.environmentId === input.target.descriptor.environmentId,
+              ),
+            ),
     ).pipe(Effect.mapError((cause) => new TailscaleUnavailableError({ cause })));
     // A root by any other name is this server's only when the tailnet URL answered as it.
     if (holder === "other" || (holder === "unknown" && existing._tag !== "descriptor")) {
