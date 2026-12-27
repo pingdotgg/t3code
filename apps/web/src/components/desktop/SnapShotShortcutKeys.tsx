@@ -11,12 +11,12 @@ export function SnapShotShortcutKeys({
 }) {
   const seenLabels = new Map<string, number>();
   return (
-    <KbdGroup>
+    <KbdGroup spaced dir="ltr">
       {snapShotShortcutKeyLabels(shortcut, platform).map((label) => {
         const seen = seenLabels.get(label) ?? 0;
         seenLabels.set(label, seen + 1);
         return (
-          <Kbd aria-hidden key={`${label}-${seen}`}>
+          <Kbd variant="keycap" aria-hidden key={`${label}-${seen}`}>
             {label}
           </Kbd>
         );

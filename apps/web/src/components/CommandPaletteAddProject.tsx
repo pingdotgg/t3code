@@ -11,7 +11,7 @@ import { T, useGT } from "gt-react";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { Button } from "./ui/button";
-import { Kbd, KbdGroup } from "./ui/kbd";
+import { KbdShortcut } from "./ui/kbd";
 import { PickerRowContent } from "./ui/picker-row-content";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -63,9 +63,7 @@ export function CommandPaletteSubmitButton(props: {
       label={props.tooltip}
     >
       <span>{props.label}</span>
-      <KbdGroup className="pointer-events-none -me-0.5">
-        <Kbd>{props.shortcutLabel}</Kbd>
-      </KbdGroup>
+      <KbdShortcut className="pointer-events-none -me-0.5">{props.shortcutLabel}</KbdShortcut>
     </SharedTooltipTrigger>
   );
 }

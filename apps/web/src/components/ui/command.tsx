@@ -28,7 +28,7 @@ import {
   renderWithCloseOnBack,
   usePopupActionsRef,
 } from "~/components/ui/open-popups";
-import { Kbd, KbdGroup } from "./kbd";
+import { KbdShortcut } from "./kbd";
 import { usePortalContainer } from "./portal-container";
 
 function CommandDialog<Payload>(props: CommandDialogPrimitive.Root.Props<Payload>) {
@@ -307,15 +307,9 @@ function CommandItem({
   );
 }
 
-function CommandShortcut({ className, children, ...props }: React.ComponentProps<"kbd">) {
-  // "Ctrl+Shift+N" and "⌘⇧N" become one key each; a trailing "+" is the plus key itself.
-  const keys = typeof children === "string" ? children.split(/\+(?!$)|(?<=[⌃⌥⇧⌘])/) : null;
+function CommandShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
   return (
-    <KbdGroup className={cn("ms-auto", className)} data-slot="command-shortcut" {...props}>
-      {keys
-        ? keys.map((key, index) => <Kbd key={index === keys.length - 1 ? "key" : key}>{key}</Kbd>)
-        : children}
-    </KbdGroup>
+    <KbdShortcut className={cn("ms-auto", className)} data-slot="command-shortcut" {...props} />
   );
 }
 
@@ -323,7 +317,7 @@ function CommandFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-[var(--command-content-inset)] py-2.5 font-medium text-sm text-muted-foreground [&_[data-slot=kbd-group]]:font-sans [&_[data-slot=kbd]]:bg-foreground/[0.08] [&_[data-slot=kbd]]:text-foreground [&_[data-slot=kbd]]:ring-0",
+        "relative flex items-center justify-between gap-2 rounded-b-[calc(var(--radius-2xl)-1px)] border-t border-foreground/[0.07] bg-foreground/[0.025] px-[var(--command-content-inset)] py-2.5 font-medium text-sm text-muted-foreground [&_[data-slot=kbd-group]]:font-sans",
         className,
       )}
       data-slot="command-footer"

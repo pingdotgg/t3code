@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
 import { Input, type InputProps } from "./input";
+import { KbdShortcut } from "./kbd";
 import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
@@ -332,16 +333,7 @@ function MenuSeparator({ className, ...props }: MenuPrimitive.Separator.Props) {
 }
 
 function MenuShortcut({ className, ...props }: React.ComponentProps<"kbd">) {
-  return (
-    <kbd
-      className={cn(
-        "ms-auto font-medium [font-family:system-ui] text-secondary-label text-xs tracking-wider",
-        className,
-      )}
-      data-slot="menu-shortcut"
-      {...props}
-    />
-  );
+  return <KbdShortcut className={cn("ms-auto", className)} data-slot="menu-shortcut" {...props} />;
 }
 
 // Trailing value on a menu row, such as the time a snooze preset wakes at.

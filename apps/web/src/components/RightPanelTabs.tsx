@@ -93,7 +93,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useSideThreadTabActions } from "~/components/chat/useSideThreadTabActions";
 import { Button } from "~/components/ui/button";
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
-import { Kbd } from "~/components/ui/kbd";
+import { KbdShortcut } from "~/components/ui/kbd";
 import {
   Menu,
   MenuItem,
@@ -608,7 +608,7 @@ function RightPanelEmptyState(props: {
                 >
                   {messages(action.label)}
                 </span>
-                <Kbd>{action.shortcut}</Kbd>
+                <KbdShortcut>{action.shortcut}</KbdShortcut>
               </button>
               {action.label === "Browser" && props.browserProfiles.length > 1 ? (
                 <Menu>

@@ -4,6 +4,7 @@ The newest change first, one line each. These lines appear in the sidebar's upda
 who installed Better T3, so write what a person will notice, in a few plain words. Leave out changes
 nobody sees. Don't reword a line once it is published: it would show up as new again.
 
+- Keyboard shortcuts use the same raised keys throughout the app
 - Your account menu matches the rest of the app
 - Settings is a full page
 - The Usage page has a new design

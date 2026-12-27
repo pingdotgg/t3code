@@ -10,7 +10,7 @@ import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { BetterT3Mark } from "../BetterT3Mark";
 import { T3AppIcon } from "../T3AppIcon";
 import { Button, InlineButton } from "../ui/button";
-import { Kbd } from "../ui/kbd";
+import { KbdShortcut } from "../ui/kbd";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSettingsSearchTarget } from "./settingsLayout";
@@ -162,7 +162,7 @@ export function AboutApps({
           note={
             isElectron && isMacPlatform(navigator.platform) ? (
               <T>
-                <Kbd>⇧⌘F</Kbd> switches to the standard interface and back.
+                <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
               </T>
             ) : undefined
           }
