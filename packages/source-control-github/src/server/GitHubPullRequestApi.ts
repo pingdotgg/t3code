@@ -678,6 +678,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly query?: string | undefined;
       readonly cursor?: ProviderListCursor | undefined;
       readonly filters?: PullRequestListFilters | undefined;
+      /** Whether search covers the repository, asked only when search finds nothing in it. */
+      readonly searchCovers?: Effect.Effect<boolean, GitHubPullRequestApiError> | undefined;
     }) => Effect.Effect<GitHubPullRequestListBatch, GitHubPullRequestApiError>;
 
     readonly searchPullRequests: (input: {
@@ -2653,7 +2655,12 @@ export const make = Effect.gen(function* () {
       const listed = read(true).pipe(
         Effect.matchEffect({
           onSuccess: (batch) =>
-            batch.items.length > 0 || !listingServes ? Effect.succeed(batch) : read(false),
+            batch.items.length > 0 || !listingServes
+              ? Effect.succeed(batch)
+              : (input.searchCovers ?? Effect.succeed(false)).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((covered) => (covered ? Effect.succeed(batch) : read(false))),
+                ),
           onFailure: (error) =>
             listingServes && isGitHubServerError(error) ? read(false) : Effect.fail(error),
         }),

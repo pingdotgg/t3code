@@ -564,12 +564,23 @@ export const make = Effect.gen(function* () {
       Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
 
   const sweep = Effect.fn("PullRequestSyncReactor.sweep")(function* (scope: "all" | "requested") {
+    if (scope === "requested" && pendingRequests.size === 0 && requested.size === 0) return;
     const threads = yield* projections.getThreadsWithPullRequests();
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
     const nowIso = DateTime.formatIso(now);
 
     const groups = new Map<string, Array<LinkEntry>>();
+    const groupsByProjectStack = new Map<string, Set<string>>();
+    const indexStackGroup = (projectId: string, stackKey: string, groupKey: string) => {
+      const composite = `${projectId}\0${stackKey}`;
+      let members = groupsByProjectStack.get(composite);
+      if (members === undefined) {
+        members = new Set();
+        groupsByProjectStack.set(composite, members);
+      }
+      members.add(groupKey);
+    };
     for (const thread of threads) {
       for (const link of visibleThreadPullRequests(thread.pullRequests ?? [])) {
         // Reads depend on the project's checkout and credentials, including their failures.
@@ -577,6 +588,9 @@ export const make = Effect.gen(function* () {
         const entries = groups.get(key) ?? [];
         entries.push({ thread, link });
         groups.set(key, entries);
+        if (link.stack !== null) {
+          indexStackGroup(thread.projectId, nativeStackKeyOf(link, link.stack), key);
+        }
       }
     }
 
@@ -746,19 +760,24 @@ export const make = Effect.gen(function* () {
         // Only flag siblings in the same project: different credentials can yield lists that never agree.
         if (fetched !== null) {
           const fetchedKey = nativeStackKeyOf(first.link, fetched);
-          for (const [siblingKey, siblingEntries] of groups) {
-            if (siblingKey === key) continue;
-            if (siblingEntries[0]!.thread.projectId !== first.thread.projectId) continue;
-            const readThisSweep = stacksReadThisSweep.get(siblingKey);
-            const stale = siblingEntries.some(({ link }) => {
-              const stack = readThisSweep === undefined ? link.stack : readThisSweep;
-              return (
-                stack !== null &&
-                nativeStackKeyOf(link, stack) === fetchedKey &&
-                !sameLayerNumbers(stack, fetched)
-              );
-            });
-            if (stale) retryStacks.add(siblingKey);
+          indexStackGroup(first.thread.projectId, fetchedKey, key);
+          const siblingKeys = groupsByProjectStack.get(`${first.thread.projectId}\0${fetchedKey}`);
+          if (siblingKeys !== undefined) {
+            for (const siblingKey of siblingKeys) {
+              if (siblingKey === key) continue;
+              const siblingEntries = groups.get(siblingKey);
+              if (siblingEntries === undefined) continue;
+              const readThisSweep = stacksReadThisSweep.get(siblingKey);
+              const stale = siblingEntries.some(({ link }) => {
+                const stack = readThisSweep === undefined ? link.stack : readThisSweep;
+                return (
+                  stack !== null &&
+                  nativeStackKeyOf(link, stack) === fetchedKey &&
+                  !sameLayerNumbers(stack, fetched)
+                );
+              });
+              if (stale) retryStacks.add(siblingKey);
+            }
           }
         }
       }

@@ -360,6 +360,29 @@ describe("Spec: Steering & Completion Races", () => {
     },
   );
 
+  it.effect("steers a promoted reply whose quoted response names a skill", () => {
+    const skillStory = Story.make({
+      name: "reply-quotes-skill",
+      providers: {
+        codex: {
+          driver: "codex",
+          needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+        },
+      },
+    });
+    const t1 = Thread.ref("reply-quotes-skill");
+    return skillStory(
+      Story.runningTurn(t1, "first"),
+      Story.when(
+        Thread.queue(t1, "[$review was blocked](t3-context://v1/response/response_m1) Why?"),
+      ),
+      Story.when(Thread.promoteQueued(t1, 0)),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {
@@ -534,6 +557,40 @@ describe("Spec: Thread Stop & Held Queues", () => {
       }),
     );
   });
+
+  it.effect.each(["new turn", "steering restart"] as const)(
+    "[#65727] Stop interrupts earlier background work during a %s",
+    (start) => {
+      const thread = Thread.ref("stop-during-start");
+      return story(
+        Story.runningTurn(thread, "start background work"),
+        ...(start === "new turn"
+          ? [
+              // A nested subagent can appear only in the provider's roster.
+              Story.emit(
+                Provider.backgroundTasks(thread, [{ taskId: "review", kind: "subagent" }]),
+              ),
+              Story.emit(Provider.turnCompleted(thread, { childTurnsContinue: true })),
+              Story.when(Thread.send(thread, "next")),
+            ]
+          : [
+              Story.emit(Provider.commandItem(thread, { id: "build", command: "vp build" })),
+              Story.when(Thread.restart(thread, "change direction")),
+              Story.turnInterrupts(thread),
+            ]),
+        Story.call(Provider.startTurn, { threadId: thread }),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        Story.runs(thread, start === "new turn" ? ["completed", "interrupted"] : ["interrupted"]),
+        // A send can claim the thread before the interrupt finishes clearing older work.
+        Story.when(Thread.send(thread, "follow-up")),
+        Story.succeed(Provider.interruptTurn),
+        Story.turnStarts(thread, /follow-up$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.shell(thread, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
+      );
+    },
+  );
 
   it.effect("prevents a stopped run from delegating new tasks even after it ends", () => {
     const t1 = Thread.ref("stopped-cannot-delegate");
@@ -753,6 +810,50 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
+  it.effect(
+    "queued automatic notifications do not trip the same-sender barrier for agent auto sends",
+    () => {
+      const target = Thread.ref("notice-same-sender-barrier");
+      const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+      return story(
+        Story.runningTurn(target, "first"),
+        Story.when(
+          Thread.queue(target, "launch completed", {
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "system", launchedThreadId: Thread.ref("launched-child") },
+              outcome: "completed",
+              summary: "Launched thread completed",
+            },
+          }),
+          Thread.queue(target, "Handoff succeeded.", {
+            createdBy: "agent",
+            creationSource: "server",
+            senderThreadId: target,
+            notification: {
+              source: { kind: "system" },
+              outcome: "updated",
+              summary: "Resumed thread",
+            },
+          }),
+        ),
+        Story.when(
+          Thread.send(target, "scheduled check", {
+            ...agent,
+            scheduledTaskId: ScheduledTaskId.make("task:agent-scheduled"),
+          }),
+        ),
+        Story.call(Provider.steerTurn, { threadId: target, text: /scheduled check$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.when(Thread.send(target, "same thread check", { ...agent, senderThreadId: target })),
+        Story.call(Provider.steerTurn, { threadId: target, text: /same thread check$/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(target, ["running", "queued", "queued"]),
+      );
+    },
+  );
+
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
@@ -791,20 +892,33 @@ describe("Regressions: Steering & Stop Safety", () => {
     );
   });
 
-  it.effect("[PR #16926] refuses a steer after Stop so a stopped run is never resurrected", () => {
+  it.effect("[PR #16926] refuses explicit steers after Stop and queues a composer steer", () => {
     const t1 = Thread.ref("no-steer-after-stop");
     return story(
       Story.runningTurn(t1, "first"),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
 
-      // Stop is already committed (interrupt in flight); steering the stopped run must be refused.
+      // Stop is already committed (interrupt in flight); explicit target-run and agent steers fail.
       Story.when(Thread.steer(t1, "too late")),
       Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+      Story.when(
+        Thread.send(t1, "agent too late", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          deliveryIntent: "steer",
+        }),
+      ),
+      Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+
+      // A user composer steer in the same window queues cleanly instead of failing.
+      Story.when(Thread.send(t1, "follow up after stop", { deliveryIntent: "steer" })),
+      Story.runs(t1, ["running", "queued"]),
 
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnInterrupted(t1)),
-      Story.runs(t1, ["interrupted"]),
+      Story.turnStarts(t1, "follow up after stop"),
+      Story.runs(t1, ["interrupted", "running"]),
     );
   });
 
@@ -1062,6 +1176,75 @@ describe("Regressions: Steering & Stop Safety", () => {
             ],
           );
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66535] a completion reported while a stopped turn's history is checked is kept",
+    () => {
+      const thread = Thread.ref("stopped-history-check");
+      const completed = Story.projection(thread, ({ providerTurns }) => {
+        assert.equal(providerTurns[0]?.status, "completed");
+        assert.isUndefined(providerTurns[0]?.promptDropped);
+      });
+      return Story.make({
+        name: "stopped-history-check",
+        providers: { codex: { scriptNativeTurnKept: true } },
+      })(
+        Story.runningTurn(thread, "first"),
+        Story.when(Thread.stop(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("3 seconds"),
+        Story.runs(thread, ["interrupted"]),
+        Story.when(Thread.send(thread, "second")),
+        Story.call(Provider.nativeTurnKept, { threadId: thread }),
+        Story.emit(Provider.turnCompleted(thread)),
+        completed,
+        Story.succeed(Provider.nativeTurnKept, false),
+        completed,
+        Story.turnStarts(thread, /second/),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#66630] stopped prompts found lost one start at a time do not strand the next",
+    () => {
+      const thread = Thread.ref("stopped-checkpoints");
+      const stop = [Story.when(Thread.stop(thread)), ...Story.turnInterrupts(thread)];
+      const read = Story.call(Provider.nativeTurnKept, { threadId: thread });
+      const kept = [read, Story.succeed(Provider.nativeTurnKept, true)];
+      const lost = [read, Story.succeed(Provider.nativeTurnKept, false)];
+      return Story.make({
+        name: "stopped-checkpoints",
+        providers: { codex: { scriptNativeTurnKept: true } },
+      })(
+        Story.runningTurn(thread, "first"),
+        stop,
+        Story.when(Thread.send(thread, "second")),
+        kept,
+        Story.turnStarts(thread, "second"),
+        stop,
+        Story.when(Thread.send(thread, "third")),
+        kept,
+        Story.turnStarts(thread, "third"),
+        stop,
+        Story.when(Thread.send(thread, "fourth")),
+        // Each start drops one prompt and stops at the next one still in native history.
+        lost,
+        kept,
+        lost,
+        kept,
+        lost,
+        Story.when(Thread.queue(thread, "fifth")),
+        Story.turnStarts(thread, /fourth$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "fifth"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["interrupted", "interrupted", "interrupted", "completed", "completed"]),
       );
     },
   );
