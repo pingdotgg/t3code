@@ -2248,6 +2248,93 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("holds a steer until an automatic approval has been written to the agent", () =>
+    Effect.gen(function* () {
+      const writing = yield* Deferred.make<void>();
+      const written = yield* Deferred.make<void>();
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.5.28",
+        runtimeMode: "full-access",
+        runtime: (_index, runtimeInput) => {
+          const sent = runtimeInput.onOutgoingResponse;
+          Object.assign(runtimeInput, {
+            onOutgoingResponse: (requestId: string) =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(written)),
+                Effect.andThen(sent?.(requestId) ?? Effect.void),
+              ),
+          });
+          return { onPrompt: () => Effect.never };
+        },
+      });
+      const turn = yield* agy.thread.startTurn("work");
+      yield* agy.send(u.msg("Working."));
+      yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_read", kind: "read", title: "Read", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(writing);
+
+      const steer = yield* turn
+        .steer("Also check the second file")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      assert.lengthOf(agy.controller().prompts(), 1);
+
+      yield* Deferred.succeed(written, undefined);
+      yield* Fiber.join(steer);
+      assert.lengthOf(agy.controller().prompts(), 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("declines a waiting steer once the request turns out to need the user", () =>
+    Effect.gen(function* () {
+      const scanning = yield* Deferred.make<void>();
+      const finishScan = yield* Deferred.make<void>();
+      const armed = yield* Ref.make(false);
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.5.28",
+        runtimeMode: "approval-required",
+        runtime: { onPrompt: () => Effect.never },
+        flavorOverrides: {
+          subagentsOutlivingPrompt: () => Effect.succeed({ atWork: [], parked: [], ended: [] }),
+          outlivingSubagentsAtWork: () =>
+            Effect.gen(function* () {
+              if (yield* Ref.getAndSet(armed, false)) {
+                yield* Deferred.succeed(scanning, undefined);
+                yield* Deferred.await(finishScan);
+              }
+              return [];
+            }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("work");
+      yield* agy.send(u.msg("Working."));
+      yield* Ref.set(armed, true);
+      yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(scanning);
+      yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_edit", kind: "edit", title: "Edit", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      const steer = yield* turn
+        .steer("Also check the second file")
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.succeed(finishScan, undefined);
+
+      assert.equal((yield* Fiber.join(steer))._tag, "ProviderAdapterSteerDeclinedError");
+      assert.lengthOf(agy.controller().prompts(), 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("steers a continuation run that keeps working after its wake", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand(

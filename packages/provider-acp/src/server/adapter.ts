@@ -3142,6 +3142,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
+        let agentRequestsChanged = Deferred.makeUnsafe<void>();
+        // Wakes a waiting steer once a request is answered or turns out to need the user.
+        const noteAgentRequestsChanged = Effect.suspend(() => {
+          const changed = agentRequestsChanged;
+          agentRequestsChanged = Deferred.makeUnsafe<void>();
+          return Deferred.succeed(changed, undefined);
+        });
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
@@ -8160,6 +8167,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             context.steerBoundary?.onReplyResumed?.(permission);
                             yield* rearmDeferredFinalize(context);
                           }
+                          yield* noteAgentRequestsChanged;
                         }),
                       ).pipe(Effect.asVoid),
                   ),
@@ -8794,6 +8802,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
             return updated;
           });
+          yield* noteAgentRequestsChanged;
           yield* emitProviderEvent({
             type: "node.updated",
             driver,
@@ -8919,6 +8928,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
             return updated;
           });
+          yield* noteAgentRequestsChanged;
           yield* emitProviderEvent({
             type: "node.updated",
             driver,
@@ -13221,7 +13231,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             text,
             turnInput.message.attachments,
           );
-          const dispatch = yield* runtimeTransitionPermit.withPermit(
+          const dispatchSteer = runtimeTransitionPermit.withPermit(
             Effect.gen(function* () {
               const context = yield* Ref.get(activeTurn);
               if (
@@ -13253,19 +13263,26 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
               const dispatched = yield* Deferred.make<void, never>();
               let pendingSteer: PendingPromptSteer | undefined;
+              let answersSent: Effect.Effect<unknown> = Effect.void;
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
                   if (context.finalized || context.interrupted) return false;
-                  if (
-                    trackSteer &&
-                    ((yield* Ref.get(pendingRuntimeRequests)).size > 0 || agentRequests.size > 0)
-                  ) {
+                  if (trackSteer && (yield* Ref.get(pendingRuntimeRequests)).size > 0) {
                     return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                       driver,
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                     });
+                  }
+                  // An agent can refuse a prompt until the answers T3 Code gives by itself arrive.
+                  if (trackSteer && agentRequests.size > 0) {
+                    answersSent = Deferred.await(agentRequestsChanged);
+                    return "answering" as const;
+                  }
+                  if (trackSteer && (yield* Ref.get(nativeResponseAcknowledgements)).size > 0) {
+                    answersSent = awaitAdmittedNativeResponses;
+                    return "answering" as const;
                   }
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
                     context.nativeThreadId,
@@ -13486,10 +13503,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return true;
                 }),
               );
+              if (Option.contains(steered, "answering")) {
+                return {
+                  _tag: "Answering" as const,
+                  retry: Effect.raceFirst(answersSent, Deferred.await(context.completed)),
+                };
+              }
               if (!Option.contains(steered, true)) return undefined;
               const promptDispatched = context.promptDispatched;
               // The provider prompt lives on if its caller stops waiting for dispatch.
-              return yield* Effect.raceFirst(
+              const accepted = yield* Effect.raceFirst(
                 Deferred.await(dispatched).pipe(Effect.as(true)),
                 Deferred.await(context.completed).pipe(Effect.andThen(Deferred.isDone(dispatched))),
               ).pipe(
@@ -13515,9 +13538,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
                 Effect.forkIn(sessionScope),
               );
+              return { _tag: "Sent" as const, accepted };
             }),
           );
-          if (dispatch === undefined || !(yield* Fiber.join(dispatch))) {
+          let dispatch = yield* dispatchSteer;
+          // Waits without the permits, which the answers and Stop need.
+          while (dispatch?._tag === "Answering") {
+            yield* dispatch.retry;
+            dispatch = yield* dispatchSteer;
+          }
+          if (dispatch === undefined || !(yield* Fiber.join(dispatch.accepted))) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
               detail: `Provider turn ${turnInput.providerTurnId} ended before it could be steered.`,
