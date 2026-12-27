@@ -97,7 +97,7 @@ const MOCK_DIRS = new Set([
 
 // `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME =
@@ -112,17 +112,10 @@ const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
-const TEST_DIRS = new Set([
-  "__tests__",
-  "__test__",
-  "cypress",
-  "e2e",
-  "evals",
-  "spec",
-  "specs",
-  "test",
-  "tests",
-]);
+const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
+// Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
+const SPEC_DIRS = new Set(["spec", "specs"]);
+const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
 
 // .NET keeps tests in a project beside the code, such as `Shop.Tests/` or `Shop.Api.IntegrationTests/`.
 const DOTNET_TEST_DIR = /\.(?:[A-Z][A-Za-z0-9]*)?Tests?$/;
@@ -193,6 +186,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     CLASS_TEST_NAME.test(name) ||
     STANDALONE_JS_TEST.test(name) ||
     inDir(TEST_DIRS) ||
+    (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
     GRADLE_TEST_PATH.test(path) ||
     XCODE_TEST_PATH.test(path) ||
