@@ -37,6 +37,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import { resolveBoundEndpoints } from "../environment/DirectEndpoints.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -57,6 +58,7 @@ import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invo
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
+const DIRECT_PROBE_TIMEOUT = Duration.millis(1_000);
 // Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS = 5;
 const TAILSCALE_PROBE_RETRY_DELAY = Duration.seconds(1);
@@ -220,16 +222,6 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   }
 }
 
-const resolveDirectPairingBaseUrl = (
-  state: PersistedServerRuntimeState,
-  platform: NodeJS.Platform,
-): string =>
-  state.devUrl ??
-  resolveHeadlessConnectionString(state.host, state.port, {
-    privateNetworkOnly: state.privateNetworkOnly,
-    platform,
-  });
-
 export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotProxiableError>()(
   "DevServerNotProxiableError",
   { devUrl: Schema.String },
@@ -297,14 +289,15 @@ const GO_NOT_FOUND_BODY = "404 page not found\n";
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
+  timeout?: Duration.Duration,
 ) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
   "pair.probeEnvironmentDescriptor",
 )(
-  function* (baseUrl: string) {
+  function* (baseUrl: string, timeout: Duration.Duration = PAIR_PROBE_TIMEOUT) {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
     const response = yield* client.execute(request).pipe(
-      Effect.timeout(PAIR_PROBE_TIMEOUT),
+      Effect.timeout(timeout),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),
     );
     // Gateway errors identify stale proxy mappings that pairing may repair.
@@ -313,7 +306,7 @@ const probeEnvironmentDescriptor: (
     }
     if (response.status === 404) {
       const body = yield* response.text.pipe(
-        Effect.timeout(PAIR_PROBE_TIMEOUT),
+        Effect.timeout(timeout),
         Effect.orElseSucceed(() => ""),
       );
       return {
@@ -335,6 +328,45 @@ interface DiscoveredPairTarget {
   readonly state: PersistedServerRuntimeState;
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
+
+const resolveDirectPairingBaseUrl = Effect.fn("pair.resolveDirectPairingBaseUrl")(function* (
+  target: DiscoveredPairTarget,
+  platform: NodeJS.Platform,
+) {
+  const { state } = target;
+  if (state.devUrl) return state.devUrl;
+  const direct = resolveHeadlessConnectionString(state.host, state.port, {
+    privateNetworkOnly: state.privateNetworkOnly,
+    platform,
+  });
+  if (!isLoopbackHost(new URL(direct).hostname)) return direct;
+  if (target.variant === "dev") return direct;
+
+  // T3 Connect opens the port on private addresses while the main listener stays on loopback.
+  const networkInterfaces = yield* HostProcess.NetworkInterfaces;
+  const candidates = resolveBoundEndpoints({
+    platform,
+    host: "0.0.0.0",
+    port: state.port,
+    interfaces: networkInterfaces(),
+  }).toSorted((left, right) => Number(left.kind === "tailnet") - Number(right.kind === "tailnet"));
+  if (candidates.length === 0) return direct;
+
+  const origins = yield* Effect.forEach(
+    candidates,
+    (candidate) =>
+      probeEnvironmentDescriptor(candidate.httpBaseUrl, DIRECT_PROBE_TIMEOUT).pipe(
+        Effect.map((probed) =>
+          probed._tag === "descriptor" &&
+          probed.descriptor.environmentId === target.descriptor.environmentId
+            ? new URL(candidate.httpBaseUrl).origin
+            : undefined,
+        ),
+      ),
+    { concurrency: "unbounded" },
+  );
+  return origins.find((origin) => origin !== undefined) ?? direct;
+});
 
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
@@ -661,7 +693,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
       } else {
-        pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
+        pairingBaseUrl = yield* resolveDirectPairingBaseUrl(target, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           const upCommand = yield* resolveHostCliHint(
             "up",
