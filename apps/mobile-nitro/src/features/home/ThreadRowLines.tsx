@@ -204,11 +204,11 @@ export interface ThreadRowItemContent {
   readonly timeLabel: string;
 }
 
-function isTextItem(token: SidebarRowToken): boolean {
+function isTextItem(token: SidebarRowToken, content: ThreadRowItemContent): boolean {
   return (
     token.id === "title" ||
     token.id === "projectName" ||
-    (token.id === "environment" && token.form !== "compact") ||
+    (token.id === "environment" && (token.form !== "compact" || !content.environmentMachine)) ||
     (token.id === "branch" && token.form !== "compact")
   );
 }
@@ -308,15 +308,19 @@ export function renderThreadRowToken(
       );
     case "environment": {
       if (content.environmentLabel === null) return null;
-      const iconName = content.environmentMachine
-        ? MACHINE_SYMBOLS[content.environmentMachine]
-        : "desktopcomputer";
-      if (token.form === "compact") {
-        return <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />;
-      }
+      const icon = content.environmentMachine ? (
+        <Icon
+          name={MACHINE_SYMBOLS[content.environmentMachine]}
+          size={13}
+          color={tertiary}
+          opacity={opacity}
+        />
+      ) : null;
+      // Icon only needs an icon: without one, such as where a thread moves to, the name shows.
+      if (token.form === "compact" && icon !== null) return icon;
       return (
         <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name={iconName} size={13} color={tertiary} opacity={opacity} />
+          {icon}
           <Text
             fontSize={13}
             lineHeight={METADATA_LINE_HEIGHT}
@@ -545,10 +549,10 @@ export function ThreadRowLines(props: {
               : grows
                 ? FLEX_GROW_LAYOUT
                 : onTitleLine
-                  ? isTextItem(token)
+                  ? isTextItem(token, content)
                     ? TITLE_LINE_SHRINK_LAYOUT
                     : TITLE_LINE_NONE_LAYOUT
-                  : isTextItem(token)
+                  : isTextItem(token, content)
                     ? FLEX_SHRINK_LAYOUT
                     : FLEX_NONE_LAYOUT
           }
@@ -591,7 +595,7 @@ export function ThreadRowLines(props: {
                     {props.error.text}
                   </Text>
                   {renderItems(
-                    shown.filter((token) => !isTextItem(token) && token.id !== "spacer"),
+                    shown.filter((token) => !isTextItem(token, content) && token.id !== "spacer"),
                     isTitleLine,
                   )}
                 </>

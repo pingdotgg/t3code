@@ -4,6 +4,7 @@ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectIconColor } from "@t3tools/contracts/project";
 import { foldSearchText } from "@t3tools/shared/path";
+import { threadMovingLabel } from "../handoffRequest.ts";
 import {
   legacyThreadPullRequestKey,
   resolveThreadCurrentPullRequestLink,
@@ -109,6 +110,7 @@ type GroupMember = Pick<
   | "environmentId"
   | "projectId"
   | "modelSelection"
+  | "handoff"
   | "pullRequests"
   | "linkedPullRequest"
   | "branchPullRequest"
@@ -202,7 +204,12 @@ function groupDifferences<T extends GroupMember>(
   const pullRequest = pullRequestIdentity(first);
   const differs = (same: (thread: T) => boolean) => members.some((thread) => !same(thread));
   return DIFFERENCES[
-    (differs((t) => t.environmentId === first.environmentId) ? 1 : 0) |
+    // A moving thread shows its destination in place of its environment.
+    (differs(
+      (t) => t.environmentId === first.environmentId && threadMovingLabel(t.handoff) === null,
+    )
+      ? 1
+      : 0) |
       (differs(
         (t) =>
           t.modelSelection.model === first.modelSelection.model &&

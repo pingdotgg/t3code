@@ -1,5 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   createAtomCommandScheduler,
@@ -11,6 +18,37 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { vcsCommandConcurrency, vcsCommandScheduler } from "./vcsCommandScheduler.ts";
 import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
+
+/** The clones one environment lists. The stream stays open, so a value always reads as `waiting`. */
+type ProjectClones = Atom.Atom<
+  AsyncResult.AsyncResult<ReadonlyArray<ProjectCloneSnapshot>, unknown>
+>;
+
+/**
+ * Watches for a clone started after this call. The result resolves with the project's clone once it
+ * stops running, or null after five minutes. The server can reuse a project whose earlier clone is
+ * still listed, so the ones listed now do not count.
+ */
+export function watchProjectClones(registry: AtomRegistry.AtomRegistry, clones: ProjectClones) {
+  const listed = (result: Atom.Type<ProjectClones>) => AsyncResult.getOrElse(result, () => []);
+  const earlier = new Set(listed(registry.get(clones)).map((clone) => clone.startedAt));
+  return (projectId: ProjectId): Promise<ProjectCloneSnapshot | null> =>
+    AtomRegistry.toStream(registry, clones).pipe(
+      Stream.map((result) =>
+        listed(result).find(
+          (clone) =>
+            clone.projectId === projectId &&
+            clone.phase !== "running" &&
+            !earlier.has(clone.startedAt),
+        ),
+      ),
+      Stream.filter((clone) => clone !== undefined),
+      Stream.runHead,
+      Effect.timeoutOption("5 minutes"),
+      Effect.map((ended) => Option.getOrNull(Option.flatten(ended))),
+      Effect.runPromise,
+    );
+}
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,

@@ -1,7 +1,7 @@
+import { handoffProject } from "@t3tools/client-runtime/handoff-request";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadHandoffProjectChoice } from "@t3tools/contracts/rpc";
-import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { useGT } from "gt-react";
 import { useState } from "react";
 
@@ -26,26 +26,17 @@ export function useHandoffProject(
   const projects = useProjects();
   const cloneTargets = useAddProjectTargets(source, useLogicalProjectEnvironments(source, false));
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
-  const candidates =
-    needsProject && projectChoices
-      ? [
-          ...projectChoices,
-          ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
-        ]
-      : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
-  const matches = key && !projectChoices ? projectsWithRepository(synced, key) : [];
-  const project =
-    candidates.find(
-      (candidate) => picked?.environmentId === targetId && picked?.projectId === candidate.id,
-    ) ?? (matches.length === 1 ? matches[0] : undefined);
+  const { project, choices, missing } = handoffProject({
+    projects,
+    source,
+    targetId,
+    needsProject,
+    named: projectChoices,
+    picked,
+  });
 
   const clone =
-    needsProject &&
-    project === undefined &&
+    missing &&
     source !== null &&
     cloneTargets.some((target) => target.environmentId === targetId) &&
     targetId !== undefined
@@ -61,7 +52,7 @@ export function useHandoffProject(
     projectId: project?.id,
     clone,
     picker:
-      needsProject && candidates.length > 0 ? (
+      choices.length > 0 ? (
         <Select
           value={project?.id ?? null}
           disabled={disabled}
@@ -73,7 +64,7 @@ export function useHandoffProject(
             <SelectValue>{project?.title ?? gt`Choose a project`}</SelectValue>
           </SelectTrigger>
           <SelectPopup alignItemWithTrigger={false}>
-            {candidates.map((candidate) => (
+            {choices.map((candidate) => (
               <SelectItem key={candidate.id} value={candidate.id}>
                 {candidate.title} · {candidate.workspaceRoot}
               </SelectItem>

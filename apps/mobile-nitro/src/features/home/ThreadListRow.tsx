@@ -10,7 +10,16 @@ import {
   threadRuntimeCanArchive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  handoffMenuEntries,
+  handoffMenuTarget,
+  type HandoffTarget,
+  threadMovingLabel,
+} from "@t3tools/client-runtime/handoff-request";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -75,7 +84,7 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
-import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { readHandoffTargets, threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -833,6 +842,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
   const pr = threadPrBadge(thread);
+  const movingLabel = threadMovingLabel(thread.handoff, m);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -881,8 +891,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 color: prColor(theme, pr),
                 ...(live ? { onPress: () => live.onOpenPullRequest(pr) } : {}),
               },
-        environmentLabel: context.environmentLabel,
-        environmentMachine: context.machine,
+        environmentLabel: movingLabel ?? context.environmentLabel,
+        environmentMachine: movingLabel === null ? context.machine : undefined,
         agents: provider,
         subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
@@ -1032,6 +1042,8 @@ function defaultThreadCard(
   const card = threadCardStatus(thread, props.wokeAt, context);
   const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
+  const movingLabel = threadMovingLabel(thread.handoff, m);
+  const environmentLabel = movingLabel ?? context.environmentLabel;
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -1134,9 +1146,9 @@ function defaultThreadCard(
           >
             {error.text}
           </Text>
-        ) : context.environmentLabel !== null ? (
+        ) : environmentLabel !== null ? (
           <View layout={ENV_ROW_LAYOUT}>
-            {context.machine === undefined ? null : (
+            {movingLabel !== null || context.machine === undefined ? null : (
               <Icon
                 name={MACHINE_SYMBOLS[context.machine]}
                 size={13}
@@ -1152,7 +1164,7 @@ function defaultThreadCard(
               layout={FLEX_SHRINK_ONE_LAYOUT}
               style={fadeStyle}
             >
-              {context.environmentLabel}
+              {environmentLabel}
             </Text>
           </View>
         ) : (
@@ -1326,6 +1338,15 @@ function ThreadListRowView(props: ThreadRowData) {
     id: string,
     displayedPresets: RowSnoozePresets,
   ): void | Promise<boolean> => {
+    const handoffTarget = handoffMenuTarget(id);
+    if (handoffTarget !== undefined) {
+      navigation.push("ThreadHandoff", {
+        environmentId: thread.environmentId,
+        threadId: thread.id,
+        ...(handoffTarget === null ? {} : { target: handoffTarget }),
+      });
+      return;
+    }
     switch (id) {
       case "select":
         context.onStartMultiSelect(thread);
@@ -1406,12 +1427,6 @@ function ThreadListRowView(props: ThreadRowData) {
           mode: "project",
         });
         return;
-      case "continue-elsewhere":
-        navigation.push("ThreadHandoff", {
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        });
-        return;
       case "turn-into-project":
         void Actions.turnThreadIntoProject(thread);
         return;
@@ -1486,10 +1501,10 @@ function ThreadListRowView(props: ThreadRowData) {
       threadCanChangeProject(thread) &&
       thread.archivedAt === null;
     const canContinueElsewhere =
-      handoffPermitted &&
-      offersLinkedEnvironments(config) &&
-      thread.handoff?.state !== "departed" &&
-      thread.handoff?.state !== "departing";
+      handoffPermitted && offersLinkedEnvironments(config) && threadCanStartHandoff(thread.handoff);
+    const handoffTargets = canContinueElsewhere
+      ? readHandoffTargets(thread.environmentId)
+      : undefined;
     const canGroupThreads = canOperate && config?.settings.threadGroupsEnabled === true;
     const threadGroups = canGroupThreads
       ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
@@ -1508,6 +1523,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
       canMoveWorkspace,
       canContinueElsewhere,
+      handoffTargets,
       canTurnIntoProject:
         thread.lineage.sideChat !== true &&
         thread.worktreePath !== null &&
@@ -1658,6 +1674,7 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
+  const movingLabel = threadMovingLabel(thread.handoff, m);
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
@@ -1793,6 +1810,11 @@ function ThreadListRowView(props: ThreadRowData) {
               }
               style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
             />
+          )}
+          {movingLabel === null ? null : (
+            <Text fontSize={12} color={tone.tertiary} numberOfLines={1}>
+              {movingLabel}
+            </Text>
           )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
@@ -2001,6 +2023,8 @@ function threadRowMenu(input: {
   readonly canShareWithGuest: boolean;
   readonly canMoveWorkspace: boolean;
   readonly canContinueElsewhere: boolean;
+  /** The linked machines to name, if any. */
+  readonly handoffTargets: ReadonlyArray<HandoffTarget> | undefined;
   readonly canTurnIntoProject: boolean;
   readonly canGroupThreads: boolean;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
@@ -2169,14 +2193,9 @@ function threadRowMenu(input: {
   ];
   const handOff: RowMenuAction[] = [
     ...(input.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere",
-            title: m(msg("Continue on another machine")),
-            image: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
-          },
-        ]
+      ? handoffMenuEntries(input.handoffTargets, input.canShareWithGuest, m).map(
+          ({ id, label }) => ({ id, title: label, image: "arrow.up.right" }),
+        )
       : []),
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]

@@ -150,7 +150,7 @@ export function useThreadHandoffBannerItem(
         id,
         variant: "info",
         icon,
-        title: gt`Moving to ${{ machine }} when this turn ends`,
+        title: gt`Moving to ${{ machine }} once its work finishes`,
         description: gt`Sending a message keeps it here instead.`,
         actions: (
           <Button
@@ -161,7 +161,7 @@ export function useThreadHandoffBannerItem(
               setCancelling(true);
               void cancel({
                 environmentId: shell.environmentId,
-                input: { threadId: shell.id },
+                input: { threadId: shell.id, handoffId: handoff.handoffId },
               }).then((result) => {
                 setCancelling(false);
                 if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
@@ -181,7 +181,15 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        description: handoff.confirmingImport
+          ? gt`Setting it up there. You can work in other threads.`
+          : gt`Sending its conversation and files. You can work in other threads.`,
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

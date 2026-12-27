@@ -1,3 +1,5 @@
+import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
+import { watchProjectClones } from "@t3tools/client-runtime/state/source-control";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -85,9 +87,13 @@ import * as Cause from "effect/Cause";
 import * as Order from "effect/Order";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { cn } from "../../lib/cn";
-import { useProjects, useServerConfigs, waitForProject } from "../../state/entities";
+import {
+  readThreadShell,
+  useProjects,
+  useServerConfigs,
+  waitForProject,
+} from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
-import { waitForHandoffClone } from "../../state/projectClones";
 import { threadHandoffEnvironment } from "../../state/threadHandoff";
 import { threadHasQueuedMessages } from "../../state/use-thread-outbox";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -95,6 +101,7 @@ import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useEnvironmentConnection } from "../../state/presentation";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
@@ -1708,8 +1715,14 @@ export function AddProjectDestinationScreen(props: {
     setError(null);
     const handoff = props.handoff;
     const targetId = environment.environmentId;
+    const messaged = watchForMessages(() => (handoff ? readThreadShell(handoff) : null));
     const move = async (projectId: ProjectId) => {
       if (!handoff || !navigation.isFocused()) return;
+      const stays = messaged(m);
+      if (stays !== null) {
+        setError(stays);
+        return;
+      }
       if (threadHasQueuedMessages(scopedThreadKey(handoff.environmentId, handoff.threadId))) {
         setError(
           gt`A message is still waiting to send from this device. Send or discard it first.`,
@@ -1761,6 +1774,15 @@ export function AddProjectDestinationScreen(props: {
       setIsSubmitting(false);
       return;
     }
+    const cloneEnds = handoff
+      ? watchProjectClones(
+          appAtomRegistry,
+          sourceControlEnvironment.projectClones({
+            environmentId: environment.environmentId,
+            input: {},
+          }),
+        )
+      : null;
     const title = inferProjectTitleFromPath(resolved.path);
     const startResult = await startProjectClone({
       environmentId: environment.environmentId,
@@ -1778,8 +1800,8 @@ export function AddProjectDestinationScreen(props: {
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
-      if (handoff) {
-        const clone = await waitForHandoffClone(environment.environmentId, projectId);
+      if (cloneEnds) {
+        const clone = await cloneEnds(projectId);
         if (clone?.phase === "done") {
           setClonedProject(projectId);
           await move(projectId);
