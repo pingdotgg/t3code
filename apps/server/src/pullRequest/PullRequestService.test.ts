@@ -248,12 +248,15 @@ it.effect(
   "lists and reads pull requests of every repository a multi-repository project tracks",
   () =>
     Effect.gen(function* () {
-      const identityOf = (repository: string) =>
-        project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!;
+      // Clients learn a folder's mount path only from these replies. Every checkout on a host
+      // names it.
+      const identityOf = (repository: string) => ({
+        ...project({ id: "x", title: "x", workspaceRoot: "/x", repository }).repositoryIdentity!,
+        serverPath: "mount",
+      });
       const identities: Record<string, ReturnType<typeof identityOf>> = {
         "/ws/web": identityOf("acme/web"),
-        // Clients learn a folder's mount path only from these replies.
-        "/ws/api": { ...identityOf("acme/api"), serverPath: "mount" },
+        "/ws/api": identityOf("acme/api"),
       };
       const detailCwds: Array<string> = [];
       const service = yield* makeService({
