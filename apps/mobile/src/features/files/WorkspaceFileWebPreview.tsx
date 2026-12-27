@@ -92,11 +92,10 @@ function DocumentWebPreview(
 
   if (isPdfPreviewUri(props.uri)) {
     return (
-      <View
-        className="flex-1 bg-card"
-        style={{ paddingTop: headerInset, paddingBottom: bottomInset }}
-      >
-        <PdfPreview uri={props.uri} />
+      <View className="flex-1" style={{ paddingTop: headerInset }}>
+        <View className="flex-1 bg-card" style={{ paddingBottom: bottomInset }}>
+          <PdfPreview uri={props.uri} />
+        </View>
       </View>
     );
   }
