@@ -524,6 +524,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
 
+    const launchExitCode = yield* Ref.make<number | undefined>(undefined);
     const openSession = Effect.gen(function* () {
       const spawn = yield* isolateDeepSeekProbeHistory(
         input.settings.commandPath,
@@ -540,6 +541,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const authMethodsRef = yield* Ref.make<ReadonlyArray<AcpRegistryProbeAuthMethod>>([]);
       const authActionRef = yield* Ref.make<AcpRegistryUrlAuthAction | undefined>(undefined);
+      const initializedRef = yield* Ref.make(false);
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
@@ -563,7 +565,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
                 command: resolved.spawn.command,
                 args: resolved.spawn.args,
               }),
-            ),
+            ).pipe(Effect.andThen(Ref.set(initializedRef, true))),
           ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
         }).pipe(
           Layer.provide(
@@ -633,11 +635,22 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       });
       const startResult = yield* Effect.result(runtime.start());
       if (Result.isFailure(startResult)) {
-        return yield* acpRegistryProbeFailure(
-          startResult.failure,
+        const error = startResult.failure;
+        const failure = acpRegistryProbeFailure(
+          error,
           yield* Ref.get(authMethodsRef),
           yield* Ref.get(authActionRef),
         );
+        if (
+          failure.reason === "probe_failed" &&
+          error._tag === "AcpProcessExitedError" &&
+          error.code !== undefined &&
+          error.code !== 0 &&
+          !(yield* Ref.get(initializedRef))
+        ) {
+          yield* Ref.set(launchExitCode, error.code);
+        }
+        return yield* failure;
       }
       const started = startResult.success;
       // Agents that persist sessions (OpenCode) would otherwise keep one empty session per probe.
@@ -693,7 +706,43 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       }),
     );
     return yield* Effect.gen(function* () {
-      const session = yield* openSession;
+      const session = yield* openSession.pipe(
+        Effect.catchTags({
+          AcpRegistryOperationError: Effect.fnUntraced(function* (error) {
+            const { repairInstall } = resolved;
+            const exitCode = yield* Ref.get(launchExitCode);
+            if (repairInstall === undefined || exitCode === undefined) {
+              return yield* error;
+            }
+            yield* Effect.logWarning("Reinstalling an ACP Registry agent that failed to start.", {
+              agentId: input.settings.agentId,
+              reason: error.reason,
+              exitCode,
+            });
+            yield* repairInstall.pipe(
+              Effect.tapError((cause) =>
+                Effect.logWarning("Could not reinstall the ACP Registry agent.", {
+                  agentId: input.settings.agentId,
+                  reason: cause.reason,
+                  exitCode,
+                }),
+              ),
+              Effect.mapError(
+                (repairError) =>
+                  new AcpRegistryOperationError({
+                    ...error,
+                    message: error.message,
+                    cause: new AggregateError(
+                      [error, repairError],
+                      "ACP startup and repair failed",
+                    ),
+                  }),
+              ),
+            );
+            return yield* openSession;
+          }),
+        }),
+      );
       const result = {
         probe: acpRegistryProbeResult(
           input.instanceId,

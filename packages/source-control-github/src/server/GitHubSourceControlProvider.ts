@@ -498,6 +498,15 @@ const decodeRestPullRequest = Schema.decodeUnknownOption(
   }),
 );
 
+const decodeCreatedBase = Schema.decodeUnknownOption(
+  Schema.Struct({
+    base: Schema.Struct({
+      ref: Schema.String,
+      repo: Schema.Struct({ default_branch: Schema.String }),
+    }),
+  }),
+);
+
 /** Reshapes a REST pull request into the GraphQL node so both decode the same way. */
 function restPullRequestNode(entry: unknown) {
   const pr = Option.getOrNull(decodeRestPullRequest(entry));
@@ -1245,6 +1254,7 @@ export const make = Effect.gen(function* () {
       );
     }),
     createsDraftChangeRequests: true,
+    refusesDuplicateChangeRequests: true,
     createChangeRequest: Effect.fn("GitHubSourceControlProvider.createChangeRequest")(
       function* (input) {
         const locator = yield* resolveRepository(input);
@@ -1280,7 +1290,16 @@ export const make = Effect.gen(function* () {
         // The pull request is open now, so a reply that cannot be read must not fail this.
         const decoded = decodeJsonBody(response.body);
         const record = Result.isSuccess(decoded) ? restPullRequestRecord(decoded.success) : null;
-        return record === null ? undefined : toChangeRequest(record);
+        if (record === null) return undefined;
+        const base = Result.isSuccess(decoded)
+          ? Option.getOrUndefined(decodeCreatedBase(decoded.success))?.base
+          : undefined;
+        return {
+          ...toChangeRequest(record),
+          ...(base === undefined
+            ? {}
+            : { intoDefaultBranch: base.ref === base.repo.default_branch }),
+        };
       },
       (effect, input) =>
         effect.pipe(
@@ -1345,6 +1364,13 @@ export const make = Effect.gen(function* () {
           input.repository,
           (environment.GH_HOST ?? "github.com").toLowerCase(),
         );
+        if (locator === null && input.repository.includes("/")) {
+          const detail = "Repositories are named owner/name.";
+          return yield* failure(
+            detail,
+            new GitHubRepositoryLookupError({ userFacingDetail: detail }),
+          );
+        }
         // An organization's repository is created by the account Settings choose for its owner.
         const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           locator === null

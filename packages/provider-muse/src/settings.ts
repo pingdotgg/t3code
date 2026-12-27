@@ -12,9 +12,8 @@ export const MuseSettings = makeProviderSettingsSchema(
     ),
     binaryPath: makeBinaryPathSetting("muse").pipe(
       Schema.annotateKey({
-        title: "Binary path",
-        description:
-          "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
+        title: "Command",
+        description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: "muse", clearWhenEmpty: "omit" },
       }),
     ),

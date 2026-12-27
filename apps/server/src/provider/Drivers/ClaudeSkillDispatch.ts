@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
+import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 
@@ -24,16 +25,23 @@ export interface ClaudeSkillDispatch {
 /**
  * Mentions as inline `/name`, for Claude's Skill tool to load during the running turn. `undefined`
  * when the message needs its own turn: the tool refuses user-only skills, which only native
- * expansion runs, and Claude Code holds slash commands until the turn ends.
+ * expansion runs, and Claude Code holds slash commands until the turn ends. A skill named only in a
+ * quoted reply is not invoked and stays as written.
  */
 export function claudeSkillSteerText(
   text: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
 ): string | undefined {
+  const invoked = new Set(
+    Array.from(
+      userTextOfExpandedCitations(text).matchAll(SKILL_MENTION_PATTERN),
+      (match) => match[2],
+    ),
+  );
   let mentionsSkill = false;
   let mentionsUserOnlySkill = false;
   const steerText = text.replace(SKILL_MENTION_PATTERN, (match, lead: string, name: string) => {
-    const skill = skills.get(name);
+    const skill = invoked.has(name) ? skills.get(name) : undefined;
     if (!skill) return match;
     mentionsSkill = true;
     mentionsUserOnlySkill ||= skill.userInvocationOnly === true;
