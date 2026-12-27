@@ -39,7 +39,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
-import { ServePortOccupiedError } from "./pair.ts";
+import { ServePortOccupiedError, TailscaleOperatorRequiredError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@t3tools/shared/remote";
@@ -279,6 +279,7 @@ describe("t3 pair", () => {
       withDescriptorServer((origin) =>
         Effect.gen(function* () {
           const fetch = yield* FetchHttpClient.Fetch;
+          let routeName = "host-a.tail.ts.net";
           const spawner = ChildProcessSpawner.make((command) => {
             const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
             const refused = args[0] === "serve" && args[1] !== "status";
@@ -290,7 +291,7 @@ describe("t3 pair", () => {
                   ? JSON.stringify({
                       TCP: { "443": { HTTPS: true } },
                       Web: {
-                        "host-a.tail.ts.net:443": { Handlers: { "/": { Proxy: origin } } },
+                        [`${routeName}:443`]: { Handlers: { "/": { Proxy: origin } } },
                       },
                     })
                   : "";
@@ -327,20 +328,28 @@ describe("t3 pair", () => {
             }),
           });
 
-          const output = yield* captureStdout(
-            runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
-              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Effect.provideService(HostProcess.Platform, "linux"),
-              Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
-                if (String(input).startsWith(origin)) return fetch(input, init);
-                return new Response(null, { status: 503 });
-              }),
-              // The unreachable MagicDNS name may be probed again on a retry delay.
-              TestClock.withLive,
-            ),
+          const pair = runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(FetchHttpClient.Fetch, async (input, init) => {
+              if (String(input).startsWith(origin)) return fetch(input, init);
+              return new Response(null, { status: 503 });
+            }),
+            // The unreachable MagicDNS name may be probed again on a retry delay.
+            TestClock.withLive,
           );
+          const output = yield* captureStdout(pair);
 
           assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
+          assert.notInclude(output, "Tailscale Serve now maps");
+
+          // A route under the machine's former name does not serve the current one.
+          routeName = "former-name.tail.ts.net";
+          const exit = yield* Effect.exit(pair);
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            assert.instanceOf(Cause.squash(exit.cause), TailscaleOperatorRequiredError);
+          }
         }),
       ).pipe(Effect.provide(layerCliRuntime)),
   );
