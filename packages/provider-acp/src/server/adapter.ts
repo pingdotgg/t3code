@@ -162,9 +162,8 @@ import {
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   mayContainT3PromptInstructions,
-  startsWithT3PromptInstructions,
   stripT3PromptInstructions,
-  t3RuntimeSuffixStart,
+  t3UserTextRange,
   t3AcpInstructions,
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -2072,6 +2071,7 @@ interface ActiveAcpTurn {
   readonly startedAt: DateTime.Utc;
   readonly completed: Deferred.Deferred<void, never>;
   readonly itemOrdinals: Map<string, number>;
+  readonly contextDeferred?: true;
   readonly outgoingPrompt?: ReadonlyArray<EffectAcpSchema.ContentBlock> | undefined;
   appContextOffered?: ReadonlyMap<string, string> | undefined;
   readonly appContextCommittedSequence: Map<string, number>;
@@ -2668,21 +2668,20 @@ const shownOffset = (parts: UncutUserText["parts"], uncutOffset: number): number
   return shown;
 };
 
-/** Keep the display text's own unwrap when the cut left the envelope intact. */
 const unwrapLoadedUserText = (
   text: string,
   uncut: UncutUserText,
   atMessageEnd: boolean,
 ): string => {
-  if (!startsWithT3PromptInstructions(uncut.text)) {
-    // The cut can clip a quoted block or split a real one: judge on the uncut text, cut only the block.
-    const end = atMessageEnd ? t3RuntimeSuffixStart(uncut.text) : -1;
-    return end === -1 ? text : text.slice(0, shownOffset(uncut.parts, end));
-  }
-  const shown = stripT3PromptInstructions(text);
-  if (shown !== text) return shown;
-  const recovered = stripT3PromptInstructions(uncut.text);
-  return recovered === uncut.text ? shown : boundedContentText(recovered);
+  // The cut can clip a quoted block or split a real one, so only the uncut text can be judged.
+  const [start, end] = t3UserTextRange(uncut.text);
+  // No envelope: at most a runtime block follows the user's text.
+  if (start === 0) return atMessageEnd ? text.slice(0, shownOffset(uncut.parts, end)) : text;
+  const recovered = boundedContentText(uncut.text.slice(start, end));
+  if (recovered.length === end - start) return recovered;
+  // Chunks are cut one by one, so together they can show more, unless a cut left a hole.
+  const shown = text.slice(shownOffset(uncut.parts, start), shownOffset(uncut.parts, end));
+  return shown.length > recovered.length && uncut.text.startsWith(shown, start) ? shown : recovered;
 };
 
 /** Attachments split the user's text into runs; T3's envelope and runtime block each sit in one. */
@@ -3933,20 +3932,60 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           });
         });
 
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
-          Effect.suspend(() =>
-            Queue.offer(
-              events,
-              event.type === "provider_thread.updated"
-                ? {
-                    ...event,
-                    providerThread: withDeliveredInstructions(event.providerThread),
-                    // The settled run must keep reading until the goal's clear arrives.
-                    ...(event.providerThread.goal != null ? { pendingBackgroundWork: true } : {}),
-                  }
-                : event,
-            ),
-          ).pipe(Effect.asVoid);
+        const failedTurnKeepsCommand = (
+          detached: ReadonlyMap<string, ActiveAcpTurn>,
+          nativeThreadId: string | undefined,
+        ) =>
+          detached.entries().some(([toolCallId, owner]) => {
+            const tool = owner.tools.get(toolCallId);
+            return (
+              owner.finalizedStatus === "failed" &&
+              owner.nativeThreadId === nativeThreadId &&
+              tool !== undefined &&
+              isDetachableOpenPromptCommand(tool)
+            );
+          });
+        const emitProviderEvent = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ) {
+          if (event.type !== "provider_thread.updated") {
+            yield* Queue.offer(events, event);
+            return;
+          }
+          // The settled run must keep reading until the goal's clear, or the last row of a
+          // command its failed turn left running, arrives.
+          const keepsReading =
+            event.providerThread.goal != null ||
+            failedTurnKeepsCommand(
+              yield* Ref.get(detachedUnawaitedTools),
+              event.providerThread.nativeThreadRef?.nativeId ?? undefined,
+            );
+          yield* Queue.offer(events, {
+            ...event,
+            providerThread: withDeliveredInstructions(event.providerThread),
+            ...(keepsReading ? { pendingBackgroundWork: true } : {}),
+          });
+        });
+        /** Lets a failed run stop reading. Send it after the last row of the command it kept. */
+        const reportKeptCommandEnded = Effect.fnUntraced(function* (owner: ActiveAcpTurn) {
+          if (owner.finalizedStatus !== "failed") return;
+          const active = yield* Ref.get(activeTurn);
+          if (active !== null && !active.finalized) return;
+          const previous = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+            owner.nativeThreadId,
+          );
+          if (previous === undefined) return;
+          const providerThread: OrchestrationV2ProviderThread = {
+            ...previous,
+            // The settled turn's snapshot is still cached as active; no turn runs now.
+            ...(previous.status === "active" ? { status: "idle" as const } : {}),
+            updatedAt: yield* DateTime.now,
+          };
+          yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+            new Map(current).set(owner.nativeThreadId, providerThread),
+          );
+          yield* emitProviderEvent({ type: "provider_thread.updated", driver, providerThread });
+        });
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,
           context: ActiveAcpTurn | null,
@@ -4068,6 +4107,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (tool !== undefined && (status === "pending" || status === "running"))
               yield* emitTool(owner, tool, terminalStatus);
           }
+          for (const owner of new Set(owners.values())) yield* reportKeptCommandEnded(owner);
         });
         const clearStoppedBackgroundThreads = Effect.fnUntraced(function* (setIdle = false) {
           const terminatedAt = yield* DateTime.now;
@@ -7753,6 +7793,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   new Set(current).add(update.toolCallId),
                 );
               }
+            } else {
+              yield* reportKeptCommandEnded(owner);
             }
           }
           return { projected: true, detachedAwaitedEnded } as const;
@@ -10821,6 +10863,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           status,
           startedAt: context.startedAt,
           completedAt,
+          ...(context.contextDeferred === true ? { contextDeferred: true } : {}),
           ...(status === "running" || status === "pending"
             ? {}
             : {
@@ -10881,10 +10924,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const terminalizeOpenForegroundTools = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "completed" | "failed" = "completed",
-          options?: { readonly unstartedOnly?: boolean },
+          options?: { readonly unstartedOnly?: boolean; readonly keepsRunningCommands?: boolean },
         ) {
           for (const tool of context.tools.values()) {
             if (status === "completed" && context.unawaitedToolCallIds.has(tool.toolCallId)) {
+              continue;
+            }
+            if (options?.keepsRunningCommands === true && isDetachableOpenPromptCommand(tool)) {
               continue;
             }
             if (!acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }))
@@ -11974,7 +12020,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             resolveAttachmentPath: host.resolveAttachmentPath,
             resolveExtractedTextPath: host.resolveExtractedTextPath,
           });
-          const isNativeSlashCommand = SLASH_COMMAND_PATTERN.test(userText.trimStart());
+          // A name with a second slash reads as a path unless the session advertises it.
+          const firstWord = /^\/(\S+)/u.exec(userText.trimStart())?.[1]?.toLowerCase();
+          const isNativeSlashCommand =
+            SLASH_COMMAND_PATTERN.test(userText.trimStart()) ||
+            (firstWord !== undefined &&
+              (yield* SubscriptionRef.get(advertisedCommandNames))
+                .get(sessionId)
+                ?.has(firstWord) === true);
           const attachmentBlocks = yield* promptAttachmentBlocks(
             messageText,
             turnInput.message.attachments,
@@ -12325,8 +12378,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return;
                   }
+                  // The agent still takes prompts after these errors, and a restart ends its commands.
+                  const keepsRunningCommands =
+                    hiddenFailure?.threadDisposition === "reusable" &&
+                    (context.tools.values().some(isDetachableOpenPromptCommand) ||
+                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+                        commandsOnly: true,
+                      })));
                   // A blank reply left the session intact, and a restart ends its dev servers.
-                  if (hiddenFailure !== undefined && hiddenFailure.blankReply !== true) {
+                  if (
+                    hiddenFailure !== undefined &&
+                    hiddenFailure.blankReply !== true &&
+                    !keepsRunningCommands
+                  ) {
                     yield* requireRuntimeRestart;
                   }
                   const failure =
@@ -12347,11 +12411,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                   }
                   if (failure !== undefined) {
-                    yield* terminalizeOpenForegroundTools(context, "failed");
+                    if (keepsRunningCommands) {
+                      // The run decides whether to keep reading as soon as it sees the failure.
+                      yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
+                      yield* detachUnawaitedTools(context);
+                    }
+                    yield* terminalizeOpenForegroundTools(context, "failed", {
+                      keepsRunningCommands,
+                    });
                     // Unlike an RPC failure, the agent survives an idle error, so its
                     // background tools and subagents keep reporting to this run.
                     yield* finalizeTurn(context, "failed", failure, {
                       childTurnsContinue: hasSurvivingBackgroundWork(context),
+                      keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
                         : { threadDisposition: hiddenFailure.threadDisposition }),
@@ -12614,9 +12686,33 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 return wasRequested;
               }),
             );
+            // A session opened for this turn advertises its commands shortly after it opens.
+            const bareCommand = isContinuationTurn ? undefined : turnInput.bareCommand;
+            const bareCommandName = /^\/(\S+)/u.exec(bareCommand?.text.trimStart() ?? "")?.[1];
+            const runsBareCommand =
+              bareCommand !== undefined &&
+              bareCommandName !== undefined &&
+              Option.exists(
+                yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
+                  Stream.map((names) => names.get(requestedSessionId)),
+                  Stream.filter((names) => names !== undefined),
+                  Stream.runHead,
+                  Effect.timeoutOption(ACP_LOADED_COMMANDS_WAIT),
+                  Effect.map(Option.flatten),
+                ),
+                (names) => names.has(bareCommandName.toLowerCase()),
+              );
             const promptParts = isContinuationTurn
               ? null
-              : yield* resolvePromptParts(turnInput, requestedSessionId);
+              : yield* resolvePromptParts(
+                  runsBareCommand
+                    ? {
+                        ...turnInput,
+                        message: { ...turnInput.message, text: bareCommand.text, attachments: [] },
+                      }
+                    : turnInput,
+                  requestedSessionId,
+                );
             if (!isContinuationTurn) {
               const freshlyResumed = yield* Ref.modify(
                 resumedSessionAwaitingFirstPrompt,
@@ -12646,7 +12742,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }
               }
               // Before the turn is installed, so a failure leaves no active turn behind.
-              yield* turnInput.onPromptOffer ?? Effect.void;
+              yield* runsBareCommand
+                ? bareCommand.onSend
+                : (turnInput.onPromptOffer ?? Effect.void);
             }
             const startedAt = yield* DateTime.now;
             const nativeTurnId = `${requestedSessionId}:turn:${turnInput.providerTurnOrdinal}`;
@@ -12696,6 +12794,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               startedAt,
               completed,
               itemOrdinals: new Map(),
+              ...(runsBareCommand ? { contextDeferred: true as const } : {}),
               outgoingPrompt:
                 (yield* Ref.get(activeSessionSetup))?.initializeResult.protocolVersion === 2
                   ? promptParts?.prompt
