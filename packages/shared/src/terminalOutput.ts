@@ -43,7 +43,7 @@ const CONTROLS = new RegExp(
 );
 const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
 const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
-const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b]|[^\\r\\b${ESC}]+`, "gu");
+const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
 /** How far past a line's end the cursor can move. */
 const MAX_COLUMN = 256;
@@ -67,7 +67,6 @@ function foldLine(line: string, linePen: Pen) {
   let written = style;
   let column = 0;
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
-    const count = Math.max(1, Number(param));
     if (final === "m") {
       pen = applySgr(pen, token);
       style = penSgr(pen);
@@ -80,9 +79,10 @@ function foldLine(line: string, linePen: Pen) {
       }
     } else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
-    else if (final !== undefined) {
+    else if (token === "\t" || final !== undefined) {
+      const count = token === "\t" ? 8 - (column % 8) : Math.max(1, Number(param));
       const target =
-        final === "G" ? count - 1 : final === "C" ? column + count : Math.max(0, column - count);
+        final === "G" ? count - 1 : final === "D" ? Math.max(0, column - count) : column + count;
       column = Math.min(target, Math.max(characters.length, MAX_COLUMN));
     } else {
       for (let blank = characters.length; blank < column; blank += 1) {
@@ -131,10 +131,12 @@ function foldTerminalOutput(
     text += `${folded.text}\n`;
     pen = folded.pen;
   }
-  const folded = foldLine(last, pen);
+  // A split CRLF must not turn a plain tabbed line into a redraw.
+  const returned = last.endsWith("\r");
+  const folded = foldLine(returned ? last.slice(0, -1) : last, pen);
   return {
     text: text + folded.text,
-    pending: folded.cursor + pending,
+    pending: (returned ? "\r" : folded.cursor) + pending,
     linePen: pen,
   };
 }
