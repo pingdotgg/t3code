@@ -7,7 +7,6 @@ import {
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { DesktopCommandShortcut } from "@t3tools/contracts/ipc";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -18,6 +17,8 @@ import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
+  HTML_RENDER_KEY_PORT_PARAM,
+  isHtmlRenderKeyPort,
   isHtmlRenderSelectionScrolled,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
@@ -432,22 +433,6 @@ export function HtmlRenderDocument(props: {
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
     (config) => config?.keybindings,
   );
-  const onCommandShortcut = useEffectEvent((shortcut: DesktopCommandShortcut) => {
-    if (
-      pendingCite.current?.chord.code === shortcut.code &&
-      resolveShortcutCommand(shortcut, keybindings) === "chat.citeSelection"
-    ) {
-      pendingCite.current = null;
-      citeButtonRef.current?.click();
-    }
-  });
-  const canCite = !!props.onCite && selection !== null;
-  // macOS sends the toolbar no key-up for the letter while Command is held; the desktop app reports the real keys.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the desktop app's key reports while Cite is offered
-  useEffect(
-    () => (canCite ? window.desktopBridge?.onCommandShortcut?.(onCommandShortcut) : undefined),
-    [canCite],
-  );
   // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
   // otherwise type in the composer.
   const mac = isMacPlatform(navigator.platform);
@@ -591,13 +576,36 @@ export function HtmlRenderDocument(props: {
       setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
     }
   });
+  // macOS sends no key-up for a letter released while Command is held, so the toolbar cannot confirm
+  // a Command shortcut. The port carries real key presses that the page cannot forge.
+  const onPortKey = useEffectEvent((data: unknown) => {
+    const key = readHtmlRenderKeyDown(data);
+    if (
+      key &&
+      isShortcut(key) &&
+      resolveShortcutCommand(key, keybindings) === "chat.citeSelection"
+    ) {
+      pendingCite.current = null;
+      citeButtonRef.current?.click();
+    }
+  });
+  const awaitsKeyPort = useRef(
+    new URL(props.src, "http://localhost").searchParams.has(HTML_RENDER_KEY_PORT_PARAM),
+  );
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
     const onMessage = (event: MessageEvent) => {
-      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
+      if (event.source !== frame.contentWindow) return;
+      // Our script posts first. Any later port is the page's own, or a page it navigated to.
+      if (awaitsKeyPort.current) {
+        awaitsKeyPort.current = false;
+        const port = isHtmlRenderKeyPort(event.data) ? event.ports[0] : undefined;
+        if (port) port.onmessage = ({ data }) => onPortKey(data);
+      }
+      onFrameMessage(frame, event);
     };
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;

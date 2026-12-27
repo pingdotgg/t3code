@@ -151,6 +151,9 @@ describe("workspace page preview responses", () => {
       const rendered = HttpServerResponse.toWeb(yield* assetFileResponse(render));
       const ifNoneMatch = rendered.headers.get("etag")!;
       expect(yield* Effect.promise(() => rendered.text())).toBe(html + render.htmlRenderScript);
+      expect(yield* read({ ...render, htmlRenderFirstScript: "<script>0</script>" })).toBe(
+        `<!doctype html><script>0</script><html><body>☃</body></html>${render.htmlRenderScript}`,
+      );
       const revalidate = (asset: Parameters<typeof assetFileResponse>[0]) =>
         assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch });
       expect((yield* revalidate(render)).status).toBe(304);

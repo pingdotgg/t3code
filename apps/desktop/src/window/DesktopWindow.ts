@@ -31,7 +31,6 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
-  COMMAND_SHORTCUT_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -55,7 +54,6 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
-import { trackCommandShortcut } from "./CommandShortcut.ts";
 import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -1009,14 +1007,6 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
-    // The main page draws the pop-outs too, so it handles the shortcuts of every window.
-    const reportCommandShortcuts = (contents: Electron.WebContents) => {
-      if (environment.platform !== "darwin") return;
-      trackCommandShortcut(contents, (shortcut) => {
-        if (!window.isDestroyed()) window.webContents.send(COMMAND_SHORTCUT_CHANNEL, shortcut);
-      });
-    };
-    reportCommandShortcuts(window.webContents);
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
       // The app runs in this window's page. A covered or minimized page stops its frames,
@@ -1057,7 +1047,6 @@ export const make = Effect.gen(function* () {
         returnToDisplayAfterRestore(popout, readPopoutState);
       }
       popout.webContents.setWindowOpenHandler(openWebLink);
-      reportCommandShortcuts(popout.webContents);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
       popout.webContents.on("before-input-event", quitShortcutHandler);
       if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);

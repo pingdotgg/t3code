@@ -11,6 +11,7 @@ import {
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
+  KEY_PORT_METHOD,
   OPEN_IMAGE_METHOD,
   SELECTION_METHOD,
   THEME_FRAGMENT_KEY,
@@ -24,6 +25,7 @@ import {
   base as baseCss,
   bootstrap,
   escape,
+  keyPort,
   nativeOpenImage,
   selection,
   filePreviewScroll,
@@ -678,6 +680,37 @@ export function filePreviewRestoreScrollMessage(scroll: FilePreviewScroll) {
 export const HTML_RENDER_SELECTION_PARAM = "t3-selection";
 export const HTML_RENDER_SELECTION_SCRIPT = `<script>${selection}</script>`;
 export const HTML_RENDER_NATIVE_SELECTION_SCRIPT = `${selection}true;`;
+
+export const HTML_RENDER_KEY_PORT_PARAM = "t3-key-port";
+export const HTML_RENDER_KEY_PORT_SCRIPT = `<script>${keyPort}</script>`;
+
+export function isHtmlRenderKeyPort(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Record<string, unknown>).method === KEY_PORT_METHOD
+  );
+}
+
+/**
+ * Where a script runs before any script of the page without changing how the page is laid out: after
+ * the doctype, since a script in front of it would switch the page to quirks mode. `start` is the
+ * start of the file with one character per byte. Each step ends where the HTML parser ends it, or a
+ * page could hide its own script in what is skipped.
+ */
+export function htmlRenderFirstScriptOffset(start: string): number {
+  const skipped = /\s+|<!--(?:-?>|[\s\S]*?--!?>)|<\?[^>]*>/y;
+  let at = start.startsWith("\u00ef\u00bb\u00bf") ? 3 : 0;
+  for (;;) {
+    skipped.lastIndex = at;
+    const match = skipped.exec(start);
+    if (!match) break;
+    at += match[0].length;
+  }
+  const doctype = /<!doctype[^>]*>/iy;
+  doctype.lastIndex = at;
+  return at + (doctype.exec(start)?.[0].length ?? 0);
+}
 
 export function readHtmlRenderSelection(data: unknown) {
   if (typeof data !== "object" || data === null) return undefined;

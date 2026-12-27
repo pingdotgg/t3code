@@ -16,8 +16,11 @@ import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_KEY_PORT_PARAM,
+  HTML_RENDER_KEY_PORT_SCRIPT,
   HTML_RENDER_SELECTION_PARAM,
   HTML_RENDER_SELECTION_SCRIPT,
+  htmlRenderFirstScriptOffset,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
@@ -282,6 +285,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     readonly renderIntent?: "mcp-app" | "file-preview";
     readonly mcpAppDocumentProof?: string;
     readonly htmlRenderScript?: string;
+    readonly htmlRenderFirstScript?: string;
   },
   rangeHeader?: string,
   ifRangeHeader?: string,
@@ -339,6 +343,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       );
     }
   }
+  const firstScript = asset.htmlRenderFirstScript ?? "";
   if (
     asset.htmlRenderScript &&
     !asset.download &&
@@ -349,7 +354,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     const modifiedAt = Option.getOrUndefined(info.mtime);
     if (modifiedAt !== undefined) {
       // The page is the file plus the script, so a T3 update that changes the script must miss.
-      const scriptHash = Hash.string(asset.htmlRenderScript).toString(16);
+      const scriptHash = Hash.string(firstScript + asset.htmlRenderScript).toString(16);
       headers.ETag = weakFileEtag(info.size, modifiedAt.getTime(), `${scriptHash}-`);
     }
     if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
@@ -361,10 +366,21 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     if (method === "HEAD") {
       return HttpServerResponse.stream(Stream.empty, { status: 200, headers });
     }
+    let started = firstScript === "";
     return HttpServerResponse.stream(
-      fs
-        .stream(asset.path)
-        .pipe(Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript)))),
+      fs.stream(asset.path).pipe(
+        Stream.map((chunk) => {
+          if (started) return chunk;
+          started = true;
+          const at = htmlRenderFirstScriptOffset(Buffer.from(chunk).toString("latin1"));
+          return Buffer.concat([
+            chunk.subarray(0, at),
+            Buffer.from(firstScript),
+            chunk.subarray(at),
+          ]);
+        }),
+        Stream.concat(Stream.make(new TextEncoder().encode(asset.htmlRenderScript))),
+      ),
       { headers },
     );
   }
@@ -917,6 +933,9 @@ export const layerAssetRoute = HttpRouter.add(
     return yield* assetFileResponse(
       {
         ...asset,
+        htmlRenderFirstScript: url.value.searchParams.has(HTML_RENDER_KEY_PORT_PARAM)
+          ? HTML_RENDER_KEY_PORT_SCRIPT
+          : "",
         htmlRenderScript:
           (url.value.searchParams.has(HTML_RENDER_FULLSCREEN_PARAM)
             ? HTML_RENDER_ESCAPE_SCRIPT

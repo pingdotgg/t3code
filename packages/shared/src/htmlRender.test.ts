@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   htmlRenderFrameHeight,
+  htmlRenderFirstScriptOffset,
   htmlRenderFitHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -191,4 +192,15 @@ describe("htmlRenderFromToolItem", () => {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
   });
+});
+
+it.each([
+  ["<!doctype html>", "<head><script>page()</script>"],
+  ["\u00ef\u00bb\u00bf \n<!-- a > b --><!DOCTYPE html>", "<html>"],
+  ["<!-->", "<script>page()</script>--><!doctype html>"],
+  ["<!-- a --!>", "<script>page()</script><!-- b --><!doctype html>"],
+  ["", "<!-- unclosed <script>page()</script>"],
+  ["", "<html><script>page()</script>"],
+])("puts the first script before any script of the page: %s", (before, after) => {
+  expect(htmlRenderFirstScriptOffset(before + after)).toBe(before.length);
 });
