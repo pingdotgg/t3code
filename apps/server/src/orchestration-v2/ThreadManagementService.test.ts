@@ -1570,7 +1570,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
         Effect.gen(function* () {
           const childStop = yield* receipts.getByCommandId(CommandId.make(`stop:stop:${childId}`));
           const nestedStop = yield* receipts.getByCommandId(
-            CommandId.make(`stop:stop-finished:${nestedId}:0`),
+            CommandId.make(`stop:stop:nested-remote`),
           );
           sent.push({
             command,
@@ -1587,7 +1587,11 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
         nestedRemoteStopped: false,
       },
       {
-        command: { type: "delegated_task.remote.stop", taskIds: ["remote-new", "remote-old"] },
+        command: { type: "delegated_task.remote.stop", taskId: "remote-old" },
+        childStopped: true,
+      },
+      {
+        command: { type: "delegated_task.remote.stop", taskId: "remote-new" },
         childStopped: true,
       },
     ]);
@@ -1597,67 +1601,56 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
 );
 
 it.effect(
-  "a retried stopDelegatedTasks stops each remote task once, also one that finished in between",
+  "a stopDelegatedTasks retried after its events are pruned stops no remote task again",
   () =>
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
+      const startedAt = DateTime.add(now, { seconds: 1 });
       yield* sink.write({
         events: [
           threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
           delegatedTaskEvent("finished", now, { remoteChild: finishedRemoteChild }),
-          delegatedTaskEvent("running", now, {
+          delegatedTaskEvent("finishing", now, {
             remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
             status: "running",
             result: null,
-            startedAt: DateTime.add(now, { seconds: 1 }),
-            completedAt: null,
-          }),
-          delegatedTaskEvent("ended", now, {
-            remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
-            status: "running",
-            result: null,
-            startedAt: DateTime.add(now, { seconds: 2 }),
+            startedAt,
             completedAt: null,
           }),
         ],
       });
       const stop = { threadId: stopHistoryId, commandId: CommandId.make("stop") };
-      const failed = yield* threads
-        .stopDelegatedTasks({
-          ...stop,
-          remoteDispatch: (command) =>
-            command.type === "delegated_task.remote.complete" && command.taskId === "running"
-              ? Effect.fail(
-                  new Orchestrator.OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause: "The database was busy.",
-                  }),
-                )
-              : orchestrator.dispatch(command),
-        })
-        .pipe(Effect.exit);
-      expect(failed._tag).toBe("Failure");
-      yield* sink.write({
-        events: [
-          delegatedTaskEvent("running", now, {
-            remoteChild: finishedRemoteChild,
-            startedAt: DateTime.add(now, { seconds: 1 }),
+      yield* threads.stopDelegatedTasks({
+        ...stop,
+        remoteDispatch: (command) =>
+          Effect.gen(function* () {
+            // Its result lands after Stop read it as running.
+            if (command.type === "delegated_task.remote.complete") {
+              yield* sink
+                .write({
+                  events: [
+                    delegatedTaskEvent("finishing", now, {
+                      remoteChild: finishedRemoteChild,
+                      startedAt,
+                    }),
+                  ],
+                })
+                .pipe(Effect.orDie);
+            }
+            return yield* orchestrator.dispatch(command);
           }),
-        ],
       });
+      yield* sql`DELETE FROM orchestration_events`;
 
-      yield* threads.stopDelegatedTasks(stop);
       yield* threads.stopDelegatedTasks(stop);
       const { subagents } = yield* threads.getThreadRecords(stopHistoryId, ["subagents"]);
       expect(subagents.map((task) => [task.id, task.remoteChild?.stopCount])).toEqual([
         ["finished", 1],
-        ["running", 1],
-        // The first try ended this one, and its follower stops it there for that.
-        ["ended", undefined],
+        ["finishing", 1],
       ]);
     }).pipe(Effect.provide(makeLayer())),
 );

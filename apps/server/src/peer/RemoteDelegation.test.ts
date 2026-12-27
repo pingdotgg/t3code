@@ -2172,59 +2172,6 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a stop the box never answers does not delay the other finished tasks' stops", () =>
-  Effect.gen(function* () {
-    const nativeFetch = yield* FetchHttpClient.Fetch;
-    const unanswered = Promise.withResolvers<string | undefined>();
-    let sent = 0;
-    const fetch: typeof globalThis.fetch = async (input, init) => {
-      const body = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : "";
-      if (!body.includes("t3_thread_interrupt")) return nativeFetch(input, init);
-      sent += 1;
-      if (sent > 1) return nativeFetch(input, init);
-      unanswered.resolve(JSON.parse(body).params.arguments.runId);
-      return Promise.withResolvers<never>().promise;
-    };
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { thread, a } = yield* setupDelegation({ startRemote: true });
-        const delegated = yield* delegateToBox(a);
-        yield* Ref.set(thread.status, "completed");
-        yield* Deferred.succeed(thread.finished, undefined);
-        const task = yield* taskResult(a, delegated.taskId);
-        const now = yield* DateTime.now;
-        const copies = ["task-2", "task-3"].map((id) => NodeId.make(id));
-        yield* a.sink.write({
-          commandId: CommandId.make("command:seed:finished-tasks"),
-          events: copies.map((id) => ({
-            id: EventId.make(`event:seed:${id}`),
-            type: "subagent.updated" as const,
-            threadId: parentThreadId,
-            occurredAt: now,
-            payload: {
-              ...task!,
-              id,
-              remoteChild: { ...task!.remoteChild!, runId: RunId.make(id) },
-            },
-          })),
-        });
-        yield* a.threads.stopDelegatedTasks({
-          threadId: parentThreadId,
-          commandId: CommandId.make("command:stop:finished-tasks"),
-        });
-        const heldRunId = yield* Effect.promise(() => unanswered.promise);
-        const held = copies.find((id) => id === heldRunId) ?? delegated.taskId;
-        for (const taskId of [delegated.taskId, ...copies]) {
-          if (taskId !== held) yield* stoppedThere(a, taskId);
-        }
-      }),
-    ).pipe(
-      Effect.provide(NodeHttpServer.layerTest),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
-    );
-  }),
-);
-
 it.effect("a follow-up sent after the parent's own run ended is still a task", () =>
   Effect.scoped(
     Effect.gen(function* () {

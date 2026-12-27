@@ -13293,9 +13293,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
-   * Owes a stop to the threads there of remote tasks that already have their
-   * results. Only `remoteChild.stoppedThere` changes, so each result and its
-   * delivery stand; the followers send the stops and clear them.
+   * Owes a stop to the thread there of a remote task that already has its
+   * result. Only `remoteChild.stoppedThere` changes, so the result and its
+   * delivery stand; the follower sends the stop and clears it.
    */
   const dispatchRemoteDelegatedTaskStop = Effect.fn(
     "orchestrationV2.dispatch.remoteDelegatedTaskStop",
@@ -13307,24 +13307,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const { subagents } = yield* projectionStore
-      .getThreadRecords(command.parentThreadId, ["subagents"], { subagentIds: command.taskIds })
+      .getThreadRecords(command.parentThreadId, ["subagents"], { subagentIds: [command.taskId] })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
         ),
       );
-    const tasks = new Map(subagents.map((task) => [task.id, task]));
-    for (const taskId of command.taskIds) {
-      const task = tasks.get(taskId);
-      if (task?.origin !== "app_owned" || task.remoteChild === undefined || task.result === null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Delegated task ${taskId} is not a finished remote task of thread ${command.parentThreadId}.`,
-        });
-      }
-      yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
+    const task = subagents.find(
+      (candidate) =>
+        candidate.id === command.taskId &&
+        candidate.origin === "app_owned" &&
+        candidate.remoteChild !== undefined &&
+        candidate.result !== null,
+    );
+    if (task?.remoteChild === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Delegated task ${command.taskId} is not a finished remote task of thread ${command.parentThreadId}.`,
+      });
     }
+    yield* emitRemoteStopOwed(events, command, task, task.remoteChild);
   });
 
   const emitRemoteStopOwed = Effect.fn("orchestrationV2.dispatch.remoteStopOwed")(function* (
