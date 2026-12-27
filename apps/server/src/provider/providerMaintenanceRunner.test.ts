@@ -866,6 +866,21 @@ describe("providerMaintenanceRunner", () => {
       message: /Xcode license\. Please resolve this by running:\s+sudo xcodebuild -license accept$/,
       output: "sudo xcodebuild -license accept",
     },
+    {
+      name: "Homebrew error on stderr with its details on stdout",
+      stdout: "==> 1 Pinned formula\nopencode 2.0.25 -> 2.0.29\n",
+      stderr: [
+        "Error: Not upgrading 1 pinned package:",
+        "",
+        "This is a Tier 3 configuration:",
+        "  https://docs.brew.sh/Support-Tiers#tier-3",
+        "",
+      ].join("\n"),
+      code: 1,
+      message:
+        "Update command exited with code 1: Error: Not upgrading 1 pinned package: opencode 2.0.25 -> 2.0.29",
+      output: "==> 1 Pinned formula",
+    },
   ] as const)(
     "records command failure output in provider update state: $name",
     ({ stdout, stderr, code, message, output }) =>
