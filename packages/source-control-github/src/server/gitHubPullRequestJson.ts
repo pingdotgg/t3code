@@ -876,7 +876,8 @@ const countOf = (counts: StateCounts, ...states: ReadonlyArray<string>) =>
 /**
  * Whether no check of a pending rollup has started, told from GitHub's counts where the checks
  * themselves were not read. Draws the same line as `isWaitingCheck`: a pending commit status
- * counts as running. The counts cannot tell a run held for deployment reviewers from a queued one.
+ * counts as running. A WAITING run is mostly a deployment held for its reviewers, which the detail
+ * shows as needing a person, and the counts cannot tell it from one held by a rule, so it says no.
  */
 function hasOnlyWaitingChecks(
   contexts: CheckStateCounts | null | undefined,
@@ -887,12 +888,15 @@ function hasOnlyWaitingChecks(
   }
   const runs = contexts.checkRunCountsByState;
   const statuses = contexts.statusContextCountsByState;
-  if (countOf(runs, "IN_PROGRESS", "ACTION_REQUIRED") > 0 || countOf(statuses, "PENDING") > 0) {
+  if (
+    countOf(runs, "IN_PROGRESS", "ACTION_REQUIRED", "WAITING") > 0 ||
+    countOf(statuses, "PENDING") > 0
+  ) {
     return false;
   }
   return (
     missingRequiredCheck ||
-    countOf(runs, "QUEUED", "WAITING", "PENDING", "REQUESTED") > 0 ||
+    countOf(runs, "QUEUED", "PENDING", "REQUESTED") > 0 ||
     countOf(statuses, "EXPECTED") > 0
   );
 }
