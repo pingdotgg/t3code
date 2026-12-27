@@ -1838,8 +1838,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     controlPath === null && input.hasForwards
       ? yield* Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
-          return { cwd, config: yield* writeSshConfigWithoutForwards(cwd) };
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
+          const config = yield* writeSshConfigWithoutForwards(directory);
+          // ProxyJump hands -F on unquoted, so a path with a space must be relative. Otherwise keep
+          // the cwd, which relative paths in ProxyCommand and Match exec depend on.
+          return /\s/u.test(config) ? { config: "config", cwd: directory } : { config };
         }).pipe(
           Effect.provideService(Scope.Scope, scope),
           Effect.mapError(
@@ -1849,7 +1852,6 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         )
       : null;
   const directArgs = [
-    // ProxyJump passes this on unquoted, so it stays relative to the process's cwd.
     ...(forwardFree === null ? [] : ["-F", forwardFree.config]),
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
@@ -1933,7 +1935,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const child = yield* spawner
     .spawn(
       ChildProcess.make(sshCommand, args, {
-        ...(forwardFree === null ? {} : { cwd: forwardFree.cwd }),
+        ...(forwardFree?.cwd === undefined ? {} : { cwd: forwardFree.cwd }),
         env: childEnvironment,
         extendEnv: true,
         stdin,

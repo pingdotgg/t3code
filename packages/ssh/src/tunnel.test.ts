@@ -744,7 +744,7 @@ describe("ssh tunnel scripts", () => {
       yield* fs.makeDirectory(`${home}/.ssh/work hosts`, { recursive: true });
       yield* fs.writeFileString(
         `${home}/.ssh/config`,
-        'Include "work hosts/*"\nHost devbox\n  User developer\n  LocalForward 8080 127.0.0.1:8080\n',
+        'Include "work hosts/[!a-c]*"\nHost devbox\n  User developer\n  LocalForward 8080 127.0.0.1:8080\n',
       );
       yield* fs.writeFileString(
         `${home}/.ssh/work hosts/devbox`,
@@ -762,12 +762,10 @@ describe("ssh tunnel scripts", () => {
           }
           if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
           tunnelArgs = args;
-          assert(command._tag === "StandardCommand" && command.options.cwd !== undefined);
-          const { cwd } = command.options;
-          assert.isTrue(yield* fs.exists(`${cwd}/${args[args.indexOf("-F") + 1]}`));
-          const copies = yield* fs.readDirectory(cwd);
+          const directory = args[args.indexOf("-F") + 1]!.replace(/\/config$/u, "");
+          const copies = yield* fs.readDirectory(directory);
           tunnelConfig = (yield* Effect.forEach(copies, (copy) =>
-            fs.readFileString(`${cwd}/${copy}`),
+            fs.readFileString(`${directory}/${copy}`),
           )).join("\n");
           return makeRunningProcess(() => undefined);
         }).pipe(Effect.orDie),

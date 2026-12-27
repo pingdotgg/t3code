@@ -98,16 +98,21 @@ function globBytes(value: string): string {
 }
 
 // OpenSSH matches Include globs and Host patterns on UTF-8 bytes, so `?` consumes one byte.
-function globMatcher(pattern: string): (value: string) => boolean {
+// Only Include globs also have bracket expressions.
+function globMatcher(pattern: string, brackets = false): (value: string) => boolean {
   const regex = new RegExp(
-    `^${escapeRegex(globBytes(pattern)).replace(/\\\*/gu, "[^]*").replace(/\\\?/gu, ".")}$`,
+    `^${escapeRegex(globBytes(pattern)).replace(
+      brackets ? /\\\*|\\\?|\\\[(!|\\\^)?(.+?)\\\]/gu : /\\\*|\\\?/gu,
+      (token, negated?: string, set?: string) =>
+        token === "\\*" ? "[^]*" : token === "\\?" ? "." : `[${negated ? "^" : ""}${set}]`,
+    )}$`,
     "u",
   );
   return (value) => regex.test(globBytes(value));
 }
 
 function hasGlobWildcard(value: string): boolean {
-  return value.includes("*") || value.includes("?");
+  return value.includes("*") || value.includes("?") || value.includes("[");
 }
 
 interface IncludePath {
@@ -143,7 +148,7 @@ const expandGlob = Effect.fnUntraced(function* (
   const directoryIsGlob = hasGlobWildcard(directoryPattern);
   const directories = yield* expandGlob(directoryPattern);
 
-  const matches = globMatcher(basePattern);
+  const matches = globMatcher(basePattern, true);
   const matchedPaths: IncludePath[] = [];
   for (const { path: directory, type } of directories) {
     const kind = yield* resolveEntryType(fs, directory, type).pipe(
@@ -324,7 +329,7 @@ const MAX_INCLUDE_DEPTH = 16;
 
 /**
  * Copies the user's and the system's SSH config into `directory` without port forwards and returns
- * the file name to pass to `ssh -F`. OpenSSH has no option that ignores configured forwards but
+ * the file to pass to `ssh -F`. OpenSSH has no option that ignores configured forwards but
  * keeps a command-line `-L`, and Windows has no ControlMaster to add one through.
  */
 export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfigWithoutForwards")(
@@ -358,9 +363,13 @@ export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfi
             lines.push(line);
             continue;
           }
-          for (const pattern of parsed.args) {
+          for (const arg of parsed.args) {
+            const pattern = arg.replace(
+              /\$\{([^}]+)\}/gu,
+              (reference, name: string) => environment[name] ?? reference,
+            );
             // ssh expands what expandGlob cannot; forwards in such an Include still apply.
-            if (/%|\$\{|\[/u.test(pattern) || /^~[^/\\]/u.test(pattern)) {
+            if (/%|\$\{|\[[:.=]/u.test(pattern) || /^~[^/\\]/u.test(pattern)) {
               lines.push(`Include "${pattern}"`);
               continue;
             }
@@ -388,8 +397,9 @@ export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfi
       yield* copyFile(path.join(userDir, "config"), userDir, 0),
       yield* copyFile(path.join(systemDir, "ssh_config"), systemDir, 0),
     ];
-    yield* fs.writeFileString(path.join(directory, "config"), includes.join("\n"));
-    return "config";
+    const config = path.join(directory, "config");
+    yield* fs.writeFileString(config, includes.join("\n"));
+    return config.replaceAll("\\", "/");
   },
 );
 
