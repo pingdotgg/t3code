@@ -318,6 +318,30 @@ it.effect(
 );
 
 it.effect(
+  "searching for one environment's access setting from another page opens it there in one step, so Back leaves it, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* router.navigate("/settings/chat");
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(field, "Environment icon");
+      yield* play.expect(Locator.text("Environment icon", { exact: false })).toExist();
+      yield* play.keydown(field, "Enter");
+      yield* play.expect(HtmlLocator.role("combobox", { name: "Environment" })).toHaveText(/Local/);
+      assert.match(router.location().url, /^\/settings\/access\?machine=/);
+      // The search replaced the page it left, as apps/web's: Back returns to the one before.
+      yield* router.back;
+      yield* play.expect(HtmlLocator.role("combobox", { name: "Environment" })).toHaveCount(0);
+      assert.match(router.location().url, /^\/settings\/general/);
+    }).pipe(
+      Effect.provide(
+        layerApp([{ environmentId: BUILD_BOX, label: "Build box" }], "/settings/general"),
+      ),
+    ),
+);
+
+it.effect(
   "a client's details say what each environment knows, and revoking it there writes to each",
   () =>
     Effect.gen(function* () {

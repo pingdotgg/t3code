@@ -449,7 +449,15 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 export type SettingsMessage = typeof SettingsMessage.Type;
 
 const settingsEventFields = {
-  SelectedSection: { section: Schema.String },
+  /**
+   * A section to open; a search jump into one environment's setting names the environment and
+   * the setting too, so they land in one navigation, as apps/web's replaced hash.
+   */
+  SelectedSection: {
+    section: Schema.String,
+    environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+    targetId: Schema.optional(Schema.String),
+  },
   SelectedTheme: { theme: Schema.Literals(["dark", "light"]) },
   SelectedPalette: { palette: ThemePaletteId },
   ToggledInAppNotifications: {},
@@ -1466,13 +1474,14 @@ const SettingsViewBase = SettingsDef.make({
     IndicatedSection: ($, { section }) => $.run(prefetchSection($.props, section)),
     JumpedToSearchResult: ($, { section, targetId }) => {
       const step = $.evolve({ scrollTarget: targetId });
-      return followAccessTarget(
-        resolveActiveSection($.props.section) === section
-          ? step
-          : step.emit(SettingsEvents.SelectedSection({ section })),
-        $.props,
-        section,
-        targetId,
+      if (resolveActiveSection($.props.section) === section) {
+        return followAccessTarget(step, $.props, section, targetId);
+      }
+      const scope = accessScopeFor($.props, section, targetId);
+      return step.emit(
+        SettingsEvents.SelectedSection(
+          scope === null ? { section } : { section, environmentId: scope.environmentId, targetId },
+        ),
       );
     },
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),

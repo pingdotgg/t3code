@@ -2055,8 +2055,9 @@ export const AppNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
-      RequestedSettingsSection: ($, { section, targetId }) => {
+      RequestedSettingsSection: ($, { section, targetId, environmentId }) => {
         const current = $.model.route;
+        const machine = environmentId === undefined ? $.model.settingsEnvironmentId : environmentId;
         // Moving between sections replaces the entry, as apps/web's settings nav: Back leaves Settings.
         const inSettings = isSettingsRoute(current);
         // The scope goes along, as apps/web's retainSettingsScope.
@@ -2065,11 +2066,12 @@ export const AppNoDeps = Html.component({
           search: inSettings
             ? {
                 project: current._tag === "SettingsSection" ? current.search.project : undefined,
-                machine: $.model.settingsEnvironmentId ?? undefined,
+                machine: machine ?? undefined,
               }
             : {},
         });
         return $.evolve({
+          ...(environmentId === undefined ? {} : { settingsEnvironmentId: environmentId }),
           ...(targetId === undefined ? {} : ask($.model, PageAsk.JumpToSetting({ targetId }))),
         }).run(
           (inSettings ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(

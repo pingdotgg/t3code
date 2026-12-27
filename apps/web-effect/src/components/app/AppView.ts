@@ -1474,7 +1474,11 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
       onEmit: (event) => {
         switch (event._tag) {
           case "SelectedSection":
-            return AppMessage.RequestedSettingsSection({ section: event.section });
+            return AppMessage.RequestedSettingsSection({
+              section: event.section,
+              ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
+              ...(event.environmentId === undefined ? {} : { environmentId: event.environmentId }),
+            });
           case "SelectedTheme":
             return AppMessage.SelectedTheme({ theme: event.theme });
           case "SelectedPalette":
