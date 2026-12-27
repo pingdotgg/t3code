@@ -30,7 +30,6 @@ import { readEnvironmentScope, useEnvironmentScope } from "./session";
 import {
   environmentConnectedAtom,
   setPendingConnectionError,
-  setPendingGitRefreshError,
 } from "./use-remote-environment-registry";
 import { useAtomCommand } from "./use-atom-command";
 import type { GitRepositoryTarget } from "./thread-git-target";
@@ -54,7 +53,7 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>
-    setPendingGitRefreshError(
+    setPendingConnectionError(
       AsyncResult.isFailure(result)
         ? { resolve: (m) => refreshFailureMessage(result.cause, m) }
         : null,
