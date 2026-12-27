@@ -37,7 +37,7 @@ final class T3StartupPrefetch {
   }()
 
   /// Keeps counting while the device sleeps, which `systemUptime` does not.
-  static var now: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
+  private static var now: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
 
   func start() {
     let started = lock.withLock { () -> [(String, Entry)] in
@@ -47,8 +47,7 @@ final class T3StartupPrefetch {
       let saved = UserDefaults.standard.stringArray(forKey: Self.urlsKey) ?? []
       // This launch records its own list.
       UserDefaults.standard.removeObject(forKey: Self.urlsKey)
-      // Early sockets wait for these too, on addresses whose answers JS reads for itself.
-      return Set(saved + T3EarlySockets.shared.start()).map { url in
+      return saved.map { url in
         let entry = Entry(startedAt: startedAt)
         entries[url] = entry
         return (url, entry)
@@ -110,7 +109,7 @@ final class T3StartupPrefetch {
     }
     session.dataTask(with: requestUrl) { [weak self] data, response, error in
       // JS asks again after any failure. URLSession follows redirects, and an answer from another
-      // address says nothing about the host the token would go to.
+      // address says nothing about this one.
       guard error == nil, let data, let response = response as? HTTPURLResponse,
         response.statusCode == 200, response.url == requestUrl
       else {
@@ -118,7 +117,6 @@ final class T3StartupPrefetch {
         return
       }
       self?.finish(entry, String(decoding: data, as: UTF8.self))
-      T3EarlySockets.shared.hostAnswered(requestUrl, descriptor: data)
     }.resume()
   }
 

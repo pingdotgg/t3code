@@ -82,12 +82,6 @@ export class Connection implements Socket.WebSocketLike {
   ): void {
     const entries = this.#listeners.get(type) ?? [];
     if (entries.some((entry) => entry.listener === listener)) return;
-    // A socket adopted from native can report "open" between Effect's readyState check and its
-    // listener, which would then wait out the open timeout.
-    if (type === "open" && this.readyState === Connection.OPEN) {
-      queueMicrotask(() => listener({ type: "open" }));
-      return;
-    }
     entries.push({ listener, once: options?.once === true });
     this.#listeners.set(type, entries);
   }
