@@ -108,6 +108,13 @@ export const ThreadPullRequestWatch = Schema.Struct({
   reportedPreMergeFailures: Schema.optional(
     Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),
   ),
+  /**
+   * Text digests of the remarks last reported on this head, newest last, so saving one again
+   * without changing it is not news.
+   */
+  reportedRemarks: Schema.optional(
+    Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, digest: TrimmedNonEmptyString })),
+  ),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

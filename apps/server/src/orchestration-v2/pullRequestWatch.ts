@@ -27,6 +27,8 @@ export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
 /** How long a head may go without any check before the agent is told none reported. */
 export const PULL_REQUEST_WATCH_NO_CHECKS_MS = 15 * 60_000;
 const LISTED_ITEMS = 10;
+/** Bots keep one status comment each, so a few remembered remarks cover the ones they save again. */
+const REPORTED_REMARKS = 10;
 const SNIPPET_LENGTH = 200;
 
 export type PullRequestWatchChange =
@@ -189,6 +191,13 @@ function isRoutineBotUpdate(
   const failures = preMergeFailuresDigest(remark.body);
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
+
+// A dismissed review keeps its text, so the state is part of what was said.
+const remarkDigest = (remark: PullRequestComment) =>
+  NodeCrypto.createHash("sha256")
+    .update(`${remark.reviewState ?? ""}\n${remark.body}`)
+    .digest("base64url")
+    .slice(0, 16);
 
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
@@ -415,9 +424,19 @@ export function evaluatePullRequestWatch(
     );
   });
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = fresh.filter(
-    (remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures),
-  );
+  // Hosts restamp a remark saved without changes. After a push the same words are a new verdict.
+  const reportedBefore = headMoved ? [] : (watch.reportedRemarks ?? []);
+  const digests = new Map<string, string>();
+  const actionable = fresh.filter((remark) => {
+    if (isRoutineBotUpdate(remark, watch.reportedPreMergeFailures)) return false;
+    const digest = remarkDigest(remark);
+    digests.set(remark.id, digest);
+    return reportedBefore.find((reported) => reported.id === remark.id)?.digest !== digest;
+  });
+  const reportedRemarks = [
+    ...reportedBefore.filter((reported) => !digests.has(reported.id)),
+    ...Array.from(digests, ([id, digest]) => ({ id, digest })),
+  ].slice(-REPORTED_REMARKS);
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
     const digest = preMergeFailuresDigest(remark.body);
@@ -480,6 +499,7 @@ export function evaluatePullRequestWatch(
       remarksThrough,
       remarkIds,
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
+      ...(reportedRemarks.length > 0 && { reportedRemarks }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,

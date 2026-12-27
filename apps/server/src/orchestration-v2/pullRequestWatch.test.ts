@@ -873,6 +873,20 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), [edited, late]).changes, [
       { kind: "remarks", remarks: [late] },
     ]);
+    // A bot saving its comment again without changing it is not news until the head moves.
+    const resaved = { ...edited, editedAt: "2026-10-02T12:08:00Z" };
+    const quiet = evaluatePullRequestWatch(report.next, detail(), [resaved]);
+    assert.deepEqual(quiet.changes, []);
+    assert.equal(quiet.next.remarksThrough, resaved.editedAt);
+    assert.equal(quiet.next.wakes, report.next.wakes);
+    const reworded = { ...resaved, editedAt: "2026-10-02T12:09:00Z", body: "Looks good now." };
+    assert.deepEqual(evaluatePullRequestWatch(quiet.next, detail(), [reworded]).changes, [
+      { kind: "remarks", remarks: [reworded] },
+    ]);
+    const pushed = evaluatePullRequestWatch(quiet.next, detail({ headSha: "bbbbbbbbbb" }), [
+      { ...resaved, editedAt: "2026-10-02T12:09:00Z" },
+    ]);
+    assert.equal(pushed.changes.filter((change) => change.kind === "remarks").length, 1);
   });
 
   it("does not treat a failed check read as a rerun", () => {

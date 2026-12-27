@@ -7031,6 +7031,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         conflicting: existing.endedWatch.conflicting,
                         rebaseRequired: existing.endedWatch.rebaseRequired,
                         reportedPreMergeFailures: existing.endedWatch.reportedPreMergeFailures,
+                        reportedRemarks: existing.endedWatch.reportedRemarks,
                       }),
                       awaitingBaseline: existing.endedWatch
                         ? existing.endedWatch.awaitingBaseline
