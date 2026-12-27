@@ -1569,7 +1569,9 @@ export function createDeviceStreamClient(
         return;
       }
       waitingInput.shift();
-      lastInput = { kind: next.kind, at: next.at, ranAt: performance.now() };
+      // A key's release does not count, so the pause runs from when the key went down.
+      if (next.kind !== "other")
+        lastInput = { kind: next.kind, at: next.at, ranAt: performance.now() };
       next.run();
     }
   };

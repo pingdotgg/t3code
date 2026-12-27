@@ -99,7 +99,9 @@ export interface DeviceStreamHandle {
 
 /** Moves focus inside the panel without showing or hiding the focus ring. */
 const moveFocus = (element: HTMLElement | null) =>
-  element?.focus({ focusVisible: document.activeElement?.matches(":focus-visible") ?? false });
+  element?.focus({
+    focusVisible: element.ownerDocument.activeElement?.matches(":focus-visible") ?? false,
+  });
 
 export function DeviceStreamView(props: {
   readonly environmentId: EnvironmentId;

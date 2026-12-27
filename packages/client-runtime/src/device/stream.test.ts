@@ -278,8 +278,9 @@ describe("iOS key protocol", () => {
     ];
     client.sendTouch("begin", 0, 0);
     expect(readPackets()).toEqual(["touch"]);
-    expect(tap("Enter", "Enter")).toEqual([]);
+    expect(key("down", "Enter", "Enter")).toEqual([]);
     vi.advanceTimersByTime(100);
+    expect(key("up", "Enter", "Enter")).toEqual([]);
     client.sendTouch("end", 0, 0);
     expect(readPackets()).toEqual([]);
     answerLayout();
