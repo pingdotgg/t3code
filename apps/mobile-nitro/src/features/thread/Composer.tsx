@@ -139,7 +139,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { projectEnvironment } from "../../state/projects.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { appAtomRegistry, waitForValue } from "../../state/registry.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -1537,19 +1537,25 @@ export const Composer = memo(function Composer(props: {
     readonly draftKey: string;
     readonly followUp: ActiveTurnComposerAction | undefined;
   } | null>(null);
+  const sendOffScreen = async (followUp?: ActiveTurnComposerAction) => {
+    if (props.run === undefined) return send(followUp, true);
+    // The thread unloads with its screen, and sending reads it. A thread that does not load keeps
+    // the message in its draft.
+    const thread = environmentThreadDetails.threadAtom(props.threadRef);
+    const unload = appAtomRegistry.mount(thread);
+    try {
+      if ((await waitForValue(thread)) !== null) await send(followUp, true);
+    } finally {
+      unload();
+    }
+  };
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (!canSendDictation || !attachmentsCurrent()) return;
-    // Sending reads the thread, which unloads with its screen.
-    const release = props.run
-      ? appAtomRegistry.mount(environmentThreadDetails.threadAtom(props.threadRef))
-      : () => {};
     const queued = dictation.queueSend({
       isMounted: () => latestDraftKey.current === draftKey,
-      send: () => send(followUp, true),
-      release,
+      send: () => void sendOffScreen(followUp),
     });
     if (queued) queuedFollowUp.current = { draftKey, followUp };
-    else release();
   };
   // Cancel only the queued send so the transcript can still reach the editable draft.
   useEffect(() => {

@@ -101,7 +101,7 @@ import {
   useIncomingShare,
 } from "../sharing/IncomingShareProvider";
 import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImport";
-import { newTaskFlowKey } from "./new-task-flow-state";
+import { liveNewTaskFlowKeys, newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -769,14 +769,18 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
-    promptInputRef.current?.blur();
-    navigation.dispatch(
-      CommonActions.setParams(
-        submittedThreadParams(String(message.environmentId), String(message.threadId)),
-      ),
-    );
-    // The composer has moved to the submitted thread; a pick still converting
-    // would otherwise resurrect this draft.
+    // A dictated send can finish after the user left. The sidebar reuses this route's key for the
+    // thread it selects, so the key alone does not say the route still shows this draft.
+    const routes = navigation.getState();
+    if (routes && flowKey !== undefined && liveNewTaskFlowKeys(routes).has(flowKey)) {
+      promptInputRef.current?.blur();
+      navigation.dispatch(
+        CommonActions.setParams(
+          submittedThreadParams(String(message.environmentId), String(message.threadId)),
+        ),
+      );
+    }
+    // The outbox has the message; a pick still converting would otherwise resurrect this draft.
     abortComposerDraftOperations(draftKey);
     const draftSnapshot = getComposerDraftSnapshot(draftKey);
     // The queued message owns the attachments now, so the sweep is deferred

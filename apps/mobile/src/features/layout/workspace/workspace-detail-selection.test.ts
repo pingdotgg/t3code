@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
+import { liveNewTaskFlowKeys, newTaskFlowKey } from "../../threads/new-task-flow-state";
 import {
   selectWorkspaceDetail,
   setNativelyPoppingWorkspaceRoute,
@@ -72,6 +73,16 @@ const page = (state: State) => ({
 });
 
 describe("selectWorkspaceDetail", () => {
+  // regression: #66795, a dictated send from the draft finishes after another thread was selected.
+  it("reuses a draft's route key without still showing the draft", () => {
+    const draft = push(home(), "Thread", { draft: { requestId: "draft" } });
+    const flowKey = newTaskFlowKey(draft.routes[1]!)!;
+    const selected = select(draft, threadB);
+    expect(selected.routes[1]!.key).toBe(draft.routes[1]!.key);
+    expect(liveNewTaskFlowKeys(draft).has(flowKey)).toBe(true);
+    expect(liveNewTaskFlowKeys(selected).has(flowKey)).toBe(false);
+  });
+
   it("swaps the open thread in place instead of pushing another", () => {
     const first = select(home(), threadA);
     const second = select(first, threadB);

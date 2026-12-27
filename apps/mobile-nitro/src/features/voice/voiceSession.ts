@@ -136,9 +136,7 @@ export type VoiceInputTarget = {
 export type OffScreenSend = {
   /** The composer still shows the draft it queued. */
   readonly isMounted: () => boolean;
-  readonly send: () => Promise<void>;
-  /** Runs once the send settles or is dropped. */
-  readonly release: () => void;
+  readonly send: () => void;
 };
 
 export type VoiceInputSnapshot = {
@@ -279,17 +277,12 @@ class GlobalVoiceSession {
   private sendOffScreen(): void {
     const offScreenSend = this.offScreenSend;
     this.offScreenSend = null;
-    void offScreenSend?.send().finally(offScreenSend.release);
-  }
-
-  private releaseOffScreenSend(): void {
-    this.offScreenSend?.release();
-    this.offScreenSend = null;
+    offScreenSend?.send();
   }
 
   private setPendingSend(pendingSend: VoiceInputSnapshot["pendingSend"]): void {
     if (pendingSend === this.snapshot.pendingSend) return;
-    this.releaseOffScreenSend();
+    this.offScreenSend = null;
     this.publish({ ...this.snapshot, pendingSend });
   }
 
@@ -390,7 +383,7 @@ class GlobalVoiceSession {
       queued !== null &&
       sendStep === "fire" &&
       !(this.snapshot.focusedOwners.has(queued.ownerKey) && this.offScreenSend?.isMounted());
-    if (sendStep === "clear") this.releaseOffScreenSend();
+    if (sendStep === "clear") this.offScreenSend = null;
     const pendingSend = sendStep === "clear" || sendsOffScreen ? null : queued;
     this.publish({
       ...this.snapshot,

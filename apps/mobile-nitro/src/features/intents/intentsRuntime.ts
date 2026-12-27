@@ -18,7 +18,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { startNewChat } from "../../state/newChat.ts";
 import { readThreadCanSteer } from "../../state/threadRun.ts";
 import { waitForProject } from "../../state/projects.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
+import { appAtomRegistry, waitForValue } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import {
@@ -91,24 +91,6 @@ const decodeEnvelope = Schema.decodeUnknownOption(
 interface Reply {
   readonly ok: boolean;
   readonly message?: string;
-}
-
-/** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
-function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise<A | null> {
-  const current = appAtomRegistry.get(atom);
-  if (current !== null) return Promise.resolve(current);
-  return new Promise((resolve) => {
-    const timeout = setTimeout(() => {
-      unsubscribe();
-      resolve(null);
-    }, timeoutMs);
-    const unsubscribe = appAtomRegistry.subscribe(atom, (value) => {
-      if (value === null) return;
-      clearTimeout(timeout);
-      unsubscribe();
-      resolve(value);
-    });
-  });
 }
 
 const threadTitle = (ref: ThreadRef) =>
