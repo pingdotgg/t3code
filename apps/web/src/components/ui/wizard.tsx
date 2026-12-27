@@ -12,13 +12,13 @@ export function WizardPopup({
   size = "default",
   fixedHeight = false,
   ...props
-}: Omit<ComponentProps<typeof DialogPopup>, "className" | "style"> & {
+}: Omit<ComponentProps<typeof DialogPopup>, "className" | "style" | "size"> & {
   readonly size?: "default" | "wide";
   /** Keeps one height while a step changes, and the panel scrolls. "medium" and "short" suit steps with less in them. */
   readonly fixedHeight?: boolean | "medium" | "short";
 }) {
   return (
-    <DialogPopup {...props} className={size === "wide" ? "max-w-3xl" : "max-w-xl"}>
+    <DialogPopup {...props} size={size === "wide" ? "3xl" : "xl"}>
       <div
         className={cn(
           "flex min-h-0 flex-col overflow-x-clip",
@@ -105,7 +105,7 @@ export function WizardSteps({
               ? { type: "button" as const, disabled: isStepDisabled?.(index) }
               : {})}
             className={cn(
-              "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center max-sm:px-2",
+              "flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center max-sm:px-2",
               onStepChange &&
                 "cursor-pointer hover:bg-card disabled:cursor-default disabled:hover:bg-transparent",
               index === currentStep &&

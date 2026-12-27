@@ -9,7 +9,7 @@ export function SettingsDetailTitle({ children }: { readonly children: string })
       dir="auto"
       tabIndex={-1}
       data-settings-detail-title=""
-      className="-mx-1 w-fit min-w-0 max-w-full rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
+      className="w-fit min-w-0 max-w-full outline-none text-xl font-semibold tracking-tight text-foreground [overflow-wrap:anywhere] @lg/settings-page:text-2xl"
     >
       {children}
     </h1>

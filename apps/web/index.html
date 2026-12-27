@@ -55,29 +55,29 @@
           "horizon-default": {
             light: {
               background: "#fafafb",
-              foreground: "#050506",
+              foreground: "#1b1c1f",
               accent: "#1d1e21",
-              chrome: "#fafafb",
+              chrome: "#f3f3f5",
             },
             dark: {
               background: "#0c0d0f",
               foreground: "#f0f0f1",
               accent: "#e1e2e4",
-              chrome: "#0c0d0f",
+              chrome: "#08090a",
             },
           },
           "horizon-ii": {
             light: {
               background: "#fafafb",
-              foreground: "#050506",
+              foreground: "#1b1c1f",
               accent: "#1d1e21",
-              chrome: "#fafafb",
+              chrome: "#f3f3f5",
             },
             dark: {
               background: "#0c0d0f",
               foreground: "#f0f0f1",
               accent: "#e1e2e4",
-              chrome: "#0c0d0f",
+              chrome: "#08090a",
             },
           },
           "t3-chat": {
@@ -151,6 +151,7 @@
             },
           },
         };
+        BUILT_IN_THEME_PALETTES["horizon-pixel"] = BUILT_IN_THEME_PALETTES["horizon-ii"];
         const BUILT_IN_THEME_MODES = Object.fromEntries(
           Object.entries(BUILT_IN_THEME_PALETTES).map(([id, palettes]) => [
             id,
@@ -165,6 +166,7 @@
           "dark",
           "horizon-default",
           "horizon-ii",
+          "horizon-pixel",
           "t3-chat",
           "grove",
           "ocean",

@@ -3,17 +3,16 @@ import { T, useGT, useMessages } from "gt-react";
 import { SearchIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { PickerRowContent } from "../ui/picker-row-content";
 import {
-  SidebarContent,
   SidebarGroup,
   SidebarInput,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarSearchRow,
 } from "../ui/sidebar";
 import { scrollToSettingsTarget } from "./settingsLayout";
 import {
@@ -116,16 +115,11 @@ export function SettingsSearch({
     inputRef.current?.focus();
   };
 
-  const field = (
-    <div
-      className={cn(
-        "flex items-center text-sm",
-        variant === "page"
-          ? "h-11 gap-2 rounded-xl border border-border/60 bg-card/40 px-3.5 focus-within:border-ring/60"
-          : "h-8 gap-(--sidebar-control-gap) rounded-md px-(--sidebar-row-content-inset) font-medium text-sidebar-foreground/85 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover hover:text-sidebar-foreground",
-      )}
-    >
-      <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
+  const fieldContent = (
+    <>
+      <SearchIcon
+        className={variant === "page" ? "size-4 shrink-0 text-muted-foreground" : undefined}
+      />
       {/* Native search inputs clear on Escape even during IME composition. */}
       <SidebarInput
         ref={inputRef}
@@ -147,7 +141,6 @@ export function SettingsSearch({
             ? `${listId}-${results[activeResultIndex].id}`
             : undefined
         }
-        placeholderTone="page"
         className="min-w-0 flex-1"
       />
       {isSearching ? (
@@ -167,8 +160,16 @@ export function SettingsSearch({
       ) : (
         <Kbd>/</Kbd>
       )}
-    </div>
+    </>
   );
+  const field =
+    variant === "page" ? (
+      <div className="flex h-11 items-center gap-2 rounded-xl border border-border/60 bg-card/40 px-3.5 text-sm focus-within:border-ring/60">
+        {fieldContent}
+      </div>
+    ) : (
+      <SidebarSearchRow>{fieldContent}</SidebarSearchRow>
+    );
   const content = !isSearching ? (
     children
   ) : hasResults ? (
@@ -228,9 +229,10 @@ export function SettingsSearch({
     </div>
   ) : (
     <div onKeyDown={handleEscape} className="flex min-h-0 flex-1 flex-col">
-      <SidebarContent fixedHeader={<SidebarGroup>{field}</SidebarGroup>}>
+      <SidebarGroup className="shrink-0">{field}</SidebarGroup>
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [scrollbar-width:thin]">
         <SidebarGroup>{content}</SidebarGroup>
-      </SidebarContent>
+      </div>
     </div>
   );
 }

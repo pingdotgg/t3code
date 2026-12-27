@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -8,12 +7,10 @@ import { useState } from "react";
 
 import { projectEnvironment } from "../../state/projects";
 import {
-  closeThreadWorkspaceDialog,
   openThreadWorkspaceDialog,
-  threadWorkspaceDialogAtom,
+  type ThreadWorkspaceDialogRequest,
 } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { DialogWindow } from "../DialogWindow";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -90,19 +87,17 @@ export function MissingWorkspaceWarning({
   );
 }
 
-export function ThreadWorkspaceDialogHost() {
-  const request = useAtomValue(threadWorkspaceDialogAtom);
-  if (request === null) return null;
-  const close = () => closeThreadWorkspaceDialog(request);
-  return (
-    // The key is on the window wrapper: a request that replaces another opens in its own window.
-    <DialogWindow key={request.id} onWindowClosed={close}>
-      {request.mode === "project" ? (
-        <ThreadProjectPicker request={request} onClose={close} />
-      ) : (
-        <ContinueWithoutProjectDialog thread={request.thread} onClose={close} />
-      )}
-    </DialogWindow>
+export function ThreadWorkspaceDialogContent({
+  request,
+  onClose,
+}: {
+  readonly request: ThreadWorkspaceDialogRequest;
+  readonly onClose: () => void;
+}) {
+  return request.mode === "project" ? (
+    <ThreadProjectPicker request={request} onClose={onClose} />
+  ) : (
+    <ContinueWithoutProjectDialog thread={request.thread} onClose={onClose} />
   );
 }
 

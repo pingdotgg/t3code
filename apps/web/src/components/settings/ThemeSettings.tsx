@@ -13,7 +13,7 @@ import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme"
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
-import { HORIZON_PLANET_THEME, HORIZON_THEME } from "../../horizonTheme";
+import { HORIZON_PLANET_THEME, HORIZON_PIXEL_THEME, HORIZON_THEME } from "../../horizonTheme";
 import {
   DEFAULT_THEME_ID,
   getThemeDefinition,
@@ -65,7 +65,7 @@ import {
 import { ThemeWireframe } from "./ThemeWireframe";
 import { T, useGT, plural, part } from "gt-react";
 
-const HORIZON_THEMES = [HORIZON_THEME, HORIZON_PLANET_THEME];
+const HORIZON_THEMES = [HORIZON_THEME, HORIZON_PLANET_THEME, HORIZON_PIXEL_THEME];
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,

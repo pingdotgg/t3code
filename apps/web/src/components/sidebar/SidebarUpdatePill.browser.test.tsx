@@ -1,14 +1,13 @@
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { getMessages } from "gt-react";
-import type { CSSProperties } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import { Sidebar, SidebarProvider } from "../ui/sidebar";
-import { SidebarChromeFooter } from "./SidebarChrome";
+import { SidebarProvider } from "../ui/sidebar";
+import { NavigationRail } from "./NavigationRail";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -216,26 +215,35 @@ describe("SidebarUpdatePill install", () => {
   });
 });
 
-describe("SidebarChromeFooter at the narrowest sidebar", () => {
+describe("NavigationRail in a short window", () => {
   it.each([
-    ["one update button", "up-to-date", 6],
-    ["the manual update notice and Update everything", "manual", 7],
+    ["one update button", "up-to-date", 7],
+    ["the manual update notice and Update everything", "manual", 8],
   ] as const)("keeps every button inside with %s", async (_, status, count) => {
-    await page.viewport(1280, 800);
+    await page.viewport(1280, 420);
     setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
     await using screen = await render(
-      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
-        <Sidebar>
-          <SidebarChromeFooter isElectron />
-        </Sidebar>
+      <SidebarProvider
+        rail
+        framed
+        defaultOpen={false}
+        data-window-buttons=""
+        className="h-dvh! min-h-0!"
+      >
+        <NavigationRail threadsHidden={false} />
       </SidebarProvider>,
     );
     const last = screen.getByRole("button", { name: "Update everything" });
     await expect.element(last).toBeVisible();
-    const footer = last.element().closest('[data-sidebar="footer"]')!;
-    expect(footer.querySelectorAll("button")).toHaveLength(count);
-    expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
-      footer.getBoundingClientRect().right,
+    const rail = last.element().closest("[data-navigation-rail]")!;
+    const buttons = [...rail.querySelectorAll("button")].map((button) =>
+      button.getBoundingClientRect(),
     );
+    expect(buttons).toHaveLength(count);
+    for (const [index, button] of buttons.entries()) {
+      expect(button.top).toBeGreaterThanOrEqual(buttons[index - 1]?.bottom ?? 0);
+      expect(button.left + button.width / 2).toBeCloseTo(24, 0);
+    }
+    expect(buttons.at(-1)!.bottom).toBeLessThanOrEqual(window.innerHeight);
   });
 });

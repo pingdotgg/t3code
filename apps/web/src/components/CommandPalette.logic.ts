@@ -235,6 +235,7 @@ export interface CommandPaletteItem {
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
+  readonly needsUser?: boolean;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadRef?: ScopedThreadRef;
@@ -489,6 +490,7 @@ export type BuildThreadActionItemsThread = Pick<
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
   input: {
     threads: ReadonlyArray<TThread>;
+    needsUser?: (thread: TThread) => boolean;
     activeThread?: Pick<Thread, "environmentId" | "id">;
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
@@ -536,6 +538,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
         // The shell itself keys the subject cache, so a copy would rebuild it every time.
+        needsUser: input.needsUser?.(thread) ?? false,
         threadSearch: threadSearchSubject(
           thread,
           searchableProjectTitle,

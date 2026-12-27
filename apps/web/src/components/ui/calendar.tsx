@@ -131,7 +131,7 @@ export function Calendar({
     day_button: cn(
       "forced-colors:in-data-selected:bg-[Highlight]! forced-colors:in-data-selected:text-[HighlightText]! forced-colors:in-data-selected:forced-color-adjust-none",
       buttonClassNames,
-      "in-data-disabled:pointer-events-none in-[.range-middle]:in-data-selected:bg-transparent in-data-selected:bg-foreground in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-muted-foreground/72 in-data-outside:text-muted-foreground/72 in-data-selected:in-data-outside:text-background in-data-selected:text-background in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring",
+      "in-data-disabled:pointer-events-none in-[.range-middle]:in-data-selected:bg-transparent in-data-selected:bg-foreground in-[.range-middle]:in-data-selected:text-foreground in-data-disabled:text-disabled-foreground in-data-outside:text-tertiary-foreground in-data-selected:in-data-outside:text-background in-data-selected:text-background in-data-disabled:line-through outline-none in-[[data-selected]:not(.range-middle)]:transition-[border-radius,box-shadow] focus-visible:z-1 focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring",
     ),
     dropdown: "absolute bg-popover inset-0 opacity-0",
     dropdown_root:
@@ -150,11 +150,11 @@ export function Calendar({
     range_middle: "range-middle bg-accent bg-clip-content",
     range_start: "range-start rounded-s-lg bg-accent bg-clip-content",
     today: cn(
-      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-foreground [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-foreground/30",
+      "*:after:pointer-events-none *:after:absolute *:after:bottom-1 *:after:start-1/2 *:after:z-1 *:after:size-[3px] *:after:-translate-x-1/2 *:after:rounded-full *:after:bg-foreground [&[data-selected]:not(.range-middle)>*]:after:bg-background [&[data-disabled]>*]:after:bg-disabled-foreground",
       "forced-colors:*:after:bg-[CanvasText]! forced-colors:[&[data-selected]>*]:after:bg-[HighlightText]!",
     ),
-    week_number: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
-    weekday: "size-(--cell-size) p-0 text-xs font-medium text-muted-foreground/72",
+    week_number: "size-(--cell-size) p-0 text-xs font-medium text-tertiary-foreground",
+    weekday: "size-(--cell-size) p-0 text-xs font-medium text-tertiary-foreground",
   };
   const mergedClassNames: typeof defaultClassNames = Object.keys(defaultClassNames).reduce(
     (acc, key) => {

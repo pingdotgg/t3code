@@ -1,27 +1,21 @@
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Link, useRouter } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../env";
-import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { closeOpenPopups } from "../ui/open-popups";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarInset, useSidebarVisibility } from "../ui/sidebar";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-} from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { SettingsBackButton, SettingsSidebarNav } from "./SettingsSidebarNav";
 import { SETTINGS_DETAIL_PAGE_PARENTS } from "./settingsSectionIcons";
-import { settingsTakeSidebar, useSettingsLayout } from "./settingsLayoutPreference";
 import {
   SettingsDetailContext,
   SettingsDetailOpenContext,
@@ -52,8 +46,7 @@ function blurFocusedField() {
   if (focused instanceof HTMLElement && isTextField(focused)) focused.blur();
 }
 
-const CRUMB_LINK_CLASS_NAME =
-  "cursor-pointer rounded-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset [-webkit-app-region:no-drag]";
+const BACK_CLASS_NAME = "max-w-[40cqw] min-w-0 [-webkit-app-region:no-drag]";
 
 /** Settings as a page of the workspace, laid out like Usage and Pull requests. */
 export function SettingsPageShell({
@@ -70,7 +63,6 @@ export function SettingsPageShell({
   const m = useMessages();
   const router = useRouter();
   const navigateToMainApp = useNavigateToMainApp();
-  const [layout] = useSettingsLayout();
   const sidebarVisible = useSidebarVisibility();
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -105,7 +97,6 @@ export function SettingsPageShell({
       }
       if (detail) detail.onBack();
       else if (parentPath) void router.navigate({ to: parentPath });
-      else if (layout === "overview" && !isOverview) void router.navigate({ to: "/settings" });
       else void navigateToMainApp({ fromKeyboard: true });
       return;
     }
@@ -142,103 +133,73 @@ export function SettingsPageShell({
     [router],
   );
 
-  // Where the sections are not on screen, the page's name in the breadcrumb opens them.
-  const sectionsShown = settingsTakeSidebar(layout) && sidebarVisible;
-  // The page shows its own title, so the bar names it only for the way back or the jump menu.
-  const namesPage = !isOverview && (!sectionsShown || detail !== null || parentPath !== null);
-  const current =
-    detail?.label ??
-    m(parentPath || layout === "overview" ? (label ?? SETTINGS_LABEL) : SETTINGS_LABEL);
+  // Where the sections are not on screen, the page's name in the bar opens them.
+  const showsJumpMenu = !isOverview && !sidebarVisible;
+  const current = detail?.label ?? m(label ?? SETTINGS_LABEL);
+  // One way back, to where Escape goes; the page's own title is not repeated as plain text.
+  const backPath = detail ? null : parentPath;
+  const backLabel = detail
+    ? (detail.parentLabel ?? m(label ?? SETTINGS_LABEL))
+    : backPath
+      ? m(settingsPageLabel(backPath) ?? SETTINGS_LABEL)
+      : null;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-clip overscroll-y-none">
       <div className="@container/settings-page relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="relative bg-background">
           <WorkspaceBreadcrumb ariaLabel={gt`Settings breadcrumb`}>
-            {!sidebarVisible && (isOverview || settingsTakeSidebar(layout)) ? (
-              <WorkspaceBreadcrumbItem className={isOverview ? "" : "max-md:hidden"}>
+            {backLabel !== null ? (
+              <WorkspaceBreadcrumbItem>
                 <Button
                   size="sm"
                   variant="ghost-muted"
-                  className="[-webkit-app-region:no-drag]"
-                  onClick={(event) => void navigateToMainApp({ fromKeyboard: event.detail === 0 })}
+                  className={BACK_CLASS_NAME}
+                  {...(backPath
+                    ? { render: <Link to={backPath} /> }
+                    : { onClick: () => detail?.onBack() })}
                 >
                   <ArrowLeftIcon />
-                  <T>Back</T>
+                  <span className="truncate">{backLabel}</span>
                 </Button>
               </WorkspaceBreadcrumbItem>
             ) : null}
-            {layout === "overview" && !isOverview ? (
-              <>
-                <WorkspaceBreadcrumbItem>
-                  <Link to="/settings" className={CRUMB_LINK_CLASS_NAME}>
-                    {m(SETTINGS_LABEL)}
-                  </Link>
-                </WorkspaceBreadcrumbItem>
-                <WorkspaceBreadcrumbSeparator />
-              </>
-            ) : null}
-            {parentPath ? (
-              <>
-                <WorkspaceBreadcrumbItem>
-                  <Link to={parentPath} className={CRUMB_LINK_CLASS_NAME}>
-                    {m(settingsPageLabel(parentPath) ?? SETTINGS_LABEL)}
-                  </Link>
-                </WorkspaceBreadcrumbItem>
-                <WorkspaceBreadcrumbSeparator />
-              </>
-            ) : detail ? (
-              <>
-                <WorkspaceBreadcrumbItem>
-                  <button
-                    type="button"
-                    className={cn(CRUMB_LINK_CLASS_NAME, "block max-w-[40cqw] truncate")}
-                    onClick={detail.onBack}
-                  >
-                    {detail.parentLabel ?? m(label ?? SETTINGS_LABEL)}
-                  </button>
-                </WorkspaceBreadcrumbItem>
-                <WorkspaceBreadcrumbSeparator />
-              </>
-            ) : null}
-            {namesPage ? (
+            {showsJumpMenu ? (
               <WorkspaceBreadcrumbItem current>
-                <span className="flex min-w-0 items-center gap-1">
-                  {sectionsShown ? (
-                    <span className="truncate">{current}</span>
-                  ) : (
-                    <Popover open={jumpOpen} onOpenChange={setJumpOpen}>
-                      <PopoverTrigger
-                        render={
-                          <Button
-                            size="sm"
-                            variant="ghost-muted"
-                            className="min-w-0 [-webkit-app-region:no-drag]"
-                            aria-label={gt`Go to another settings page`}
-                          />
+                <Popover open={jumpOpen} onOpenChange={setJumpOpen}>
+                  <PopoverTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className={
+                          backLabel === null
+                            ? "-ms-2.5 min-w-0 [-webkit-app-region:no-drag]"
+                            : "min-w-0 [-webkit-app-region:no-drag]"
                         }
-                      >
-                        <span className="truncate">{current}</span>
-                        <ChevronDownIcon />
-                      </PopoverTrigger>
-                      <PopoverPopup
-                        initialFocus={coarsePointer ? false : undefined}
-                        align="start"
-                        padding="none"
-                        className="w-72"
-                      >
-                        <div className="flex max-h-[min(36rem,70dvh)] flex-col">
-                          <SettingsSidebarNav
-                            pathname={navPathname}
-                            autoFocusSearch={!coarsePointer}
-                            onNavigate={() => setJumpOpen(false)}
-                            footer={<SettingsBackButton onNavigate={() => setJumpOpen(false)} />}
-                          />
-                        </div>
-                      </PopoverPopup>
-                    </Popover>
-                  )}
-                </span>
+                        aria-label={gt`Go to another settings page`}
+                      />
+                    }
+                  >
+                    <span className="truncate">{current}</span>
+                    <ChevronDownIcon />
+                  </PopoverTrigger>
+                  <PopoverPopup
+                    initialFocus={coarsePointer ? false : undefined}
+                    align="start"
+                    padding="none"
+                    className="w-72"
+                  >
+                    <div className="flex h-[min(36rem,70dvh,var(--available-height))] flex-col">
+                      <SettingsSidebarNav
+                        pathname={navPathname}
+                        autoFocusSearch={!coarsePointer}
+                        onNavigate={() => setJumpOpen(false)}
+                        footer={<SettingsBackButton onNavigate={() => setJumpOpen(false)} />}
+                      />
+                    </div>
+                  </PopoverPopup>
+                </Popover>
               </WorkspaceBreadcrumbItem>
             ) : null}
           </WorkspaceBreadcrumb>

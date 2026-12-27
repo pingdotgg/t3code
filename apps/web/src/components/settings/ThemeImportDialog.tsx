@@ -26,6 +26,7 @@ import { isReservedThemeId } from "@t3tools/shared/themeFile";
 import { Button } from "../ui/button";
 import {
   Dialog,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogPanel,
@@ -227,6 +228,9 @@ export function ThemeImportDialog({
           <DialogTitle>
             <T>Add a theme</T>
           </DialogTitle>
+          <DialogDescription>
+            <T>Install a VS Code theme from Open VSX, or import a theme file.</T>
+          </DialogDescription>
         </DialogHeader>
         <ThemeImportBody
           key={session.id}
@@ -574,44 +578,49 @@ function ThemeImportBody({
         ) : null}
       </DialogPanel>
 
-      <DialogFooter>
-        {conflicts ? (
-          <>
-            <Button variant="ghost" onClick={() => setConflicts(null)}>
-              <T>Back</T>
-            </Button>
-            <Button variant="outline" onClick={() => resolveConflicts("copy")}>
-              <T>Keep both</T>
-            </Button>
-            <Button onClick={() => resolveConflicts("update")}>
-              <T>Update existing</T>
-            </Button>
-          </>
-        ) : (
-          <>
-            {onCreate ? (
-              <Button
-                className="sm:me-auto"
-                variant="outline"
-                onClick={() => {
-                  onClose();
-                  onCreate();
-                }}
-              >
-                <T>Create your own</T>
+      {/* The library has nothing to confirm, and the header's X already closes it. */}
+      {conflicts || source !== "library" || onCreate ? (
+        <DialogFooter>
+          {conflicts ? (
+            <>
+              <Button variant="ghost" onClick={() => setConflicts(null)}>
+                <T>Back</T>
               </Button>
-            ) : null}
-            <Button variant="ghost" onClick={onClose}>
-              {source === "library" ? gt`Close` : gt`Cancel`}
-            </Button>
-            {source === "library" ? null : (
-              <Button disabled={!json.trim() || isReading} onClick={handleSubmit}>
-                <T>Add theme</T>
+              <Button variant="outline" onClick={() => resolveConflicts("copy")}>
+                <T>Keep both</T>
               </Button>
-            )}
-          </>
-        )}
-      </DialogFooter>
+              <Button onClick={() => resolveConflicts("update")}>
+                <T>Update existing</T>
+              </Button>
+            </>
+          ) : (
+            <>
+              {onCreate ? (
+                <Button
+                  className={source === "library" ? undefined : "sm:me-auto"}
+                  variant="outline"
+                  onClick={() => {
+                    onClose();
+                    onCreate();
+                  }}
+                >
+                  <T>Create your own</T>
+                </Button>
+              ) : null}
+              {source === "library" ? null : (
+                <>
+                  <Button variant="ghost" onClick={onClose}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button disabled={!json.trim() || isReading} onClick={handleSubmit}>
+                    <T>Add theme</T>
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </DialogFooter>
+      ) : null}
     </>
   );
 }

@@ -77,9 +77,12 @@ export function IssueFiltersMenu(props: {
   const scopes = open ? props.scopes : [];
   return (
     <Menu onOpenChange={setOpen}>
-      <MenuTrigger render={<Button variant="outline" />}>
-        <ListFilterIcon className="size-4" />
-        <span>
+      <MenuTrigger
+        render={<Button variant="outline" />}
+        aria-label={count > 0 ? gt`Filters: ${{ count }}` : gt`Filters`}
+      >
+        <ListFilterIcon aria-hidden className="size-4" />
+        <span aria-hidden className="hidden @md/issue-list:inline">
           <T>Filters</T>
         </span>
         {count > 0 ? (

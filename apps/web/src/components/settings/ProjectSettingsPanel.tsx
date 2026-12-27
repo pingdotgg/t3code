@@ -407,7 +407,7 @@ function ProjectDetail({
             aria-label={group.displayName}
             tabIndex={-1}
             data-settings-detail-title=""
-            className="flex min-h-8 items-start gap-4 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="flex min-h-8 items-start gap-4 outline-none"
           >
             <Menu>
               <SharedTooltipTrigger
@@ -589,7 +589,12 @@ function ProjectDetail({
                       ? settingsScopeEnvironmentLabel(environment, environments)
                       : (member.environmentLabel ?? gt`Environment`)
                   }
-                  detail={<StartTruncatedPath path={member.workspaceRoot} className="block" />}
+                  detail={
+                    <StartTruncatedPath
+                      path={member.workspaceRoot}
+                      className="block @max-[32rem]/settings-item:whitespace-normal @max-[32rem]/settings-item:[overflow-wrap:anywhere]"
+                    />
+                  }
                   actions={
                     <>
                       <div className="w-52 max-sm:w-36">
@@ -677,7 +682,7 @@ function ProjectDetail({
                             </bdi>
                             <StartTruncatedPath
                               path={member.workspaceRoot}
-                              className="block text-xs text-muted-foreground"
+                              className="block text-xs text-muted-foreground max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"
                             />
                           </div>
                         </li>

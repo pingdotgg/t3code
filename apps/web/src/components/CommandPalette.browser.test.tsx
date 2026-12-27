@@ -339,3 +339,19 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(opens));
   });
 });
+
+it("puts every waiting thread before actions without repeating it in recents", async () => {
+  const threads = makeSearchableThreads(10).map((thread, index) => ({
+    ...thread,
+    hasPendingApprovals: index > 0,
+  }));
+  setup({ threads });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  openCommandPalette({});
+  const rows = page.getByRole("option");
+  await expect.element(rows.first()).toMatchTextContent("alpha 1");
+  await expect.element(rows.nth(8)).toMatchTextContent("alpha 9");
+  expect(page.getByRole("option", { name: /alpha 1/ }).all()).toHaveLength(1);
+  await userEvent.fill(page.getByRole("combobox"), "alpha 0");
+  await expect.element(rows.first()).toMatchTextContent("alpha 0");
+});

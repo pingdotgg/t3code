@@ -2599,7 +2599,8 @@ function ComposerPromptEditorTiptapInner(
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
     selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
-    scrollTiptapCaretIntoView(editor);
+    // An empty editor cannot be scrolled away from its caret; skip ProseMirror's layout read.
+    if (snapshotRef.current.value.length > 0) scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
       value: snapshotRef.current.value,

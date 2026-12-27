@@ -28,7 +28,8 @@ const added = "+   retries: ";
 
 function CodeSample({ side }: { side: "old" | "new" | "both" }) {
   return (
-    <span className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden font-mono text-2xs leading-5 whitespace-pre">
+    // `w-0` keeps the unwrapped code from setting the choice's minimum width on a narrow page.
+    <span className="flex w-0 min-w-0 flex-1 flex-col justify-center overflow-hidden font-mono text-2xs leading-5 whitespace-pre">
       <span className="px-2 text-muted-foreground">{declaration}</span>
       {side !== "new" && (
         <span className="bg-diff-deletion/10 px-2 text-diff-deletion-foreground">

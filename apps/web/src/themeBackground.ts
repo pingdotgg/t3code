@@ -60,9 +60,7 @@ async function loadBackground(
 export function applyThemeBackground(themeId: string | undefined): void {
   if (typeof document === "undefined") return;
   appliedThemeId = themeId;
-  const bundled = themeId === undefined ? undefined : BUNDLED_THEME_BACKGROUNDS.get(themeId);
-  const bundledUrl =
-    document.documentElement.dataset.dither === "off" ? bundled?.smooth : bundled?.dithered;
+  const bundledUrl = themeId === undefined ? undefined : BUNDLED_THEME_BACKGROUNDS.get(themeId);
   if (bundledUrl !== undefined) {
     if (shownKey === bundledUrl) return;
     shownKey = bundledUrl;
@@ -121,8 +119,7 @@ export function applyThemeBackground(themeId: string | undefined): void {
   load();
 }
 
-/** Shows the picture that fits the root's `data-dither`, after it changed. */
-export const repaintThemeBackground = () => applyThemeBackground(appliedThemeId);
+const repaintThemeBackground = () => applyThemeBackground(appliedThemeId);
 
 /**
  * A new image revision does not change the palette, so it does not repaint the theme.

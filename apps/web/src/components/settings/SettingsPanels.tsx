@@ -8,6 +8,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { TelemetrySettings } from "./TelemetrySettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import {
+  DEFAULT_NAVIGATION_POSITION,
+  DEFAULT_PAGE_STYLE,
+  useNavigationPosition,
+  usePageStyle,
+} from "../../workspaceLayoutPreference";
+import {
   DEFAULT_RESIZE_IMAGE_ATTACHMENTS,
   useResizeImageAttachments,
 } from "../../hooks/useResizeImageAttachments";
@@ -91,6 +97,8 @@ import {
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
 } from "../chat/threadDetailsItems";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { SettingsCheckboxMenu } from "./SettingsCheckboxMenu";
 import { isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
@@ -405,6 +413,7 @@ function AboutVersionSection() {
       ) : selectedHostedAppChannel ? (
         <SettingsRow
           {...setting("update-track")}
+          description={gt`Nightly gets changes first. Latest is steadier.`}
           control={
             <Select
               value={selectedHostedAppChannel}
@@ -441,6 +450,8 @@ function AboutVersionSection() {
 function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
+  const [pageStyle, setPageStyle] = usePageStyle();
+  const [navigationPosition, setNavigationPosition] = useNavigationPosition();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
   const {
@@ -458,6 +469,8 @@ function useSettingsRestore(onRestored?: () => void) {
 
   const labelsOf = (settings: UnifiedSettings) => [
     ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
+    ...(pageStyle !== DEFAULT_PAGE_STYLE ? [gt`Page`] : []),
+    ...(navigationPosition !== DEFAULT_NAVIGATION_POSITION ? [gt`Navigation`] : []),
     ...(theme !== DEFAULT_THEME_ID ? [gt`Theme`] : []),
     ...(!followSystem ? [gt`Follow system`] : []),
     ...(themeHalves !== null ? [gt`Theme mix`] : []),
@@ -486,7 +499,7 @@ function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Environment identification`]
       : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
-    ...(!settings.usageDither ? [gt`Dithering`] : []),
+    ...(settings.usageDither !== DEFAULT_UNIFIED_SETTINGS.usageDither ? [gt`Dithering`] : []),
     ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt`Time format`]
@@ -821,6 +834,8 @@ function useSettingsRestore(onRestored?: () => void) {
       { differingOn: writableIds },
     );
     setHiddenNavigationEntries([]);
+    setPageStyle(DEFAULT_PAGE_STYLE);
+    setNavigationPosition(DEFAULT_NAVIGATION_POSITION);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
     onRestored?.();
   };
@@ -892,10 +907,94 @@ const TIME_FORMAT_OPTIONS = [
 ] as const;
 
 const QUIT_CONFIRMATION_OPTIONS = [
-  { value: "direct", label: msg("Quits right away") },
-  { value: "hold", label: msg("Needs a hold") },
-  { value: "double-click", label: msg("Needs a double press") },
+  { value: "direct", label: msg("Instant") },
+  { value: "hold", label: msg("Hold") },
+  { value: "double-click", label: msg("Press twice") },
 ] as const;
+
+function ConfirmationSettings() {
+  const gt = useGT();
+  const m = useMessages();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const actions = [
+    { key: "confirmThreadUnpin", label: gt`Unpin thread` },
+    { key: "confirmThreadArchive", label: gt`Archive thread` },
+    { key: "confirmThreadDelete", label: gt`Delete thread` },
+    { key: "confirmTerminalClose", label: gt`Close terminal` },
+  ] as const;
+  const quit = setting("quit-confirmation");
+  const ask = gt`Ask before`;
+  return (
+    <SettingsSection id="confirmations" title={gt`Confirmations`}>
+      {isElectron ? (
+        <SettingsRow
+          {...quit}
+          devicePreference
+          description={
+            settings.confirmQuit === "hold"
+              ? isMacPlatform(navigator.platform)
+                ? gt`Pressing ⌘Q twice also quits.`
+                : gt`Pressing Ctrl+Q twice also quits.`
+              : undefined
+          }
+          resetAction={
+            settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset ${{ title: quit.title }} to default`}
+                onClick={() => update({ confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit })}
+              />
+            ) : null
+          }
+          control={
+            <ToggleGroup
+              aria-label={quit.title}
+              value={[settings.confirmQuit]}
+              onValueChange={(values) => {
+                const choice = QUIT_CONFIRMATION_OPTIONS.find((o) => o.value === values[0]);
+                if (choice) update({ confirmQuit: choice.value });
+              }}
+            >
+              {QUIT_CONFIRMATION_OPTIONS.map(({ value, label }) => (
+                <Toggle key={value} value={value}>
+                  {m(label)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          }
+        />
+      ) : null}
+      <SettingsRow
+        id="delete-confirmation"
+        title={ask}
+        devicePreference
+        resetAction={
+          actions.some(({ key }) => settings[key] !== DEFAULT_UNIFIED_SETTINGS[key]) ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset ${{ title: ask }} to default`}
+              onClick={() =>
+                update({
+                  confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
+                  confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+                  confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
+                  confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <SettingsCheckboxMenu
+            label={ask}
+            options={actions.map((action) => ({ ...action, checked: settings[action.key] }))}
+            onChange={(key, checked) => update({ [key]: checked })}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
 
 const LANGUAGE_OPTIONS = [
   { value: SYSTEM_LANGUAGE, label: msg("System default") },
@@ -910,9 +1009,12 @@ export function GeneralSettingsPanel() {
   const mode = useScopedSettings((settings) => settings.notificationMode);
   return (
     <SettingsPageContainer
-      searchTargetFallbacks={
-        mode === "off" ? { "notifications-only-when-needed": "thread-notifications" } : {}
-      }
+      searchTargetFallbacks={{
+        ...(mode === "off" ? { "notifications-only-when-needed": "thread-notifications" } : {}),
+        "unpin-confirmation": "delete-confirmation",
+        "archive-confirmation": "delete-confirmation",
+        "terminal-close-confirmation": "delete-confirmation",
+      }}
     >
       <SettingsSection id="display" title={gt`Language & time`}>
         <DeviceSelectRow id="language" settingKey="language" options={LANGUAGE_OPTIONS} />
@@ -924,43 +1026,7 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <NotificationRows />
-      <SettingsSection id="confirmations" title={gt`Ask before`}>
-        <DeviceSwitchRow
-          id="delete-confirmation"
-          settingKey="confirmThreadDelete"
-          title={gt`Deleting a thread`}
-        />
-        <DeviceSwitchRow
-          id="archive-confirmation"
-          settingKey="confirmThreadArchive"
-          title={gt`Archiving a thread`}
-          description={gt`The archive button then needs a second click.`}
-        />
-        <DeviceSwitchRow
-          id="unpin-confirmation"
-          settingKey="confirmThreadUnpin"
-          title={gt`Unpinning a thread`}
-        />
-        <DeviceSwitchRow
-          id="terminal-close-confirmation"
-          settingKey="confirmTerminalClose"
-          title={gt`Closing a terminal`}
-          description={gt`Closing stops the processes running in it.`}
-        />
-        {isElectron ? (
-          <DeviceSelectRow
-            id="quit-confirmation"
-            settingKey="confirmQuit"
-            title={gt`Quitting with the shortcut`}
-            description={
-              isMacPlatform(navigator.platform)
-                ? gt`What ⌘Q does. With a hold, two quick presses work too.`
-                : gt`What Ctrl+Q does. With a hold, two quick presses work too.`
-            }
-            options={QUIT_CONFIRMATION_OPTIONS}
-          />
-        ) : null}
-      </SettingsSection>
+      <ConfirmationSettings />
 
       <SettingsSection id="privacy" title={gt`Privacy`}>
         <TelemetrySettings />
@@ -1205,6 +1271,7 @@ export function ChatSettingsPanel() {
         <DeviceSelectRow
           id="file-link-open-target"
           settingKey="fileLinkOpenTarget"
+          description={gt`Where a click on a file in the chat opens it.`}
           options={FILE_LINK_TARGET_OPTIONS}
         />
         {isElectron ? <BrowserLinkTargetSetting disabled={false} /> : null}
@@ -1269,6 +1336,7 @@ export function DiffsSettingsPanel() {
         <DeviceSelectRow
           id="diff-color-scheme"
           settingKey="diffColorScheme"
+          description={gt`Colors for removed and added lines, and for change counts.`}
           icon={
             <span
               aria-hidden="true"
@@ -1324,7 +1392,11 @@ export function DiffsSettingsPanel() {
             </Select>
           }
         />
-        <DeviceSwitchRow id="hide-whitespace-changes" settingKey="diffIgnoreWhitespace" />
+        <DeviceSwitchRow
+          id="hide-whitespace-changes"
+          settingKey="diffIgnoreWhitespace"
+          description={gt`Leaves out edits that only change spacing or indentation.`}
+        />
         <DeviceSwitchRow
           id="word-wrap"
           settingKey="wordWrap"

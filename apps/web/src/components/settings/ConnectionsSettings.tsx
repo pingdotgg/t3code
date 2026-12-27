@@ -1698,7 +1698,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         <SettingsListIntro
           icon={<ServerIcon />}
           title={gt`Work on any of your machines`}
-          description={gt`Add a computer or server running T3 Code, and its threads show up here.`}
+          description={gt`Add an environment to see its projects and threads in your sidebar.`}
         />
       }
       action={

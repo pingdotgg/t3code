@@ -1,17 +1,25 @@
 name: Better T3 compatibility
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the update. Otherwise this is a rehearsal.
+        type: boolean
+        default: false
+  # A backup for update.sh: GitHub starts scheduled runs hours late, or not at all.
   schedule:
     - cron: "7,27,47 * * * *"
 permissions:
   contents: read
+env:
+  LIVE: ${{ github.event_name == 'schedule' || inputs.publish }}
 concurrency:
   group: better-t3-compatibility
   cancel-in-progress: false
 
 jobs:
   discover:
-    if: github.repository == 'paolo-auletta/better-t3' && github.ref == 'refs/heads/my-frontend' && (github.event_name == 'workflow_dispatch' || vars.BETTER_T3_CI == 'enabled')
+    if: github.repository == 'paolo-auletta/better-t3' && github.ref == 'refs/heads/my-frontend' && ((github.event_name == 'workflow_dispatch' && !inputs.publish) || vars.BETTER_T3_CI == 'enabled')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,11 +38,11 @@ jobs:
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           [[ "$latest" == better-t3-* ]]
           old=${latest#better-t3-}
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && $(printf '%s\n' "$old" "$version" | sort -V | head -1) == "$version" ]]; then exit 0; fi
+          if [[ "$LIVE" == true && $(printf '%s\n' "$old" "$version" | sort -V | head -1) == "$version" ]]; then exit 0; fi
           base=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release" --jq .object.sha)
           # A conflict needs a person. A new Nightly or a new release commit starts over.
           failures=$(gh api "repos/$GITHUB_REPOSITORY/commits/$base/statuses?per_page=100" --jq "[.[] | select(.context == \"better-t3/$version\")] | length")
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch && "$failures" -ge 3 ]]; then exit 0; fi
+          if [[ "$LIVE" == true && "$failures" -ge 3 ]]; then exit 0; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
 
@@ -154,7 +162,7 @@ jobs:
             import {openRelease} from "./apps/web/scripts/custom-frontend/frontendRelease.ts";
             const release = openRelease(readFileSync(process.env.RUNNER_TEMP + "/pack/latest.json", "utf8"), readFileSync("scripts/custom-frontend/release-key.pub", "utf8"), process.env.VERSION);
             if (release.commit !== process.env.CANDIDATE) throw new Error("Wrong commit");'
-      - if: github.event_name == 'workflow_dispatch'
+      - if: env.LIVE != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: rehearsal
@@ -177,10 +185,10 @@ jobs:
           remote="git@github.com:$GITHUB_REPOSITORY.git"
           test "$(git ls-remote "$remote" refs/heads/release | cut -f1)" = "$BASE"
           rehearse=--dry-run
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then rehearse=--porcelain; fi
+          if [[ "$LIVE" == true ]]; then rehearse=--porcelain; fi
           git push "$rehearse" "$remote" "$CANDIDATE:refs/heads/release"
       - name: Publish descriptor last
-        if: github.event_name == 'schedule'
+        if: env.LIVE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -196,7 +204,7 @@ jobs:
 
   record-failure:
     needs: [discover, build, publish]
-    if: failure() && github.event_name == 'schedule' && needs.discover.outputs.version != ''
+    if: failure() && (github.event_name == 'schedule' || inputs.publish) && needs.discover.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       statuses: write

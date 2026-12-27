@@ -279,17 +279,17 @@ function SnoozePresetList(props: {
     if (resolved === null) {
       // Only a set time today can have passed.
       const day = preset.kind === "at" ? whenLabel(preset.day, m, uiLocale) : "";
-      return { label: day, when: gt`Passed for today` };
+      return { label: day, when: null, note: gt`Passed for today` };
     }
     if (seenIds.has(resolved.id)) {
-      return { label: resolved.label, when: gt`Duplicate of an option above` };
+      return { label: resolved.label, when: null, note: gt`Duplicate of an option above` };
     }
     if (seenWakes.has(resolved.snoozedUntil)) {
-      return { label: resolved.label, when: gt`Same time as an option above` };
+      return { label: resolved.label, when: null, note: gt`Same time as an option above` };
     }
     seenIds.add(resolved.id);
     seenWakes.add(resolved.snoozedUntil);
-    return { label: resolved.label, when: resolved.whenLabel };
+    return { label: resolved.label, when: resolved.whenLabel, note: null };
   });
 
   return (
@@ -324,12 +324,20 @@ function SnoozePresetList(props: {
               onClick={() => props.onOpenChange(open ? null : key)}
               className="flex min-h-9 w-full cursor-pointer items-center gap-3 rounded-md px-2 text-start text-sm outline-none hover:bg-foreground/[0.04] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:min-h-11"
             >
-              <span dir="auto" className="min-w-0 flex-1 truncate">
-                {preview.label}
+              {/* A warning goes under the option, so the option keeps the width to show its name. */}
+              <span className="flex min-w-0 flex-1 flex-col py-1">
+                <span dir="auto" className="truncate">
+                  {preview.label}
+                </span>
+                {preview.note ? (
+                  <span className="text-xs text-muted-foreground">{preview.note}</span>
+                ) : null}
               </span>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {preview.when}
-              </span>
+              {preview.when ? (
+                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                  {preview.when}
+                </span>
+              ) : null}
               <ChevronRightIcon
                 aria-hidden
                 className={cn("size-3.5 shrink-0 text-muted-foreground", open && "rotate-90")}

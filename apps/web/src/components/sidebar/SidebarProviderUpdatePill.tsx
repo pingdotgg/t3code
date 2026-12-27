@@ -6,6 +6,7 @@ import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
+import { cn } from "../../lib/utils";
 import {
   primaryServerProvidersAtom,
   primaryServerProvidersIgnoringCheckedAtAtom,
@@ -14,7 +15,15 @@ import {
   getProviderUpdateSidebarPillView,
   type ProviderUpdateSidebarPillView,
 } from "../ProviderUpdateLaunchNotification.logic";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebarMobile,
+  useSidebarStatusPopupPlacement,
+} from "../ui/sidebar";
 
 // Matches the pill's `duration-180` class.
 const PROVIDER_UPDATE_PILL_EXIT_MS = 180;
@@ -30,11 +39,31 @@ const PROVIDER_UPDATE_PILL_STYLES = {
     "bg-destructive/12 text-destructive group-has-[button[data-provider-update-main]:hover]/provider-update:bg-destructive/18",
 } as const;
 
+const PROVIDER_UPDATE_ICON_STYLES = {
+  loading: "text-sidebar-foreground",
+  success: "text-sidebar-foreground",
+  warning: "text-warning",
+  error: "text-destructive",
+} as const;
+
 const PROVIDER_UPDATE_PILL_PROGRESS_STYLES = {
   success: "bg-foreground/8",
   warning: "bg-warning/14",
   error: "bg-destructive/14",
 } as const;
+
+function ProviderUpdateIcon({
+  tone,
+  className,
+}: {
+  readonly tone: ProviderUpdateSidebarPillView["tone"];
+  readonly className: string;
+}) {
+  if (tone === "loading") return <Spinner size="sm" className="shrink-0" />;
+  if (tone === "success") return <CircleCheckIcon className={className} />;
+  if (tone === "error") return <TriangleAlertIcon className={className} />;
+  return <DownloadIcon className={className} />;
+}
 
 function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
@@ -50,6 +79,8 @@ export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const { hasRail } = useSidebarMobile();
+  const placement = useSidebarStatusPopupPlacement();
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
   const [pendingView, setPendingView] = useState<ProviderUpdateSidebarPillView | null>(null);
@@ -155,6 +186,54 @@ export function SidebarProviderUpdatePill() {
     return null;
   }
 
+  if (hasRail) {
+    const exiting = exitingKey === displayedView.key;
+    return (
+      <SidebarMenuItem inert={exiting}>
+        <Popover>
+          <SharedTooltipTrigger
+            render={
+              <PopoverTrigger
+                render={
+                  <SidebarMenuButton
+                    aria-label={displayedView.title}
+                    data-provider-update-main
+                    size="icon"
+                    type="button"
+                  />
+                }
+              />
+            }
+            label={displayedView.title}
+            side={placement.side}
+          >
+            <span className={cn("inline-flex", PROVIDER_UPDATE_ICON_STYLES[displayedView.tone])}>
+              <ProviderUpdateIcon tone={displayedView.tone} className="size-4" />
+            </span>
+          </SharedTooltipTrigger>
+          <PopoverPopup {...placement} padding="compact" width="md">
+            <PopoverTitle>{displayedView.title}</PopoverTitle>
+            <p className="mt-1 text-xs text-muted-foreground">{displayedView.description}</p>
+            <div className="mt-3 flex justify-end gap-2">
+              {displayedView.dismissible ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => startExit(displayedView.key, null, displayedView.dismissKeys)}
+                >
+                  <T>Dismiss</T>
+                </Button>
+              ) : null}
+              <Button size="xs" variant="outline" onClick={openProviderSettings}>
+                <T>Provider settings</T>
+              </Button>
+            </div>
+          </PopoverPopup>
+        </Popover>
+      </SidebarMenuItem>
+    );
+  }
+
   return (
     <div
       className={`group/provider-update relative mx-(--sidebar-row-content-inset) flex min-h-7 shrink-0 items-center overflow-hidden rounded-lg text-2xs leading-4 font-medium transform-gpu transition-all duration-180 ease-drawer will-change-transform ${
@@ -189,15 +268,7 @@ export function SidebarProviderUpdatePill() {
             className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
             onClick={openProviderSettings}
           >
-            {displayedView.tone === "loading" ? (
-              <Spinner size="sm" className="shrink-0" />
-            ) : displayedView.tone === "success" ? (
-              <CircleCheckIcon className="size-3.5 shrink-0" />
-            ) : displayedView.tone === "error" ? (
-              <TriangleAlertIcon className="size-3.5 shrink-0" />
-            ) : (
-              <DownloadIcon className="size-3.5 shrink-0" />
-            )}
+            <ProviderUpdateIcon tone={displayedView.tone} className="size-3.5 shrink-0" />
             <span className="min-w-0 wrap-break-word">{displayedView.title}</span>
           </button>
         }

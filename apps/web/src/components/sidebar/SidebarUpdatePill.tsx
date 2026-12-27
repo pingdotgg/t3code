@@ -45,7 +45,12 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "../ui/popover";
-import { SidebarMenuItem } from "../ui/sidebar";
+import {
+  SidebarMenuButton,
+  SidebarMenuItem,
+  useSidebarMobile,
+  useSidebarStatusPopupPlacement,
+} from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BetterT3UpdateButton } from "./BetterT3UpdateButton";
 import {
@@ -138,20 +143,44 @@ export function SidebarUpdateArchitectureWarning() {
 function SidebarUpdateArchitectureWarningContent() {
   const state = useDesktopUpdateState();
   const messages = useMessages();
+  const { hasRail } = useSidebarMobile();
+  const placement = useSidebarStatusPopupPlacement();
   const visible = shouldShowArm64IntelBuildWarning(state);
   const description =
     state && visible ? getArm64IntelBuildWarningDescription(state, messages) : null;
 
   if (!visible || !description) return null;
 
+  if (!hasRail) {
+    return (
+      <Alert variant="warning">
+        <TriangleAlertIcon />
+        <AlertTitle>
+          <T>Intel build on Apple Silicon</T>
+        </AlertTitle>
+        <AlertDescription>{description}</AlertDescription>
+      </Alert>
+    );
+  }
   return (
-    <Alert variant="warning">
-      <TriangleAlertIcon />
-      <AlertTitle>
-        <T>Intel build on Apple Silicon</T>
-      </AlertTitle>
-      <AlertDescription>{description}</AlertDescription>
-    </Alert>
+    <SidebarMenuItem>
+      <Popover>
+        <PopoverTrigger render={<SidebarMenuButton size="icon" />}>
+          <span className="inline-flex text-warning-foreground">
+            <TriangleAlertIcon className="size-4" />
+          </span>
+          <span className="sr-only">
+            <T>Intel build on Apple Silicon</T>
+          </span>
+        </PopoverTrigger>
+        <PopoverPopup {...placement} padding="compact" width="md">
+          <PopoverTitle>
+            <T>Intel build on Apple Silicon</T>
+          </PopoverTitle>
+          <p className="mt-1 text-xs text-muted-foreground">{description}</p>
+        </PopoverPopup>
+      </Popover>
+    </SidebarMenuItem>
   );
 }
 
@@ -250,6 +279,7 @@ function ManualUpdateNotice({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const placement = useSidebarStatusPopupPlacement();
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
   const title = gt`Update ${{ version }} available`;
@@ -267,7 +297,7 @@ function ManualUpdateNotice({
         >
           <ArrowUpCircleIcon />
         </PopoverTrigger>
-        <PopoverPopup side="top" align="end" width="md">
+        <PopoverPopup {...placement} width="md">
           <PopoverTitle>{title}</PopoverTitle>
           <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
           <div className="mt-3 flex justify-end gap-2">
@@ -295,6 +325,7 @@ function SidebarUpdateControl() {
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
+  const placement = useSidebarStatusPopupPlacement();
   // The desktop updates this machine, whose policy the primary environment reports.
   const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
   const [isActionPending, setIsActionPending] = useState(false);
@@ -688,8 +719,8 @@ function SidebarUpdateControl() {
               />
               {!showReleaseNotesPopover ? (
                 <TooltipPopup
+                  {...placement}
                   align="center"
-                  side="top"
                   variant={showUpdateDetails ? "glass" : "default"}
                 >
                   {idleTooltip?.detail ? (
@@ -705,7 +736,7 @@ function SidebarUpdateControl() {
             </Tooltip>
             {showReleaseNotesPopover && state ? (
               <PopoverPopup
-                align="center"
+                {...placement}
                 aria-label={gt`Update release notes`}
                 initialFocus={false}
                 onKeyDownCapture={(event) => {
@@ -717,7 +748,6 @@ function SidebarUpdateControl() {
                   }
                 }}
                 ref={releaseNotesPopupRef}
-                side="top"
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />

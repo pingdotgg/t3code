@@ -23,6 +23,7 @@ export interface DitherSeries {
 
 export interface DitherPlotOptions {
   readonly dither?: boolean;
+  readonly backdrop?: string;
 }
 
 const CELL = DITHER_CELL;
@@ -81,7 +82,7 @@ function evenOut(edge: readonly number[]) {
  */
 export function createDitherPlot(
   canvas: HTMLCanvasElement,
-  { dither = true }: DitherPlotOptions = {},
+  { dither = true, backdrop }: DitherPlotOptions = {},
 ) {
   const view = canvas.ownerDocument.defaultView;
   const context = canvas.getContext("2d", { willReadFrequently: true });
@@ -121,6 +122,7 @@ export function createDitherPlot(
 
   const drawCells = (shapes: readonly Shape[]) => {
     if (!context) return;
+    const background = backdrop ? resolveColor(backdrop) : null;
     const palette = shapes.map((shape) => resolveColor(shape.color));
     const image = context.createImageData(columns, rows);
     const { data } = image;
@@ -128,10 +130,10 @@ export function createDitherPlot(
       const [red, green, blue] = palette[index]!;
       const paint = (column: number, row: number, alpha: number) => {
         const pixel = ((rows - 1 - row) * columns + column) * 4;
-        data[pixel] = red;
-        data[pixel + 1] = green;
-        data[pixel + 2] = blue;
-        data[pixel + 3] = alpha * 255;
+        data[pixel] = background ? red * alpha + background[0] * (1 - alpha) : red;
+        data[pixel + 1] = background ? green * alpha + background[1] * (1 - alpha) : green;
+        data[pixel + 2] = background ? blue * alpha + background[2] * (1 - alpha) : blue;
+        data[pixel + 3] = background ? 255 : alpha * 255;
       };
       let edge: number | null = null;
       let walked = 0;
@@ -189,6 +191,7 @@ export function createDitherPlot(
       fadeCanvas.width = columns;
       fadeCanvas.height = rows;
     }
+    const background = backdrop ? resolveColor(backdrop) : null;
     const palette = shapes.map((shape) => resolveColor(shape.color));
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, width, height);
@@ -254,6 +257,10 @@ export function createDitherPlot(
       fadeContext.putImageData(image, 0, 0);
       context.save();
       context.clip();
+      if (background) {
+        context.fillStyle = `rgb(${background.join(" ")})`;
+        context.fillRect(0, 0, width, height);
+      }
       context.globalAlpha = shape.strength;
       // One run at a time: stretching the whole image would blur the gaps into their sides.
       for (const { start, end } of runs) {

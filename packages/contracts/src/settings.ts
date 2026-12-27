@@ -480,7 +480,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
   /** Dithers every surface that can be, not only Usage, where the setting and its name began. */
-  usageDither: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  usageDither: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),

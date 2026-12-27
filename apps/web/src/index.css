@@ -133,9 +133,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    * tooltip, and toolbar controls cannot quietly drift apart.
    */
   --control-radius: 0.5rem;
+  /* The radius hierarchy, outermost first: a dialog holds popups and cards, a popup holds rows,
+     and badges sit inside rows and controls. Use `rounded-(--popup-radius)`, not a size. */
+  --dialog-radius: calc(var(--radius) + 8px);
+  --popup-radius: calc(var(--radius) + 4px);
+  --item-radius: var(--radius);
+  --badge-radius: calc(var(--radius) - 4px);
+  /* Elevation: floating popups, dialogs, and the one-pixel top edge on raised controls. */
+  --popup-shadow: 0 16px 40px -18px rgb(0 0 0 / 55%);
+  --dialog-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+  --surface-edge-shadow: 0 1px rgb(0 0 0 / 4%);
+  /* Text hierarchy below muted-foreground, as solid colors so a theme's contrast settings apply.
+     Tertiary measures about 3.6:1 (light) and 4.2:1 (dark) on the default canvas; disabled is
+     exempt from contrast minimums. Prefer these to
+     `text-muted-foreground/60`, which multiplies an already muted color. */
+  --tertiary-foreground-mix: 86%;
+  --disabled-foreground-mix: 62%;
   --sidebar-content-inset: 0.5rem;
-  /* From the sidebar's right edge to the middle of its header buttons: 1px border, inset, half a size-7. */
-  --sidebar-toggle-end: calc(1px + var(--sidebar-content-inset) + 0.875rem);
+  /* From the sidebar's right edge to the middle of its header button: 1px border, inset, half a size-8. */
+  --sidebar-toggle-end: calc(1px + var(--sidebar-content-inset) + 1rem);
   /* What the sidebar header leaves free on its right for that toggle, with a gap. */
   --sidebar-toggle-clearance: calc(
     var(--sidebar-toggle-end) + var(--workspace-titlebar-control-size) / 2 + 0.75rem
@@ -162,6 +178,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --window-titlebar-height: 52px;
   /* Gap around the page card. Only the app frame has one, see [data-workspace-frame]. */
   --workspace-inset: 0px;
+  /* From the window's top edge to the card. */
+  --workspace-card-top: var(--workspace-inset);
+  --navigation-rail-width: 0px;
+  /* From the window's left edge to the page while the sidebar is closed. */
+  --workspace-page-start: 0px;
   --workspace-topbar-height: var(--window-titlebar-height);
   --workspace-controls-top: 0px;
   --workspace-titlebar-control-size: 2rem;
@@ -198,6 +219,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --app-scrollbar-thumb-hover: rgb(255 255 255 / 45%);
     --glass-blur: 16px;
     --glass-saturation: 1.08;
+    --popup-shadow: 0 18px 44px -18px rgb(0 0 0 / 80%);
+    --dialog-shadow: inset 0 1px rgb(255 255 255 / 4%), 0 24px 72px -20px rgb(0 0 0 / 90%);
+    --surface-edge-shadow: 0 -1px rgb(255 255 255 / 6%);
+    --tertiary-foreground-mix: 76%;
+    --disabled-foreground-mix: 55%;
   }
 }
 
@@ -224,8 +250,43 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       40px,
       calc(var(--window-titlebar-height) - 2 * var(--workspace-inset))
     );
-    --workspace-controls-top: calc(env(titlebar-area-y, 0px) + var(--workspace-inset));
+    --workspace-card-top: var(--workspace-inset);
+    --workspace-controls-top: calc(env(titlebar-area-y, 0px) + var(--workspace-card-top));
     --workspace-controls-right: calc(var(--window-controls-right) + var(--workspace-inset));
+    --workspace-page-start: var(--workspace-inset);
+  }
+}
+
+[data-workspace-frame][data-page-style="flat"] {
+  @variant md {
+    --workspace-inset: 0px;
+  }
+}
+
+[data-workspace-frame][data-rail] {
+  @variant md {
+    --navigation-rail-width: 3rem;
+    --workspace-page-start: var(--navigation-rail-width);
+  }
+}
+
+/* The macOS buttons, the sidebar toggle, Back and Forward end at the notch. Without the sidebar the
+   page's header follows them on the same row. */
+[data-workspace-frame][data-window-buttons] {
+  @variant md {
+    --workspace-notch-end: calc(
+      var(--workspace-controls-left) + 3 * var(--workspace-titlebar-control-size) + 0.625rem
+    );
+    --workspace-titlebar-content-start: calc(
+      var(--workspace-notch-end) + 0.25rem - var(--workspace-page-start)
+    );
+
+    /* The card curves up beside them here, so its header needs room inside that edge. */
+    &[data-rail][data-page-style="inset"] {
+      --workspace-titlebar-content-start: calc(
+        var(--workspace-notch-end) + 0.875rem - var(--workspace-page-start)
+      );
+    }
   }
 }
 
@@ -261,6 +322,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  /* For what is already in view and moves to a new place, such as the page when the sidebar closes.
+     It sets off gently: at 200ms an ease-out covers most of the way in the first frames. */
+  --ease-slide: cubic-bezier(0.4, 0, 0.1, 1);
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
@@ -332,6 +396,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-accent-foreground: var(--contrast-accent-foreground);
   --color-accent: var(--contrast-accent);
   --color-muted-foreground: var(--contrast-muted-foreground);
+  --color-tertiary-foreground: var(--contrast-tertiary-foreground);
+  --color-disabled-foreground: var(--contrast-disabled-foreground);
   --color-muted: var(--muted);
   --color-placeholder: var(--contrast-placeholder);
   --color-secondary-label: var(--contrast-secondary-label);
@@ -631,7 +697,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
-  box-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+  box-shadow: var(--dialog-shadow);
 
   @variant dark {
     border-color: color-mix(
@@ -639,9 +705,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
       color-mix(in srgb, var(--color-white) 8%, transparent),
       var(--foreground) var(--appearance-contrast-border-boost)
     );
-    box-shadow:
-      inset 0 1px rgb(255 255 255 / 4%),
-      0 24px 72px -20px rgb(0 0 0 / 90%);
   }
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
@@ -964,6 +1027,37 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @media (forced-colors: active) {
   :focus-visible {
     outline: 2px solid;
+  }
+}
+
+/* A stacked dialog footer on phones: content that is not an action, such as an Enabled switch or a
+   note, stays on top in source order, then the actions run from the last (primary) up to the
+   first. Reversing every child would drop a switch under Cancel. */
+@layer components {
+  @variant max-sm {
+    :where([data-slot="dialog-footer"], [data-slot="alert-dialog-footer"]) {
+      & > :is(button, a, [role="button"]) {
+        order: 7;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(1) {
+        order: 1;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(2) {
+        order: 2;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(3) {
+        order: 3;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(4) {
+        order: 4;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(5) {
+        order: 5;
+      }
+      & > :is(button, a, [role="button"]):nth-last-child(6) {
+        order: 6;
+      }
+    }
   }
 }
 
@@ -1903,6 +1997,16 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
     color-mix(in oklab, var(--muted-foreground) var(--appearance-contrast-base), var(--background)),
     var(--appearance-contrast-target) var(--appearance-contrast-boost)
   );
+  --contrast-tertiary-foreground: color-mix(
+    in oklab,
+    var(--contrast-muted-foreground) var(--tertiary-foreground-mix),
+    var(--background)
+  );
+  --contrast-disabled-foreground: color-mix(
+    in oklab,
+    var(--contrast-muted-foreground) var(--disabled-foreground-mix),
+    var(--background)
+  );
   --contrast-placeholder: color-mix(
     in oklab,
     color-mix(in oklab, var(--placeholder) var(--appearance-contrast-base), var(--background)),
@@ -2000,11 +2104,13 @@ body {
   font-variant-ligatures: none;
 }
 
-/* Lighter default icon stroke. In the base layer so stroke-* utilities still win; any
-   CSS beats lucide's stroke-width="2" attribute. */
+/* Default icon stroke. In the base layer so stroke-* utilities still win; any CSS beats lucide's
+   stroke-width="2" attribute. */
 @layer base {
+  /* Real Lucide drawings (24px grid) at the same weight as the app's 16px line icons, which draw
+     1.25 units (see LINE_WIDTH in icons/iconFactory.tsx): 1.25 * 24 / 16. */
   :where(svg.lucide[stroke-width="2"]) {
-    stroke-width: 1.75;
+    stroke-width: 1.875;
   }
 
   /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
@@ -3045,6 +3151,11 @@ code {
 ) {
   outline: 2px solid var(--contrast-ring);
   outline-offset: -2px;
+}
+/* A settings title takes the focus so Tab and screen readers go on from it. It is no control, so it
+   shows no ring. */
+:is([data-settings-page-title], [data-settings-detail-title]):focus {
+  outline: none;
 }
 
 .messages-timeline-scroll:focus-visible {

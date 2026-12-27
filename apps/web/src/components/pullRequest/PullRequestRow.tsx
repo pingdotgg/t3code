@@ -26,6 +26,7 @@ import {
   PullRequestRowAuthor,
   PullRequestRowGlyph,
   PullRequestRowLines,
+  PullRequestRowRepository,
 } from "./PullRequestListRow";
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
 import {
@@ -55,6 +56,7 @@ function PullRequestRowLabels({ labels }: { labels: EnvironmentPullRequestEntry[
           <PullRequestLabelChip
             key={label.name}
             label={label}
+            quiet
             className={
               index === 0
                 ? ""
@@ -329,12 +331,12 @@ function PullRequestRowImpl({
                   <Icon aria-label={providerName} className="size-3" />
                 </SharedTooltipTrigger>
               ) : null}
+              {showProjectTitle ? <PullRequestRowRepository repository={entry.repository} /> : null}
               <PullRequestRowAuthor
                 actor={entry.author}
-                className="min-w-3.5 max-w-40"
+                className="min-w-3.5 max-w-32 shrink-[2]"
                 labelClassName="sr-only @xs/pr-row-meta:not-sr-only @xs/pr-row-meta:truncate"
               />
-              {showProjectTitle ? <span className="truncate">{entry.repository}</span> : null}
               {environmentLabel ? (
                 <span dir="auto" className="min-w-0 max-w-32 truncate">
                   {environmentLabel}

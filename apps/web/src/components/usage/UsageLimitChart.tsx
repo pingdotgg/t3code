@@ -1,13 +1,15 @@
 import { type LimitForecast, type LimitPoint, limitValueAt } from "@t3tools/shared/limitForecast";
 import type { LimitAccount } from "@t3tools/shared/usageLimits";
 import { T, useGT, useLocale } from "gt-react";
-import { useState } from "react";
+import { useId } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatShortTimestamp } from "../../timestampFormat";
-import { UsageDitherPlot } from "./UsageDitherPlot";
+import { useChartInspection } from "./useChartInspection";
+import { UsageDitherPlot, useForcedColors } from "./UsageDitherPlot";
 import { AccountName } from "./UsageLimitAccount";
+import { USAGE_AXIS_COLUMN, USAGE_AXIS_GAP, USAGE_PLOT_INSET } from "./usageLayout";
 import type { UsageLimitsView } from "./usagePagePreferences";
 
 const HOUR = 3_600_000;
@@ -80,6 +82,9 @@ function ceilingFor(peak: number) {
   return [1, 2, 4, 5, 10].map((nice) => nice * step).find((nice) => nice >= peak) ?? peak;
 }
 
+/** Keyboard and finger positions across the chart, as fine as a pointer needs. */
+const STEPS = 96;
+
 export function UsageLimitChart({
   forecast,
   accounts,
@@ -89,6 +94,7 @@ export function UsageLimitChart({
   now,
   since,
   until,
+  label,
 }: {
   readonly forecast: LimitForecast;
   readonly accounts: readonly LimitAccount[];
@@ -98,11 +104,14 @@ export function UsageLimitChart({
   readonly now: number;
   readonly since: number;
   readonly until: number;
+  /** Names the chart for screen readers. */
+  readonly label: string;
 }) {
   const gt = useGT();
   const locale = useLocale();
   const formatMoment = useMomentFormat(now);
-  const [hovered, setHovered] = useState<number | null>(null);
+  const forced = useForcedColors();
+  const describedBy = useId();
   const isRate = chart === "rate";
   const past = isRate ? forecast.historyRate : forecast.history;
   const future = isRate ? forecast.projectedRate : forecast.projected;
@@ -114,6 +123,12 @@ export function UsageLimitChart({
   const y = (value: number) => 1 - shown(value) / max;
   const format = (value: number) =>
     isRate ? gt`${{ rate: formatRate(value, locale) }}%/h` : `${Math.round(value)}%`;
+  const { tooltipRef, active, selected, plotProps } = useChartInspection({
+    count: STEPS + 1,
+    initial: Math.round(Math.min(1, Math.max(0, x(now))) * STEPS),
+    indexAt: (fraction) => Math.round(fraction * STEPS),
+    positionOf: (index) => index / STEPS,
+  });
 
   // The first few readings would be a sliver of their own beside the estimate.
   const measuredFrom =
@@ -132,7 +147,7 @@ export function UsageLimitChart({
     { key: "ahead", from: now, to: until, strength: 0.34 },
   ].map(({ key, from, to, strength }) => ({
     key,
-    color,
+    color: forced ? "CanvasText" : color,
     strength,
     dashed: key === "ahead",
     top: fill(key === "ahead" ? future : past, from, to),
@@ -157,19 +172,40 @@ export function UsageLimitChart({
       : emptyAt <= now
         ? gt`Empty now`
         : gt`Empty ${{ moment: formatMoment(emptyAt) }}`;
-  const hoveredAt = hovered === null ? null : since + hovered * (until - since);
-  const hoveredValue =
-    hoveredAt === null ? null : limitValueAt(hoveredAt < now ? past : future, hoveredAt);
+  const momentAt = (index: number) => since + (index / STEPS) * (until - since);
+  const valueAt = (at: number) => limitValueAt(at < now ? past : future, at);
+  const kindAt = (at: number) =>
+    at > now ? gt`Forecast` : at < measuredFrom ? gt`Estimate` : null;
+  const measure = isRate ? gt`Drain rate` : showUsed ? gt`Used` : gt`Left`;
+  const activeAt = active === null ? null : momentAt(active);
+  const activeValue = activeAt === null ? null : valueAt(activeAt);
+  const describe = (index: number) => {
+    const at = momentAt(index);
+    const value = valueAt(at);
+    const kind = kindAt(at);
+    return [formatMoment(at), value === null ? null : `${measure} ${format(shown(value))}`, kind]
+      .filter(Boolean)
+      .join(", ");
+  };
   const nowValue = isRate ? forecast.burnPerHour : forecast.current;
   const place = (at: number, value: number) => ({
     left: `${x(at) * 100}%`,
     top: `${y(value) * 100}%`,
   });
+  // The figures the drawing carries, at each labelled time, now, and when it runs out.
+  const rows = [
+    ...new Set([...ticks.map(({ at }) => at), now, ...(emptyAt === null ? [] : [emptyAt])]),
+  ]
+    .filter((at) => at >= since && at <= until)
+    .toSorted((a, b) => a - b);
+  // Forced colors would paint a dot's fill in the background color.
+  const dot = "forced-color-adjust-none";
+  const dotColor = forced ? "CanvasText" : color;
 
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
-      <div className="flex gap-2">
-        <div aria-hidden className="relative h-64 w-12 shrink-0 text-2xs">
+      <div className={cn("flex", USAGE_AXIS_GAP)}>
+        <div aria-hidden className={cn("relative h-64 text-2xs", USAGE_AXIS_COLUMN)}>
           {[1, 0.5, 0].map((share) => (
             <span
               key={share}
@@ -181,12 +217,13 @@ export function UsageLimitChart({
           ))}
         </div>
         <div
-          className="relative min-w-0 flex-1"
-          onPointerMove={(event) => {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            setHovered(Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width)));
-          }}
-          onPointerLeave={() => setHovered(null)}
+          {...plotProps}
+          aria-label={label}
+          aria-describedby={describedBy}
+          aria-valuetext={
+            selected === null ? gt`Use the arrow keys to read each moment` : describe(selected)
+          }
+          className="relative min-w-0 flex-1 touch-pan-y rounded-sm outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         >
           {[0, 0.5, 1].map((share) => (
             <div
@@ -199,7 +236,7 @@ export function UsageLimitChart({
           <UsageDitherPlot series={series} version={version} />
           <div aria-hidden className="pointer-events-none absolute inset-0">
             <div
-              className="absolute top-0 -bottom-1.5 w-px -translate-x-1/2 bg-foreground/45"
+              className="absolute top-0 -bottom-1.5 w-0 border-s border-foreground/45"
               style={{ left: `${x(now) * 100}%` }}
             >
               <span className="absolute top-1 left-1.5 rounded-md bg-background/90 px-1">
@@ -207,8 +244,11 @@ export function UsageLimitChart({
               </span>
             </div>
             <span
-              className="absolute size-3 -translate-1/2 rounded-full border-2 border-background transition-[top] duration-520 ease-out motion-reduce:transition-none"
-              style={{ ...place(now, nowValue), backgroundColor: color }}
+              className={cn(
+                "absolute size-3 -translate-1/2 rounded-full border-2 border-background transition-[top] duration-520 ease-out motion-reduce:transition-none",
+                dot,
+              )}
+              style={{ ...place(now, nowValue), backgroundColor: dotColor }}
             />
             {emptyAt === null ? null : (
               <span
@@ -231,32 +271,35 @@ export function UsageLimitChart({
                 </span>
               </span>
             )}
-            {hoveredAt === null || hoveredValue === null ? null : (
+            {activeAt === null || activeValue === null ? null : (
               <>
                 <span
-                  className="absolute inset-y-0 w-px -translate-x-1/2 bg-foreground/25"
-                  style={{ left: `${hovered! * 100}%` }}
+                  className={cn(
+                    "absolute inset-y-0 w-0 border-s",
+                    active === selected ? "border-foreground/60" : "border-foreground/25",
+                  )}
+                  style={{ left: `${x(activeAt) * 100}%` }}
                 />
                 <span
-                  className="absolute size-2 -translate-1/2 rounded-full"
-                  style={{ ...place(hoveredAt, hoveredValue), backgroundColor: color }}
+                  className={cn("absolute size-2 -translate-1/2 rounded-full", dot)}
+                  style={{ ...place(activeAt, activeValue), backgroundColor: dotColor }}
                 />
               </>
             )}
           </div>
-          {hoveredAt === null || hoveredValue === null ? null : (
+          {activeAt === null || activeValue === null ? null : (
             <div
-              className={cn(
-                "pointer-events-none absolute top-2 z-10 min-w-44 rounded-xl border border-border/50 bg-popover px-2.5 py-2 shadow-lg",
-                hovered! > 0.6 ? "-translate-x-[calc(100%+12px)]" : "translate-x-3",
-              )}
-              style={{ left: `${hovered! * 100}%` }}
+              ref={tooltipRef}
+              aria-hidden
+              className="pointer-events-none absolute z-10 max-w-full min-w-44 rounded-xl border border-border/50 bg-popover px-2.5 py-2 shadow-lg"
+              style={{
+                left: "var(--usage-tooltip-left, 0px)",
+                top: "var(--usage-tooltip-top, 0px)",
+              }}
             >
               <div className="mb-1 flex justify-between gap-4">
-                <span>{formatMoment(hoveredAt)}</span>
-                <span>
-                  {hoveredAt > now ? gt`Forecast` : hoveredAt < measuredFrom ? gt`Estimate` : null}
-                </span>
+                <span>{formatMoment(activeAt)}</span>
+                <span>{kindAt(activeAt)}</span>
               </div>
               {!isRate && accounts.length > 1
                 ? accounts.map((account) => (
@@ -265,7 +308,7 @@ export function UsageLimitChart({
                       <span>
                         {Math.round(
                           ((value) => (showUsed ? 100 - value : value))(
-                            limitValueAt(forecast.accounts.get(account.key) ?? [], hoveredAt) ?? 0,
+                            limitValueAt(forecast.accounts.get(account.key) ?? [], activeAt) ?? 0,
                           ),
                         )}
                         %
@@ -282,14 +325,14 @@ export function UsageLimitChart({
                 <span className="text-muted-foreground">
                   {isRate ? gt`Drain rate` : showUsed ? <T>Used</T> : <T>Left</T>}
                 </span>
-                <span>{format(shown(hoveredValue))}</span>
+                <span>{format(shown(activeValue))}</span>
               </div>
             </div>
           )}
         </div>
       </div>
-      <div aria-hidden className="relative ms-14 h-4 text-2xs">
-        {ticks.map(({ at, labelAt, label }, index) =>
+      <div aria-hidden className={cn("relative h-4 text-2xs", USAGE_PLOT_INSET)}>
+        {ticks.map(({ at, labelAt, label: tickLabel }, index) =>
           x(labelAt) < 0.02 || x(labelAt) > 0.96 ? null : (
             <span
               key={at}
@@ -299,10 +342,42 @@ export function UsageLimitChart({
               )}
               style={{ left: `${x(labelAt) * 100}%` }}
             >
-              {label}
+              {tickLabel}
             </span>
           ),
         )}
+      </div>
+      {/* The axes are drawn for the eye; this carries the figures for screen readers.
+          sr-only sits on a wrapper: Firefox does not clip a table's caption by the table's own box. */}
+      <div className="sr-only">
+        <p id={describedBy}>
+          {gt`Values from ${{ min: format(0) }} to ${{ max: format(max) }}, from ${{
+            first: formatMoment(since),
+          }} to ${{ last: formatMoment(until) }}.`}
+        </p>
+        <table>
+          <caption>{label}</caption>
+          <thead>
+            <tr>
+              <th scope="col">
+                <T>Time</T>
+              </th>
+              <th scope="col">{measure}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((at) => {
+              const value = valueAt(at);
+              const kind = at === now ? gt`Now` : kindAt(at);
+              return (
+                <tr key={at}>
+                  <th scope="row">{kind ? `${formatMoment(at)}, ${kind}` : formatMoment(at)}</th>
+                  <td>{value === null ? "-" : format(shown(value))}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     </div>
   );

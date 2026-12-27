@@ -37,6 +37,24 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
+  it("keeps dithering when the desktop app drops settings it does not know", async () => {
+    getTestWindow();
+    const { DEFAULT_CLIENT_SETTINGS } = await import("@t3tools/contracts/settings");
+    const { readDesktopClientSettings, writeDesktopClientSettings } =
+      await import("./clientPersistenceStorage");
+    let saved = DEFAULT_CLIENT_SETTINGS;
+    const bridge = {
+      getClientSettings: async () => saved,
+      setClientSettings: async (settings: typeof saved) => {
+        saved = { ...settings, usageDither: DEFAULT_CLIENT_SETTINGS.usageDither };
+      },
+    };
+    const usageDither = !DEFAULT_CLIENT_SETTINGS.usageDither;
+    await writeDesktopClientSettings(bridge, { ...DEFAULT_CLIENT_SETTINGS, usageDither });
+
+    expect((await readDesktopClientSettings(bridge))?.usageDither).toBe(usageDither);
+  });
+
   it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {

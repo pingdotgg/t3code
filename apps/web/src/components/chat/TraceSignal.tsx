@@ -1,6 +1,12 @@
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
-import { busyLight, type TracePattern } from "./TraceSignal.logic";
+import {
+  busyLight,
+  TRACE_PULSE_MS,
+  TRACE_PULSE_STEP_MS,
+  tracePulseKeyframes,
+  tracePulseLevel,
+  type TracePattern,
+} from "./TraceSignal.logic";
 
 export const failedToolIconClassName = "text-tool-error-icon";
 
@@ -39,32 +45,153 @@ const cells = Array.from({ length: 9 }, (_, i) => ({
   y: 2.25 + Math.floor(i / 3) * 4.25,
 }));
 
-// A finished row usually replaces its live row in the same commit, so the light is handed over.
-let handoff: { pattern: string | undefined; at: number; levels: string[] } | null = null;
+type LivePattern = Exclude<TracePattern, "command"> | "busy";
+
+// Per rendered child: the command mark is its prompt path, then the cursor that pulses.
+function livePhases(pattern: string): ReadonlyArray<number | null> {
+  return pattern === "command" ? [null, 0] : (patterns[pattern as LivePattern]?.live ?? []);
+}
+
+function liveLevels(pattern: string, timeMs: number): number[] {
+  if (pattern === "command") return [0.85, tracePulseLevel(0, timeMs)];
+  return cells.map((_, index) => {
+    const phase = livePhases(pattern)[index] ?? null;
+    return phase === null ? 0.2 : tracePulseLevel(phase, timeMs);
+  });
+}
+
+function restLevels(pattern: string): number[] {
+  if (pattern === "command") return [0.85, 0.85];
+  return cells.map((_, index) => (patterns[pattern as LivePattern]?.rest[index] ? 0.9 : 0.2));
+}
+
+function timelineNow(element: Element): number {
+  const time = element.ownerDocument.timeline.currentTime;
+  return typeof time === "number" ? time : performance.now();
+}
+
+// Light moves only while the mark is on screen, its page is shown and motion is allowed, the
+// same rule observeVisibleAnimation applies to CSS loops. Checked live, so a preference change
+// stops or starts running marks at once.
+const MOTION_OFF = "(prefers-reduced-motion: reduce), (forced-colors: active)";
+
+interface Motion {
+  readonly svg: SVGSVGElement;
+  readonly play: () => Animation[];
+  running: Animation[] | null;
+  intersecting: boolean;
+}
+
+const motions = new Map<Element, Motion>();
+const watchedDocuments = new Map<Document, number>();
+let observer: IntersectionObserver | null = null;
+let motionOff: MediaQueryList | null = null;
+
+function syncMotion(motion: Motion) {
+  const run =
+    motion.intersecting &&
+    motion.svg.ownerDocument.visibilityState === "visible" &&
+    !motionOff?.matches;
+  if (run === (motion.running !== null)) return;
+  if (run) {
+    motion.running = motion.play();
+    return;
+  }
+  for (const animation of motion.running ?? []) animation.cancel();
+  motion.running = null;
+}
+
+function syncMotions() {
+  for (const motion of motions.values()) syncMotion(motion);
+}
+
+/** Returns a release that reports whether the light was moving when it stopped. */
+function animateWhileVisible(svg: SVGSVGElement, play: () => Animation[]): () => boolean {
+  if (typeof IntersectionObserver === "undefined") return () => false;
+  if (observer === null) {
+    motionOff = matchMedia(MOTION_OFF);
+    motionOff.addEventListener("change", syncMotions);
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const motion = motions.get(entry.target);
+        if (!motion) continue;
+        motion.intersecting = entry.isIntersecting;
+        syncMotion(motion);
+      }
+    });
+  }
+  const ownerDocument = svg.ownerDocument;
+  const count = watchedDocuments.get(ownerDocument) ?? 0;
+  if (count === 0) ownerDocument.addEventListener("visibilitychange", syncMotions);
+  watchedDocuments.set(ownerDocument, count + 1);
+  const motion: Motion = { svg, play, running: null, intersecting: false };
+  motions.set(svg, motion);
+  observer.observe(svg);
+
+  return () => {
+    const wasRunning = motion.running !== null;
+    for (const animation of motion.running ?? []) animation.cancel();
+    motion.running = null;
+    motions.delete(svg);
+    observer?.unobserve(svg);
+    const remaining = (watchedDocuments.get(ownerDocument) ?? 1) - 1;
+    if (remaining > 0) watchedDocuments.set(ownerDocument, remaining);
+    else {
+      watchedDocuments.delete(ownerDocument);
+      ownerDocument.removeEventListener("visibilitychange", syncMotions);
+    }
+    if (motions.size === 0) {
+      observer?.disconnect();
+      observer = null;
+      motionOff?.removeEventListener("change", syncMotions);
+      motionOff = null;
+    }
+    return wasRunning;
+  };
+}
+
+// A finished row usually replaces its live row in the same commit, so its cells start from the
+// light the live row last showed. Pulses share one clock, so that light is the same for every
+// live mark of a pattern and needs no reading back from the page.
+const handoffs = new Map<string, number>();
 
 function trackLive(svg: SVGSVGElement | null) {
   if (!svg) return;
-  const release = observeVisibleAnimation(svg);
+  const pattern = svg.dataset.traceSignal ?? "";
+  const phases = livePhases(pattern);
+  const release = animateWhileVisible(svg, () =>
+    Array.from(svg.children).flatMap((cell, index) => {
+      const phase = phases[index] ?? null;
+      if (phase === null) return [];
+      const animation = cell.animate(tracePulseKeyframes, {
+        duration: TRACE_PULSE_MS,
+        delay: phase * TRACE_PULSE_STEP_MS - TRACE_PULSE_MS,
+        iterations: Infinity,
+      });
+      animation.startTime = 0;
+      return [animation];
+    }),
+  );
   return () => {
-    handoff = {
-      pattern: svg.dataset.traceSignal,
-      at: performance.now(),
-      levels: Array.from(svg.children, (cell) => getComputedStyle(cell).opacity),
-    };
-    release?.();
+    if (release()) handoffs.set(pattern, performance.now());
   };
 }
 
 function settle(svg: SVGSVGElement | null) {
-  const from = handoff;
-  if (!svg || !from || from.pattern !== svg.dataset.traceSignal) return;
-  handoff = null;
-  if (performance.now() - from.at > 100) return;
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!svg) return;
+  const pattern = svg.dataset.traceSignal ?? "";
+  const handedOffAt = handoffs.get(pattern);
+  if (handedOffAt === undefined) return;
+  if (performance.now() - handedOffAt > 100) {
+    handoffs.delete(pattern);
+    return;
+  }
+  if (matchMedia(MOTION_OFF).matches) return;
+  const from = liveLevels(pattern, timelineNow(svg));
+  const to = restLevels(pattern);
   for (const [index, cell] of Array.from(svg.children).entries()) {
-    const to = getComputedStyle(cell).opacity;
     cell.animate(
-      { opacity: [from.levels[index] ?? to, to] },
+      { opacity: [from[index] ?? to[index] ?? 0.2, to[index] ?? 0.2] },
       { duration: 320, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
     );
   }
@@ -74,19 +201,21 @@ let busy: ReturnType<typeof busyLight> | null = null;
 
 /** Many moves in one long loop, so a long wait does not repeat the same one. */
 function playBusy(svg: SVGSVGElement | null) {
-  if (!svg || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const { durationMs, levels } = (busy ??= busyLight());
-  const animations = Array.from(svg.children, (cell, index) => {
-    const animation = cell.animate(
-      { opacity: levels[index]! },
-      { duration: durationMs, iterations: Infinity },
-    );
-    // Every grid shares one clock, so replacing the pill does not restart its light.
-    animation.startTime = 0;
-    return animation;
+  if (!svg) return;
+  const release = animateWhileVisible(svg, () => {
+    const { durationMs, levels } = (busy ??= busyLight());
+    return Array.from(svg.children, (cell, index) => {
+      const animation = cell.animate(
+        { opacity: levels[index]! },
+        { duration: durationMs, iterations: Infinity },
+      );
+      // Every grid shares one clock, so replacing the pill or pausing it does not restart its light.
+      animation.startTime = 0;
+      return animation;
+    });
   });
   return () => {
-    for (const animation of animations) animation.cancel();
+    release();
   };
 }
 
@@ -102,7 +231,8 @@ export function TraceSignal({
 }) {
   return (
     <svg
-      key={live ? "live" : "rest"}
+      // A new pattern or state is a new mark, so its light starts or settles with the right cells.
+      key={`${pattern}-${live ? "live" : "rest"}`}
       ref={pattern === "busy" ? playBusy : live ? trackLive : settle}
       aria-hidden="true"
       viewBox="0 0 16 16"
@@ -118,14 +248,7 @@ export function TraceSignal({
       {pattern === "command" ? (
         <>
           <path opacity="0.85" d="M2 3h2v2H2zM4 5h2v2H4zM6 7h2v2H6zM4 9h2v2H4zM2 11h2v2H2z" />
-          <rect
-            x="9"
-            y="11"
-            width="5"
-            height="2"
-            opacity="0.85"
-            className={live ? "trace-cell" : undefined}
-          />
+          <rect x="9" y="11" width="5" height="2" opacity="0.85" />
         </>
       ) : (
         cells.map(({ x, y }, index) => {
@@ -140,8 +263,6 @@ export function TraceSignal({
               height="3"
               rx="0.8"
               opacity={(live && pattern !== "busy" ? phase === 0 : rest[index]) ? 0.9 : 0.2}
-              className={live && phase !== null ? "trace-cell" : undefined}
-              style={live ? { animationDelay: ((phase ?? 0) - 9) * 160 + "ms" } : undefined}
             />
           );
         })

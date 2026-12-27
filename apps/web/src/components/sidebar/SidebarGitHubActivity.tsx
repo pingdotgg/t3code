@@ -1,6 +1,8 @@
-import { useGT } from "gt-react";
-import { memo, useEffect, useState } from "react";
+import { part, plural, useGT, useLocale } from "gt-react";
+import { memo, useEffect, useId, useState, type KeyboardEvent, type PointerEvent } from "react";
 
+import { isElectron } from "../../env";
+import { isLoopbackHostname } from "../../environments/primary/target";
 import {
   GITHUB_ACTIVITY_LEVELS,
   useGitHubActivityEnabled,
@@ -17,12 +19,21 @@ import { cn } from "../../lib/utils";
 const GITHUB_CONTRIBUTIONS_SERVER_URL = "http://127.0.0.1:5734/github-contributions.json";
 /** Matches `GITHUB_CONTRIBUTIONS_PATH` in vite/githubContributions.ts. */
 const GITHUB_CONTRIBUTIONS_PATH = "/github-contributions.json";
-const CONTRIBUTIONS_URLS = import.meta.env.PROD
-  ? [GITHUB_CONTRIBUTIONS_SERVER_URL, GITHUB_CONTRIBUTIONS_PATH]
-  : [GITHUB_CONTRIBUTIONS_PATH];
+
+/**
+ * The local service runs on the machine that serves this page, so only the desktop app or a page
+ * opened on that machine can reach it. Elsewhere 127.0.0.1 is the viewer's own machine.
+ */
+function contributionUrls(): ReadonlyArray<string> {
+  if (!import.meta.env.PROD) return [GITHUB_CONTRIBUTIONS_PATH];
+  const local = isElectron || isLoopbackHostname(window.location.hostname);
+  return local
+    ? [GITHUB_CONTRIBUTIONS_SERVER_URL, GITHUB_CONTRIBUTIONS_PATH]
+    : [GITHUB_CONTRIBUTIONS_PATH];
+}
 
 async function fetchContributions(): Promise<Contributions | null> {
-  for (const url of CONTRIBUTIONS_URLS) {
+  for (const url of contributionUrls()) {
     const next = await fetch(url, { cache: "no-store" })
       .then((response) => (response.ok ? (response.json() as Promise<Contributions>) : null))
       .catch(() => null);
@@ -31,6 +42,9 @@ async function fetchContributions(): Promise<Contributions | null> {
   return null;
 }
 const REFRESH_MS = 30 * 60_000;
+/** A focus after a success refreshes after this long; after a failure, sooner, but not on every focus. */
+const FOCUS_REFRESH_MS = REFRESH_MS / 3;
+const FOCUS_RETRY_MS = 2 * 60_000;
 const CELL_PX = 10;
 const GAP_PX = 3;
 const MIN_WEEKS = 8;
@@ -52,17 +66,21 @@ function useContributions(): Contributions | null {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the local GitHub contributions endpoint on a timer and on window focus while mounted.
   useEffect(() => {
     let cancelled = false;
-    let loadedAt = 0;
+    let inFlight = false;
+    let nextFocusLoadAt = 0;
     const load = () => {
+      if (inFlight) return;
+      inFlight = true;
       // With no endpoint at all (plain browsers, no snapshot), the widget just stays hidden.
       void fetchContributions().then((next) => {
-        if (cancelled || next === null) return;
-        loadedAt = Date.now();
-        setData(next);
+        inFlight = false;
+        if (cancelled) return;
+        nextFocusLoadAt = Date.now() + (next === null ? FOCUS_RETRY_MS : FOCUS_REFRESH_MS);
+        if (next !== null) setData(next);
       });
     };
     const onFocus = () => {
-      if (Date.now() - loadedAt > REFRESH_MS / 3) load();
+      if (Date.now() >= nextFocusLoadAt) load();
     };
     load();
     const interval = window.setInterval(load, REFRESH_MS);
@@ -116,10 +134,12 @@ export const SidebarGitHubActivity = memo(function SidebarGitHubActivity() {
 
 function GitHubActivityGraph() {
   const gt = useGT();
+  const locale = useLocale();
   const data = useContributions();
   const [palette] = useGitHubActivityPalette();
   const { ref, weeks } = useWeekCapacity();
-  const [hovered, setHovered] = useState<ContributionDay | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const detailId = useId();
 
   const days = data?.days ?? [];
   const firstWeekday = days.length > 0 ? parseDay(days[0]!.date).getDay() : 0;
@@ -132,6 +152,12 @@ function GitHubActivityGraph() {
   });
   const today = days.at(-1)?.date;
   const levels = GITHUB_ACTIVITY_LEVELS[palette];
+  const selectedIndex = visible.findIndex(({ day }) => day.date === selectedDate);
+  const selected = selectedIndex === -1 ? null : visible[selectedIndex]!.day;
+
+  const numberFormat = new Intl.NumberFormat(locale);
+  const formatDay = (date: string, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(locale, options).format(parseDay(date));
 
   const openProfile = () => {
     if (!data) return;
@@ -140,15 +166,52 @@ function GitHubActivityGraph() {
       .catch(() => undefined);
   };
 
-  // One line whose two ends swap content on hover, so nothing shifts under the pointer.
-  const label = hovered
-    ? parseDay(hovered.date).toLocaleDateString(undefined, {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      })
-    : data?.login;
-  const value = (hovered ? hovered.count : (data?.total ?? 0)).toLocaleString();
+  const selectFromPoint = (event: PointerEvent<HTMLDivElement>) => {
+    const cell = document
+      .elementFromPoint(event.clientX, event.clientY)
+      ?.closest<HTMLElement>("[data-contribution-date]");
+    if (cell && event.currentTarget.contains(cell)) {
+      setSelectedDate(cell.dataset.contributionDate ?? null);
+    }
+  };
+
+  // Columns are weeks and rows are weekdays, so left and right step a week, up and down a day.
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (visible.length === 0) return;
+    const last = visible.length - 1;
+    const step: Record<string, number> = {
+      ArrowLeft: -7,
+      ArrowRight: 7,
+      ArrowUp: -1,
+      ArrowDown: 1,
+    };
+    let to: number;
+    // The first arrow press lands on the latest day.
+    if (event.key in step) to = selectedIndex === -1 ? last : selectedIndex + step[event.key]!;
+    else if (event.key === "Home") to = 0;
+    else if (event.key === "End") to = last;
+    else if (event.key === "Escape" && selectedDate !== null) {
+      event.preventDefault();
+      setSelectedDate(null);
+      return;
+    } else return;
+    event.preventDefault();
+    setSelectedDate(visible[Math.min(last, Math.max(0, to))]!.day.date);
+  };
+
+  const windowTotal = visible.reduce((sum, { day }) => sum + day.count, 0);
+  const windowStart = visible[0]?.day.date;
+  const detail = selected
+    ? gt`${{ date: formatDay(selected.date, { weekday: "short", month: "short", day: "numeric" }) }}: ${plural(
+        { count: selected.count },
+        {
+          one: part`${{ formattedCount: numberFormat.format(selected.count) }} contribution`,
+          other: part`${{ formattedCount: numberFormat.format(selected.count) }} contributions`,
+        },
+      )}`
+    : windowStart
+      ? gt`${{ formattedCount: numberFormat.format(windowTotal) }} since ${{ date: formatDay(windowStart, { month: "short", day: "numeric" }) }}`
+      : null;
 
   return (
     <div
@@ -167,28 +230,45 @@ function GitHubActivityGraph() {
             className="group/gh flex h-4 min-w-0 items-center gap-1.5 rounded-xs text-xs leading-none text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:text-sidebar-foreground"
           >
             <GitHubMark className="size-3 shrink-0" />
-            <span className="min-w-0 truncate">{label}</span>
-            <span className="ml-auto shrink-0 text-sidebar-foreground tabular-nums">{value}</span>
+            <span className="min-w-0 truncate">{data.login}</span>
+            <span className="ms-auto shrink-0 tabular-nums">
+              {gt`${{ formattedTotal: numberFormat.format(data.total) }} in the past year`}
+            </span>
           </button>
+          {/* Hover, a tap or drag on touch, or the arrow keys pick a day for the line below. */}
           <div
-            role="img"
-            aria-label={gt`${{ total: data.total }} GitHub contributions in the last year`}
-            className="grid"
+            role="group"
+            tabIndex={0}
+            aria-label={gt`GitHub contributions by day. Use the arrow keys to inspect a day.`}
+            aria-describedby={detail ? detailId : undefined}
+            className="group/graph grid touch-pan-y outline-none"
             style={{
               gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))`,
               gridTemplateRows: "repeat(7, auto)",
               gap: GAP_PX,
             }}
-            onMouseLeave={() => setHovered(null)}
+            onKeyDown={handleKeyDown}
+            // Focus picks the latest day, whose ring then shows where the keys move from.
+            onFocus={() =>
+              setSelectedDate((current) => current ?? visible.at(-1)?.day.date ?? null)
+            }
+            onBlur={() => setSelectedDate(null)}
+            onPointerDown={selectFromPoint}
+            onPointerMove={selectFromPoint}
+            onPointerLeave={(event) => {
+              // A tap on touch keeps its day in view once the finger lifts.
+              if (event.pointerType === "mouse") setSelectedDate(null);
+            }}
           >
             {visible.map(({ day, column, row }) => (
               <span
                 key={day.date}
-                onMouseEnter={() => setHovered(day)}
+                aria-hidden
+                data-contribution-date={day.date}
                 className={cn(
                   "aspect-square rounded-xs transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none",
-                  hovered?.date === day.date
-                    ? "ring-1 ring-sidebar-foreground/70"
+                  selected?.date === day.date
+                    ? "ring-1 ring-sidebar-foreground/70 group-focus-visible/graph:ring-2 group-focus-visible/graph:ring-inset group-focus-visible/graph:ring-ring"
                     : day.date === today && "ring-1 ring-sidebar-foreground/30",
                 )}
                 style={{
@@ -199,6 +279,15 @@ function GitHubActivityGraph() {
               />
             ))}
           </div>
+          {detail ? (
+            <p
+              id={detailId}
+              aria-live="polite"
+              className="h-3 truncate text-2xs leading-none text-sidebar-muted-foreground tabular-nums"
+            >
+              {detail}
+            </p>
+          ) : null}
         </>
       ) : null}
     </div>

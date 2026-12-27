@@ -15,6 +15,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
   label,
   triggerIcon,
   triggerLabel,
+  triggerLabelClassName,
   outlined = false,
   small = false,
   iconOnly = false,
@@ -26,6 +27,8 @@ export function PullRequestCompactFilterMenu<Value extends string>({
   label: string;
   triggerIcon?: ReactNode;
   triggerLabel?: string;
+  /** Lets a narrow toolbar drop the visible trigger word; the accessible name keeps it. */
+  triggerLabelClassName?: string;
   outlined?: boolean;
   small?: boolean;
   iconOnly?: boolean;
@@ -58,7 +61,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
         ) : triggerLabel ? (
           <>
             {triggerIcon}
-            <span>{triggerLabel}</span>
+            <span className={triggerLabelClassName}>{triggerLabel}</span>
           </>
         ) : (
           <>

@@ -4,6 +4,15 @@ The newest change first, one line each. These lines appear in the sidebar's upda
 who installed Better T3, so write what a person will notice, in a few plain words. Leave out changes
 nobody sees. Don't reword a line once it is published: it would show up as new again.
 
+- Choose rounded or edge-to-edge pages in Settings → Appearance → Layout
+- Put the page links left of the sidebar or at its bottom
+- Read usage charts with the keyboard or by touch
+- Charts and images are smooth now. Turn on their dots in Settings → Appearance → Dithering
+- The GitHub graph is off until you turn it on in Settings → Sidebar
+- The sidebar closes and opens more smoothly
+- Horizon tells titles and details apart more clearly
+- Every setting says what it does
+- Dialogs are tidier and more alike
 - Turn automatic updates on or off in Settings → About
 - Every page sits in a rounded card beside the sidebar
 - Horizon has stronger text and lines

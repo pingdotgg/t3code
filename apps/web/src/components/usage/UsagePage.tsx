@@ -12,6 +12,8 @@ import {
 import {
   BotIcon,
   CircleAlertIcon,
+  ChartNoAxesColumnIcon,
+  PercentIcon,
   ChevronDownIcon,
   ServerIcon,
   SlidersHorizontalIcon,
@@ -424,15 +426,20 @@ export function UsagePage() {
       <RefreshIcon size="md" refreshing={isRefreshing} />
     </Button>
   );
-  // One row like the pull requests toolbar: what to measure on the left, which slice of it on the
-  // right. Every choice that holds for the whole page stands here. Limits have one menu for
-  // how they look in the period's place, so the filters and refresh never move.
-  // On a narrow page the row splits on purpose: the metric on top, the controls left-aligned below.
+  const showChartView =
+    !showingLimits &&
+    shown !== null &&
+    canReadDiagnostics &&
+    accessPrompts.length === 0 &&
+    merged.providers.filter(
+      (entry) =>
+        !hiddenProviders.has(entry.provider) &&
+        (metric === "cost" ? entry.costUsd : entry.totalTokens) > 0,
+    ).length > 1;
   const toolbar = (
-    // Narrow: two rows of the same full width, the metric on top and the filters below.
-    <div className="flex flex-col gap-2 @xl/usage-page:flex-row @xl/usage-page:items-center">
+    <div className="flex flex-wrap items-center gap-2">
       <ToggleGroup
-        className="w-full @xl/usage-page:w-auto"
+        className="flex-auto @xl/usage-page:flex-none"
         aria-label={gt`Usage metric`}
         variant="segmented"
         size="toolbar"
@@ -453,7 +460,7 @@ export function UsagePage() {
           </Toggle>
         ))}
       </ToggleGroup>
-      <div className="flex min-w-0 items-center justify-end gap-2 @xl/usage-page:ms-auto">
+      <div className="ms-auto flex min-w-0 basis-full flex-wrap items-center justify-end gap-2 @xl/usage-page:basis-auto">
         {showingLimits ? (
           <LimitViewMenu
             detail={limitsDetail}
@@ -494,6 +501,7 @@ export function UsagePage() {
           />
         ) : (
           <UsageProviderFilter
+            onOpenModelPrices={() => setPriceDialog({})}
             hiddenProviders={hiddenProviders}
             onChange={(next) => {
               setPinned(null);
@@ -501,6 +509,26 @@ export function UsagePage() {
             }}
           />
         )}
+        {showChartView ? (
+          <ToggleGroup
+            variant="segmented"
+            size="toolbar"
+            className="shrink-0"
+            aria-label={gt`Chart view`}
+            value={[preferences.chartView ?? "share"]}
+            onValueChange={(next) => {
+              const chartView = next[0];
+              if (chartView === "share" || chartView === "daily") updatePreferences({ chartView });
+            }}
+          >
+            <Toggle value="share" aria-label={gt`Share`} title={gt`Share`}>
+              <PercentIcon aria-hidden />
+            </Toggle>
+            <Toggle value="daily" aria-label={gt`Amount`} title={gt`Amount`}>
+              <ChartNoAxesColumnIcon aria-hidden />
+            </Toggle>
+          </ToggleGroup>
+        ) : null}
         {refreshButton}
       </div>
     </div>
@@ -590,7 +618,6 @@ export function UsagePage() {
                   pinned={pinned}
                   setPinned={setPinned}
                   chartView={preferences.chartView ?? "share"}
-                  onChartViewChange={(chartView) => updatePreferences({ chartView })}
                   merged={merged}
                   shownWindow={shownWindow}
                   hour12={hour12}
@@ -643,7 +670,6 @@ function UsageOverview({
   pinned,
   setPinned,
   chartView,
-  onChartViewChange,
   merged,
   shownWindow,
   hour12,
@@ -658,7 +684,6 @@ function UsageOverview({
   onSelectModel,
 }: {
   readonly chartView: UsageChartView;
-  readonly onChartViewChange: (view: UsageChartView) => void;
   readonly merged: MergedUsage;
   readonly shownWindow: UsageSummaryInput;
   readonly hour12: boolean;
@@ -700,16 +725,11 @@ function UsageOverview({
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-10">
-      {sourceMessages.map((message) => (
-        <p key={message} className="text-sm text-muted-foreground">
-          {message}
-        </p>
-      ))}
       <UsageSummary
         pinned={pinned}
         setPinned={setPinned}
         chartView={chartView}
-        onChartViewChange={onChartViewChange}
+        sourceMessages={sourceMessages}
         merged={merged}
         metric={metric}
         shownWindow={shownWindow}
@@ -834,6 +854,34 @@ function UsageEnvironmentFilter({
     selectedEnvironments.some((environment) => environment.error !== null) ||
     contractMismatches.length > 0;
 
+  if (
+    environments.length <= 1 &&
+    (allSelected || selectedEnvironments.length === environments.length)
+  ) {
+    if (!showUsageStatus) return null;
+    if (!hasIssue && !isPartial && duplicateSources.length === 0) return null;
+    return (
+      <Menu>
+        <MenuTrigger
+          render={<Button variant="outline" size="icon" aria-label={gt`Usage details`} />}
+        >
+          <CircleAlertIcon className="text-warning-foreground" />
+        </MenuTrigger>
+        <MenuPopup align="end" className="max-w-xs">
+          {isPartial ? (
+            <p className="px-2 py-2 text-xs text-muted-foreground">
+              <T>Totals are partial while selected environments scan.</T>
+            </p>
+          ) : null}
+          <UsageCoverageNotice
+            environments={selectedEnvironments}
+            duplicateSources={duplicateSources}
+            contractMismatches={contractMismatches}
+          />
+        </MenuPopup>
+      </Menu>
+    );
+  }
   return (
     <Menu open={menuOpen} onOpenChange={setMenuOpen}>
       {/* On a narrow page the trigger keeps its icon only; a dot says a filter is on. */}
@@ -976,10 +1024,12 @@ function UsageEnvironmentFilter({
 }
 
 function UsageProviderFilter({
+  onOpenModelPrices,
   hiddenProviders,
   onChange,
 }: {
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly onOpenModelPrices: () => void;
   readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
 }) {
   const gt = useGT();
@@ -1044,6 +1094,11 @@ function UsageProviderFilter({
             </span>
           </MenuCheckboxItem>
         ))}
+        <MenuSeparator />
+        <MenuItem onClick={onOpenModelPrices}>
+          <SlidersHorizontalIcon aria-hidden />
+          <T>Model prices</T>
+        </MenuItem>
       </MenuPopup>
     </Menu>
   );

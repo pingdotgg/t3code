@@ -26,7 +26,7 @@ import { useFutureUsageLabels } from "./UsageLimitControls";
 import { AccountName, CreditCount, LimitTrigger } from "./UsageLimitAccount";
 import { formatRate, UsageLimitChart, useMomentFormat } from "./UsageLimitChart";
 import { barColor } from "./UsageLimits";
-import { USAGE_GRID } from "./usageLayout";
+import { USAGE_CHART_PULL, USAGE_GRID, USAGE_PLOT_INSET } from "./usageLayout";
 import { DEFAULT_LIMITS_VIEW, type UsageLimitsView } from "./usagePagePreferences";
 
 const MINUTE = 60_000;
@@ -430,6 +430,12 @@ export function UsageLimitPool({
   };
   const headline = Math.round(showUsed ? capacity - current : current);
   const count = main.members.length;
+  const chartLabel =
+    view.chart === "rate"
+      ? gt`${{ limit: main.label }} limit, how fast it drains`
+      : showUsed
+        ? gt`${{ limit: main.label }} limit, used over time`
+        : gt`${{ limit: main.label }} limit, left over time`;
   return (
     <section
       aria-label={name}
@@ -459,15 +465,15 @@ export function UsageLimitPool({
         </div>
         <Figures forecast={forecast} until={until} now={now} view={view} />
       </div>
-      {/* Moved into the gap so the plot, not its axis labels, starts on the shared line. */}
-      <div className="min-w-0 @4xl/usage-page:-ms-14">
+      <div className={cn("min-w-0", USAGE_CHART_PULL)}>
         {/* As tall as the row above the other tabs' chart, so the plot starts where theirs does. */}
-        <p className="ms-14 mb-4 flex min-h-8 items-center text-xs text-muted-foreground">
-          {view.chart === "rate"
-            ? gt`${{ limit: main.label }} limit, how fast it drains`
-            : showUsed
-              ? gt`${{ limit: main.label }} limit, used over time`
-              : gt`${{ limit: main.label }} limit, left over time`}
+        <p
+          className={cn(
+            "mb-4 flex min-h-8 items-center text-xs text-muted-foreground",
+            USAGE_PLOT_INSET,
+          )}
+        >
+          {chartLabel}
         </p>
         <UsageLimitChart
           forecast={forecast}
@@ -478,6 +484,7 @@ export function UsageLimitPool({
           now={now}
           since={since}
           until={until}
+          label={chartLabel}
         />
       </div>
       <AccountRows pool={pool} name={name} now={now} />

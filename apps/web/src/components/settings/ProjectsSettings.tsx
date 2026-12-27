@@ -302,7 +302,10 @@ function ProjectListItem({
           members.length > 1 ? (
             place
           ) : (
-            <StartTruncatedPath path={place} className="block max-w-80" />
+            <StartTruncatedPath
+              path={place}
+              className="block max-w-80 @max-[32rem]/settings-item:whitespace-normal @max-[32rem]/settings-item:[overflow-wrap:anywhere]"
+            />
           )
         }
         onOpen={() => {

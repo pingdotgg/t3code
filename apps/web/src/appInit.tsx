@@ -46,7 +46,7 @@ import {
 import { environmentCatalog } from "./connection/catalog";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
-import { repaintThemeBackground, startThemeBackground } from "./themeBackground";
+import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
 import { startHostEnvironmentLookup } from "./state/primaryEnvironment";
 import {
@@ -113,7 +113,6 @@ function startClientAppearance(): void {
     }
     if (previous?.usageDither !== settings.usageDither) {
       root.dataset.dither = settings.usageDither ? "on" : "off";
-      repaintThemeBackground();
     }
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);

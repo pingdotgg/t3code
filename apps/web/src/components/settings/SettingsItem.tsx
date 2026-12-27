@@ -109,12 +109,8 @@ export function SettingsItem({
               {/* The padding keeps a blurred account name from being cut off square. */}
               {detail ? (
                 <span
-                  className={cn(
-                    "-m-2 min-w-0 truncate p-2",
-                    // What went wrong is read in full, also on a phone.
-                    (status?.tone === "warning" || status?.tone === "danger") &&
-                      "@max-[32rem]/settings-item:whitespace-normal @max-[32rem]/settings-item:[overflow-wrap:anywhere]",
-                  )}
+                  // Paths and addresses are read in full on a phone, where one line cuts them short.
+                  className="-m-2 min-w-0 truncate p-2 @max-[32rem]/settings-item:whitespace-normal @max-[32rem]/settings-item:[overflow-wrap:anywhere]"
                 >
                   {detail}
                 </span>

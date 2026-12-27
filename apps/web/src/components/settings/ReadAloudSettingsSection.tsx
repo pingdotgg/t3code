@@ -917,6 +917,7 @@ export function ReadAloudSettingsSection() {
             (catalog.supportsVoiceSelection && catalog.models.length > 0)) && (
             <SettingsRow
               title={gt({ context: "the speaker voice used to read text aloud" })`Voice`}
+              description={gt`Who reads your messages to you.`}
               devicePreference
               control={
                 <div className="w-full @min-[32rem]/settings-row:w-52">
@@ -950,6 +951,7 @@ export function ReadAloudSettingsSection() {
           )}
           <SettingsRow
             title={gt`Speed`}
+            description={gt`1× is the voice's normal pace.`}
             devicePreference
             control={
               <Select

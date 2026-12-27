@@ -469,7 +469,7 @@ export function ThemeSearchSection({
                 <FeaturedThemeCircles theme={theme} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{theme.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="line-clamp-2 text-xs text-muted-foreground">
                     {messages(theme.description)}
                   </p>
                 </div>
@@ -529,7 +529,7 @@ export function ThemeSearchSection({
                     )}`}
                   </p>
                   {extension.description ? (
-                    <p dir="auto" className="truncate text-xs text-muted-foreground">
+                    <p dir="auto" className="line-clamp-2 text-xs text-muted-foreground">
                       {extension.description}
                     </p>
                   ) : null}

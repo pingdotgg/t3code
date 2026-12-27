@@ -555,6 +555,7 @@ export function ProviderInstanceDetail({
                 <SaveMark status={nameSave.status} />
               </>
             }
+            description={gt`Shown wherever you pick a provider.`}
             control={
               <fieldset disabled={readOnly} className="w-full min-w-0">
                 <DraftInput

@@ -36,7 +36,8 @@ export function usageShortcutBlocked(target: EventTarget | null) {
 
 /**
  * Whether a bare Escape should close the usage page, as its toggle shortcut does. An open
- * dialog, menu or popover takes the Escape first, wherever focus is, and so does a text field.
+ * dialog, menu or popover takes the Escape first, wherever focus is, and so does a text field,
+ * and a focused chart lets go of the point it keeps.
  */
 export function usageEscapeCloses(event: KeyboardEvent, root: ParentNode = document) {
   return (
@@ -46,6 +47,11 @@ export function usageEscapeCloses(event: KeyboardEvent, root: ParentNode = docum
     !event.altKey &&
     !event.shiftKey &&
     !usageShortcutBlocked(event.target) &&
+    !(
+      typeof HTMLElement !== "undefined" &&
+      event.target instanceof HTMLElement &&
+      event.target.hasAttribute("data-chart-kept")
+    ) &&
     root.querySelector(OVERLAY_SELECTOR) === null
   );
 }

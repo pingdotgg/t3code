@@ -9,6 +9,7 @@ import { environmentUpdateStatesAtom } from "~/state/server";
 import { ServerUpdateErrorText, useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { useSidebarStatusPopupPlacement } from "../ui/sidebar";
 import {
   describeUpdateCapsule,
   formatUpdateElapsed,
@@ -97,6 +98,7 @@ export function SidebarUpdateCapsule({
   const now = useNow(run.phase === "countdown" ? 1_000 : hasActiveMachine ? 30_000 : null);
   const gt = useGT();
   const m = useMessages();
+  const placement = useSidebarStatusPopupPlacement();
   const view = describeUpdateCapsule(run, machines, local, now, m);
   const updateServer = useServerUpdate();
   const failed = machines.some(({ status }) => status === "failed");
@@ -183,7 +185,7 @@ export function SidebarUpdateCapsule({
           {compactCountdown ?? icon}
         </span>
       </div>
-      <PopoverPopup side="top" align="end" padding="compact" width="sm">
+      <PopoverPopup {...placement} padding="compact" width="sm">
         <div className="flex flex-col gap-1 text-xs">
           {run.localVersion !== null ? (
             <div className="flex items-center justify-between gap-3">

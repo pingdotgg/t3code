@@ -26,7 +26,7 @@ import {
   sortModelsByTokens,
   splitMinorModels,
 } from "./usageBreakdown";
-import { figureClass } from "./usageLayout";
+import { figureClass, USAGE_NAME_COLUMN } from "./usageLayout";
 import type { UsageChartMetric } from "./UsageProviderChart";
 import { UsageProviderMark } from "./UsageProviderMark";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
@@ -41,7 +41,7 @@ const FIRST_CELL =
   "text-left before:absolute before:-inset-x-2 before:inset-y-0 before:-z-10 before:rounded-md before:transition-colors group-hover/row:before:bg-muted/50 group-has-focus-visible/row:before:ring-2 group-has-focus-visible/row:before:ring-ring group-has-focus-visible/row:before:ring-inset";
 const HEAD = "h-9 border-b border-border text-right text-xs text-muted-foreground";
 /** The first column ends where the page's drawings begin. */
-const NAME_COLUMN = "text-left font-normal @4xl/usage-page:w-90";
+const NAME_COLUMN = cn("text-left font-normal", USAGE_NAME_COLUMN);
 
 interface BreakdownProps {
   readonly merged: MergedUsage;
@@ -235,7 +235,8 @@ function ModelButton({
           if (label === null) return;
           return observeResize(label, () => setCutOff(label.scrollWidth > label.clientWidth));
         }}
-        className="truncate"
+        // A touch screen has no hover to show the rest, so there the name wraps instead.
+        className="truncate pointer-coarse:line-clamp-2 pointer-coarse:whitespace-normal pointer-coarse:[overflow-wrap:anywhere]"
       >
         {name}
       </span>

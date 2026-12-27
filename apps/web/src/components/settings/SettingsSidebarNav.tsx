@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, part, plural, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ChevronRightIcon, CircleAlertIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -48,8 +48,12 @@ export function SettingsAccount() {
 
 const collapsedGroupsSchema = Schema.Array(Schema.String);
 
-function revealCurrentSection(node: HTMLButtonElement | null) {
-  node?.scrollIntoView({ block: "nearest" });
+function revealCurrentSection(node: HTMLElement | null) {
+  if (!node) return;
+  const frame = requestAnimationFrame(() => {
+    if (node.isConnected) node.scrollIntoView({ block: "nearest" });
+  });
+  return () => cancelAnimationFrame(frame);
 }
 
 /** Every settings page, with search. Shown beside the page, in the sidebar, or in a popover. */
@@ -66,7 +70,6 @@ export function SettingsSidebarNav({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigate = useNavigate();
   const preloadSection = useSettingsSectionPrefetch();
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
@@ -79,7 +82,6 @@ export function SettingsSidebarNav({
   const openSection = (to: SettingsPath, byKeyboard: boolean) => {
     onNavigate?.();
     if (byKeyboard) focusSettingsPageTitle(to);
-    void navigate({ to, hash: "", replace: true, hashScrollIntoView: false });
   };
 
   return (
@@ -129,6 +131,8 @@ export function SettingsSidebarNav({
                           <SidebarMenuItem key={to}>
                             <SidebarMenuButton
                               variant="page"
+                              // A link like the overview's, so it opens in a new tab and shows its address.
+                              render={<Link to={to} hash="" replace hashScrollIntoView={false} />}
                               className="scroll-my-8 pointer-coarse:min-h-11"
                               data-settings-section={to}
                               ref={isActive ? revealCurrentSection : undefined}

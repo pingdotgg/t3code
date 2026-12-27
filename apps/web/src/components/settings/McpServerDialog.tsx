@@ -186,7 +186,7 @@ function McpServerForm({
         </DialogDescription>
       </DialogHeader>
       {/* As tall as either kind of server needs, so switching between them moves nothing. */}
-      <DialogPanel className="min-h-116">
+      <DialogPanel className={mode.kind === "add" ? "min-h-116" : undefined}>
         <form
           id={formId}
           className="grid gap-4"

@@ -25,6 +25,7 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { LayoutSettings } from "./LayoutSettings";
 import { DitheringPreview } from "./DitheringPreview";
 import { ColorSchemePicker, ThemeLibrary } from "./ThemeSettings";
 import {
@@ -173,6 +174,8 @@ export function AppearanceSettingsPanel() {
         />
       </SettingsSection>
 
+      <LayoutSettings />
+
       <TypographySection separate={separateFonts.enabled} />
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
@@ -232,7 +235,7 @@ export function AppearanceSettingsPanel() {
         />
         <SettingsRow
           {...searchableSetting("dithering")}
-          description={gt`Draw charts, meters, loading images and the Planet theme in fine dots. Off, they are smooth.`}
+          description={gt`Draw charts, meters and loading images in fine dots. Off, they are smooth.`}
           resetAction={
             settings.usageDither !== DEFAULT_UNIFIED_SETTINGS.usageDither ? (
               <SettingResetButton

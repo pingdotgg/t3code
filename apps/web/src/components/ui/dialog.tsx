@@ -16,10 +16,20 @@ import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
 import { Button, type ButtonSize, type ButtonVariant } from "~/components/ui/button";
 import {
   DIALOG_BACKDROP_CLASS,
+  DIALOG_DESCRIPTION_CLASS,
+  DIALOG_FOOTER_BORDER_CLASS,
+  DIALOG_FOOTER_CLASS,
+  DIALOG_HEADER_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
   DIALOG_MEDIA_POPUP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
+  DIALOG_POPUP_PLACEMENT_CLASS,
+  DIALOG_SIZE_CLASS,
+  DIALOG_TITLE_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  DIALOG_VIEWPORT_MOBILE_SHEET_CLASS,
+  type DialogSize,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
@@ -127,11 +137,7 @@ function DialogBackdrop({
 function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props) {
   return (
     <DialogPrimitive.Viewport
-      // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
-      className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
-        className,
-      )}
+      className={cn(DIALOG_VIEWPORT_CLASS, className)}
       data-slot="dialog-viewport"
       {...props}
     />
@@ -145,6 +151,7 @@ function DialogPopup({
   closeButtonSize = "icon",
   bottomStickOnMobile = true,
   variant = "default",
+  size = "lg",
   mediaControlsPlacement = "outside",
   ...props
 }: DialogPrimitive.Popup.Props & {
@@ -152,6 +159,8 @@ function DialogPopup({
   closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
   variant?: "default" | "media";
+  /** Ignored by the media variant, which sizes to its content. */
+  size?: DialogSize;
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -173,9 +182,9 @@ function DialogPopup({
     render: (
       <DialogPrimitive.Popup
         className={cn(
-          variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
-          "row-start-2 text-popover-foreground",
-          variant === "default" && "max-h-full max-w-lg",
+          variant === "media"
+            ? [DIALOG_MEDIA_POPUP_CLASS, "row-start-2 text-popover-foreground"]
+            : [DIALOG_POPUP_CLASS, DIALOG_POPUP_PLACEMENT_CLASS, DIALOG_SIZE_CLASS[size]],
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
@@ -206,7 +215,7 @@ function DialogPopup({
       <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
       <DialogViewport
         className={cn(
-          bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+          bottomStickOnMobile && DIALOG_VIEWPORT_MOBILE_SHEET_CLASS,
           variant === "media" &&
             "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
           variant === "media" &&
@@ -243,7 +252,9 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
+        DIALOG_HEADER_CLASS,
+        // Clears the close button.
+        "pe-12 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-4",
         className,
       )}
       data-slot="dialog-header"
@@ -262,9 +273,8 @@ function DialogFooter({
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
-        variant === "default" && "border-t py-4",
-        variant === "bare" && "py-4",
+        DIALOG_FOOTER_CLASS,
+        variant === "default" ? DIALOG_FOOTER_BORDER_CLASS : "py-4",
         className,
       )}
       data-slot="dialog-footer"
@@ -276,7 +286,7 @@ function DialogFooter({
 function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
   return (
     <DialogPrimitive.Title
-      className={cn("wrap-anywhere font-semibold text-xl leading-snug", className)}
+      className={cn(DIALOG_TITLE_CLASS, className)}
       data-slot="dialog-title"
       {...props}
     />
@@ -286,7 +296,7 @@ function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
 function DialogDescription({ className, ...props }: DialogPrimitive.Description.Props) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-muted-foreground text-sm", className)}
+      className={cn(DIALOG_DESCRIPTION_CLASS, className)}
       data-slot="dialog-description"
       {...props}
     />
@@ -302,7 +312,7 @@ function DialogPanel({
     <ScrollArea scrollFade={scrollFade}>
       <div
         className={cn(
-          "space-y-4 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+          "space-y-5 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
           className,
         )}
         data-slot="dialog-panel"

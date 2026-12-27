@@ -189,7 +189,7 @@ Quote part of an answer, add a note, and send. The quote looks the same in the c
         <img src="./.github/readme/better-t3/github-light.webp" width="100%" alt="A contribution calendar with a total of 1,284, above the links for settings, pull requests and usage" />
       </picture>
       <br /><strong>Your GitHub year</strong><br />
-      Your contributions sit at the bottom of the sidebar with the total for the year, and you can turn them off.
+      Turn it on in Settings → Sidebar, and your contributions sit at the bottom of the sidebar with the total for the year.
     </td>
   </tr>
 </table>

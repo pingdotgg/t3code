@@ -1312,7 +1312,7 @@ export function PullRequestsPage() {
     <PullRequestSearchInput
       value={search.q ?? ""}
       label={gt`Search pull requests`}
-      placeholder={gt`Search pull requests, or label:bug`}
+      placeholder={gt`Search, or label:bug`}
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
       onSubmit={(query) => openPullRequestReference(query) || submitQuery(query)}
@@ -1496,6 +1496,7 @@ export function PullRequestsPage() {
       label={gt`Sort pull requests`}
       triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
       triggerLabel={gt({ context: "verb, sort a list" })`Sort`}
+      triggerLabelClassName="hidden @md/pr-list:inline"
       outlined
       value={sort}
       options={resolveFilterOptions(SORT_OPTIONS, resolve)}

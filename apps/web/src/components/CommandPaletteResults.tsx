@@ -253,6 +253,21 @@ function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
   );
 }
 
+function PaletteResultTitle({
+  item,
+}: {
+  item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
+}) {
+  const { title } = item;
+  return typeof title === "string" && item.titlePrefix ? (
+    <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />
+  ) : (
+    <span className="truncate" dir={typeof title === "string" ? textDirection(title) : undefined}>
+      {title}
+    </span>
+  );
+}
+
 function CommandPaletteResultContent({
   item,
   descriptionBelow,
@@ -260,7 +275,6 @@ function CommandPaletteResultContent({
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   descriptionBelow?: boolean;
 }) {
-  const { title } = item;
   const inlineDescription =
     item.description &&
     !item.threadContentMatch &&
@@ -285,26 +299,24 @@ function CommandPaletteResultContent({
       title={
         <>
           {item.titleLeadingContent}
-          {typeof title === "string" && item.titlePrefix ? (
-            <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />
-          ) : (
-            <span
-              className="truncate"
-              dir={typeof title === "string" ? textDirection(title) : undefined}
-            >
-              {title}
-            </span>
-          )}
           {inlineDescription ? (
-            <span
-              className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
-              dir={
-                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
-              }
-            >
-              {inlineDescription}
+            // A phone-width row cannot fit both side by side, so the description moves under the title.
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 max-sm:flex-col max-sm:items-stretch max-sm:gap-0">
+              <PaletteResultTitle item={item} />
+              <span
+                className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground text-xs max-sm:max-w-full"
+                dir={
+                  typeof inlineDescription === "string"
+                    ? textDirection(inlineDescription)
+                    : undefined
+                }
+              >
+                {inlineDescription}
+              </span>
             </span>
-          ) : null}
+          ) : (
+            <PaletteResultTitle item={item} />
+          )}
           {description ? <ThreadRowContext item={item} /> : null}
         </>
       }

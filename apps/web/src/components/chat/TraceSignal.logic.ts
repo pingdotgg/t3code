@@ -51,6 +51,53 @@ export function traceGroupPattern(entries: ReadonlyArray<WorkLogPresentationEntr
   return entries.every((entry) => entry.itemType === "reasoning") ? "think" : "group";
 }
 
+export const TRACE_PULSE_MS = 1440;
+/** How far behind the previous phase each lit cell runs. Nine phases make one cycle. */
+export const TRACE_PULSE_STEP_MS = TRACE_PULSE_MS / 9;
+const PULSE_EASING = [0.45, 0, 0.55, 1] as const;
+const PULSE_STOPS: ReadonlyArray<readonly [offset: number, opacity: number]> = [
+  [0, 0.18],
+  [0.18, 1],
+  [0.52, 0.34],
+  [0.76, 0.18],
+  [1, 0.18],
+];
+
+export const tracePulseKeyframes: Keyframe[] = PULSE_STOPS.map(([offset, opacity]) => ({
+  offset,
+  opacity,
+  easing: `cubic-bezier(${PULSE_EASING.join(", ")})`,
+}));
+
+function cubicBezierAt(x: number): number {
+  const [x1, y1, x2, y2] = PULSE_EASING;
+  const curve = (t: number, a: number, b: number) =>
+    3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 24; step += 1) {
+    const mid = (low + high) / 2;
+    if (curve(mid, x1, x2) < x) low = mid;
+    else high = mid;
+  }
+  return curve((low + high) / 2, y1, y2);
+}
+
+/**
+ * A pulsing cell's opacity at a document timeline time. Every pulse runs on that one clock, so
+ * cells with the same phase match in every grid and a finished row can start from them.
+ */
+export function tracePulseLevel(phase: number, timeMs: number): number {
+  const progress =
+    ((((timeMs - phase * TRACE_PULSE_STEP_MS) % TRACE_PULSE_MS) + TRACE_PULSE_MS) %
+      TRACE_PULSE_MS) /
+    TRACE_PULSE_MS;
+  const end = PULSE_STOPS.findIndex(([offset]) => offset > progress);
+  const [fromOffset, from] = PULSE_STOPS[end - 1]!;
+  const [toOffset, to] = PULSE_STOPS[end]!;
+  return from + (to - from) * cubicBezierAt((progress - fromOffset) / (toOffset - fromOffset));
+}
+
 /** One pass of light over the grid: when each cell lights, in steps, reading order. */
 interface LightScene {
   readonly steps: ReadonlyArray<number>;

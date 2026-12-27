@@ -668,9 +668,12 @@ export function PullRequestFiltersMenu({
   ];
   return (
     <Menu onOpenChange={onOpenChange}>
-      <MenuTrigger render={<Button variant="outline" />}>
-        <ListFilterIcon className="size-4" />
-        <span>
+      <MenuTrigger
+        render={<Button variant="outline" />}
+        aria-label={filterCount > 0 ? gt`Filters: ${{ count: filterCount }}` : gt`Filters`}
+      >
+        <ListFilterIcon aria-hidden className="size-4" />
+        <span aria-hidden className="hidden @md/pr-list:inline">
           <T>Filters</T>
         </span>
         {filterCount > 0 ? (

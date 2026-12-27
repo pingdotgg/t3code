@@ -100,14 +100,19 @@ function LicenseNoticeRow({
               aria-hidden
               className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-panel-open:rotate-90"
             />
-            <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="truncate font-medium text-foreground">{entry.name}</span>
-              {entry.version ? (
-                <code className="shrink-0 text-xs text-muted-foreground">{entry.version}</code>
-              ) : null}
-            </span>
-            <span className="max-w-[42%] shrink-0 truncate text-xs text-muted-foreground">
-              {entry.license}, {formatLicenseBundles(entry.bundles, messages)}
+            {/* The package name tells rows apart, so it wraps instead of the license line taking its room. */}
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-2 @lg/settings-page:flex-row @lg/settings-page:items-baseline @lg/settings-page:gap-2">
+              <span className="flex min-w-0 flex-1 items-baseline gap-2">
+                <span className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">
+                  {entry.name}
+                </span>
+                {entry.version ? (
+                  <code className="shrink-0 text-xs text-muted-foreground">{entry.version}</code>
+                ) : null}
+              </span>
+              <span className="text-xs text-muted-foreground @lg/settings-page:max-w-[42%] @lg/settings-page:shrink-0 @lg/settings-page:truncate">
+                {entry.license}, {formatLicenseBundles(entry.bundles, messages)}
+              </span>
             </span>
           </CollapsibleTrigger>
         </div>

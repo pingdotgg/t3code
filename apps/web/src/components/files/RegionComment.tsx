@@ -1,9 +1,9 @@
-import { Scan } from "lucide-react";
+import { Scan, XIcon } from "lucide-react";
 import { nextFileCommentId } from "./fileCommentAnnotations";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload, PreviewAnnotationRect } from "@t3tools/contracts/ipc";
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useGT } from "gt-react";
 import {
   type ComposerImageAttachment,
@@ -17,8 +17,45 @@ import { AssistantCitationCommentEditor } from "../chat/AssistantCitationComment
 import { Kbd } from "../ui/kbd";
 import { Popover, PopoverPopup } from "../ui/popover";
 
+// The crop sent to the agent is an image, not themed UI, so its outline keeps fixed colors.
 const ink = "rgba(25,25,25,.75)";
 type Point = { x: number; y: number };
+const KEY_STEP_PX = 10;
+const MIN_KEY_SIZE_PX = 16;
+// A touch smaller than this is a tap or a slip, not a selection.
+const MIN_DRAG_PX: Record<string, number> = { mouse: 5, pen: 5, touch: 12 };
+
+const ARROWS: Record<string, readonly [x: number, y: number]> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+};
+
+/** Moves the selection with the arrow keys, or resizes it with Shift, inside the surface. */
+function nudge(
+  box: PreviewAnnotationRect,
+  [dx, dy]: readonly [number, number],
+  resize: boolean,
+  bounds: { width: number; height: number },
+): PreviewAnnotationRect {
+  if (resize) {
+    const width = Math.min(
+      bounds.width - box.x,
+      Math.max(MIN_KEY_SIZE_PX, box.width + dx * KEY_STEP_PX),
+    );
+    const height = Math.min(
+      bounds.height - box.y,
+      Math.max(MIN_KEY_SIZE_PX, box.height + dy * KEY_STEP_PX),
+    );
+    return { ...box, width, height };
+  }
+  return {
+    ...box,
+    x: Math.min(bounds.width - box.width, Math.max(0, box.x + dx * KEY_STEP_PX)),
+    y: Math.min(bounds.height - box.height, Math.max(0, box.y + dy * KEY_STEP_PX)),
+  };
+}
 export type SendAnnotation = (
   annotation: PreviewAnnotationPayload,
   image: ComposerImageAttachment | null,
@@ -133,15 +170,29 @@ export function RegionComment({
   close: () => void;
 }) {
   const gt = useGT();
-  const dragStart = useRef<(Point & { pointerId: number }) | null>(null);
+  const instructionsId = useId();
+  const dragStart = useRef<(Point & { pointerId: number; pointerType: string }) | null>(null);
   const anchor = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   const [box, setBox] = useState<PreviewAnnotationRect | null>(null);
+  const [keyboardBox, setKeyboardBox] = useState(false);
   const [pick, setPick] = useState<ReturnType<typeof capture> | null>(null);
 
   const [setup, setSetup] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns DOM focus to the control that opened the overlay once it unmounts
+  useEffect(
+    () => () => {
+      const opener = returnFocus.current;
+      const active = opener?.ownerDocument.activeElement;
+      if (opener?.isConnected && (!active || active === opener.ownerDocument.body)) {
+        opener.focus({ preventScroll: true });
+      }
+    },
+    [],
+  );
   function point(e: PointerEvent<HTMLDivElement>) {
     const r = e.currentTarget.getBoundingClientRect();
     return {
@@ -161,6 +212,38 @@ export function RegionComment({
     };
     setBox(selection);
     return selection;
+  }
+  function cancelDrag() {
+    dragStart.current = null;
+    setBox(null);
+  }
+  function onSurfaceKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (busy || e.altKey || e.metaKey || e.ctrlKey) return;
+    const direction = ARROWS[e.key];
+    const confirm = e.key === "Enter" || e.key === " ";
+    if (!direction && !confirm) return;
+    e.preventDefault();
+    const bounds = e.currentTarget.getBoundingClientRect();
+    if (!box || !keyboardBox) {
+      // The first key starts a selection in the middle third, ready to move.
+      const width = Math.max(MIN_KEY_SIZE_PX, Math.round(bounds.width / 3));
+      const height = Math.max(MIN_KEY_SIZE_PX, Math.round(bounds.height / 3));
+      setBox({
+        x: Math.round((bounds.width - width) / 2),
+        y: Math.round((bounds.height - height) / 2),
+        width,
+        height,
+      });
+      setKeyboardBox(true);
+      setPick(null);
+      setError(false);
+      return;
+    }
+    if (direction) {
+      setBox(nudge(box, direction, e.shiftKey, bounds));
+      return;
+    }
+    setPick(capture(e.currentTarget.parentElement!, box));
   }
   function rejected() {
     setBusy(false);
@@ -207,6 +290,7 @@ export function RegionComment({
       rejected();
     }
   }
+  const selectingByKeyboard = keyboardBox && box !== null;
   return (
     <div
       className="absolute inset-0 z-50 overflow-hidden"
@@ -219,16 +303,33 @@ export function RegionComment({
     >
       <div
         tabIndex={0}
+        role="application"
+        aria-label={gt`Select a region to comment on`}
+        aria-describedby={instructionsId}
         ref={(node) => {
-          if (node && !pick) node.focus({ preventScroll: true });
+          if (!node || pick) return;
+          if (returnFocus.current === null) {
+            const active = node.ownerDocument.activeElement;
+            returnFocus.current = active instanceof HTMLElement && active !== node ? active : null;
+          }
+          node.focus({ preventScroll: true });
         }}
-        className="absolute inset-0 touch-none cursor-crosshair outline-none"
+        // One finger draws the selection; pinching still zooms the page.
+        className="absolute inset-0 touch-pinch-zoom cursor-crosshair outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        onKeyDown={onSurfaceKeyDown}
         onPointerDown={(e) => {
-          if (e.button !== 0 || !e.isPrimary || busy) return;
+          if (busy) return;
+          // A second finger means a pinch or a slip, never a selection.
+          if (!e.isPrimary) {
+            if (dragStart.current) cancelDrag();
+            return;
+          }
+          if (e.button !== 0) return;
           e.preventDefault();
           e.currentTarget.setPointerCapture(e.pointerId);
-          dragStart.current = { ...point(e), pointerId: e.pointerId };
+          dragStart.current = { ...point(e), pointerId: e.pointerId, pointerType: e.pointerType };
           setBox({ ...point(e), width: 0, height: 0 });
+          setKeyboardBox(false);
           setPick(null);
           setError(false);
         }}
@@ -237,34 +338,42 @@ export function RegionComment({
             event.currentTarget.setPointerCapture(event.pointerId);
         }}
         onPointerMove={drag}
-        onPointerCancel={() => {
-          dragStart.current = null;
-          setBox(null);
-        }}
+        onPointerCancel={cancelDrag}
         onPointerUp={(e) => {
           const b = drag(e);
           if (!b) return;
+          const minimum = MIN_DRAG_PX[dragStart.current?.pointerType ?? "mouse"] ?? 5;
           dragStart.current = null;
-          if (b.width < 5 || b.height < 5) {
+          if (b.width < minimum || b.height < minimum) {
             setBox(null);
             return;
           }
           setPick(capture(e.currentTarget.parentElement!, b));
         }}
       />
+      <span id={instructionsId} className="sr-only">
+        {gt`Drag to select a region, or press an arrow key to start a selection. Arrow keys move it, Shift with an arrow key resizes it, and Enter comments on it. Escape cancels.`}
+      </span>
       {box && (
+        // Forced colors drop the shadows and paint the transparent outline in a system color.
         <div
           ref={anchor}
-          className="pointer-events-none absolute rounded-md"
+          className="pointer-events-none absolute rounded-md outline-2 outline-transparent outline-solid"
           style={{
             left: box.x,
             top: box.y,
             width: box.width,
             height: box.height,
-            boxShadow: `0 0 0 1px ${ink}, 0 0 0 2px #ffffff90, 0 0 0 9999px rgb(0 0 0 / 18%)`,
+            boxShadow:
+              "0 0 0 1px var(--foreground), 0 0 0 2px color-mix(in srgb, var(--background) 70%, transparent), 0 0 0 9999px color-mix(in srgb, var(--background) 45%, transparent)",
           }}
         />
       )}
+      <span aria-live="polite" className="sr-only">
+        {selectingByKeyboard && !pick
+          ? gt`Selection ${{ width: Math.round(box.width) }} by ${{ height: Math.round(box.height) }} pixels`
+          : null}
+      </span>
       {pick && box ? (
         <Popover open={!setup}>
           <PopoverPopup
@@ -304,15 +413,22 @@ export function RegionComment({
           </PopoverPopup>
         </Popover>
       ) : (
-        !box && (
-          <button
-            className="absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-popover py-1.5 ps-3 pe-2 text-xs text-popover-foreground shadow-sm"
-            onClick={close}
-          >
-            <Scan className="size-3.5 text-muted-foreground" />
-            {gt`Drag to select`}
-            <Kbd>Esc</Kbd>
-          </button>
+        (!box || selectingByKeyboard) && (
+          <div className="absolute top-3 left-1/2 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-border/60 bg-popover py-1 ps-3 pe-1 text-xs text-popover-foreground shadow-sm">
+            <Scan aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            <span aria-hidden className="min-w-0 truncate">
+              {selectingByKeyboard ? gt`Enter to comment` : gt`Drag to select`}
+            </span>
+            <button
+              type="button"
+              aria-label={gt`Cancel region comment`}
+              className="flex h-6 shrink-0 cursor-pointer items-center justify-center rounded-full px-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:size-9"
+              onClick={close}
+            >
+              <Kbd className="pointer-coarse:hidden">Esc</Kbd>
+              <XIcon aria-hidden className="hidden size-4 pointer-coarse:block" />
+            </button>
+          </div>
         )
       )}
     </div>

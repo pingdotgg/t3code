@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { busyLight, traceGroupPattern, tracePattern } from "./TraceSignal.logic";
+import {
+  busyLight,
+  TRACE_PULSE_MS,
+  TRACE_PULSE_STEP_MS,
+  traceGroupPattern,
+  tracePattern,
+  tracePulseKeyframes,
+  tracePulseLevel,
+} from "./TraceSignal.logic";
 
 const read = { itemType: "dynamic_tool", toolSurface: "browser", tone: "tool", label: "Browse" };
 const command = { itemType: "command_execution", tone: "tool", label: "Ran", command: "pnpm test" };
@@ -16,6 +24,17 @@ it("lights every cell in turn and loops without a jump", () => {
     expect(Math.min(...cell)).toBeLessThan(0.3);
     expect(cell.at(-1)).toBe(cell[0]);
   }
+});
+
+it("reads a pulse's light from the shared clock, matching its keyframes", () => {
+  for (const { offset, opacity } of tracePulseKeyframes) {
+    expect(tracePulseLevel(0, offset! * TRACE_PULSE_MS)).toBeCloseTo(opacity as number, 3);
+  }
+  // A later phase shows what the first showed one step before, in every cycle.
+  expect(tracePulseLevel(3, 5_000 + 3 * TRACE_PULSE_STEP_MS)).toBeCloseTo(
+    tracePulseLevel(0, 5_000),
+    6,
+  );
 });
 
 describe("trace marks", () => {

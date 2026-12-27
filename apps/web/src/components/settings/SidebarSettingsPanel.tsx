@@ -7,7 +7,6 @@ import {
 import { msg, useGT } from "gt-react";
 import { useRef } from "react";
 
-import { useSettingsLayout } from "./settingsLayoutPreference";
 import { Switch } from "../ui/switch";
 import { GitHubActivitySettingsRows } from "./GitHubActivitySettingsRows";
 import { ScopedSwitch } from "./ScopedSwitch";
@@ -42,7 +41,6 @@ const PROJECT_ORDER_OPTIONS = SidebarProjectSortOrder.literals.map((value) => ({
 
 export function SidebarSettingsPanel() {
   const gt = useGT();
-  const [layout, setLayout] = useSettingsLayout();
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -54,29 +52,18 @@ export function SidebarSettingsPanel() {
       <SettingsSection id="sidebar" title={gt`Layout`} hideTitle>
         <SidebarRowLayoutRow />
         <SidebarNavigationSettings />
-        <SettingsRow
-          {...setting("settings-overview")}
-          description={gt`Keep threads in the sidebar and open Settings on a searchable overview.`}
-          control={
-            <Switch
-              checked={layout === "overview"}
-              aria-label={gt`Settings overview`}
-              onCheckedChange={(checked) => setLayout(checked ? "overview" : "focus")}
-            />
-          }
-        />
         <DeviceSwitchRow
           id="working-shelf"
           settingKey="sidebarWorkingShelfEnabled"
           description={
             settings.boringSidebarEnabled
               ? gt`Has no effect while threads are in project folders.`
-              : gt`Threads at work fold into one section, and come back up when they need you.`
+              : gt`Move running threads out of the inbox until they need you.`
           }
         />
         <SettingsRow
           {...setting("project-grouping")}
-          description={gt`Shows a repository once, even when several environments have it.`}
+          description={gt`Combine copies of the same repository across machines.`}
           resetAction={
             settings.sidebarProjectGroupingMode !==
             DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode ? (
@@ -105,7 +92,7 @@ export function SidebarSettingsPanel() {
                   ),
                 });
               }}
-              aria-label={gt`Project grouping`}
+              aria-label={setting("project-grouping").title}
             />
           }
         />

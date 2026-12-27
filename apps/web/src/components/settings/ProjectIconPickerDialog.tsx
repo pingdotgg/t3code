@@ -373,7 +373,7 @@ export function ProjectIconPicker({
                   type="button"
                   aria-label={m(option.label)}
                   aria-pressed={draft.color === option.value}
-                  className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="flex size-7 items-center justify-center rounded-full outline-none pointer-coarse:size-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   onClick={() => onDraftChange({ ...draft, color: option.value })}
                 >
                   <span

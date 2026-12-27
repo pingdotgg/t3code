@@ -4,8 +4,18 @@ import { useRender } from "@base-ui/react/use-render";
 import { cn } from "~/lib/utils";
 import {
   DIALOG_BACKDROP_CLASS,
+  DIALOG_DESCRIPTION_CLASS,
+  DIALOG_FOOTER_BORDER_CLASS,
+  DIALOG_FOOTER_CLASS,
+  DIALOG_HEADER_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
+  DIALOG_POPUP_PLACEMENT_CLASS,
+  DIALOG_SIZE_CLASS,
+  DIALOG_TITLE_CLASS,
+  DIALOG_VIEWPORT_CLASS,
+  DIALOG_VIEWPORT_MOBILE_SHEET_CLASS,
+  type DialogSize,
 } from "~/components/ui/dialog-styles";
 import {
   ControlledOpenContext,
@@ -43,11 +53,7 @@ function AlertDialogBackdrop({ className, ...props }: AlertDialogPrimitive.Backd
 function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewport.Props) {
   return (
     <AlertDialogPrimitive.Viewport
-      // Electron drag regions ignore z-index, so without no-drag a click over a header drag strip never reaches the page.
-      className={cn(
-        "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 [-webkit-app-region:no-drag]",
-        className,
-      )}
+      className={cn(DIALOG_VIEWPORT_CLASS, className)}
       data-slot="alert-dialog-viewport"
       {...props}
     />
@@ -57,10 +63,12 @@ function AlertDialogViewport({ className, ...props }: AlertDialogPrimitive.Viewp
 function AlertDialogPopup({
   className,
   bottomStickOnMobile = true,
+  size = "lg",
   portalContainer,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
   bottomStickOnMobile?: boolean;
+  size?: DialogSize;
   portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
 }) {
   const inheritedContainer = usePortalContainer();
@@ -71,7 +79,8 @@ function AlertDialogPopup({
       <AlertDialogPrimitive.Popup
         className={cn(
           DIALOG_POPUP_CLASS,
-          "row-start-2 max-h-full max-w-lg text-popover-foreground",
+          DIALOG_POPUP_PLACEMENT_CLASS,
+          DIALOG_SIZE_CLASS[size],
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
@@ -86,7 +95,7 @@ function AlertDialogPopup({
     <AlertDialogPortal container={portalContainer ?? inheritedContainer}>
       <AlertDialogBackdrop />
       <AlertDialogViewport
-        className={cn(bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12")}
+        className={cn(bottomStickOnMobile && DIALOG_VIEWPORT_MOBILE_SHEET_CLASS)}
       >
         {popup}
       </AlertDialogViewport>
@@ -97,10 +106,8 @@ function AlertDialogPopup({
 function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
-      className={cn(
-        "flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left",
-        className,
-      )}
+      // min-h-0 lets a long description scroll instead of pushing the footer away.
+      className={cn(DIALOG_HEADER_CLASS, "min-h-0 text-center sm:text-start", className)}
       data-slot="alert-dialog-header"
       {...props}
     />
@@ -117,9 +124,8 @@ function AlertDialogFooter({
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
-        variant === "default" && "border-t py-4",
-        variant === "bare" && "pb-6",
+        DIALOG_FOOTER_CLASS,
+        variant === "default" ? DIALOG_FOOTER_BORDER_CLASS : "pb-6",
         className,
       )}
       data-slot="alert-dialog-footer"
@@ -131,7 +137,7 @@ function AlertDialogFooter({
 function AlertDialogTitle({ className, ...props }: AlertDialogPrimitive.Title.Props) {
   return (
     <AlertDialogPrimitive.Title
-      className={cn("wrap-anywhere shrink-0 font-semibold text-xl leading-snug", className)}
+      className={cn(DIALOG_TITLE_CLASS, "shrink-0", className)}
       data-slot="alert-dialog-title"
       {...props}
     />
@@ -142,7 +148,8 @@ function AlertDialogDescription({ className, ...props }: AlertDialogPrimitive.De
   return (
     <AlertDialogPrimitive.Description
       className={cn(
-        "wrap-anywhere max-h-[min(24rem,60dvh)] min-h-0 overflow-y-auto overscroll-contain text-muted-foreground text-sm select-text",
+        DIALOG_DESCRIPTION_CLASS,
+        "wrap-anywhere max-h-[min(24rem,60dvh)] min-h-0 overflow-y-auto overscroll-contain select-text",
         className,
       )}
       data-slot="alert-dialog-description"

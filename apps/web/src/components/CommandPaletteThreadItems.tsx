@@ -1,3 +1,5 @@
+import { resolveThreadLastVisitedAt, threadNeedsUser } from "./Sidebar.logic";
+import { useUiStateStore } from "../uiStateStore";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -155,6 +157,7 @@ function useThreadActionItems(input: {
   const messages = useMessages();
   const gt = useGT();
   const threads = usePaletteThreadShells();
+  const visits = useUiStateStore((store) => store.threadLastVisitedAtById);
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
@@ -163,6 +166,18 @@ function useThreadActionItems(input: {
   return buildThreadActionItems(
     {
       threads,
+      needsUser: (thread) =>
+        threadNeedsUser(
+          thread.lastVisitedAt !== undefined
+            ? thread
+            : {
+                ...thread,
+                lastVisitedAt: resolveThreadLastVisitedAt(
+                  thread.lastVisitedAt,
+                  visits[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+                ),
+              },
+        ),
       ...(projectEnvironmentLocationById.size > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>

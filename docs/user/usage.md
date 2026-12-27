@@ -7,7 +7,7 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 
 On web and desktop, open the period picker on Cost or Tokens to choose a custom range. Pick two dates in either order, or pick the same date twice for an hourly view. Press `Esc` to cancel.
 
-On web and desktop, the chart shows how each period splits between providers (**Share**) or what it adds up to (**Amount**). Click a provider beside it to pin it, then click again or press `Esc` to release it. For smooth fills, turn off [Dithering](./appearance.md#dithering).
+On web and desktop, the chart shows how each period splits between providers (**Share**) or what it adds up to (**Amount**). Click a provider beside it to pin it, then click again or press `Esc` to release it. For dotted fills, turn on [Dithering](./appearance.md#dithering).
 
 ## Understand your usage
 

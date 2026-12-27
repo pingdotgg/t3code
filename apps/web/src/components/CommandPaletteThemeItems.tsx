@@ -6,7 +6,7 @@ import type { MessageResolver } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useTheme } from "../hooks/useTheme";
-import { HORIZON_PLANET_THEME, HORIZON_THEME } from "../horizonTheme";
+import { HORIZON_PLANET_THEME, HORIZON_PIXEL_THEME, HORIZON_THEME } from "../horizonTheme";
 import { getThemeDefinition } from "../themePalette";
 import {
   ADDON_ICON_CLASS,
@@ -49,6 +49,7 @@ function useThemeCards() {
     ...[
       HORIZON_THEME,
       HORIZON_PLANET_THEME,
+      HORIZON_PIXEL_THEME,
       ...BUILT_IN_THEMES,
       ...customThemes,
       ...environmentThemes,

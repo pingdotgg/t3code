@@ -186,8 +186,8 @@ export function LinkedEnvironmentsSettings({
       ) : links.data.links.length === 0 ? (
         <SettingsEmpty>
           <T>
-            Nothing linked yet. Link another machine running T3 Code so agents here can start and
-            follow threads there.
+            Link a machine so agents can start and follow threads there. To see its threads in your
+            sidebar, use Add environment.
           </T>
         </SettingsEmpty>
       ) : (

@@ -45,18 +45,37 @@ import {
 export function PullRequestLabelChip({
   label,
   size = "sm",
+  quiet = false,
   className,
   focusable = false,
   children,
 }: {
   label: Pick<PullRequestLabel, "name" | "color" | "description">;
   size?: "sm" | "default";
+  /** List rows: a color dot and muted name, so a bright label never outshouts the title. */
+  quiet?: boolean;
   className?: string;
   focusable?: boolean;
   children?: ReactNode;
 }) {
   const color = pullRequestLabelColor(label.color);
-  const badge = (
+  const badge = quiet ? (
+    <span
+      className={cn("inline-flex min-w-0 max-w-36 shrink items-center gap-1", className)}
+      {...(focusable && label.description ? { tabIndex: 0 } : {})}
+    >
+      <span
+        aria-hidden
+        className="size-1.5 shrink-0 rounded-full bg-muted-foreground forced-colors:border"
+        {...(color ? { style: { backgroundColor: color } } : {})}
+      />
+      <span className="truncate" dir={textDirection(label.name)}>
+        {label.name}
+      </span>
+      {label.description ? <span className="sr-only">: {label.description}</span> : null}
+      {children}
+    </span>
+  ) : (
     <Badge
       size={size}
       variant={color ? "label" : "secondary"}

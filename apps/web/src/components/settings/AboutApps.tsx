@@ -18,20 +18,45 @@ import { SettingsRow, SettingsSection, useSettingsSearchTarget } from "./setting
 
 const BETTER_T3_NAME = "Better T3";
 
-function CopyableVersion({ value, label }: { readonly value: string; readonly label: string }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const { copyToClipboard } = useCopyToClipboard<void>({
+const COPY_TEXT = {
+  version: {
+    tooltip: msg("Copy version"),
+    errorTitle: msg("Could not copy version"),
     target: {
       target: "version",
       unavailableMessage: msg("Clipboard API is unavailable while copying version."),
       failureMessage: msg("Failed to copy version to the clipboard."),
     },
+  },
+  build: {
+    tooltip: msg("Copy build"),
+    errorTitle: msg("Could not copy build"),
+    target: {
+      target: "build",
+      unavailableMessage: msg("Clipboard API is unavailable while copying build."),
+      failureMessage: msg("Failed to copy build to the clipboard."),
+    },
+  },
+} as const;
+
+function CopyableVersion({
+  value,
+  label,
+  kind = "version",
+}: {
+  readonly value: string;
+  readonly label: string;
+  readonly kind?: keyof typeof COPY_TEXT;
+}) {
+  const messages = useMessages();
+  const text = COPY_TEXT[kind];
+  const { copyToClipboard } = useCopyToClipboard<void>({
+    target: text.target,
     onError: (error) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not copy version`,
+          title: messages(text.errorTitle),
           description: thrownErrorMessage(error, messages),
         }),
       );
@@ -48,7 +73,7 @@ function CopyableVersion({ value, label }: { readonly value: string; readonly la
           <code className="text-xs [overflow-wrap:anywhere]">{value}</code>
         </InlineButton>
       }
-      label={<T>Copy version</T>}
+      label={messages(text.tooltip)}
     />
   );
 }
@@ -151,6 +176,7 @@ function BetterT3Card() {
               <T context="noun, an identifier of a built app">Build</T>
             </span>
             <CopyableVersion
+              kind="build"
               value={BETTER_T3_BUILD}
               label={gt`Copy build ${{ build: BETTER_T3_BUILD }}`}
             />

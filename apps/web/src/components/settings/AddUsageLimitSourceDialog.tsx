@@ -221,7 +221,7 @@ export function UsageLimitSourceDialog({
             </fieldset>
           </form>
         </DialogPanel>
-        <DialogFooter variant="bare">
+        <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
             <T>Cancel</T>
           </Button>

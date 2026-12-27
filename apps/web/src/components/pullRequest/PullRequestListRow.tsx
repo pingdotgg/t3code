@@ -98,7 +98,9 @@ export function PullRequestRowLines({
         {page ? null : number}
         <span
           className={cn(
-            "min-w-0 truncate text-sm",
+            "min-w-0 text-sm",
+            // A second line beats a column of ellipses down a page of long titles.
+            page ? "line-clamp-2 wrap-break-word" : "truncate",
             page &&
               "@max-md/issue-list:w-full @max-md/issue-list:line-clamp-2 @max-md/issue-list:whitespace-normal @max-md/issue-list:wrap-anywhere @max-md/pr-list:w-full @max-md/pr-list:line-clamp-2 @max-md/pr-list:whitespace-normal @max-md/pr-list:wrap-anywhere",
           )}
@@ -159,6 +161,22 @@ export function PullRequestRowAuthor({
       <PullRequestActorAvatar actor={actor} className="size-3.5" />
       <span className={cn("truncate", labelClassName)}>{login}</span>
     </SharedTooltipTrigger>
+  );
+}
+
+/**
+ * The repository name reads in the foreground so it stands apart from the muted author beside it,
+ * and the owner gives way first so the name survives a narrow row.
+ */
+export function PullRequestRowRepository({ repository }: { repository: string }) {
+  const slash = repository.lastIndexOf("/");
+  const owner = slash > 0 ? repository.slice(0, slash + 1) : "";
+  const name = slash > 0 ? repository.slice(slash + 1) : repository;
+  return (
+    <span className="flex min-w-0 shrink" dir="ltr">
+      {owner ? <span className="min-w-0 shrink-[4] truncate">{owner}</span> : null}
+      <span className="min-w-0 truncate text-foreground">{name}</span>
+    </span>
   );
 }
 

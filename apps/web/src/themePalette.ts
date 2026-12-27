@@ -70,7 +70,7 @@ import {
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
-import { HORIZON_PLANET_THEME, HORIZON_THEME } from "./horizonTheme";
+import { HORIZON_PLANET_THEME, HORIZON_PIXEL_THEME, HORIZON_THEME } from "./horizonTheme";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
@@ -550,6 +550,7 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = [
   HORIZON_THEME,
   HORIZON_PLANET_THEME,
+  HORIZON_PIXEL_THEME,
   ...BUILT_IN_THEMES,
 ];
 

@@ -4,8 +4,7 @@ import {
   THEME_PREVIEW_RENDER_SPECS,
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
-import { useClientSettings } from "../../hooks/useSettings";
-import { HORIZON_PLANET_THEME } from "../../horizonTheme";
+import { HORIZON_PIXEL_THEME, HORIZON_PLANET_THEME } from "../../horizonTheme";
 import { cn } from "../../lib/utils";
 import {
   getThemeColorsForMode,
@@ -28,7 +27,7 @@ type ThemeCardPreview = {
   mode: ThemeAppearance;
   colors: Readonly<Record<ThemePreviewRole, string>>;
   /** Draws the planet edge that this theme shows behind the chat. */
-  planet?: boolean;
+  planet?: "pixel" | "smooth" | undefined;
 };
 export type ThemeCardDefinition = {
   id: string;
@@ -84,7 +83,12 @@ export function getThemeCardDefinition(theme: ThemeDefinition): ThemeCardDefinit
       const colors = getThemeColorsForMode(theme, mode) ?? theme.colors;
       return {
         mode,
-        planet: theme.id === HORIZON_PLANET_THEME.id,
+        planet:
+          theme.id === HORIZON_PIXEL_THEME.id
+            ? "pixel"
+            : theme.id === HORIZON_PLANET_THEME.id
+              ? "smooth"
+              : undefined,
         colors: {
           sidebar: colors.sidebar,
           canvas: colors.canvas,
@@ -126,15 +130,14 @@ function themePreviewEdgeShadow(mode: ThemeAppearance): string {
 export function ThemePreviewCircle({
   colors,
   mode,
-  planet = false,
+  planet,
   className,
 }: {
   colors: ThemePreviewColors;
   mode: ThemeAppearance;
-  planet?: boolean | undefined;
+  planet?: ThemeCardPreview["planet"];
   className?: string;
 }) {
-  const dither = useClientSettings((settings) => settings.usageDither);
   return (
     <span
       aria-hidden
@@ -156,7 +159,7 @@ export function ThemePreviewCircle({
         <span
           className="absolute inset-0"
           style={{
-            ...(dither
+            ...(planet === "pixel"
               ? {
                   backgroundImage: `radial-gradient(circle, ${colors.accent} 0.7px, transparent 1px)`,
                   backgroundSize: "3px 3px",

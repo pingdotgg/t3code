@@ -351,7 +351,9 @@ export function SettingsSection({
             ) : null}
           </div>
           {description ? (
-            <p className="max-w-2xl text-pretty text-xs text-muted-foreground">{description}</p>
+            <p className="max-w-2xl text-pretty text-xs text-muted-foreground wrap-break-word">
+              {description}
+            </p>
           ) : null}
         </div>
       )}
@@ -613,7 +615,10 @@ export function SettingsRow({
       >
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex min-h-5 items-center gap-1.5">
-            <h3 id={titleId} className="min-w-0 text-sm font-medium text-foreground">
+            <h3
+              id={titleId}
+              className="min-w-0 text-sm font-medium text-foreground wrap-break-word"
+            >
               {title}
             </h3>
             {badge}
@@ -639,12 +644,13 @@ export function SettingsRow({
             ) : null}
           </div>
           {description ? (
-            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
+            // Machine names and paths have no spaces to wrap at on a phone.
+            <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground wrap-break-word">
               {description}
             </p>
           ) : null}
           {renderedStatus ? (
-            <div className="pt-0.5 text-xs text-muted-foreground empty:hidden">
+            <div className="pt-0.5 text-xs text-muted-foreground wrap-break-word empty:hidden">
               {renderedStatus}
             </div>
           ) : null}

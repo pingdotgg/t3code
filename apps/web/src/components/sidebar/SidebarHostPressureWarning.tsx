@@ -37,7 +37,7 @@ import { useForceStopThread } from "../chat/useForceStopThread";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuButton, SidebarMenuItem, useSidebarStatusPopupPlacement } from "../ui/sidebar";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -52,6 +52,7 @@ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
 
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const m = useMessages();
+  const placement = useSidebarStatusPopupPlacement();
   const dismissLabelId = useId();
   const configs = useServerConfigs();
   const pressures = useAtomValue(environmentHostPressureAtom);
@@ -96,12 +97,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             />
           }
           label={fullTitle}
+          side={placement.side}
         >
           <span className="inline-flex text-warning-foreground">
             <TriangleAlertIcon className="size-4" />
           </span>
         </SharedTooltipTrigger>
-        <PopoverPopup side="top" align="end" padding="compact" width="md">
+        <PopoverPopup {...placement} padding="compact" width="md">
           {only === null ? (
             <MachinesDetails strained={strained} />
           ) : (

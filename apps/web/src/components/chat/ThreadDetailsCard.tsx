@@ -151,6 +151,10 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  // Room for the card can appear partway through a closing sidebar, where a hard cut would show.
+  const isInline = placement !== null && inlineOpen;
+  const [arrival, setArrival] = useState({ isInline, fades: false });
+  if (arrival.isInline !== isInline) setArrival({ isInline, fades: isInline });
   const card = (
     <div
       className={cn(
@@ -193,6 +197,8 @@ export function ThreadDetailsCard({
           className={cn(
             "absolute z-20",
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
+            arrival.fades &&
+              "[[data-panel-animations=true]_&]:transition-opacity [[data-panel-animations=true]_&]:duration-150 [[data-panel-animations=true]_&]:ease-out [[data-panel-animations=true]_&]:starting:opacity-0",
           )}
           style={{
             right: placement.right,

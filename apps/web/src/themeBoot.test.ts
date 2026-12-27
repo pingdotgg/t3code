@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import indexHtml from "../index.html?raw";
-import { HORIZON_PLANET_THEME, HORIZON_THEME } from "./horizonTheme";
+import { HORIZON_PLANET_THEME, HORIZON_PIXEL_THEME, HORIZON_THEME } from "./horizonTheme";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   getThemeColorsForMode,
@@ -213,6 +213,7 @@ describe("index.html boot script", () => {
     for (const theme of [
       HORIZON_THEME,
       HORIZON_PLANET_THEME,
+      HORIZON_PIXEL_THEME,
       T3_CHAT_THEME,
       GROVE_THEME,
       OCEAN_THEME,

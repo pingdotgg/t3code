@@ -94,34 +94,44 @@ export function CommandPaletteContent({
           {children}
         </CommandPanel>
         <CommandFooter className="max-sm:flex-col max-sm:items-start">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            <KbdGroup>
-              <Kbd>
-                <ArrowUpIcon />
-              </Kbd>
-              <Kbd>
-                <ArrowDownIcon />
-              </Kbd>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+            <KbdGroup spaced className="pointer-coarse:hidden">
+              <span className="inline-flex gap-0.5">
+                <Kbd>
+                  <ArrowUpIcon />
+                </Kbd>
+                <Kbd>
+                  <ArrowDownIcon />
+                </Kbd>
+              </span>
               <span>
                 <T>Navigate</T>
               </span>
             </KbdGroup>
             {footerActionLabel !== undefined ? (
-              <KbdGroup>
-                <Kbd>Enter</Kbd>
+              <KbdGroup spaced>
+                <Kbd>
+                  <span aria-hidden>↵</span>
+                  <span className="sr-only">
+                    <T>Enter</T>
+                  </span>
+                </Kbd>
                 <span>{footerActionLabel}</span>
               </KbdGroup>
             ) : null}
-            {showBackHint ? (
-              <KbdGroup>
-                <Kbd>Backspace</Kbd>
-                <span>
-                  <T>Back</T>
-                </span>
-              </KbdGroup>
-            ) : null}
-            <KbdGroup>
-              <Kbd>Esc</Kbd>
+            {/* Backspace and Escape both go back from a submenu, so they share one hint. */}
+            <KbdGroup spaced>
+              <span className="inline-flex gap-0.5">
+                <Kbd>Esc</Kbd>
+                {showBackHint ? (
+                  <Kbd>
+                    <span aria-hidden>⌫</span>
+                    <span className="sr-only">
+                      <T>Backspace</T>
+                    </span>
+                  </Kbd>
+                ) : null}
+              </span>
               <span>{escapeLabel ?? <T>Close</T>}</span>
             </KbdGroup>
           </div>

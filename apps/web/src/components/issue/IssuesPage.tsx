@@ -31,6 +31,7 @@ import {
   CircleCheckIcon,
   ClockIcon,
   LayersIcon,
+  FolderClosedIcon,
   PenLineIcon,
   Plug2Icon,
   UserCheckIcon,
@@ -637,7 +638,7 @@ export function IssuesPage() {
   ) : everyProjectHidden ? (
     <Empty>
       <EmptyMedia variant="icon">
-        <IssueGlyph.issue />
+        <FolderClosedIcon />
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>
@@ -653,7 +654,7 @@ export function IssuesPage() {
   ) : groups.length === 0 ? (
     <Empty>
       <EmptyMedia variant="icon">
-        <IssueGlyph.issue />
+        <Plug2Icon />
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>
@@ -839,6 +840,7 @@ export function IssuesPage() {
                   label={gt`Sort issues`}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
                   triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                  triggerLabelClassName="hidden @md/issue-list:inline"
                   outlined
                   value={search.order ?? "updated"}
                   options={resolveFilterOptions(SORT_OPTIONS, resolve)}

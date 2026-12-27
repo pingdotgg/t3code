@@ -57,6 +57,7 @@ export function GitHubActivitySettingsRows() {
       {enabled ? (
         <SettingsRow
           {...searchableSetting("github-activity-colors")}
+          description={gt`Your theme's colors, or the green GitHub uses.`}
           resetAction={
             palette !== DEFAULT_GITHUB_ACTIVITY_PALETTE ? (
               <SettingResetButton

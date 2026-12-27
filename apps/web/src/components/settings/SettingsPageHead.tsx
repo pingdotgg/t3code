@@ -17,13 +17,14 @@ export function SettingsPageHead({ action }: { readonly action?: ReactNode }) {
   return (
     <header className="flex min-w-0 flex-col gap-1">
       <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        {/* Takes the focus so Tab and screen readers go on from here, but is no control, so it shows none. */}
         <h1
           key={pathname}
           ref={settingsPageTitleRef}
           tabIndex={-1}
           data-settings-page-title={pathname}
           data-workspace-focus-default=""
-          className="-mx-1 rounded-sm px-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset text-balance text-xl @lg/settings-page:text-2xl font-semibold tracking-tight text-foreground"
+          className="outline-none text-balance text-xl @lg/settings-page:text-2xl font-semibold tracking-tight text-foreground"
         >
           {m(label)}
         </h1>

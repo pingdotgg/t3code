@@ -838,7 +838,7 @@ function ShortcutField({
         type="button"
         onClick={() => onRecordedChange("")}
         aria-label={editLabel}
-        className="inline-flex h-7 cursor-pointer items-center rounded-md px-1 outline-none transition-colors hover:bg-foreground/[0.05] active:translate-y-px focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="inline-flex h-7 max-w-full min-w-0 cursor-pointer items-center overflow-hidden rounded-md px-1 outline-none transition-colors hover:bg-foreground/[0.05] active:translate-y-px focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <ShortcutKeys shortcut={shortcut} />
       </button>
@@ -912,9 +912,9 @@ function ShortcutField({
       ) : (
         <span
           aria-hidden
-          className="pointer-events-none flex w-full items-center justify-between gap-1 rounded-md border border-dashed border-foreground/30 px-2 py-1 text-xs text-muted-foreground"
+          className="pointer-events-none flex w-full min-w-0 items-center justify-between gap-1 rounded-md border border-dashed border-foreground/30 px-2 py-1 text-xs text-muted-foreground"
         >
-          <span>{held || gt`Press the keys`}</span>
+          <span className="min-w-0 truncate">{held || gt`Press the keys`}</span>
           <Kbd variant="outline">Esc</Kbd>
         </span>
       )}

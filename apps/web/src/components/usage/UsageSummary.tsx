@@ -2,7 +2,7 @@ import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/us
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { formatCacheSavings } from "@t3tools/shared/usageFormatCopy";
 import type { MergedUsage } from "@t3tools/shared/usageMerge";
-import { InfoIcon, PinIcon } from "lucide-react";
+import { CircleAlertIcon, InfoIcon, PinIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { useState } from "react";
 
@@ -10,7 +10,7 @@ import { cn } from "~/lib/utils";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { figureClass, USAGE_GRID } from "./usageLayout";
+import { figureClass, USAGE_CHART_PULL, USAGE_GRID } from "./usageLayout";
 import { UsageProviderChart, type UsageChartMetric } from "./UsageProviderChart";
 import type { UsageChartView } from "./usagePagePreferences";
 import { UsageProviderMark } from "./UsageProviderMark";
@@ -21,7 +21,7 @@ export function UsageSummary({
   pinned,
   setPinned,
   chartView,
-  onChartViewChange,
+  sourceMessages,
   merged,
   metric,
   shownWindow,
@@ -37,7 +37,7 @@ export function UsageSummary({
   readonly pinned: UsageProviderKind | null;
   readonly setPinned: (value: UsageProviderKind | null) => void;
   readonly chartView: UsageChartView;
-  readonly onChartViewChange: (view: UsageChartView) => void;
+  readonly sourceMessages: readonly string[];
   readonly merged: MergedUsage;
   readonly metric: UsageChartMetric;
   readonly shownWindow: UsageSummaryInput;
@@ -89,6 +89,22 @@ export function UsageSummary({
               <span className={figureClass(loading)}>{sessionsLabel(merged.sessions)}</span>
               {metric === "cost" && `, ${gt`API estimate`}`}
             </span>
+            {sourceMessages.length > 0 && (
+              <Popover>
+                <PopoverTrigger
+                  openOnHover
+                  render={<InlineButton tone="muted" />}
+                  aria-label={sourceMessages.join(" ")}
+                >
+                  <CircleAlertIcon className="size-3.5 text-warning-foreground" aria-hidden />
+                </PopoverTrigger>
+                <PopoverPopup side="top" tooltipStyle>
+                  {sourceMessages.map((message) => (
+                    <p key={message}>{message}</p>
+                  ))}
+                </PopoverPopup>
+              </Popover>
+            )}
             {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
               <Popover>
                 <PopoverTrigger
@@ -213,12 +229,10 @@ export function UsageSummary({
         </ul>
       </div>
 
-      {/* Moved into the gap so the plot, not its axis labels, starts on the shared line. */}
-      <div className="min-w-0 @4xl/usage-page:-ms-14">
+      <div className={cn("min-w-0", USAGE_CHART_PULL)}>
         <UsageProviderChart
           providers={rankedProviders}
           view={chartView}
-          onViewChange={onChartViewChange}
           highlighted={highlighted}
           loadingProviders={
             new Set(activeProviders.filter((provider) => loadingProviders.has(provider)))

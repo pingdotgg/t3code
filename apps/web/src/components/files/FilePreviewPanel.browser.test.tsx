@@ -1783,6 +1783,56 @@ it.each(["chart.png", "page.html", "report.pdf"])(
   },
 );
 
+it("marks a region with the keyboard alone and returns focus when cancelled", async () => {
+  using _settings = setup();
+  const { useComposerDraftStore } = await import("~/composerDraftStore");
+  state.assetUrl = {
+    _tag: "Success",
+    expiresAt: Number.MAX_SAFE_INTEGER,
+    url:
+      "data:image/svg+xml," +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="white"/></svg>',
+      ),
+  };
+  await using screen = await render(
+    <div style={{ width: 390, height: 300, display: "flex" }}>
+      <style>{appCss}</style>
+      {filePreview("chart.png")}
+    </div>,
+  );
+  await vi.waitFor(
+    () =>
+      expect(screen.container.querySelector("img")?.getBoundingClientRect().width).toBeGreaterThan(
+        100,
+      ),
+    { timeout: 10000 },
+  );
+  const opener = screen.getByRole("button", { name: /Comment on a region/ });
+  await userEvent.click(opener);
+  const surface = page.getByRole("application", { name: "Select a region to comment on" });
+  await expect.element(surface).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(opener).toHaveFocus();
+
+  await userEvent.click(opener);
+  await expect.element(surface).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}{ArrowRight}{Shift>}{ArrowRight}{/Shift}{Enter}");
+  const field = page.getByRole("textbox", { name: "Region comment" });
+  await expect.element(field).toHaveFocus();
+  await userEvent.fill(field, "Keyboard region");
+  await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+  await vi.waitFor(() => {
+    const note = useComposerDraftStore
+      .getState()
+      .getComposerDraft(threadRef)
+      ?.previewAnnotations.at(-1);
+    expect(note?.comment).toContain("Keyboard region");
+    const width = note?.regions[0]?.rect.width ?? 0;
+    expect(width).toBeGreaterThan(10);
+  });
+});
+
 it("saves every file selected in the explorer and carries on past one that fails", async () => {
   using _settings = setup();
   localStorage.setItem("t3code.fileExplorerOpen", "true");

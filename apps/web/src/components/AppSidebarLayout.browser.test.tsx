@@ -80,9 +80,9 @@ describe("sidebar toggle shortcut", () => {
       await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
       await vi.waitFor(() => {
         const triggerRect = triggerIcon().getBoundingClientRect();
-        // 1px border, the 0.5rem inset and half a size-7 button.
+        // 1px border, the 0.5rem inset and half a size-8 button.
         expect(triggerRect.left + triggerRect.width / 2).toBeCloseTo(
-          sidebarContainer.getBoundingClientRect().right - 23,
+          sidebarContainer.getBoundingClientRect().right - 25,
           1,
         );
       });

@@ -5,6 +5,8 @@
 # Info.plist changes, at login and every 10 minutes. It is cheap when nothing changed.
 # Only an installed version change or --force starts a build. A dirty checkout defers it.
 # Preflight merges without touching the checkout. Preserve custom history and the last build.
+# With CONFLICT_PUSH set, --publish has GitHub publish each new Nightly, and starts a chat for one that
+# GitHub can't merge into the public release.
 # On any failure the previous build stays in place and a notification says what to do.
 #
 #   update.sh           update if needed
@@ -156,8 +158,10 @@ prepare_pending() (
   git fetch --no-tags upstream "refs/tags/$next:refs/tags/$next"
   candidate=$base
   if ! git merge-base --is-ancestor "$next" "$base"; then
-    tree=$(git -c merge.ours.driver=true merge-tree --write-tree "$base" "$next")
-    candidate=$(git commit-tree "$tree" -p "$base" -p "$next" -m "Merge installed T3 Code $next")
+    source=$next
+    if fetch_release; then source=$(tag=$next merge_source "$base"); fi
+    tree=$(git -c merge.ours.driver=true merge-tree --write-tree "$base" "$source")
+    candidate=$(git commit-tree "$tree" -p "$base" -p "$source" -m "Merge installed T3 Code $next")
   fi
   export NVM_DIR="$HOME/.nvm"
   . "$NVM_DIR/nvm.sh"
@@ -181,12 +185,96 @@ prepare_pending() (
   log "Prepared $next"
 )
 
+# The public release as it is on GitHub. Fails where the remote has none.
+fetch_release() {
+  [ -n "$CONFLICT_PUSH" ] &&
+    git fetch --quiet --no-tags "$CONFLICT_PUSH" "+refs/heads/release:refs/better-t3/public"
+}
+
+conflicts() { # base, upstream commit
+  git merge-base --is-ancestor "$2" "$1" && return 1
+  git -c merge.ours.driver=true merge-tree --write-tree "$1" "$2" >/dev/null
+  [ "$?" = 1 ]
+}
+
+# "tag release-commit" of the last chat that was asked to fix the public release. While it is recent,
+# nothing starts a second one for the same commit.
+release_chat_active() { # release commit
+  [ "$(cut -d' ' -f2 "$STATE/release-thread" 2>/dev/null)" = "$1" ] &&
+    [ -n "$(find "$STATE/release-thread" -mmin -360)" ]
+}
+
+# GitHub publishes Nightlies that merge cleanly. This starts it, because GitHub's own schedule runs
+# hours late. A chat here fixes `release` for the others, and GitHub then publishes that. People run the newest Nightly, so this doesn't wait for the installed app.
+review_release() {
+  local newest public slug latest failures reason also=
+  cd "$REPO" && fetch_release || return 0
+  public=$(git rev-parse refs/better-t3/public)
+  newest=$(gh api 'repos/pingdotgg/t3code/releases?per_page=50' --jq '[.[] | select(.draft == false and (.tag_name | test("^v[0-9.]+-nightly[.][0-9]+[.][0-9]+$")) and any(.assets[]; .name | startswith("T3-Code-") and endswith("-arm64.zip")))][0].tag_name')
+  [[ "$newest" =~ ^v[0-9.]+-nightly\.[0-9]+\.[0-9]+$ ]] || return 0
+  [ "$(cat "$STATE/release-thread" 2>/dev/null)" != "$newest $public" ] || return 0
+  release_chat_active "$public" && return 0
+  git rev-parse -q --verify "refs/tags/$newest^{commit}" >/dev/null ||
+    git fetch --quiet --no-tags upstream "refs/tags/$newest:refs/tags/$newest" || return 0
+  if conflicts "$public" "$newest"; then
+    reason="It conflicts with the public release"
+  else
+    slug=$(git remote get-url "$CONFLICT_PUSH" | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')
+    failures=$(gh api "repos/$slug/commits/$public/statuses?per_page=100" --jq "[.[] | select(.context == \"better-t3/${newest#v}\")] | length")
+    [[ "$failures" =~ ^[0-9]+$ ]] || return 0
+    if [ "$failures" -lt 3 ]; then
+      latest=$(gh api "repos/$slug/releases/latest" --jq .tag_name) || return 0
+      [ "$latest" != "better-t3-${newest#v}" ] || return 0
+      # A run takes about 5 minutes. Without a result by then, start another.
+      if [ "$(cat "$STATE/release-started" 2>/dev/null)" != "$newest $public $failures" ] ||
+        [ -z "$(find "$STATE/release-started" -mmin -30)" ]; then
+        gh workflow run better-t3.yml -R "$slug" --ref my-frontend -f publish=true || return 0
+        echo "$newest $public $failures" >"$STATE/release-started"
+        log "Asked GitHub to publish $newest"
+      fi
+      return 0
+    fi
+    reason="It merges cleanly, but GitHub failed to build or publish it three times (see the runs of better-t3.yml)"
+  fi
+  # The personal build reuses the fix for the version this Mac runs.
+  if [ "$tag" != "$newest" ] && git rev-parse -q --verify "refs/tags/$tag^{commit}" >/dev/null &&
+    ! git merge-base --is-ancestor "$tag" "$public" && git merge-base --is-ancestor "$tag" "$newest"; then
+    also=" Merge $tag first, as a merge of its own: this Mac still runs that version."
+  fi
+  if t3 thread start --title "Better T3 update ${newest#v}" "$HOME/.t3/scratch" \
+    "T3 Code $newest is out. $reason (branch release on the remote $CONFLICT_PUSH of $REPO, at $public).$also Fix the public release and push it to release on $CONFLICT_PUSH; you have my go-ahead for that, and GitHub then publishes it. Follow the section 'Fix the public release' in $REPO/docs/custom-frontend/updating.md step by step, and $REPO/docs/custom-frontend/design.md for how everything should look. Never bring in unreleased work from $BRANCH. Ask me only if something would be lost. This chat is my record of the update, so end it with the report that guide describes."; then
+    echo "$newest $public" >"$STATE/release-thread"
+    log "Started a chat to fix the public release for $newest"
+    notify "T3 Code ${newest#v} needs a fix" "A chat in T3 Code is updating Better T3."
+  else
+    log "Couldn't start a chat for $newest. Will retry"
+  fi
+}
+
+# The public release as it was right after it took in $tag, with that merge's fixes, or $tag itself.
+# Later Nightlies in it would not match the installed app.
+merge_source() {
+  local target source commit parent
+  target=$(git rev-parse "$tag^{commit}")
+  source=$(git rev-parse -q --verify refs/better-t3/public) || { echo "$tag"; return; }
+  for commit in $(git rev-list --first-parent "$1..$source"); do
+    parent=$(git rev-parse -q --verify "$commit^2") || continue
+    if [ "$parent" = "$target" ]; then echo "$source"; return; fi
+    # Only upstream's own commits lack this fork's docs.
+    git cat-file -e "$parent:docs/custom-frontend/updating.md" 2>/dev/null || source=$(git rev-parse "$commit^1")
+  done
+  echo "$tag"
+}
+
 if [ "${1:-}" = --prepare ]; then
   prepare_pending
   exit $?
 fi
 if [ "${1:-}" = --publish ]; then
-  [ -n "${RELEASE_REMOTE:-}" ] || exit 0
+  if [ -z "${RELEASE_REMOTE:-}" ]; then
+    review_release
+    exit 0
+  fi
   grep -Fqx "$tag" "$STATE/release-published" 2>/dev/null && exit 0
   # Give the personal build priority, including when both jobs wake on the same rename.
   for ((attempt=0; attempt<60; attempt++)); do
@@ -306,14 +394,22 @@ else
 if ! git merge-base --is-ancestor "$tag" HEAD; then
   if [ "$FORCE" = 0 ] && [ "$(cat "$STATE/conflict-thread" 2>/dev/null)" = "$conflict_key" ]; then exit 0; fi
   git update-ref "refs/heads/recovery/$tag-$head" "$head" || fail "Backup failed" "See $LOG"
+  source=$tag
+  if fetch_release; then source=$(merge_source "$head"); fi
   # Driver for .gitattributes: the fork's README wins over upstream's edits to its own.
-  if ! git -c merge.ours.driver=true merge-tree --write-tree --name-only "$head" "$tag" >"$STATE/merge-report"; then
+  if ! git -c merge.ours.driver=true merge-tree --write-tree --name-only "$head" "$source" >"$STATE/merge-report"; then
+    # Fixed once, in public: this build then takes the fix from there.
+    public=$(git rev-parse -q --verify refs/better-t3/public)
+    if [ -n "$CONFLICT_PUSH" ] && [ -z "$RELEASE_REMOTE" ] && [ -n "$public" ] && conflicts "$public" "$tag" &&
+      { release_chat_active "$public" || [ "$(cut -d' ' -f2 "$STATE/release-thread" 2>/dev/null)" != "$public" ]; }; then
+      fail "Waiting for the fix for $tag" "A chat in T3 Code is updating Better T3. Your previous build is still installed."
+    fi
     start_conflict_thread "$STATE/merge-report" \
-      "My custom T3 frontend in $REPO at $head conflicts with installed $tag (previous base $base). Inspect $STATE/merge-report and compare both revisions."
+      "My custom T3 frontend in $REPO at $head conflicts with installed $tag (previous base $base; merging $source). Inspect $STATE/merge-report and compare both revisions."
     fail "Frontend conflict with $tag" "Review the new thread in T3 Code. Your previous build is still installed."
   fi
   tree=$(head -1 "$STATE/merge-report")
-  merged=$(git commit-tree "$tree" -p "$head" -p "$tag" -m "Merge installed T3 Code $tag") ||
+  merged=$(git commit-tree "$tree" -p "$head" -p "$source" -m "Merge installed T3 Code $tag") ||
     fail "Merge failed" "See $LOG"
   clean && git merge --ff-only "$merged" || fail "Checkout changed" "Will retry automatically"
   head=$merged

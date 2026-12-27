@@ -5,6 +5,7 @@ import { cn } from "~/lib/utils";
 function Kbd({
   className,
   variant = "default",
+  children,
   ...props
 }: React.ComponentProps<"kbd"> & {
   variant?: "default" | "outline" | "inline" | "keycap";
@@ -22,7 +23,10 @@ function Kbd({
       )}
       data-slot="kbd"
       {...props}
-    />
+    >
+      {/* A slash hangs below the baseline, so it needs lifting to sit in the middle. */}
+      {children === "/" ? <span className="-translate-y-0.5">/</span> : children}
+    </kbd>
   );
 }
 

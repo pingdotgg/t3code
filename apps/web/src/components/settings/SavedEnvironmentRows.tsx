@@ -555,7 +555,10 @@ export function SavedEnvironmentDetail({
         detail={
           <>
             <SettingsStatusDot tone={state.tone} />
-            <span aria-live="polite" className="min-w-0 truncate">
+            <span
+              aria-live="polite"
+              className="min-w-0 truncate @max-lg/settings-page:whitespace-normal @max-lg/settings-page:[overflow-wrap:anywhere]"
+            >
               {state.summary}
             </span>
           </>

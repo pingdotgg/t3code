@@ -614,6 +614,7 @@ function InstanceSessionManagement(
       {canLogout ? (
         <SettingsRow
           title={gt`Sign out of this agent`}
+          description={gt`You sign in again the next time you use it.`}
           control={
             <Button
               type="button"

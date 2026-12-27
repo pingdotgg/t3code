@@ -11,7 +11,8 @@ import {
 import { cn } from "../../lib/utils";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { InlineButton } from "../ui/button";
-import { SidebarMenuItem } from "../ui/sidebar";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 
 const SHORT_SUMMARY = {
   Settled: ({ count }: { count: number }) =>
@@ -56,11 +57,15 @@ const SHORT_SUMMARY = {
     )}`,
 };
 
-/** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */
+/**
+ * An undo button on the navigation rail. In the sidebar footer's utility row the summary beside it
+ * fills the free space. Neither moves or covers the list.
+ */
 export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const m = useMessages();
+  const { hasRail } = useSidebarMobile();
   // Short enough to fit beside the utility icons; screen readers hear the full summary.
   const summary = notice ? m(SHORT_SUMMARY[notice.action]({ count: notice.count })) : null;
 
@@ -69,6 +74,29 @@ export function SidebarThreadUndoNotice() {
   if (summary && summary !== shownSummary) setShownSummary(summary);
   const text = summary ?? shownSummary;
   if (!text) return null;
+
+  if (hasRail) {
+    const label = `${text} ${threadUndoLabel(keybindings, m)}`;
+    return (
+      <SidebarMenuItem
+        aria-hidden={!summary}
+        inert={!summary}
+        onTransitionEnd={(event) => {
+          if (!summary && event.target === event.currentTarget) setShownSummary(null);
+        }}
+      >
+        <SharedTooltipTrigger
+          render={
+            <SidebarMenuButton aria-label={label} onClick={undoLatestThreadAction} size="icon">
+              <Undo2Icon />
+            </SidebarMenuButton>
+          }
+          label={label}
+          side="right"
+        />
+      </SidebarMenuItem>
+    );
+  }
 
   return (
     <SidebarMenuItem

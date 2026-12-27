@@ -115,7 +115,9 @@ export function EnvironmentRow({
         >
           {label}
         </p>
-        <div className="truncate text-xs text-muted-foreground">{subtitle}</div>
+        <div className="truncate text-xs text-muted-foreground max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]">
+          {subtitle}
+        </div>
         {below}
       </div>
       <div className="flex shrink-0 items-center gap-1">{children}</div>

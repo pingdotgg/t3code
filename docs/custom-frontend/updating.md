@@ -4,6 +4,33 @@ For the agent that `scripts/custom-frontend/update.sh` starts when a T3 Code rel
 cleanly. The aim is a build that has everything new in T3 Code and everything this fork adds, and
 that looks like one app.
 
+Two kinds of chat start by themselves on the Mac that `install.sh` set up, both in T3 Code:
+
+- **Better T3 update …**: a new Nightly conflicts with the public release. Follow
+  [Fix the public release](#fix-the-public-release).
+- **Review T3 frontend conflicts …**: only the personal version still conflicts. Follow steps 1 to 5.
+
+## Fix the public release
+
+People run the newest Nightly, so this comes first and doesn't wait for the app on this Mac. The
+personal version merges the result by itself afterwards.
+
+1. Fetch `release` from the remote your prompt names. Work in a new detached worktree of it next to
+   the repo, such as `../t3code-update-<version>`. Leave the main checkout alone.
+2. Merge the tags your prompt names, each as a merge commit of its own with the tag as second parent:
+   the updater finds the fix by that parent. Check for a Nightly newer than those and merge it too.
+   Apply steps 1 to 3 below. Those about the saved `recovery/` branch don't apply.
+3. Never merge or cherry-pick the personal branch: it can hold unreleased features. Reading it is fine.
+   Add no line to [changes.md](./changes.md), which lists features only.
+4. Run what the workflow runs: `vp i --frozen-lockfile`, the web typecheck,
+   `node --test apps/web/scripts/custom-frontend/frontendDownload.test.ts` and `vp build` in `apps/web`.
+   Leave the worktree clean.
+5. Fetch `release` again. If it moved, merge it and repeat the checks. Then push `HEAD` to `release`,
+   without force. No pull request, and nothing to `upstream`.
+6. Wait for `better-t3.yml` to publish: the updater starts it within 10 minutes. If it fails, read the run, fix the cause and push again.
+7. Remove the worktree and write the report from step 5, with the published version. Say whether the
+   personal version has picked it up (`~/Library/Logs/t3code-custom-frontend.log`).
+
 ## 1. Merge
 
 1. Read [AGENTS.md](../../AGENTS.md) and [design.md](./design.md). Check `git status` and recent
@@ -41,10 +68,7 @@ own after the merge. Leave behavior as upstream made it, and don't add features.
 Stop and ask only when keeping a customization and taking the new feature truly exclude each other, or
 when something would be lost. Otherwise decide, and explain it in the report.
 
-Personal builds and `--force` never supply a public build. The updater fetches the remote
-`release` branch and merges only the installed upstream tag in a temporary checkout. Conflicts
-or failed checks leave the last release available. Review `release-merge.log` in the updater state
-folder for conflicts. Promote features explicitly on `release`, then build and publish that commit.
+Personal builds and `--force` never supply a public build. Promote features explicitly on `release`.
 
 ## 5. Report
 
@@ -53,18 +77,22 @@ commit that was pushed, and anything you could not verify.
 
 ## Publishing builds
 
-`.github/workflows/better-t3.yml` publishes from GitHub, so a Mac that is off holds nobody back. It
-looks for a new Nightly every 20 minutes, merges it into `release`, checks, signs and publishes.
+`.github/workflows/better-t3.yml` publishes from GitHub, which merges a new Nightly into
+`release`, checks, signs and publishes. The updater on a Mac with `T3CODE_CONFLICT_PUSH=fork` starts it
+within 10 minutes of a Nightly. Its own schedule is only a backup for when that Mac is off: GitHub runs
+it hours late, or not at all.
 
-- The repository variable `BETTER_T3_CI=enabled` turns it on. A run started by hand is always a
-  rehearsal: it builds, signs and tests the push, and publishes nothing.
+- The repository variable `BETTER_T3_CI=enabled` turns it on. A run started by hand is a
+  rehearsal unless `publish` is ticked: it builds, signs and tests the push, and publishes nothing.
 - The workflow runs from `my-frontend`, the default branch, but builds only `release`. The build job
   sees no secrets. The publish job runs code from `release` only, and recomputes the merge itself.
 - The `better-t3-production` environment holds the signing key and a deploy key. The deploy key is
   there because GitHub's own token can't push upstream commits that change workflow files.
 - It runs on Linux: GitHub is often short of free Mac runners, and jobs then expire in the queue.
-- After three failures it leaves that Nightly alone until `release` moves or a newer one is out. To
-  fix a conflict, merge the Nightly's tag into `release` and push.
+- After three failures it leaves that Nightly alone until `release` moves or a newer one is out.
+- It can't resolve conflicts, and most Nightlies have some. With `T3CODE_CONFLICT_PUSH=fork`, a Mac
+  notices within 10 minutes and starts a chat that [fixes `release`](#fix-the-public-release). While that
+  Mac is off, people keep the build they have.
 
 A Mac can publish instead: `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns that on and
 `T3CODE_PUBLISH= scripts/custom-frontend/install.sh` off. Never run both, or they race for `release`.

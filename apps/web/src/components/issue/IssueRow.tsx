@@ -12,6 +12,7 @@ import {
   PULL_REQUEST_ROW_NUMBER_CLASS,
   PullRequestRowAuthor,
   PullRequestRowLines,
+  PullRequestRowRepository,
 } from "../pullRequest/PullRequestListRow";
 import {
   PullRequestLabelChip,
@@ -103,14 +104,14 @@ function IssueRowImpl({
           }
           meta={
             <>
-              <PullRequestRowAuthor actor={entry.author} />
+              {showScope ? <PullRequestRowRepository repository={entry.scope} /> : null}
+              <PullRequestRowAuthor actor={entry.author} className="shrink-[2]" />
               {showTracker ? (
                 <span className="inline-flex shrink-0 items-center gap-1">
                   <tracker.Icon aria-hidden className="size-3" />
                   <span className="sr-only">{tracker.providerName}</span>
                 </span>
               ) : null}
-              {showScope ? <span className="truncate">{entry.scope}</span> : null}
               {environmentLabel ? (
                 <span dir="auto" className="truncate">
                   {environmentLabel}
@@ -119,7 +120,7 @@ function IssueRowImpl({
               {entry.labels.length > 0 ? (
                 <span className="hidden min-w-0 items-center gap-1 @xl/issue-row-meta:flex">
                   {entry.labels.slice(0, 3).map((label, index) => (
-                    <PullRequestLabelChip key={label.name} label={label}>
+                    <PullRequestLabelChip key={label.name} label={label} quiet>
                       {index === 2 && entry.labels.length > 3 ? (
                         <span className="shrink-0">+{entry.labels.length - 3}</span>
                       ) : null}

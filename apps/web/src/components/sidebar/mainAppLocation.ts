@@ -1,4 +1,4 @@
-import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { getCommandPaletteOpener } from "../../commandPaletteStore";
 import { GUEST_PAGE_PATH } from "../../guestPage";
@@ -34,17 +34,28 @@ export function isShellLessPage(pathname: string) {
   return SHELL_LESS_PATHS.has(pathname);
 }
 
+let lastSettingsPane = "/settings/general";
+export function previousSettingsPane() {
+  return lastSettingsPane;
+}
+
 let mainAppHref: string | null = null;
 let settingsOrigin: { href: string; index: number } | null = null;
 let settingsOpener: { element: HTMLElement; area: string | undefined } | null = null;
 
 /** Remembers the page the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
+  lastSettingsPane = "/settings/general";
   settingsOrigin = null;
   settingsOpener = null;
   const record = () => {
     const { pathname, href } = router.state.location;
-    if (isShellLessPage(pathname) || isSettingsPage(pathname)) return;
+    if (isSettingsPage(pathname)) {
+      if (pathname.startsWith("/settings/") && pathname !== "/settings/")
+        lastSettingsPane = pathname.replace(/\/+$/, "");
+      return;
+    }
+    if (isShellLessPage(pathname)) return;
     settingsOpener = null;
     // The importer opened from Settings leads back to Settings, not the other way around.
     if (/^\/welcome\/?$/.test(pathname)) return;
@@ -106,17 +117,21 @@ function focusSettingsOpener(opener: typeof settingsOpener) {
 }
 
 export function useNavigateToMainApp() {
-  const navigate = useNavigate();
   const router = useRouter();
-  return ({ fromKeyboard = false }: { readonly fromKeyboard?: boolean } = {}) => {
-    const { pathname, state } = router.state.location;
-    if (!isSettingsPage(pathname)) return navigate({ href: mainAppHref ?? "/" });
-    // After a click this would draw a focus ring nobody asked for.
-    if (fromKeyboard) restoreSettingsOpenerFocus(router);
-    // Settings can open from another utility page and push several detail entries.
-    if (settingsOrigin && settingsOrigin.index >= 0 && settingsOrigin.index < state.__TSR_index) {
-      return router.history.go(settingsOrigin.index - state.__TSR_index);
-    }
-    return navigate({ href: settingsOrigin?.href ?? "/", replace: true });
-  };
+  return (options?: { readonly fromKeyboard?: boolean }) => navigateToMainApp(router, options);
+}
+
+export function navigateToMainApp(
+  router: AnyRouter,
+  { fromKeyboard = false }: { readonly fromKeyboard?: boolean } = {},
+) {
+  const { pathname, state } = router.state.location;
+  if (!isSettingsPage(pathname)) return router.navigate({ href: mainAppHref ?? "/" });
+  // After a click this would draw a focus ring nobody asked for.
+  if (fromKeyboard) restoreSettingsOpenerFocus(router);
+  // Settings can open from another utility page and push several detail entries.
+  if (settingsOrigin && settingsOrigin.index >= 0 && settingsOrigin.index < state.__TSR_index) {
+    return router.history.go(settingsOrigin.index - state.__TSR_index);
+  }
+  return router.navigate({ href: settingsOrigin?.href ?? "/", replace: true });
 }

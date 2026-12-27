@@ -28,7 +28,7 @@ export function SettingsOverview() {
           tabIndex={-1}
           data-settings-page-title="/settings"
           data-workspace-focus-default=""
-          className="-mx-1 w-fit rounded-sm px-1 text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="w-fit text-balance text-xl font-semibold tracking-tight text-foreground outline-none @lg/settings-page:text-2xl"
         >
           <T>Settings</T>
         </h1>

@@ -9,7 +9,7 @@ export const GITHUB_ACTIVITY_PALETTE_KEY = "t3code:github-activity:palette";
 export const GitHubActivityPalette = Schema.Literals(["theme", "green"]);
 export type GitHubActivityPalette = typeof GitHubActivityPalette.Type;
 
-export const DEFAULT_GITHUB_ACTIVITY_ENABLED = true;
+export const DEFAULT_GITHUB_ACTIVITY_ENABLED = false;
 export const DEFAULT_GITHUB_ACTIVITY_PALETTE: GitHubActivityPalette = "theme";
 
 export function useGitHubActivityEnabled() {

@@ -1,7 +1,7 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { T, useGT, useLocale, useMessages } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useState } from "react";
 
 import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
 import {
@@ -15,11 +15,11 @@ import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
 import type { DitherSeries } from "~/lib/ditherPlot";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import type { UsageChartView } from "./usagePagePreferences";
 import { axisPeriods, focusMask, niceScale, periodAt } from "./periodPlot";
-import { UsageDitherPlot } from "./UsageDitherPlot";
-import { observeResize } from "~/lib/observeResize";
+import { forcedSeriesColor, UsageDitherPlot, useForcedColors } from "./UsageDitherPlot";
+import { useChartInspection } from "./useChartInspection";
+import { USAGE_AXIS_COLUMN, USAGE_AXIS_GAP, USAGE_PLOT_INSET } from "./usageLayout";
 
 const TICK_COUNT = 4;
 const NONE_LOADING: ReadonlySet<UsageProviderKind> = new Set();
@@ -31,8 +31,6 @@ export type UsageChartMetric = "tokens" | "cost";
 interface UsageProviderChartProps {
   readonly providers: readonly UsageProviderKind[];
   readonly view?: UsageChartView;
-  /** Shows the switch between views. Only several providers have a split to show. */
-  readonly onViewChange?: (view: UsageChartView) => void;
   /** Dims every other provider. */
   readonly highlighted?: UsageProviderKind | null;
   readonly loadingProviders?: ReadonlySet<UsageProviderKind>;
@@ -191,10 +189,10 @@ function buildSeries(
   providers: readonly ProviderValues[],
   totals: readonly number[],
   max: number,
+  color: (provider: UsageProviderKind) => string,
 ): readonly Omit<DitherSeries, "strength">[] {
   const count = totals.length;
   const peak = Math.max(...totals, 0);
-  const color = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].color;
 
   if (view === "share") {
     const curves = providers.map((entry) => smoothValues(entry.values));
@@ -238,6 +236,7 @@ function UsageChartTooltip({
   loadingProviders,
   pointed,
   format,
+  forcedColor,
 }: {
   readonly tooltipRef: React.Ref<HTMLDivElement>;
   readonly label: string;
@@ -247,6 +246,8 @@ function UsageChartTooltip({
   /** The band under the pointer. Its row stands out. */
   readonly pointed: UsageProviderKind | null;
   readonly format: (value: number) => string;
+  /** Under forced colors, the system color each provider's band is drawn in. */
+  readonly forcedColor: ((provider: UsageProviderKind) => string) | null;
 }) {
   const locale = useLocale();
   const partial = providers.some((provider) => loadingProviders.has(provider));
@@ -255,6 +256,7 @@ function UsageChartTooltip({
   return (
     <div
       ref={tooltipRef}
+      aria-hidden
       className="pointer-events-none absolute z-10 bg-popover min-w-36 max-w-full rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
       style={{
         left: "var(--usage-tooltip-left, 0px)",
@@ -272,7 +274,13 @@ function UsageChartTooltip({
               pointed !== null && pointed !== provider && "opacity-50",
             )}
           >
-            <span className="flex items-center gap-1.5 text-foreground">
+            <span className="flex min-w-0 items-center gap-1.5 text-foreground">
+              {forcedColor && providers.length > 1 ? (
+                <span
+                  className="size-2.5 shrink-0 rounded-xs forced-color-adjust-none"
+                  style={{ backgroundColor: forcedColor(provider) }}
+                />
+              ) : null}
               <ProviderInstanceIcon
                 driverKind={driverKind}
                 displayName={providerLabel}
@@ -313,7 +321,7 @@ function UsageChartTooltip({
 
 const FOCUS = "--usage-focus";
 
-/** What the hovered period stands out of. */
+/** What the inspected period stands out of. */
 function Focusable({ children }: { readonly children: React.ReactNode }) {
   return (
     <div className="absolute inset-0" style={{ maskImage: `var(${FOCUS}, none)` }}>
@@ -330,6 +338,9 @@ function UsageChartPlot({
   pointed,
   format,
   formatTooltipPeriod,
+  forcedColor,
+  label,
+  describedBy,
   children,
 }: {
   readonly periods: readonly string[];
@@ -339,94 +350,68 @@ function UsageChartPlot({
   readonly pointed: UsageProviderKind | null;
   readonly format: (value: number) => string;
   readonly formatTooltipPeriod: (period: string) => string;
+  readonly forcedColor: ((provider: UsageProviderKind) => string) | null;
+  readonly label: string;
+  readonly describedBy: string;
   readonly children: React.ReactNode;
 }) {
-  // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
-  const [hover, setHover] = useState<{ fraction: number; width: number } | null>(null);
-  const plotRef = useRef<HTMLDivElement | null>(null);
-  const tooltipRef = useRef<HTMLDivElement | null>(null);
-  const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
-  const hoverIndex =
-    hover === null || periods.length === 0
-      ? null
-      : Math.min(periods.length - 1, Math.floor(hover.fraction * periods.length));
-
-  const positionTooltip = () => {
-    const plot = plotRef.current;
-    const tooltip = tooltipRef.current;
-    const hoverPosition = hoverPositionRef.current;
-    if (plot === null || tooltip === null || hoverPosition === null) return;
-
-    const gap = 12;
-    const tooltipWidth = tooltip.offsetWidth;
-    const tooltipHeight = tooltip.offsetHeight;
-    const plotWidth = plot.clientWidth;
-    const plotHeight = plot.clientHeight;
-    const preferredLeft =
-      hoverPosition.x + gap + tooltipWidth <= plotWidth
-        ? hoverPosition.x + gap
-        : hoverPosition.x - gap - tooltipWidth;
-    const preferredTop =
-      hoverPosition.y + gap + tooltipHeight <= plotHeight
-        ? hoverPosition.y + gap
-        : hoverPosition.y - gap - tooltipHeight;
-    const left = Math.min(Math.max(0, preferredLeft), Math.max(0, plotWidth - tooltipWidth));
-    const top = Math.min(Math.max(0, preferredTop), Math.max(0, plotHeight - tooltipHeight));
-    plot.style.setProperty("--usage-tooltip-left", `${left}px`);
-    plot.style.setProperty("--usage-tooltip-top", `${top}px`);
+  const gt = useGT();
+  const count = periods.length;
+  const { tooltipRef, active, selected, hovered, width, plotProps } = useChartInspection({
+    count,
+    initial: count - 1,
+    indexAt: (fraction) => Math.floor(fraction * count),
+    positionOf: (index) => (index + 0.5) / count,
+  });
+  const activePeriod = active === null ? undefined : periods[active];
+  const describe = (index: number) => {
+    const period = periods[index];
+    const column = columns[index];
+    if (period === undefined) return "";
+    const parts = providers.map(
+      (provider) =>
+        `${PROVIDER_PRESENTATION[provider].label} ${format(
+          column?.bands.find((band) => band.provider === provider)?.value ?? 0,
+        )}`,
+    );
+    if (providers.length > 1) parts.push(`${gt`Total`} ${format(column?.total ?? 0)}`);
+    return `${formatTooltipPeriod(period)}: ${parts.join(", ")}`;
   };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the hover tooltip through plot CSS variables before paint and on ResizeObserver
-  useLayoutEffect(() => {
-    if (hoverIndex === null) return;
-    positionTooltip();
-
-    const plot = plotRef.current;
-    const tooltip = tooltipRef.current;
-    if (plot === null || tooltip === null) return;
-
-    return observeResize([plot, tooltip], positionTooltip);
-  }, [hoverIndex, positionTooltip]);
-
-  const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
-    const plot = plotRef.current;
-    if (plot === null || periods.length === 0) return;
-    const bounds = plot.getBoundingClientRect();
-    if (bounds.width === 0) return;
-    const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
-    const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
-    hoverPositionRef.current = { x: localX, y: localY };
-    positionTooltip();
-    setHover({ fraction: localX / bounds.width, width: bounds.width });
-  };
-
-  const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
 
   return (
     <div
-      ref={plotRef}
-      className="relative flex min-w-0 flex-1 flex-col gap-4"
-      style={
-        hover === null || hoverIndex === null
-          ? undefined
-          : ({ [FOCUS]: focusMask(hoverIndex, periods.length, hover.width) } as React.CSSProperties)
+      {...plotProps}
+      aria-label={label}
+      aria-describedby={describedBy}
+      aria-valuetext={
+        selected === null ? gt`Use the arrow keys to read each period` : describe(selected)
       }
-      onMouseMove={handleMove}
-      onMouseLeave={() => {
-        hoverPositionRef.current = null;
-        setHover(null);
+      className="relative flex min-w-0 flex-1 flex-col gap-4 touch-pan-y rounded-sm outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+      style={{
+        ...(active === null || width === 0
+          ? undefined
+          : ({ [FOCUS]: focusMask(active, count, width) } as React.CSSProperties)),
       }}
     >
       {children}
-      {hoverIndex === null || hoveredPeriod === undefined ? null : (
+      {active === null ? null : (
+        // Forced colors drop the mask's softening, so the period gets an outline there instead.
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 hidden border-x border-foreground forced-colors:block"
+          style={{ left: `${(active / count) * 100}%`, width: `${100 / count}%` }}
+        />
+      )}
+      {active === null || activePeriod === undefined ? null : (
         <UsageChartTooltip
           tooltipRef={tooltipRef}
-          label={formatTooltipPeriod(hoveredPeriod)}
-          column={columns[hoverIndex]}
+          label={formatTooltipPeriod(activePeriod)}
+          column={columns[active]}
           providers={providers}
           loadingProviders={loadingProviders}
-          pointed={pointed}
+          pointed={hovered === null ? null : pointed}
           format={format}
+          forcedColor={forcedColor}
         />
       )}
     </div>
@@ -447,7 +432,6 @@ function formatAxisUsd(ticks: readonly number[], locale: string) {
 export function UsageProviderChart({
   providers,
   view: preferredView = "daily",
-  onViewChange,
   highlighted = null,
   loadingProviders = NONE_LOADING,
   days,
@@ -499,8 +483,19 @@ export function UsageProviderChart({
   const strip = stacked.find((entry) => entry.provider === highlighted);
   const stripValues = strip?.values ?? totalValues;
   const stripPeak = Math.max(...stripValues, 0);
-  const series = buildSeries(view, stacked, totalValues, scale.max);
-  const pointAt = (event: React.MouseEvent<HTMLDivElement>) => {
+  const forced = useForcedColors();
+  const forcedColor = forced
+    ? (provider: UsageProviderKind) => forcedSeriesColor(providers.indexOf(provider))
+    : null;
+  const series = buildSeries(
+    view,
+    stacked,
+    totalValues,
+    scale.max,
+    forcedColor ?? ((provider) => PROVIDER_PRESENTATION[provider].color),
+  );
+  const pointAt = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "touch") return;
     const { left, bottom, width, height } = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - left) / width;
     const level = (bottom - event.clientY) / height;
@@ -508,6 +503,7 @@ export function UsageProviderChart({
     setPointed(stacked[band]?.provider ?? null);
   };
   const version = JSON.stringify([view, metric, periods, stacked, scale.max, highlighted]);
+  const describedBy = useId();
 
   const format = (value: number) =>
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
@@ -525,34 +521,22 @@ export function UsageProviderChart({
     resolution === "hour" && referenceTime !== undefined
       ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)
       : formatPeriod(period);
+  const caption =
+    resolution === "hour"
+      ? metric === "tokens"
+        ? gt`Hourly processed tokens by provider`
+        : gt`Hourly cost by provider`
+      : metric === "tokens"
+        ? gt`Daily processed tokens by provider`
+        : gt`Daily cost by provider`;
+  const firstPeriod = periods[0];
+  const lastPeriod = periods.at(-1);
 
   return (
     <div className="@container/usage-chart flex h-full flex-col gap-1">
-      {onViewChange && stacked.length > 1 ? (
-        <div className="mb-3 ms-14 flex min-h-8 items-center justify-between gap-3">
-          <p className="hidden min-w-0 text-xs text-muted-foreground @xl/usage-chart:block">
-            {view === "share"
-              ? gt`How each period splits between providers`
-              : gt`What each period adds up to`}
-          </p>
-          <ToggleGroup
-            className="ms-auto"
-            aria-label={gt`Chart view`}
-            variant="segmented"
-            value={[view]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "share" || value === "daily") onViewChange(value);
-            }}
-          >
-            <Toggle value="share">{gt`Share`}</Toggle>
-            <Toggle value="daily">{gt`Amount`}</Toggle>
-          </ToggleGroup>
-        </div>
-      ) : null}
       {/* Grows with a longer list beside it, so both end on one line. */}
-      <div className="flex max-h-96 min-h-64 flex-1 gap-2">
-        <div aria-hidden className="flex w-12 shrink-0 flex-col gap-4">
+      <div className={cn("flex min-h-64 flex-1", USAGE_AXIS_GAP)}>
+        <div aria-hidden className={cn("flex flex-col gap-4", USAGE_AXIS_COLUMN)}>
           <div className="relative flex-1">
             {waiting
               ? null
@@ -583,24 +567,28 @@ export function UsageProviderChart({
           pointed={pointed}
           format={format}
           formatTooltipPeriod={formatTooltipPeriod}
+          forcedColor={forcedColor}
+          label={caption}
+          describedBy={describedBy}
         >
           <div
             className="relative min-h-0 flex-1"
-            onMouseMove={view === "share" ? pointAt : undefined}
-            onMouseLeave={() => setPointed(null)}
+            onPointerMove={view === "share" ? pointAt : undefined}
+            onPointerLeave={() => setPointed(null)}
           >
             {view === "daily"
               ? scale.ticks.map((tick) => (
                   <div
                     key={tick}
                     aria-hidden
-                    className="absolute inset-x-0 border-t border-border"
+                    className="absolute inset-x-0 border-t border-border/45"
                     style={{ top: `${scale.max === 0 ? 100 : (1 - tick / scale.max) * 100}%` }}
                   />
                 ))
               : null}
             <Focusable>
               <UsageDitherPlot
+                backdrop="var(--background)"
                 version={version}
                 series={series.map((entry, index) => ({
                   ...entry,
@@ -617,9 +605,13 @@ export function UsageProviderChart({
                   series={[
                     {
                       key: "total",
-                      color: strip
-                        ? PROVIDER_PRESENTATION[strip.provider].color
-                        : "var(--muted-foreground)",
+                      color: forcedColor
+                        ? strip
+                          ? forcedColor(strip.provider)
+                          : "CanvasText"
+                        : strip
+                          ? PROVIDER_PRESENTATION[strip.provider].color
+                          : "var(--muted-foreground)",
                       top: (x, plotColumns) => {
                         const period = periodAt(x, plotColumns, periods.length);
                         return period === null || stripPeak === 0
@@ -635,7 +627,10 @@ export function UsageProviderChart({
         </UsageChartPlot>
       </div>
 
-      <div aria-hidden className="relative ms-14 h-4 text-2xs text-muted-foreground">
+      <div
+        aria-hidden
+        className={cn("relative h-4 text-2xs text-muted-foreground", USAGE_PLOT_INSET)}
+      >
         {axisPeriods(periods).map(({ period, back, at, isLast }) => (
           <span
             key={period}
@@ -651,19 +646,18 @@ export function UsageProviderChart({
         ))}
       </div>
 
-      {/* The plot and its axes are hover-only; this carries the same figures for screen readers.
+      {/* The axes are drawn for the eye; this carries every figure for screen readers.
           sr-only sits on a wrapper: Firefox does not clip a table's caption by the table's own box. */}
       <div className="sr-only">
+        <p id={describedBy}>
+          {waiting || firstPeriod === undefined || lastPeriod === undefined
+            ? null
+            : gt`Values from 0 to ${{ max: formatTick(scale.max) }}, from ${{
+                first: formatPeriod(firstPeriod),
+              }} to ${{ last: formatPeriod(lastPeriod) }}.`}
+        </p>
         <table>
-          <caption>
-            {resolution === "hour"
-              ? metric === "tokens"
-                ? gt`Hourly processed tokens by provider`
-                : gt`Hourly cost by provider`
-              : metric === "tokens"
-                ? gt`Daily processed tokens by provider`
-                : gt`Daily cost by provider`}
-          </caption>
+          <caption>{caption}</caption>
           <thead>
             <tr>
               <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>

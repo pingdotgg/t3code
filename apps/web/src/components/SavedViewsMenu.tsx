@@ -161,13 +161,16 @@ export function SavedViewsMenu<Preferences extends Stored, Stored, Encoded>({
         >
           <BookmarkIcon aria-hidden className="size-4" />
           <span
-            className="max-w-40 truncate"
+            className="max-w-40 truncate @max-md/pr-list:hidden @max-md/issue-list:hidden"
             dir={selectedView ? textDirection(selectedView.name) : undefined}
           >
             {selectedView?.name ?? gt({ context: "saved filter views menu" })`Views`}
           </span>
           {modified ? <span aria-label={gt`Modified view`}>*</span> : null}
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+          <ChevronDownIcon
+            aria-hidden
+            className="size-3 shrink-0 @max-md/pr-list:hidden @max-md/issue-list:hidden"
+          />
         </SharedTooltipTrigger>
         <MenuPopup align="start">
           {views.map((view) => (

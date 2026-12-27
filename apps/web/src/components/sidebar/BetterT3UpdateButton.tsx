@@ -5,7 +5,7 @@ import { useState } from "react";
 import { cn } from "../../lib/utils";
 import { installBetterT3Update, useBetterT3Update } from "../../state/betterT3Update";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenuItem, useSidebarStatusPopupPlacement } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { BetterT3ReleaseNotes } from "./SidebarUpdateReleaseNotes";
@@ -27,6 +27,7 @@ function BetterT3Glyph() {
 export function BetterT3UpdateButton() {
   const gt = useGT();
   const messages = useMessages();
+  const placement = useSidebarStatusPopupPlacement();
   const ready = useBetterT3Update(null)?.ready ?? null;
   const [open, setOpen] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
@@ -86,10 +87,9 @@ export function BetterT3UpdateButton() {
         </PopoverTrigger>
         {ready ? (
           <PopoverPopup
-            align="center"
+            {...placement}
             aria-label={gt`Better T3 update`}
             initialFocus={false}
-            side="top"
             tooltipStyle
           >
             <BetterT3ReleaseNotes
