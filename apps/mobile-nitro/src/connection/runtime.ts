@@ -179,6 +179,8 @@ const layerConnection = layerClientState.pipe(
       ...serverConfigOptions,
       directWebSocketHeaders: true,
       pingInterval: "10 seconds",
+      // The default 15 s leaves a ping 5 s for its reply, too short on a weak mobile signal.
+      pingTimeout: "20 seconds",
       onInitialConfig: () => markStartupPhase("Initial server config decoded"),
     }),
   ),
