@@ -5828,6 +5828,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     filePaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
+    beforeIndexWrite?: () => void,
   ) {
     const config = env
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
@@ -5982,6 +5983,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         stagedIgnored = yield* inspectSelectedPaths();
         // A deletion already staged no longer matches git add unless we restore its index entry.
+        beforeIndexWrite?.();
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
@@ -6021,6 +6023,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { ...selection, filePaths, fromStdin };
     }
     yield* checkCommitConflictMarkers(cwd, env);
+    beforeIndexWrite?.();
     yield* runGit("GitVcsDriver.commit.addAll", cwd, [...config, "add", "-A"], env ? { env } : {});
   });
 
@@ -6483,10 +6486,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const { selection, result } = yield* Effect.scoped(
       Effect.gen(function* () {
         const snapshot = options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : undefined;
+        // A failed inspection hasn't touched the index. Restoring it would undo concurrent staging.
+        let rollback = Effect.void;
+        const beforeIndexWrite = () => {
+          if (snapshot) rollback = snapshot.restore;
+        };
         return yield* Effect.gen(function* () {
           const selection =
             options?.stage !== undefined
-              ? yield* stageCommitChanges(cwd, options.stage.filePaths)
+              ? yield* stageCommitChanges(cwd, options.stage.filePaths, undefined, beforeIndexWrite)
               : undefined;
           if (snapshot) yield* snapshot.recordStaged;
           const hasStagedChanges = selection
@@ -6585,7 +6593,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(progress ? { progress } : {}),
           });
           return { selection, result };
-        }).pipe(Effect.onError(() => snapshot?.restore ?? Effect.void));
+        }).pipe(Effect.onError(() => rollback));
       }),
     );
     // Git prints the commit it created even when a post-commit hook has already moved HEAD.

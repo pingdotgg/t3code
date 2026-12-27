@@ -10927,16 +10927,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const filePaths = ["README.md"];
         const preview = yield* driver.prepareCommitContext(cwd, filePaths).pipe(Effect.flip);
         assert.include(preview.detail, "unresolved merge conflicts in README.md");
-        const refused = yield* driver
+
+        // Another Git client stages an unrelated file while the commit checks the conflict.
+        yield* writeTextFile(cwd, "same.txt", "staged\n");
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("--ours")) {
+            NodeChildProcess.execFileSync("git", ["add", "same.txt"], { cwd });
+          }
+          return delegate.spawn(command);
+        });
+        const committing = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const refused = yield* committing
           .commit(cwd, "Unresolved", "", { stage: { filePaths } })
           .pipe(Effect.flip);
         assert.equal(refused.detail, preview.detail);
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), unchangedHead);
         assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(yield* git(cwd, ["show", ":same.txt"]), "staged");
 
         // A selected file staged and then reverted has nothing to commit despite the conflict.
-        yield* writeTextFile(cwd, "same.txt", "staged\n");
-        yield* git(cwd, ["add", "same.txt"]);
         yield* git(cwd, ["restore", "--source=HEAD", "--worktree", "--", "same.txt"]);
         const empty = yield* driver
           .commit(cwd, "Empty", "", { stage: { filePaths: ["same.txt"] } })
