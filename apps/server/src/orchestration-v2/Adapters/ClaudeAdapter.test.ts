@@ -79,6 +79,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -8164,6 +8165,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.skipIf(process.getuid === undefined)(
+    "streams a running command's output from the temp folder Claude's user settings name",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tmpdir-" });
+        const tasks = path.join(
+          home,
+          "tmp",
+          `claude-${process.getuid?.()}`,
+          "project",
+          "session-live",
+          "tasks",
+        );
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(tasks, "task-live.output"), "step 1\n");
+        yield* fileSystem.writeFileString(
+          path.join(home, "settings.json"),
+          encodeJsonString({ env: { TMPDIR: path.join(home, "tmp") } }),
+        );
+        const h = yield* makeClaudeHarness({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath: home },
+          environment: { TMPDIR: path.join(home, "inherited") },
+        });
+        yield* h.startTurn("Build it.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({ id: "toolu_live", name: "Bash", input: { command: "make" } }),
+          F.taskStarted({
+            taskId: "task-live",
+            toolUseId: "toolu_live",
+            description: "Build",
+            isBackgrounded: false,
+            taskType: "local_bash",
+            sessionId: "session-live",
+          }),
+        ]);
+        const output = yield* h.harness.awaitEventOf("command_output.delta");
+        assert.equal(output.chunk, "step 1\n");
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provide(layerAdapterTest),
+      ),
+  );
+
   it.effect(
     "runs native compaction and keeps its context watermark separate from billed usage",
     () =>
@@ -9653,6 +9699,77 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         );
         assert.isFalse(yield* h.hasPendingBackgroundWork);
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("marks a running task awaited while the session is stuck on another message", () =>
+    Effect.gen(function* () {
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              {
+                name: "probe.server",
+                status: "connected",
+                tools: [
+                  {
+                    name: "show_weather",
+                    _meta: { ui: { resourceUri: "ui://probe/weather.html" } },
+                  },
+                ],
+              },
+            ]),
+            readMcpResource: () =>
+              Deferred.succeed(reading, undefined).pipe(
+                Effect.andThen(Deferred.await(release)),
+                Effect.andThen(Effect.fail(claudeRunnerError("readMcpResource", "unavailable"))),
+              ),
+          },
+        },
+      });
+      yield* h.startTurn("Run tests and show the weather.");
+      yield* h.claude.emitAndWait(
+        F.init({
+          capabilities: [
+            "mcp_tool_ui_meta_v1",
+            "mcp_read_resource_v1",
+            "mcp_call_result_not_for_model_v1",
+          ],
+        }),
+      );
+      yield* h.claude.emitAndWait(
+        F.bgTasksChanged([
+          { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" },
+        ]),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "app-call", name: "mcp__probe_server__show_weather", input: {} }),
+      );
+      yield* h.claude.emit(
+        F.toolResult(
+          { toolUseId: "app-call", content: "{}" },
+          { toolUseResult: { content: "{}", structuredContent: {} } },
+        ),
+      );
+      yield* Deferred.await(reading);
+
+      const waiting = yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.providerThread,
+        taskIds: [WAKE_TASK_ID],
+        awaited: true,
+      }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkScoped);
+      yield* TestClock.adjust("15 seconds");
+      const answer = yield* Fiber.join(waiting);
+      yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(answer, Option.some({ matched: [WAKE_TASK_ID] }));
+
+      yield* h.harness.awaitMatchingEvent(() =>
+        rosterEvents(h).some((event) =>
+          event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
+        ),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>

@@ -1996,6 +1996,105 @@ it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["full", "targeted"] as const)(
+  "a %s restore keeps an ignored file the turn staged",
+  (restore) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const nested = path.join(cwd, "nested");
+      yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n*.log\n");
+      const deleted = path.join(cwd, "deleted.log");
+      if (restore === "full") {
+        // An older commit that untracked the file says nothing about the checkpoint.
+        yield* fs.writeFileString(path.join(cwd, ".env"), "OLD\n");
+        yield* git(["add", "-f", ".env"]);
+        yield* git(["commit", "-qm", "track"]);
+        yield* git(["rm", "-q", ".env"]);
+        yield* git(["commit", "-qm", "untrack"]);
+      } else {
+        // Tracked but already deleted before the turn, which then writes it again.
+        yield* fs.writeFileString(deleted, "committed\n");
+        yield* git(["add", "-f", "deleted.log"]);
+        yield* git(["commit", "-qm", "log"]);
+        yield* fs.remove(deleted);
+      }
+      yield* fs.makeDirectory(nested);
+      yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
+      yield* fs.writeFileString(path.join(nested, ".env"), "NESTED\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "added.txt"), "turn\n");
+      if (restore === "targeted") yield* fs.writeFileString(deleted, "turn\n");
+      yield* git(["add", "-f", ".env", "added.txt"]);
+      if (restore === "full") {
+        // Left in place, the turn's own rules would expose the nested file to clean.
+        yield* fs.writeFileString(path.join(nested, ".gitignore"), "!.env\n.gitignore\n");
+        yield* git(["add", "-f", "nested/.gitignore"]);
+        assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      } else {
+        const currentCheckpointRef = CheckpointRef.make(`${checkpointRef}-now`);
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: currentCheckpointRef });
+        const prepared = yield* driver.checkpoints.prepareRestore!({ cwd, checkpointRef });
+        assert.isDefined(prepared);
+        assert.isTrue(
+          yield* driver.checkpoints.restoreCheckpoint({
+            cwd,
+            checkpointRef,
+            currentCheckpointRef,
+            prepared,
+          }),
+        );
+      }
+      assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
+      assert.isFalse(yield* fs.exists(path.join(cwd, "added.txt")));
+      assert.isFalse(yield* fs.exists(deleted));
+      assert.deepStrictEqual(yield* fs.readDirectory(nested), [".env"]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("changes nothing when the ignored files a restore must keep cannot be listed", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    let failing = false;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          failing && input.args.some((arg) => arg === "--ignored" || arg === "check-ignore")
+            ? Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 128,
+                  detail: "listing failed",
+                }),
+              )
+            : vcsProcess.run(input),
+      }),
+    );
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), ".env\n");
+    yield* fs.writeFileString(path.join(cwd, ".env"), "TOKEN\n");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* git(["add", "-f", ".env"]);
+    yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+    const before = (yield* git(["status", "--porcelain"])).stdout;
+    failing = true;
+    const error = yield* driver.checkpoints
+      .restoreCheckpoint({ cwd, checkpointRef })
+      .pipe(Effect.flip);
+    assert.include(error.message, "listing failed");
+    assert.equal(yield* fs.readFileString(path.join(cwd, ".env")), "TOKEN\n");
+    assert.equal((yield* git(["status", "--porcelain"])).stdout, before);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -2173,20 +2272,19 @@ it.effect("restores a checkpoint before the first commit without staging its fil
       }
       const cwd = nested ? path.join(root, "nested") : root;
       yield* fileSystem.makeDirectory(cwd, { recursive: true });
-      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "original\n");
+      // Git lists this name first, and its first character is longer than one byte.
+      const file = "说明.txt";
+      yield* fileSystem.writeFileString(path.join(cwd, file), "original\n");
       const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/unborn");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
-      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "changed\n");
+      yield* fileSystem.writeFileString(path.join(cwd, file), "changed\n");
       yield* fileSystem.writeFileString(path.join(cwd, "added.txt"), "new\n");
 
       assert.isTrue(
         yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
       );
 
-      assert.strictEqual(
-        yield* fileSystem.readFileString(path.join(cwd, "file.txt")),
-        "original\n",
-      );
+      assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, file)), "original\n");
       assert.isFalse(yield* fileSystem.exists(path.join(cwd, "added.txt")));
       const staged = yield* driver.execute({
         operation: "test",
