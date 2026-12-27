@@ -119,12 +119,14 @@ export function kiroPermissionDisposition(
 const MCP_ARGUMENTS_LIMIT = 8_000;
 
 // Kiro 3.14 names only `<server>/<tool>` in an MCP request; the arguments are the rawInput of its
-// earlier tool_call, which the adapter merges in when the request carries none.
+// earlier tool_call, which the adapter merges in when the request carries none. A rawInput on the
+// request itself is what Kiro runs, even `{}`, which the merge would replace with earlier input.
 function kiroMcpApprovalPrompt(
   target: string,
   request: EffectAcpSchema.RequestPermissionRequest,
+  nativeRequest: EffectAcpSchema.RequestPermissionRequest | undefined,
 ): string {
-  const input = request.toolCall.rawInput;
+  const input = nativeRequest?.toolCall.rawInput ?? request.toolCall.rawInput;
   if (input === undefined || input === null) return `${target}\nArguments were not reported.`;
   if (typeof input === "object" && Object.keys(input).length === 0) {
     return `${target}\nNo arguments.`;
@@ -145,6 +147,8 @@ function kiroMcpApprovalPrompt(
 export function kiroApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
+  _tracked?: unknown,
+  nativeRequest?: EffectAcpSchema.RequestPermissionRequest,
 ): AcpApprovalPresentation | undefined {
   const kiro = unknownRecord(unknownRecord(request._meta)?.kiro);
   if (kiro === undefined) return undefined;
@@ -172,7 +176,7 @@ export function kiroApprovalPresentation(
   const resource = consent?.resource;
   if (typeof resource !== "string" || resource.trim().length === 0) return undefined;
   if (consent?.capability === "mcp") {
-    return { prompt: kiroMcpApprovalPrompt(resource, request) };
+    return { prompt: kiroMcpApprovalPrompt(resource, request, nativeRequest) };
   }
   const capability =
     typeof consent?.capability === "string"

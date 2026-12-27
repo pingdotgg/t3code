@@ -644,6 +644,8 @@ export interface AcpAdapterFlavor {
     request: EffectAcpSchema.RequestPermissionRequest,
     parsed: AcpPermissionRequest,
     tracked?: AcpToolCallState,
+    /** The request as the agent sent it, before tracked tool-call fields were merged in. */
+    nativeRequest?: EffectAcpSchema.RequestPermissionRequest,
   ) => AcpApprovalPresentation | undefined;
   /** Options T3 may answer with; the rest (e.g. Devin's bypass-permissions plan exit) are never sent. */
   readonly answerablePermissionOptions?: (
@@ -8643,6 +8645,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          nativeParams: EffectAcpSchema.RequestPermissionRequest,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -8650,7 +8653,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             params.sessionId === (yield* Ref.get(activeSessionId))
               ? context.tools.get(params.toolCall.toolCallId)
               : undefined;
-          const presentation = flavor.approvalPresentation?.(params, parsed, tracked);
+          const presentation = flavor.approvalPresentation?.(params, parsed, tracked, nativeParams);
           const approvalOptions = flavor.approvalOptions?.(params);
           const nativeRequestId = params.toolCall.toolCallId;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
@@ -9722,6 +9725,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      nativeParams,
                     ),
                   };
                 }),

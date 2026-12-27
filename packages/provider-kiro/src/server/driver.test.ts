@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  mergeToolCallState,
   parsePermissionRequest,
   withTrackedPermissionToolCall,
 } from "@t3tools/provider-acp/server/runtimeModel";
@@ -263,6 +264,26 @@ describe("KiroDriver", () => {
 
     assert.equal(prompt(mcpRequest())?.prompt, "rigecho/echo_args\nArguments were not reported.");
     assert.equal(prompt(mcpRequest({}))?.prompt, "rigecho/echo_args\nNo arguments.");
+
+    // The request's own `{}` is what runs, though the merge fills it from earlier input.
+    const ownEmpty = mcpRequest({});
+    const ownEmptyMerged = withTrackedPermissionToolCall(ownEmpty, tracked({ text: "earlier" }));
+    assert.equal(
+      kiroApprovalPresentation(
+        ownEmptyMerged,
+        parsePermissionRequest(ownEmptyMerged),
+        undefined,
+        ownEmpty,
+      )?.prompt,
+      "rigecho/echo_args\nNo arguments.",
+    );
+
+    // Kiro 3.14.0 for a tool with no arguments: a tool_call with `{}`, then a request with none.
+    const noArgs = withTrackedPermissionToolCall(
+      mcpRequest(),
+      mergeToolCallState(undefined, { toolCallId: "tool-mcp", data: { rawInput: {} } }),
+    );
+    assert.equal(prompt(noArgs)?.prompt, "rigecho/echo_args\nNo arguments.");
 
     const long = prompt(mcpRequest({ text: "x".repeat(9_000) }))?.prompt ?? "";
     assert.isTrue(long.startsWith('rigecho/echo_args\n{\n  "text": "xxx'));
