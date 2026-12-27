@@ -7,7 +7,7 @@ import {
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderTurnId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -65,6 +65,9 @@ const ACTIVITY_RUN_STATUSES = new Set(["preparing", "starting", "running", "wait
 const INTERRUPTIBLE_RUN_STATUSES = new Set(["preparing", "starting", "running"]);
 // Preparing runs show their workspace setup instead.
 const PROVIDER_STARTING_RUN_STATUSES = new Set(["starting", "running"]);
+// Statuses of a latest run that may never have stopped an earlier run's turn. Stop on the server
+// looks for that turn in the same ones.
+const UNSTOPPED_TURN_RUN_STATUSES = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 const LIVE_PROVIDER_SESSION_STATUSES = new Set(["ready", "running", "waiting"]);
 
 /** The startup a send to this instance waits on, or null when its session is live and idle. */
@@ -511,6 +514,26 @@ export function canResumeThread(
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 
+/** A restart that gives up fails its run while the old turn can still be running. */
+function unstoppedTurnId(projection: ThreadStructure) {
+  const latestRun = latestMatchingRun(projection, (run) => run.status !== "queued");
+  if (latestRun === null || !UNSTOPPED_TURN_RUN_STATUSES.has(latestRun.status)) return undefined;
+  return projection.providerTurns.find((turn) => {
+    if (turn.status !== "running") return false;
+    const attempt = projection.attempts.find((candidate) => candidate.id === turn.runAttemptId);
+    const run = projection.runs.find((candidate) => candidate.id === attempt?.runId);
+    if (run?.status !== "failed") return false;
+    const providerThread = projection.providerThreads.find(
+      (candidate) => candidate.id === turn.providerThreadId && candidate.ownerNodeId === null,
+    );
+    return projection.providerSessions.some(
+      (session) =>
+        session.id === providerThread?.providerSessionId &&
+        LIVE_PROVIDER_SESSION_STATUSES.has(session.status),
+    );
+  })?.id;
+}
+
 export function deriveThreadRuntime(
   projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {
@@ -552,6 +575,7 @@ export function deriveThreadStructureRuntime(
   const activeRunId =
     latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
+  const unstoppedTurn = unstoppedTurnId(projection);
   const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
@@ -560,6 +584,7 @@ export function deriveThreadStructureRuntime(
         ? "idle"
         : activityStatus,
     activeRunId,
+    ...(unstoppedTurn === undefined ? {} : { unstoppedTurnId: unstoppedTurn }),
     activityStartedAt:
       liveActivityRun === null
         ? null
@@ -738,6 +763,25 @@ export function threadRuntimeHasInterruptibleRun(
     runtime?.activeRunId !== null &&
     runtime?.activeRunId !== undefined
   );
+}
+
+/** What the composer's Stop would end, so a confirmed Stop never reaches different work. */
+export function threadStopTargetId(
+  runtime: ThreadStructureRuntime | null | undefined,
+): RunId | ProviderTurnId | null {
+  return (
+    (threadRuntimeHasInterruptibleRun(runtime) ? runtime?.activeRunId : runtime?.unstoppedTurnId) ??
+    null
+  );
+}
+
+/** The Stop command's input. Without a run it names only the thread, and the server finds the turn. */
+export function threadStopInput(
+  threadId: ThreadId,
+  runtime: ThreadStructureRuntime | null | undefined,
+): { readonly threadId: ThreadId; readonly runId?: RunId } {
+  const runId = threadRuntimeHasInterruptibleRun(runtime) ? runtime?.activeRunId : null;
+  return { threadId, ...(runId == null ? {} : { runId }) };
 }
 
 type BackgroundWorkKind = OrchestrationV2PendingBackgroundTask["kind"];

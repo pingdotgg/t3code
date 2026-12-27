@@ -1211,7 +1211,7 @@ export const Composer = memo(function Composer(props: {
     m,
   );
   const empty = !hasContent;
-  const onStop = props.run?.controls.interruptibleRunId != null ? props.run.onStop : null;
+  const onStop = props.run?.controls.stopTargetId != null ? props.run.onStop : null;
   const showStop = empty && onStop !== null && queuedEdit === null && !dictating;
   const showResume =
     empty && !showStop && !workspaceBlocked && queuedEdit === null && controls?.canResume === true;

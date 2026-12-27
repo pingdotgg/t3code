@@ -7398,8 +7398,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
-      // Ahead of the detach below, whose plain interrupt the restart already found ignored.
-      yield* interruptFailedRunTurns(command, effects);
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
@@ -17708,13 +17706,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * A restart that gives up fails its run while the provider may still be running the old turn.
-   * No live run leads Stop, archive or settle to it.
+   * No live run leads Stop to it.
    */
   const interruptFailedRunTurns = Effect.fn("Orchestrator.interruptFailedRunTurns")(function* (
-    command: Extract<
-      OrchestrationV2ServerCommand,
-      { readonly type: "thread.stop" | "thread.archive" | "thread.settle" }
-    >,
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const read = <K extends ProjectionRecordField>(
@@ -17810,14 +17805,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }).length > 0
         ? latestRun
         : undefined);
-    // A run that got past its start already stopped the turns earlier runs left behind.
+    // Stopping live work reads nothing more. A start stops the turns earlier runs left behind,
+    // and clients keep offering Stop while one is still there.
     const stopFailedRunTurns =
-      latestRun === undefined ||
-      latestRun.status === "running" ||
-      latestRun.status === "waiting" ||
-      latestRun.status === "completed"
-        ? Effect.void
-        : interruptFailedRunTurns(command, effects);
+      latestRun?.status === "failed" ||
+      latestRun?.status === "interrupted" ||
+      latestRun?.status === "cancelled" ||
+      latestRun?.status === "rolled_back"
+        ? interruptFailedRunTurns(command, effects)
+        : Effect.void;
     if (target !== undefined) {
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);

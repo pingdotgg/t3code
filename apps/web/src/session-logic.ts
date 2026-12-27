@@ -43,7 +43,7 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
-import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
+import { threadStopTargetId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
@@ -1240,14 +1240,13 @@ export function derivePhase(runtime: ThreadStructureRuntime | null): SessionPhas
   return "ready";
 }
 
-/** Preparing and starting runs can be interrupted; Stop need not wait for running. */
+/** Stop need not wait for running, and still reaches a turn its failed run left behind. */
 export function deriveCanInterruptRunningThread(
   hasActiveThread: boolean,
   runtime: ThreadStructureRuntime | null,
 ): boolean {
   return (
-    hasActiveThread &&
-    (derivePhase(runtime) === "running" || threadRuntimeHasInterruptibleRun(runtime))
+    hasActiveThread && (derivePhase(runtime) === "running" || threadStopTargetId(runtime) !== null)
   );
 }
 

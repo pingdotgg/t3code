@@ -169,6 +169,7 @@ function abandonedProviderTurns(
   run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ) {
+  if (!projection.providerTurns.some((turn) => turn.status === "running")) return [];
   const attemptsByRun = Map.groupBy(projection.attempts, (attempt) => attempt.runId);
   const abandonedRuns = new Map<string | null, OrchestrationV2Run>();
   for (const previous of projection.runs) {

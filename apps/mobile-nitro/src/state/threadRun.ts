@@ -14,7 +14,8 @@ import {
   deriveResumableRunId,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
-  threadRuntimeHasInterruptibleRun,
+  threadStopInput,
+  threadStopTargetId,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -94,7 +95,7 @@ const threadKey = (ref: ThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 /** What the composer offers while a thread works or waits: Stop, Steer, Resume and the queue. */
 export interface ThreadRunControls {
   readonly busy: boolean;
-  readonly interruptibleRunId: RunId | null;
+  readonly stopTargetId: ReturnType<typeof threadStopTargetId>;
   readonly canSteer: boolean;
   readonly canResume: boolean;
   readonly queuedCount: number;
@@ -102,7 +103,7 @@ export interface ThreadRunControls {
 
 const IDLE: ThreadRunControls = {
   busy: false,
-  interruptibleRunId: null,
+  stopTargetId: null,
   canSteer: false,
   canResume: false,
   queuedCount: 0,
@@ -122,9 +123,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       const activeRunId = busy ? (runtime?.activeRunId ?? null) : null;
       return {
         busy,
-        interruptibleRunId: threadRuntimeHasInterruptibleRun(runtime)
-          ? (runtime?.activeRunId ?? null)
-          : null,
+        stopTargetId: threadStopTargetId(runtime),
         canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
         canResume: canResumeThread(
           projection,
@@ -175,10 +174,12 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
   });
 }
 
-export function stopThread(ref: ThreadRef, runId: RunId) {
+export function stopThread(ref: ThreadRef) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  const runtime = thread === null ? null : deriveThreadRuntime(thread.projection);
   return runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
     environmentId: ref.environmentId,
-    input: { threadId: ref.threadId, runId },
+    input: threadStopInput(ref.threadId, runtime),
   });
 }
 
