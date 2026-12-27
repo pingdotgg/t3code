@@ -2184,6 +2184,45 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("fails a listing whose answer names another error beside the refused counts", () =>
+    Effect.gen(function* () {
+      const contexts = ["commits", "nodes", 0, "commit", "statusCheckRollup", "contexts"];
+      const mixed = {
+        data: { search: null },
+        errors: [
+          {
+            type: "FORBIDDEN",
+            message: "Resource not accessible by integration",
+            path: ["search", "nodes", 0, ...contexts],
+          },
+          { type: "NOT_FOUND", message: "Could not resolve", path: ["search", "nodes", 1] },
+        ],
+      };
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(encodeJson(mixed))))
+        .mockReturnValue(Effect.succeed(output(pullRequests(1, 7, () => ({ checks: "PENDING" })))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = {
+        cwd: "/w",
+        repository: "acme/half-readable-checks",
+        host: "github.com",
+        state: "open",
+        involvement: "all",
+        viewer: "bilal",
+        limit: 10,
+      } as const;
+
+      yield* Effect.flip(cli.listPullRequests(input));
+      yield* cli.listPullRequests(input);
+
+      // Neither retried without the counts nor remembered as a refusal.
+      assert.deepStrictEqual(
+        [0, 1].map((call) => varsAt(call)["checkCounts"]),
+        [true, true],
+      );
+    }),
+  );
+
   it.effect("does not walk the listing of a repository search covers", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));

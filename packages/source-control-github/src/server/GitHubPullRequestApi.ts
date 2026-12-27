@@ -438,11 +438,13 @@ const isCheckContextsPath = (path: ReadonlyArray<unknown>) =>
   path[1] === "contexts" &&
   (path.length === 2 || (path.length === 4 && path[2] === "nodes" && isIndex(path[3])));
 
-// List and summary reads ask only for the per-state counts of the connection.
+// List and summary reads ask only for the per-state counts of the connection. They tolerate no
+// other error, so one beside the refusal has to surface instead of being retried away.
 const isRefusedCheckCounts = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
-  error.reason.errors.some(
+  error.reason.errors.length > 0 &&
+  error.reason.errors.every(
     ({ type, path }) =>
       type === "FORBIDDEN" && path !== undefined && isCheckContextsPath(path.slice(-2)),
   );
