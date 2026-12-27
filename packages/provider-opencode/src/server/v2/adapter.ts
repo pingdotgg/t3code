@@ -2710,7 +2710,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
-      yield* emit({ type: "app_thread.created", driver, appThread });
+      // A nested call's own turn has no run; the outermost call's run is the one that shows it.
+      const runId = callsAbove(childId).at(-1)?.turn.input.runId ?? null;
+      yield* emit({
+        type: "app_thread.created",
+        driver,
+        appThread,
+        ...(runId === null ? {} : { runId }),
+      });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
       // Reused child sessions may retain old mode rules; refresh policy as soon as the call identifies them.

@@ -55,6 +55,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { makeProviderEventRoutingState, routeProviderEvent } from "../RunExecutionService.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -1673,6 +1674,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           yield* session.hasPendingBackgroundWorkForThread!(thread.currentProviderThread()),
         );
       }),
+  );
+
+  it.effect("a subagent started after the turn ended has a thread the run takes in", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...launchedAndRunning,
+        execOk(),
+        ...subagentStart(CHILD, "call-deep", DEEP, "Deep"),
+        returnedRunning("call-deep", DEEP, CHILD),
+      ]);
+      yield* thread.startTurn("hi");
+      const { subagent: deep } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Deep" && e.subagent.childThreadId !== null,
+      );
+      const { subagent: sleep } = yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.title === "Sleep" && e.subagent.childThreadId !== null,
+      );
+      const events = harness.events();
+      const root = events.find((e) => e.type === "provider_turn.updated");
+      assert(root?.type === "provider_turn.updated" && root.providerTurn.runAttemptId !== null);
+      assert(sleep.runId !== null);
+      const identity = {
+        threadId,
+        runId: sleep.runId,
+        attemptId: root.providerTurn.runAttemptId,
+        providerThreadId: thread.currentProviderThread().id,
+      };
+      const created = (childThreadId: ThreadId | null) =>
+        events.findIndex(
+          (e) => e.type === "app_thread.created" && e.appThread.id === childThreadId,
+        );
+      const ended = events.findIndex((e) => e.type === "turn.terminal");
+      assert.isAtLeast(ended, 0);
+      assert.isAbove(created(deep.childThreadId), ended);
+
+      let state = makeProviderEventRoutingState({ identity, providerTurnId: null });
+      const taken = events.map((event) => {
+        const [accepted, next] = routeProviderEvent(event, identity, state);
+        state = next;
+        return accepted;
+      });
+      assert.isTrue(taken[created(sleep.childThreadId)]);
+      assert.isTrue(taken[created(deep.childThreadId)], "Deep's thread is dropped");
+    }),
   );
 
   it.effect.each(["running", "finished"] as const)(
