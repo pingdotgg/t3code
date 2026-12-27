@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { isAbbreviationPeriod } from "@t3tools/shared/read-aloud";
 
 // lamejs stays external, and single-executables cannot import disk packages. Its `require`
 // entry is an IIFE that exports nothing, so import its ES module by path instead.
@@ -33,13 +34,29 @@ export function mp3Kbps(sampleRate: number) {
  */
 export function speechSentenceSpans(text: string) {
   const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
-  return [...text.matchAll(/[^\n]+/g)].flatMap((line) =>
-    [...sentences.segment(line[0])].flatMap(({ segment, index }) => {
-      const sentence = segment.trim();
-      const start = line.index + index + segment.length - segment.trimStart().length;
-      return sentence ? [{ text: sentence, start, end: start + sentence.length }] : [];
-    }),
-  );
+  return [...text.matchAll(/[^\n]+/g)].flatMap((line) => {
+    const spans: Array<{ text: string; start: number; end: number }> = [];
+    const lineEnd = line.index + line[0].length;
+    let joined = "";
+    let joinedAt = 0;
+    for (const { segment, index } of sentences.segment(line[0])) {
+      if (!joined) joinedAt = line.index + index;
+      joined += segment;
+      // The segmenter ends a sentence after "Dr." or the "z." of "z. B.": those are spoken whole.
+      const period = joined.search(/\.\s+$/);
+      if (
+        joinedAt + joined.length < lineEnd &&
+        period >= 0 &&
+        isAbbreviationPeriod(text, joinedAt + period, joined.slice(period))
+      )
+        continue;
+      const sentence = joined.trim();
+      const start = joinedAt + joined.length - joined.trimStart().length;
+      if (sentence) spans.push({ text: sentence, start, end: start + sentence.length });
+      joined = "";
+    }
+    return spans;
+  });
 }
 
 /**

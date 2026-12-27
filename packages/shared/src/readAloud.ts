@@ -75,8 +75,9 @@ const ABBREVIATION =
 const NUMBER_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:No|Nr|Fig)$/u;
 // The first period of the German "z. B." and "d. h.", written without the space between.
 const SPACED_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:z\.B|d\.h)\.$/u;
-// "Dr." after a house number and a street name ("12 Main Dr.") is a drive, which can end a sentence.
-const STREET_DRIVE = /\d\p{L}?\s+(?:\p{Lu}[\p{L}\p{M}'’.-]*\s+){1,3}Dr$/u;
+// "Dr." after a capitalised word that does not open its sentence ("on Main Dr.", "12 Main Dr.") is
+// a drive, which can end a sentence. A title follows no name: "Ask Dr. Smith", "ask Dr. Smith".
+const STREET_DRIVE = /[^\s.!?][^\S\n]+\p{Lu}[\p{L}\p{M}\p{N}'’-]*[^\S\n]+Dr$/u;
 const PERIOD_AND_SPACES = /^\.[^\S\n]+$/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
@@ -715,8 +716,11 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
 // Longer lead-ins delay the word picked by more speech than they are worth.
 const MAX_LEAD_IN = 400;
 
-/** Whether the `RESTART_END` match at `index` is the period of a short form, as in "e.g. this". */
-function isAbbreviationPeriod(text: string, index: number, matched: string) {
+/**
+ * Whether `matched`, a period and the spaces after it at `index`, belongs to a short form, as in
+ * "e.g. this", and so ends no sentence.
+ */
+export function isAbbreviationPeriod(text: string, index: number, matched: string) {
   if (!PERIOD_AND_SPACES.test(matched)) return false;
   const before = text.slice(Math.max(0, index - 48), index);
   const next = text.slice(index + matched.length, index + matched.length + 2);
