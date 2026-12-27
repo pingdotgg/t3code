@@ -313,7 +313,11 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
     });
   const writePlannerStep = (
     index: number,
-    options?: { readonly status?: number; readonly withToolCall?: boolean },
+    options?: {
+      readonly status?: number;
+      readonly withToolCall?: boolean;
+      readonly sessionId?: string;
+    },
   ) =>
     Effect.sync(() => {
       const varint = (v: number) => {
@@ -335,7 +339,9 @@ const makeAgyProfile = Effect.fn("makeAgyProfile")(function* (prefix = "t3-agy-"
             field(7, field(1, Buffer.from("call_1"))),
           ])
         : field(1, Buffer.from("Recovered reply."));
-      const db = new NodeSqlite.DatabaseSync(dbPath);
+      const db = new NodeSqlite.DatabaseSync(
+        path.join(conversationsDir, `${options?.sessionId ?? SESSION_ID}.db`),
+      );
       try {
         db.exec(
           "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_format INTEGER, step_payload BLOB)",
@@ -547,6 +553,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
+    readonly newSessionId?: string;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
@@ -577,6 +584,9 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
       ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
       : {}),
     runtime: {
+      ...(options.newSessionId === undefined
+        ? {}
+        : { onNewSession: () => Effect.succeed(agyStartResult(options.newSessionId)) }),
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
         const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
           ctrl.emitSessionUpdate(
@@ -3670,13 +3680,24 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
   it.effect("opens a fresh session after a rewind while a detached command still runs", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-detach-rewind-");
+      const followUpUsageSent = yield* Deferred.make<void>();
       const agy = yield* openRunningCommand(
         { WaitMsBeforeAsync: 10000 },
         {
           profileDirectory: profile.dir,
           agentVersion: "1.5.29",
           holdsFirstPrompt: true,
+          beforeFirstPromptEnds: Effect.never,
           skipInitialUsage: true,
+          newSessionId: "session-after-rewind",
+          onFollowUpPrompt: ({ send }) =>
+            Effect.gen(function* () {
+              yield* send(u.msg("Edited reply."));
+              yield* profile.writePlannerStep(1, { status: 3, sessionId: "session-after-rewind" });
+              yield* send(AGY_USAGE);
+              yield* Deferred.succeed(followUpUsageSent, undefined);
+              return yield* Effect.never;
+            }),
         },
       );
       const turn = yield* agy.thread.startTurn("turn 1");
@@ -3690,7 +3711,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
 
-      yield* agy.harness.session.rollbackThread({
+      const rewound = yield* agy.harness.session.rollbackThread({
         providerThread: agy.thread.currentProviderThread(),
         providerThreadTurns: [],
         target: {
@@ -3699,12 +3720,39 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           appRunOrdinal: 0,
         },
       });
-      yield* agy.harness.ensureThread({ threadId: agy.threadId });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
 
       assert.equal(agy.spawnCount(), 1);
       assert.equal(agy.controller().cancels(), 0);
       // Idle cleanup reads this, and would end the command with the process.
       assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      // The thread must keep showing the command, and Stop with it, until it ends.
+      const roster = (row: ReturnType<typeof agy.thread.currentProviderThread>) =>
+        row.pendingBackgroundTasks?.map((task) => task.taskId);
+      const commandStatus = () =>
+        agy.harness
+          .eventsOf("turn_item.updated")
+          .findLast((e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId)?.turnItem
+          .status;
+      assert.isTrue(rewound.providerThread.rollbackKeptBackgroundWork);
+      assert.deepEqual(roster(rewound.providerThread), [agy.command.toolCallId]);
+      assert.deepEqual(roster(fresh.currentProviderThread()), [agy.command.toolCallId]);
+
+      // A silent reply retires its open prompt, which must not restart agy under the command.
+      const edited = yield* fresh.startTurn("edited", { runOrdinal: 2 });
+      yield* Deferred.await(followUpUsageSent);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal(agy.spawnCount(), 1);
+      assert.deepEqual(roster(fresh.currentProviderThread()), [agy.command.toolCallId]);
+      assert.equal(commandStatus(), "running");
+      yield* agy.controller().emitSessionUpdate(u.cmdDone(agy.command), SESSION_ID);
+      yield* agy.harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.equal(commandStatus(), "completed");
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -3748,7 +3796,10 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       });
       yield* TestClock.adjust("1 second");
       // Waits for the prewarm, which holds the same permit.
-      yield* agy.harness.ensureThread({ threadId: agy.threadId }).pipe(Effect.result);
+      const refused = yield* agy.harness
+        .ensureThread({ threadId: agy.threadId })
+        .pipe(Effect.result);
+      assert.equal(refused._tag, "Failure");
 
       assert.equal(agy.spawnCount(), 1, "a restart would end the command");
     }).pipe(Effect.provide(layerSession)),
