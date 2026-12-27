@@ -602,9 +602,10 @@ export const make = Effect.gen(function* () {
           lookupCwdByThreadId.set(
             thread.id,
             thread.worktreePath !== null &&
-              (yield* fileSystem
-                .exists(path.join(thread.worktreePath, ".git"))
-                .pipe(Effect.orElseSucceed(() => true)))
+              (ownedWorktreePath(thread) === null ||
+                (yield* fileSystem
+                  .exists(path.join(thread.worktreePath, ".git"))
+                  .pipe(Effect.orElseSucceed(() => true))))
               ? thread.worktreePath
               : project.workspaceRoot,
           );

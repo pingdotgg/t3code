@@ -4186,6 +4186,7 @@ export default function ChatView(props: ChatViewProps) {
     id: detailsThreadId,
     projectId: detailsProjectId,
     worktreePath: detailsWorktreePath,
+    sharedCheckoutPath: detailsSharedCheckoutPath,
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
@@ -4834,6 +4835,7 @@ export default function ChatView(props: ChatViewProps) {
                   threadId={detailsThreadId}
                   projectId={detailsProjectId}
                   worktreePath={detailsWorktreePath}
+                  sharedCheckoutPath={detailsSharedCheckoutPath}
                   isServerThread={isServerThread}
                   {...(draftId ? { draftId } : {})}
                   composerDraftTarget={composerDraftTarget}

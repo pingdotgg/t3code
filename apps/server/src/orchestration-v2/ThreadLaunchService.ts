@@ -2,6 +2,7 @@ import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as ServerConfig from "../config.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
 import {
@@ -15,18 +16,19 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type {
-  OrchestrationV2Actor,
-  OrchestrationV2CreationSource,
-  OrchestrationV2DelegatedFrom,
-  OrchestrationV2WorkflowOrigin,
-  OrchestrationV2LinkOrigin,
-  OrchestrationV2LinkedSender,
-  OrchestrationV2ThreadReference,
-  OrchestrationV2ProviderThreadNativeMetadata,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadLaunchInput,
-  ThreadGroup,
+import {
+  ownedWorktreePath,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2WorkflowOrigin,
+  type OrchestrationV2LinkOrigin,
+  type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2ProviderThreadNativeMetadata,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadLaunchInput,
+  type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -166,6 +168,8 @@ type PreparationInput = Pick<
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
+  /** The workspace is the user's own folder: no setup script or branch rename touches it. */
+  readonly sharedCheckout?: boolean;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
 };
@@ -345,6 +349,9 @@ export class ThreadLaunchService extends Context.Service<
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
+const inSharedCheckout = (thread: Parameters<typeof ownedWorktreePath>[0]) =>
+  thread.worktreePath !== null && ownedWorktreePath(thread) === null;
+
 const isThreadLaunchError = Schema.is(ThreadLaunchError);
 
 function failureDetail(error: unknown): string {
@@ -357,6 +364,7 @@ function failureDetail(error: unknown): string {
 }
 
 const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
   const setupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const cloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -826,7 +834,8 @@ const make = Effect.gen(function* () {
       const branchName =
         reused === undefined &&
         initialMessage !== undefined &&
-        (input.workspaceStrategy.type === "worktree" || worktreePath !== null) &&
+        (input.workspaceStrategy.type === "worktree" ||
+          (worktreePath !== null && input.sharedCheckout !== true)) &&
         branch !== null &&
         (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
           ? yield* generateBranchNameFor(
@@ -1113,6 +1122,7 @@ const make = Effect.gen(function* () {
 
       if (
         reused === undefined &&
+        input.sharedCheckout !== true &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&
@@ -1242,7 +1252,9 @@ const make = Effect.gen(function* () {
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
       const setup =
-        worktreePath === null || (yield* projectCommandsNow) !== "permitted"
+        worktreePath === null ||
+        input.sharedCheckout === true ||
+        (yield* projectCommandsNow) !== "permitted"
           ? ({ status: "no-script" } as const)
           : yield* setupScripts
               .runForThread({
@@ -1701,6 +1713,17 @@ const make = Effect.gen(function* () {
       );
       const initialWorktreePath =
         workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+      // Another project's checkout an imported thread works in stays the user's own for threads
+      // that join it. T3's worktrees never are, so launches into those skip the read.
+      const sharedCheckoutPath =
+        input.workspaceStrategy.type === "existing_worktree" &&
+        Option.isNone(launchReceipt) &&
+        !isWithinRoot(path, input.workspaceStrategy.worktreePath, config.worktreesDir) &&
+        (yield* projections
+          .isSharedCheckout(input.workspaceStrategy.worktreePath)
+          .pipe(Effect.mapError(mapError(input, "create-thread", candidateThreadId))))
+          ? input.workspaceStrategy.worktreePath
+          : undefined;
       const initialMessage =
         input.initialMessage === undefined
           ? undefined
@@ -1747,6 +1770,7 @@ const make = Effect.gen(function* () {
               interactionMode: input.interactionMode,
               branch: initialBranch,
               worktreePath: initialWorktreePath,
+              ...(sharedCheckoutPath === undefined ? {} : { sharedCheckoutPath }),
               ...(input.reviewPullRequest === undefined
                 ? {}
                 : { reviewPullRequest: input.reviewPullRequest }),
@@ -1932,6 +1956,7 @@ const make = Effect.gen(function* () {
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
+              sharedCheckout: inSharedCheckout(committedThread),
               ...(committedThread.linkOrigin === undefined
                 ? {}
                 : { linkOrigin: committedThread.linkOrigin }),
@@ -2046,6 +2071,7 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
+        sharedCheckout: inSharedCheckout(thread),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),

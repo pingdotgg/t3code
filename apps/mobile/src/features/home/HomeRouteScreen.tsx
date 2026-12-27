@@ -7,7 +7,6 @@ import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
-import { newThreadOnBranchWorkspace } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -120,7 +119,8 @@ export function HomeRouteScreen() {
         requestId: uuidv4(),
         environmentId: String(thread.environmentId),
         projectId: String(thread.projectId),
-        ...newThreadOnBranchWorkspace(thread),
+        branch: thread.branch,
+        worktreePath: thread.worktreePath,
       },
     });
   };

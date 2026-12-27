@@ -11,6 +11,7 @@ import {
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
+  resolvePreviousWorktreeSeed,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   isBranchHoldCurrent,
@@ -293,5 +294,25 @@ describe("resolveConfirmedSelectedRef", () => {
     expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
       expected,
     );
+  });
+});
+
+describe("resolvePreviousWorktreeSeed", () => {
+  it("passes over an imported thread's own folder for the project's last worktree", () => {
+    const worktree = { branch: "feature", worktreePath: "/worktrees/feature" };
+    expect(
+      resolvePreviousWorktreeSeed({
+        threads: [
+          { ...worktree, updatedAt: "2026-12-01T00:00:00.000Z" },
+          {
+            branch: "main",
+            worktreePath: "/code/server",
+            sharedCheckoutPath: "/code/server",
+            updatedAt: "2026-12-02T00:00:00.000Z",
+          },
+        ],
+        currentWorktreePath: null,
+      }),
+    ).toEqual(worktree);
   });
 });

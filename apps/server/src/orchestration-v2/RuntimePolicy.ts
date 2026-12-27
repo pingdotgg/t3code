@@ -191,6 +191,7 @@ export const layerFromProjectStore: Layer.Layer<
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
+            sharedCheckoutPath: input.thread.sharedCheckoutPath,
           })
           .pipe(
             Effect.catch((cause) =>

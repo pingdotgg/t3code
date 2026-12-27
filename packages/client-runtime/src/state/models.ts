@@ -11,7 +11,6 @@ import type {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ownedWorktreePath } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
   OrchestrationV2ProviderGoal,
@@ -488,17 +487,6 @@ export function scopeThreadShell(
   thread: OrchestrationV2ThreadShell,
 ): EnvironmentThreadShell {
   return presentThreadShell(environmentId, thread);
-}
-
-/**
- * Where "New thread on branch" starts. A shared checkout and its branch belong to another folder
- * than the thread's project, so a thread there starts the new one in the project folder.
- */
-export function newThreadOnBranchWorkspace(
-  thread: Pick<EnvironmentThreadShell, "branch" | "worktreePath" | "sharedCheckoutPath">,
-): Pick<EnvironmentThreadShell, "branch" | "worktreePath"> {
-  const worktreePath = ownedWorktreePath(thread);
-  return { branch: worktreePath === thread.worktreePath ? thread.branch : null, worktreePath };
 }
 
 const THREAD_PROVIDER_STACK_LIMIT = 3;

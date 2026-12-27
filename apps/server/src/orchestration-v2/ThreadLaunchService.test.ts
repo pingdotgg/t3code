@@ -833,6 +833,47 @@ it.live("an existing task folder moves every checkout and its threads to the new
   ),
 );
 
+it.live("a thread launched into an import's own folder leaves its branch and setup alone", () =>
+  withGitRepo("launch-shared-checkout-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const branch = "t3/bbbb2222";
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["switch", "-c", branch] });
+      const { layer, setupCalls } = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("imported:create"),
+          threadId: ThreadId.make("thread:imported"),
+          projectId,
+          title: "Imported",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch,
+          worktreePath: repo,
+          sharedCheckoutPath: repo,
+          createdBy: "system",
+          creationSource: "server",
+        });
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:shared-checkout",
+            message: "Start",
+            workspace: { type: "existing_worktree", worktreePath: repo, branch },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.thread.worktreePath, repo);
+        assert.equal(settled.thread.sharedCheckoutPath, repo);
+        assert.equal(settled.thread.branch, branch);
+        assert.lengthOf(setupCalls, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
 it.live("a thread on one checkout of a task folder renames only that checkout", () =>
   launchInExistingTaskFolder("launch-existing-nested-", ({ projectPath, api, branch, current }) =>
     Effect.gen(function* () {

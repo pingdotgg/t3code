@@ -6,7 +6,6 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
-  newThreadOnBranchWorkspace,
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
   workingDurationShownMs,
@@ -58,7 +57,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import { ownedWorktreePath, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
@@ -1331,18 +1330,24 @@ function ThreadListRowView(props: ThreadRowData) {
       case "select":
         context.onStartMultiSelect(thread);
         return;
-      case "new-thread-on-branch": {
-        const workspace = newThreadOnBranchWorkspace(thread);
+      case "new-thread-on-branch":
         beginNewChat();
         updateNewChat({
           environmentId: thread.environmentId,
           projectId: thread.projectId,
-          workspaceMode: workspace.worktreePath === null ? "local" : "worktree",
-          baseBranch: workspace.branch,
+          ...(thread.worktreePath !== null && ownedWorktreePath(thread) === null
+            ? {
+                workspaceMode: "local",
+                baseBranch: null,
+                checkout: { path: thread.worktreePath, branch: thread.branch },
+              }
+            : {
+                workspaceMode: thread.worktreePath == null ? "local" : "worktree",
+                baseBranch: thread.branch,
+              }),
         });
         selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
         return;
-      }
       case "copy-thread":
         copyText(
           threadChipCopyTarget(

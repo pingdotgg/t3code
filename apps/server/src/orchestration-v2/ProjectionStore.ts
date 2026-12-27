@@ -1125,6 +1125,8 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
     ProjectionStoreV2Error
   >;
+  /** Whether a thread works in this folder as the user's own checkout. */
+  readonly isSharedCheckout: (path: string) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /**
    * Delegated tasks in a linked environment with work left for this one: no
    * result yet, or cancelled or stopped here without that stop reaching there,
@@ -2084,6 +2086,7 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     updatedAt,
     branch,
     worktreePath,
+    sharedCheckoutPath,
     archivedAt,
     settledOverride,
     settledAt,
@@ -2098,6 +2101,7 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     updatedAt,
     branch,
     worktreePath,
+    sharedCheckoutPath,
     archivedAt,
     settledOverride,
     settledAt,
@@ -14221,6 +14225,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    // Matches the expression of orchestration_v2_projection_threads_worktree_lookup_idx.
+    const isSharedCheckout: ProjectionStoreV2Shape["isSharedCheckout"] = (checkoutPath) =>
+      sql`
+        SELECT 1
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
+          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END = ${checkoutPath}
+          AND json_extract(payload_json, '$.sharedCheckoutPath') = ${checkoutPath}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getThreadWorktreePaths: ProjectionStoreV2Shape["getThreadWorktreePaths"] = (options) =>
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id,
@@ -15383,6 +15402,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
+      isSharedCheckout: readOnReader(isSharedCheckout),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),

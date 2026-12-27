@@ -60,10 +60,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
-import {
-  newThreadOnBranchWorkspace,
-  threadRuntimeCanArchive,
-} from "@t3tools/client-runtime/state/models";
+import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -275,11 +272,11 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "new-thread-on-branch": {
-          const workspace = newThreadOnBranchWorkspace(thread);
           const result = await settlePromise(() =>
             handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId), {
-              ...workspace,
-              envMode: workspace.worktreePath ? "worktree" : "local",
+              branch: thread.branch,
+              worktreePath: thread.worktreePath,
+              envMode: thread.worktreePath ? "worktree" : "local",
               startFromOrigin: false,
             }),
           );
