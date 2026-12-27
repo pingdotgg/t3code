@@ -6118,6 +6118,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("status counts the lines of untracked files beside tracked edits", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "# test\nfirst\nsecond\n");
+        yield* writeTextFile(cwd, "fruits.txt", "apple\nbanana\ncherry\ndate\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const status = yield* driver.statusDetailsLocal(cwd);
+
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "fruits.txt", insertions: 4, deletions: 0 },
+          { path: "README.md", insertions: 2, deletions: 0 },
+        ]);
+      }),
+    );
+
     it.effect("loads full file contents for working-tree diff expansion", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
