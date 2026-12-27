@@ -229,5 +229,25 @@ it.effect(
       });
       assert.strictEqual(updatedLane.percent, 70);
       assert.strictEqual(updatedLane.etaSeconds, 12);
+
+      // 5. Completing the only lane and then restarting it must clear stale parent progress & ETA
+      yield* svc.reportHttp({
+        id: "build-parent",
+        label: "Parent Build",
+        laneId: "lane-a",
+        laneLabel: "Lane A",
+        state: "completed",
+      });
+      const restartedLane = yield* svc.reportHttp({
+        id: "build-parent",
+        label: "Parent Build",
+        laneId: "lane-a",
+        laneLabel: "Lane A",
+        percent: 18,
+        etaSeconds: 85,
+      });
+      assert.strictEqual(restartedLane.state, "normal");
+      assert.strictEqual(restartedLane.percent, 18);
+      assert.strictEqual(restartedLane.etaSeconds, 85);
     }).pipe(Effect.provide(testLayer)),
 );

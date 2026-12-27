@@ -482,11 +482,14 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         const discover = message.method === "server/discover";
         if (catalog && !discover && !catalogMatchesHandshake(catalog, message)) {
           // Persisted handshake is legacy (no fingerprint) or negotiated for a different protocol
-          // version / capability set; negotiate live without serving incompatible cached data.
+          // version / capability set; negotiate live without serving or saving inherited cached pages.
           const isLegacy = catalog.requestFingerprint === undefined;
           catalog = undefined;
           lastHandshake = undefined;
           stateless = false;
+          for (const key of Object.keys(pages)) delete pages[key];
+          unrefreshed.clear();
+          pending.clear();
           if (!isLegacy) learning = undefined;
         }
         if (catalog || (discover && hello)) {

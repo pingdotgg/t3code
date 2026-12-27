@@ -1,4 +1,5 @@
 import { SidebarAttentionButton } from "./SidebarAttentionButton";
+import { NavigationRouteContext } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useRef, useState } from "react";
 import { Keyboard, type TextInputInstance, View } from "react-native";
@@ -89,12 +90,16 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
   const { themeVariables } = useAppearancePreferences();
   const inWorkspace = useHasWorkspaceAppBar();
+  const route = use(NavigationRouteContext);
   const sidebarToggle = useSidebarToggle();
   const compactBackAction =
     !props.onClose && !props.leading && !props.sheet && !sidebarToggle
       ? (props.onBack ?? props.onBackToList)
       : undefined;
-  const compactBackAttention = useCompactBackAttention(compactBackAction !== undefined);
+  const compactBackAttention = useCompactBackAttention(
+    compactBackAction !== undefined &&
+      (props.onBackToList !== undefined || route?.name === "Thread"),
+  );
   const compactBackBadge =
     compactBackAttention && compactBackAction
       ? {

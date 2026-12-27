@@ -192,10 +192,10 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
     }
     const parent = input.laneId
       ? previous
-        ? previous.state === "completed"
+        ? isComplete(previous)
           ? {
               ...previous,
-              // Clear stale build-level completion/percentage only when restarting a completed build.
+              // Clear stale build-level completion/percentage when restarting a completed build.
               state: "normal" as const,
               percent: null,
               etaSeconds: null,
