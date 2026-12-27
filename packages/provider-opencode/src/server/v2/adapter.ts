@@ -2867,6 +2867,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       inboxID: string,
       delivered: boolean,
+      atPromptStart = false,
     ) {
       const steer = turn.steers.get(inboxID);
       if (steer === undefined) return;
@@ -2875,7 +2876,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.settledInbox.add(inboxID);
       if (delivered) {
         recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
-        yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
+        yield* emit({
+          ...steer.event,
+          status: "completed",
+          ...(atPromptStart ? { atPromptStart: true } : {}),
+        });
       } else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
       yield* Deferred.succeed(steer.admitted, undefined);
     });
@@ -4561,6 +4566,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               turn,
               event.data.inboxID,
               event.type === "session.inbox.delivered",
+              turn.heldEnd === undefined,
             );
             yield* endIfSettled(state, turn);
           }
@@ -4687,10 +4693,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* emitRetry(state, turn, "completed");
             turn.retry = undefined;
           }
+          // A steer read before output already shown must not move below it.
+          const shown = turn.steers.size === 0 ? [] : [...turn.ordinals.keys()];
+          const lastShown = recent.find(
+            (message) =>
+              message.type === "assistant" &&
+              shown.some(
+                (id) =>
+                  id.startsWith(`${message.id}:`) ||
+                  message.content.some(
+                    (part) => part.type === "tool" && id === `${turn.scope}${part.id}`,
+                  ),
+              ),
+          );
+          let answered = lastShown !== undefined;
           for (const message of recent.toReversed()) {
             if (state.active !== turn) break;
+            if (message === lastShown) answered = false;
             if (message.type === "user") {
-              yield* settleSteer(state, turn, message.id, true);
+              yield* settleSteer(state, turn, message.id, true, !answered);
               continue;
             }
             if (message.type !== "assistant") continue;
