@@ -470,6 +470,8 @@ export function createDeviceStreamClient(
   let unconfirmedIosApp: string | null = null;
   let iosConfirmation: AbortController | null = null;
   let iosKeySent = false;
+  let iosLookupFailed = false;
+  let iosLookupRetry: AbortController | null = null;
   let iosKeyboardRequest: AbortController | null = null;
   // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
   // does not end up in a field the user taps next.
@@ -1268,17 +1270,14 @@ export function createDeviceStreamClient(
     return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
   };
 
-  const findIosKeyboardLayout = async () => {
-    const request = new AbortController();
-    iosKeyboardRequest = request;
-    iosAppMayHaveChanged = false;
+  const findIosAppLayout = async (cancel: AbortSignal) => {
     const foreground = decodeForegroundApp(
       await fetchJson(
         () => httpUrl(`/helper/${device}/foreground`),
-        AbortSignal.any([request.signal, AbortSignal.timeout(2_000)]),
+        AbortSignal.any([cancel, AbortSignal.timeout(2_000)]),
       ),
     );
-    if (request.signal.aborted) return;
+    if (cancel.aborted) return;
     // Hosts can have the same device and process IDs. Renewed access can have another URL.
     iosApp = Option.isSome(foreground)
       ? `${target.environmentId ?? target.access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
@@ -1286,15 +1285,34 @@ export function createDeviceStreamClient(
     if (iosApp !== unconfirmedIosApp) unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
-      layout = await readIosKeyboardLayout(request.signal);
-      if (request.signal.aborted) return;
+      layout = await readIosKeyboardLayout(cancel);
+      if (cancel.aborted) return;
       if (layout !== undefined) unconfirmedIosApp = iosApp;
     }
     // Apps share a layout unless the user switched keyboards, so after a failed lookup the last one
     // is a better guess than key positions.
     iosKeyboardLayout = layout === undefined ? (iosKeyboardLayout ?? null) : layout;
+    iosLookupFailed = layout === undefined;
+  };
+
+  const findIosKeyboardLayout = async () => {
+    // A retry for the app that was in front would overwrite this one's answer.
+    iosLookupRetry?.abort();
+    const request = new AbortController();
+    iosKeyboardRequest = request;
+    iosAppMayHaveChanged = false;
+    await findIosAppLayout(request.signal);
+    if (request.signal.aborted) return;
     iosKeyboardRequest = null;
     runWaitingInput();
+  };
+
+  /** Typing does not wait for this one, because the host can be stuck. */
+  const retryIosLookup = () => {
+    if (!iosLookupFailed || !iosKeySent) return;
+    iosLookupFailed = false;
+    iosLookupRetry = new AbortController();
+    void findIosAppLayout(iosLookupRetry.signal);
   };
 
   // iOS saves a newly picked keyboard after 2 seconds, or as soon as it gets a character. So the
@@ -1314,7 +1332,9 @@ export function createDeviceStreamClient(
   /** For input that can pick another keyboard. The setting then no longer says what the app uses. */
   const forgetUnconfirmedIosApp = () => {
     unconfirmedIosApp = null;
+    iosLookupFailed = false;
     iosConfirmation?.abort();
+    iosLookupRetry?.abort();
   };
   /** For input that can also open another app. */
   const forgetIosApp = () => {
@@ -1681,7 +1701,10 @@ export function createDeviceStreamClient(
     iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
     // Ctrl+Space picks another keyboard, but this app keeps its own.
     if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
-    else if (isTypedText(character) && !isKeyChord(event)) void confirmIosKeyboardLayout();
+    else if (isTypedText(character) && !isKeyChord(event)) {
+      retryIosLookup();
+      void confirmIosKeyboardLayout();
+    }
     // Spotlight opens an app with Enter and closes with Escape. Cmd shortcuts switch apps too.
     if (platform === "ios" && (event.metaKey || event.key === "Enter" || event.key === "Escape"))
       iosAppMayHaveChanged = true;

@@ -176,7 +176,8 @@ describe("iOS key protocol", () => {
 
   let lastPid = 0;
   const connectKeyboard = async (initialKeys: DeviceKeyboardKeys | null) => {
-    let keys = initialKeys;
+    type Keys = DeviceKeyboardKeys | null;
+    let keys: Keys | Promise<Keys> = initialKeys;
     const pid = (lastPid += 1);
     let foregroundPid = pid;
     const packets: Uint8Array[] = [];
@@ -223,7 +224,7 @@ describe("iOS key protocol", () => {
       if (!isForeground && !isLayout) return new Response("frame");
       if (url.searchParams.get("wsTicket") !== ticket) return new Response(null, { status: 401 });
       if (!isForeground) await layoutAsked;
-      const answer = isForeground ? { pid: foregroundPid } : keys;
+      const answer = isForeground ? { pid: foregroundPid } : await keys;
       // Reading a real body takes timers, which these tests move by hand.
       return { status: 200, json: async () => answer };
     });
@@ -324,7 +325,7 @@ describe("iOS key protocol", () => {
       vi.advanceTimersByTime(200);
       client.sendTouch("begin", 0, 0);
     };
-    const setKeys = (changed: DeviceKeyboardKeys | null) => {
+    const setKeys = (changed: Keys | Promise<Keys>) => {
       keys = changed;
     };
     const expireTicket = () => {
@@ -624,8 +625,10 @@ describe("iOS key protocol", () => {
   it("reads a new app's layout after the stream's ticket expired", async () => {
     const {
       client,
+      key,
       tap,
       expectPackets,
+      bringToFront,
       openApp,
       setKeys,
       pid,
@@ -660,6 +663,34 @@ describe("iOS key protocol", () => {
       tap("KeyA", "q");
       await expectPackets(["+14", "-14"]);
       expect(onUnauthorized).not.toHaveBeenCalled();
+
+      // Typing asks again, without a tap.
+      setKeys(FRENCH_KEYS);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tap("KeyA", "q")).toEqual(["+4", "-4"]);
+
+      // Its answer is not for the app that Enter opens meanwhile.
+      expireTicket();
+      renewAccess.mockResolvedValueOnce(null);
+      renewAccess.mockResolvedValueOnce(null);
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      let answer!: (keys: DeviceKeyboardKeys) => void;
+      setKeys(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      await expectPackets(["+4", "-4"]);
+      await vi.advanceTimersByTimeAsync(0);
+      key("down", "Enter", "Enter");
+      key("up", "Enter", "Enter");
+      bringToFront(pid);
+      tap("KeyA", "q");
+      await expectPackets(["+14", "-14"]);
+      answer(FRENCH_KEYS);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tap("KeyA", "q")).toEqual(["+14", "-14"]);
     } finally {
       client.stop();
     }
