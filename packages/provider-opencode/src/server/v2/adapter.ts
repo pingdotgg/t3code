@@ -5691,7 +5691,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
 
-    // User servers an unloaded thread failed to remove, retried at shutdown.
+    // User servers of unloaded threads whose removal is not confirmed, retried at shutdown.
     const strandedUserMcp = new Map<string, McpRegistration.Registration>();
 
     /**
@@ -5703,8 +5703,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       retryAtShutdown: boolean,
     ) {
       const outcome = yield* requestMcpRemoval(mcp);
-      if (outcome !== "may-land-late") return outcome === "removed";
       const key = McpRegistration.keyOf(mcp);
+      if (outcome === "removed") strandedUserMcp.delete(key);
+      if (outcome !== "may-land-late") return outcome === "removed";
       if (retryAtShutdown) strandedUserMcp.set(key, mcp);
       const fiber = yield* McpRegistration.removeLateAdd(
         client,
@@ -7218,13 +7219,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp, false);
-        const stranded = yield* Effect.filter(
-          state.userMcp,
-          (mcp) => removeMcp(mcp, true).pipe(Effect.map((removed) => !removed)),
-          { concurrency: 8 },
+        // Recorded before the first wait: the manager interrupts an unload that takes too long.
+        for (const mcp of state.userMcp) strandedUserMcp.set(McpRegistration.keyOf(mcp), mcp);
+        yield* Effect.all(
+          [
+            ...(state.mcp === undefined ? [] : [removeMcp(state.mcp, false)]),
+            ...state.userMcp.map((mcp) => removeMcp(mcp, true)),
+          ],
+          { concurrency: "unbounded", discard: true },
         );
-        for (const mcp of stranded) strandedUserMcp.set(McpRegistration.keyOf(mcp), mcp);
       }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
