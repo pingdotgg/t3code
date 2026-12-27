@@ -825,6 +825,7 @@ export const make = Effect.gen(function* () {
     });
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
+    const latestMenuRequests = new WeakMap<Electron.BrowserWindow, number>();
     const installContextMenu = (
       ownerWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
@@ -832,7 +833,6 @@ export const make = Effect.gen(function* () {
     ): void => {
       if (contextMenuContents.has(contents)) return;
       contextMenuContents.add(contents);
-      let latestMenuRequest = 0;
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
         if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
@@ -934,10 +934,12 @@ export const make = Effect.gen(function* () {
           },
         );
 
-        const request = ++latestMenuRequest;
+        const request = (latestMenuRequests.get(ownerWindow) ?? 0) + 1;
+        latestMenuRequests.set(ownerWindow, request);
+        const position = contents === window.webContents ? { x: params.x, y: params.y } : undefined;
         const showMenu = () => {
           if (
-            request !== latestMenuRequest ||
+            request !== latestMenuRequests.get(ownerWindow) ||
             contents.isDestroyed() ||
             ownerWindow.isDestroyed() ||
             params.frame?.isDestroyed()
@@ -948,6 +950,7 @@ export const make = Effect.gen(function* () {
               window: ownerWindow,
               template: menuTemplate,
               ...(params.frame ? { frame: params.frame } : {}),
+              ...(position ? { position } : {}),
               source: Option.some(params.menuSourceType),
             }),
           );
