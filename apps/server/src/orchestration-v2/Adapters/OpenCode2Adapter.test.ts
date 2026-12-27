@@ -2130,6 +2130,74 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #67355
+  it.effect("does not resend an MCP app note after an idle unload", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const run = [...promptSeq(), execStart(), execOk()];
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...run,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+          ...openRequests(),
+          ...activeSeq(),
+          ...instructionsPut(SESSION),
+          ...run,
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const first = yield* thread.startTurn("one", { appContext });
+      assert.equal((yield* first.awaitTerminal()).status, "completed");
+      const providerThread =
+        harness.eventsOf("provider_thread.updated").at(-1)?.providerThread ??
+        thread.currentProviderThread();
+      yield* session.unloadThread!({ providerThread });
+      const reloaded = yield* harness.ensureThread({ existingProviderThread: providerThread });
+      const second = yield* reloaded.startTurn("two", { appContext });
+      assert.equal((yield* second.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+        [true, false],
+      );
+    }),
+  );
+
+  // regression: #67355
+  it.effect("sends an MCP app note again when its prompt was cancelled before delivery", () =>
+    Effect.gen(function* () {
+      const prompts: Array<unknown> = [];
+      const promptId = turnNativeId(1, yield* DateTime.now);
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", "<any>"),
+          execStart(),
+          ...interruptSeq(),
+          ev("session.inbox.cancelled", { sessionID: SESSION, inboxID: promptId }),
+          execInt(),
+          ...promptSeq("<any>", "<any>"),
+          execStart(),
+          execOk(),
+        ],
+        { onPrompt: (input) => prompts.push(input) },
+      );
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const stopped = yield* thread.startTurn("Order it", {
+        appContext,
+        attemptId: RunAttemptId.make(`attempt:${threadId}:1`),
+      });
+      yield* stopped.interrupt();
+      assert.equal((yield* stopped.awaitTerminal()).status, "interrupted");
+      const next = yield* thread.startTurn("Order two of it", { appContext });
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      assert.propertyVal(prompts[0], "id", promptId);
+      assert.deepEqual(
+        prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+        [true, true],
+      );
+    }),
+  );
+
   it.effect("sends a prompt under a new ID when a restored database repeats its attempt", () =>
     Effect.gen(function* () {
       const prompts: Array<{ readonly id?: unknown }> = [];
