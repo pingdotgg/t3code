@@ -2999,6 +2999,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               responseTurn !== null
             ) {
               heldPrompts.splice(rejectedHeldCount++, 0, pendingPrompt);
+              if (pendingPrompt.steer !== undefined)
+                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
               return;
             }
             const disposition = recordString(event["data"], "disposition");
@@ -3023,13 +3025,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (pending) => pending.providerTurnId === responseTurn.providerTurn.id,
               );
             if (event["success"] === true) {
-              if (
-                pendingPrompt?.steer !== undefined &&
-                responseTurn !== null &&
-                disposition === "queued"
-              ) {
-                responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
-                yield* emitSteerStatus(responseTurn, pendingPrompt.steer.messageId, "pending");
+              if (pendingPrompt?.steer !== undefined && responseTurn !== null) {
+                const queued = disposition === "queued";
+                if (queued) responseTurn.unreadSteers.push(pendingPrompt.steer.messageId);
+                yield* emitSteerStatus(
+                  responseTurn,
+                  pendingPrompt.steer.messageId,
+                  queued ? "pending" : "completed",
+                );
               }
               // Consumed input may emit no agent_settled; probe idle behind preceding native events.
               if (
@@ -4587,6 +4590,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                     kind: "steer",
                   });
                 } else if (payload !== null) {
+                  // Only this process holds the prompt until the compaction ends.
+                  if (nativeCompacting)
+                    yield* emitSteerStatus(turn, steerInput.message.messageId, "pending");
                   yield* sendPrompt({
                     providerTurnId: turn.providerTurn.id,
                     kind: "steer",

@@ -75,6 +75,7 @@ import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as PromptImages from "./promptImages.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
+import { isServerFault } from "../requestFailure.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -386,6 +387,8 @@ interface ThreadState {
     };
   }>;
   instructions: string | undefined;
+  /** What this thread's native subagents are told, and the sessions that have it. */
+  subagentInstructions: { readonly value: string; readonly sessions: Set<string> } | undefined;
   readonly deliveredAppNotes: DeliveredAppNotes;
 }
 
@@ -702,32 +705,6 @@ const claudeUsageLimit = (message: string | undefined) =>
   message !== undefined && /^You've hit your [^\n·]*\blimit\b/.test(message)
     ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
     : undefined;
-
-// Gateways can answer an overload with HTTP 429, which OpenCode types as provider.rate-limit.
-// Only the upstream error's own type or code in the body tells it from a limit.
-const decodeUpstreamError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        type: Schema.optional(Schema.Unknown),
-        code: Schema.optional(Schema.Unknown),
-      }),
-    }),
-  ),
-);
-const SERVER_FAULTS = new Set<unknown>([
-  "server_error",
-  "overloaded_error",
-  "server_is_overloaded",
-]);
-const isServerFault = (body: string | undefined) =>
-  Option.exists(decodeUpstreamError(body), ({ error }) => {
-    const reasons = [error.type, error.code];
-    return (
-      reasons.some((reason) => SERVER_FAULTS.has(reason)) &&
-      !reasons.some((reason) => typeof reason === "string" && /limit|quota/.test(reason))
-    );
-  });
 
 // OpenCode types an empty balance as provider.quota too, but it answers
 // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
@@ -1188,6 +1165,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       mcp: undefined,
       userMcp: [],
       instructions: undefined,
+      subagentInstructions: undefined,
       deliveredAppNotes: new Map(),
     });
 
@@ -2649,6 +2627,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       };
     };
 
+    const writeSubagentInstructions = Effect.fnUntraced(function* (
+      sessionId: string,
+      root: ThreadState,
+    ) {
+      const instructions = root.subagentInstructions;
+      if (instructions === undefined || instructions.sessions.has(sessionId)) return;
+      instructions.sessions.add(sessionId);
+      // Forked: the event stream must not wait for this, and a child can be gone by now.
+      yield* client.session.instructions.entry
+        .put({
+          sessionID: Session.ID.make(sessionId),
+          key: INSTRUCTIONS_KEY,
+          value: instructions.value,
+        })
+        .pipe(
+          Effect.catch((cause) => {
+            instructions.sessions.delete(sessionId);
+            return Effect.logWarning(
+              "Could not give an OpenCode subagent T3 Code's instructions.",
+              cause,
+            );
+          }),
+          Effect.forkIn(sessionScope, { startImmediately: true }),
+        );
+    });
+
     const attachChild = Effect.fnUntraced(function* (call: SubagentCall, childId: string) {
       if (call.child !== undefined) return;
       const info = announced.get(childId);
@@ -2735,7 +2739,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       threads.set(childId, child);
       childOwners.set(childId, rootOf(call.state));
       call.child = child;
-      yield* emit({ type: "app_thread.created", driver, appThread });
+      // A nested call's own turn has no run; the outermost call's run is the one that shows it.
+      const runId = callsAbove(childId).at(-1)?.turn.input.runId ?? null;
+      yield* emit({
+        type: "app_thread.created",
+        driver,
+        appThread,
+        ...(runId === null ? {} : { runId }),
+      });
       yield* emitProviderThread(child);
       yield* emitSubagent(call);
       // Reused child sessions may retain old mode rules; refresh policy as soon as the call identifies them.
@@ -2745,6 +2756,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.ignore({ log: true }),
         );
       }
+      // A resumed or missed child was never announced, or has an earlier turn's instructions.
+      yield* writeSubagentInstructions(childId, rootOf(call.state));
     });
 
     const settleCall: (
@@ -2892,6 +2905,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn: ActiveTurn,
       inboxID: string,
       delivered: boolean,
+      atPromptStart = false,
     ) {
       const steer = turn.steers.get(inboxID);
       if (steer === undefined) return;
@@ -2900,7 +2914,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turn.settledInbox.add(inboxID);
       if (delivered) {
         recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
-        yield* emit({ ...steer.event, status: "completed", atPromptStart: true });
+        yield* emit({
+          ...steer.event,
+          status: "completed",
+          ...(atPromptStart ? { atPromptStart: true } : {}),
+        });
       } else if (!turn.interrupted) yield* emit({ ...steer.event, status: "cancelled" });
       yield* Deferred.succeed(steer.admitted, undefined);
     });
@@ -4132,6 +4150,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       idleID: SessionMessage.ID,
       boundary: string | null | undefined,
       steers: ReadonlyMap<string, boolean>,
+      stranded: ReadonlySet<string>,
     ) {
       const inbox = yield* client.session.inbox.list({ sessionID });
       const admittedIds = inbox.flatMap((item) => (steers.has(item.id) ? [item.id] : []));
@@ -4169,7 +4188,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
       if (!foundIdle) return { status: "unconfirmed" } as const;
-      return unknown.size > 0
+      // A lost submission may never have arrived, so its absence proves nothing worth waiting for.
+      return Array.from(unknown).some((id) => !stranded.has(id))
         ? ({ status: "pending", admittedIds: settled } as const)
         : ({ status: "confirmed", settled, delivered } as const);
     });
@@ -4209,6 +4229,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           idleID,
           boundary,
           steers,
+          state.strandedSteers,
         );
       }).pipe(
         Effect.timeout(ACTIVE_CHECK_TIMEOUT),
@@ -4434,6 +4455,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.set(event.data.sessionID, owner);
           announced.set(event.data.sessionID, event.data);
           holderOf(event.data.parentID)?.wakes.at(-1)?.children.add(event.data.sessionID);
+          // Not left to attachChild, which a held wake delays. OpenCode usually builds step 1
+          // first, so this reaches step 2 onward.
+          yield* writeSubagentInstructions(event.data.sessionID, owner);
         }
         return;
       }
@@ -4583,6 +4607,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               turn,
               event.data.inboxID,
               event.type === "session.inbox.delivered",
+              turn.heldEnd === undefined,
             );
             yield* endIfSettled(state, turn);
           }
@@ -4709,10 +4734,25 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* emitRetry(state, turn, "completed");
             turn.retry = undefined;
           }
+          // A steer read before output already shown must not move below it.
+          const shown = turn.steers.size === 0 ? [] : [...turn.ordinals.keys()];
+          const lastShown = recent.find(
+            (message) =>
+              message.type === "assistant" &&
+              shown.some(
+                (id) =>
+                  id.startsWith(`${message.id}:`) ||
+                  message.content.some(
+                    (part) => part.type === "tool" && id === `${turn.scope}${part.id}`,
+                  ),
+              ),
+          );
+          let answered = lastShown !== undefined;
           for (const message of recent.toReversed()) {
             if (state.active !== turn) break;
+            if (message === lastShown) answered = false;
             if (message.type === "user") {
-              yield* settleSteer(state, turn, message.id, true);
+              yield* settleSteer(state, turn, message.id, true, !answered);
               continue;
             }
             if (message.type !== "assistant") continue;
@@ -5926,14 +5966,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               environment: connection.environment,
             }),
       );
-      const instructions = [
-        buildRuntimeInstructions({
-          agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
-          harness: "OpenCode",
-          model: turnInput.modelSelection.model,
-          reasoningEffort: variant,
-          runtimePolicy: turnInput.runtimePolicy,
-        }),
+      const runtime = {
+        agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
+        harness: "OpenCode",
+        runtimePolicy: turnInput.runtimePolicy,
+      };
+      const guidance = [
         t3OrchestrationSystemPrompt(
           mcpAvailable,
           mcpSession?.capabilities?.has("device") === true,
@@ -5942,9 +5980,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
+      ];
+      const withGuidance = (runtimeInstructions: string) =>
+        [runtimeInstructions, ...guidance]
+          .filter((part) => part !== undefined && part.length > 0)
+          .join("\n\n");
+      // A subagent can run another model or variant than its thread, so its copy names neither.
+      const forSubagents = withGuidance(buildRuntimeInstructions(runtime));
+      if (forSubagents !== state.subagentInstructions?.value) {
+        state.subagentInstructions = { value: forSubagents, sessions: new Set() };
+      }
+      const instructions = withGuidance(
+        buildRuntimeInstructions({
+          ...runtime,
+          model: turnInput.modelSelection.model,
+          reasoningEffort: variant,
+        }),
+      );
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),

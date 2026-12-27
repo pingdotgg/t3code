@@ -120,6 +120,12 @@ export function composerSearchQuery(trigger: ComposerTrigger): string {
   return trigger.searchQuery ?? trigger.query;
 }
 
+// Thread and machine search match either apostrophe. Their `foldSearchQuery` also trims, and the
+// space after a finished word has to count here.
+function foldName(text: string): string {
+  return foldSearchText(text).replace(/[\u2018\u2019]/g, "'");
+}
+
 /**
  * Tells a name with spaces from prose after an unpicked `@word`. File search is fuzzy enough to
  * match almost any sentence, so past a space only results whose name or path contains the typed text
@@ -137,10 +143,10 @@ export function settleComposerSearch<
   const { trigger, results } = input;
   if (trigger?.kind !== "path" || !/\s/u.test(trigger.query)) return { trigger, items: results };
   const named = (text: string) => {
-    const typed = foldSearchText(text);
+    const typed = foldName(text);
     return (item: T) =>
-      foldSearchText(item.label).includes(typed) ||
-      (item.path !== undefined && foldSearchText(item.path).includes(typed));
+      foldName(item.label).includes(typed) ||
+      (item.path !== undefined && foldName(item.path).includes(typed));
   };
   const items = results.filter(named(trigger.query));
   if (trigger.searchQuery === undefined) return { trigger, items };
