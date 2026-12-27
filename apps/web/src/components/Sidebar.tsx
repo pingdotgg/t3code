@@ -1794,11 +1794,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && !showThreadList) {
+    if (event.key === "Escape" && (threadSearchQuery || showRecentSearches)) {
       event.preventDefault();
       event.stopPropagation();
-      if (isSearchingThreads) clearThreadSearch();
-      else event.currentTarget.blur();
+      if (showRecentSearches) event.currentTarget.blur();
+      else clearThreadSearch();
       return;
     }
     const count = searchResultKeys.length;
