@@ -554,9 +554,9 @@ export default defineConfig(({ command, mode }) => {
           }
         : {}),
     },
-    // Tailwind needs devSourcemap to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
-    css: {
-      devSourcemap: buildSourcemap !== false,
+    // Tailwind needs CSS source maps to avoid Rolldown SOURCEMAP_BROKEN on sourcemapped builds.
+    dev: {
+      sourcemap: { css: buildSourcemap !== false },
     },
     build: {
       outDir: "dist",

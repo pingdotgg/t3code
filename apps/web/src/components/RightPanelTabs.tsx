@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
+  preloadKnowledgePanel,
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
@@ -41,6 +42,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
+  Gem,
   CircleDotIcon,
   Smartphone,
   ChevronDown,
@@ -178,6 +180,7 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddKnowledge?: (() => void) | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
@@ -373,6 +376,7 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddKnowledge?: (() => void) | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
@@ -444,6 +448,19 @@ function RightPanelEmptyState(props: {
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
     },
+    ...(props.onAddKnowledge
+      ? [
+          {
+            label: msg("Knowledge"),
+            icon: Gem,
+            shortcut: "K",
+            available: true,
+            disabledReason: "",
+            onPreload: preloadKnowledgePanel,
+            onClick: props.onAddKnowledge,
+          },
+        ]
+      : []),
     {
       label: msg("Device"),
       description: msg("Watch an iOS Simulator or Android Emulator."),
@@ -678,6 +695,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "knowledge":
+      return resolve(msg("Knowledge"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -782,6 +801,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "knowledge":
+      return <Gem className="size-3 shrink-0" />;
     case "subagents":
       return (
         <>
@@ -1418,6 +1439,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       onPreload: preloadThreadPullRequestsPanel,
       onClick: props.onAddPullRequests,
     },
+    ...(props.onAddKnowledge
+      ? [
+          {
+            label: msg("Knowledge"),
+            icon: Gem,
+            shortcut: "K",
+            available: true,
+            disabledReason: "",
+            onPreload: preloadKnowledgePanel,
+            onClick: props.onAddKnowledge,
+          },
+        ]
+      : []),
     {
       label: msg("Device"),
       icon: Smartphone,
@@ -1995,6 +2029,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddFiles={props.onAddFiles}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
+            onAddKnowledge={props.onAddKnowledge}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}

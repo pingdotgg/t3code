@@ -1,3 +1,4 @@
+import { OrchestrationV2ShellHttpSnapshot } from "@t3tools/contracts/orchestrationV2";
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
@@ -419,7 +420,7 @@ const configSnapshot = () => ({
   type: "snapshot" as const,
   config: serverConfig(),
 });
-const shellSnapshot = (): OrchestrationV2ShellStreamItem => ({
+const shellSnapshot = (): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> => ({
   kind: "snapshot",
   snapshot: {
     schemaVersion: 1,
@@ -608,6 +609,7 @@ globalThis.fetch = (input, init) =>
   "/.well-known/t3/environment"
     ? firstInstall.then(() => globalThis.fetch(input, init))
     : realFetch(input, init);
+const encodeShellHttp = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
@@ -627,6 +629,7 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly secretReferences?: boolean;
+    readonly serveShellOverHttp?: boolean;
     readonly httpResponse?: (request: Request) => Response | Promise<Response> | undefined;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
@@ -681,6 +684,9 @@ export function installFakeEnvironment(
     if (options?.httpResponse !== undefined) {
       const response = options.httpResponse(new Request(input, init));
       if (response !== undefined) return response;
+    }
+    if (options?.serveShellOverHttp && url.pathname === "/api/orchestration/shell") {
+      return json(encodeShellHttp(shellSnapshot().snapshot));
     }
     // Snapshot endpoints fall back to the socket, which serves the same fixtures.
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);

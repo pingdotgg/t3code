@@ -12,6 +12,7 @@ import {
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
 import { BwsKeysQuery, BwsKeysResult, BwsVerifyInput, BwsVerifyResult } from "./bws.ts";
+import * as Knowledge from "./pipelineKnowledge.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -830,6 +831,111 @@ class EnvironmentBwsHttpApi extends HttpApiGroup.make("bws").add(
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 
+const pipelineKnowledgeErrors = [
+  ...bwsScopeErrors,
+  Knowledge.PipelineKnowledgeInvalid,
+  Knowledge.PipelineKnowledgeMissing,
+  Knowledge.PipelineKnowledgeConflict,
+] as const;
+const pipelineEndpoint = { headers: OptionalBearerHeaders, error: pipelineKnowledgeErrors };
+const pipelineObjectResult = Schema.Struct({ id: Schema.String });
+const pipelineThreadQuery = Schema.Struct({ threadId: Schema.optionalKey(ThreadId) });
+
+class PipelineKnowledgeHttpApi extends HttpApiGroup.make("pipelineKnowledge")
+  .add(
+    HttpApiEndpoint.get("search", "/api/pipeline/references/search", {
+      ...pipelineEndpoint,
+      query: Knowledge.PipelineReferenceSearch,
+      success: Schema.Array(Knowledge.PipelineReferenceCandidate),
+    }),
+    HttpApiEndpoint.get("resolve", "/api/pipeline/references/resolve", {
+      ...pipelineEndpoint,
+      query: Knowledge.PipelineReferenceLookup,
+      success: Knowledge.PipelineResolvedReference,
+    }),
+    HttpApiEndpoint.get("graph", "/api/pipeline/references/graph", {
+      ...pipelineEndpoint,
+      query: Knowledge.PipelineGraphQuery,
+      success: Knowledge.PipelineGraph,
+    }),
+    HttpApiEndpoint.get("backlinks", "/api/pipeline/references/backlinks", {
+      ...pipelineEndpoint,
+      query: Schema.Struct({ uri: Knowledge.ReferenceUri }),
+      success: Schema.Array(Knowledge.PipelineBacklink),
+    }),
+    HttpApiEndpoint.get("outlinks", "/api/pipeline/references/outlinks", {
+      ...pipelineEndpoint,
+      query: Schema.Struct({ uri: Knowledge.ReferenceUri }),
+      success: Schema.Array(Knowledge.PipelineReferenceLink),
+    }),
+    HttpApiEndpoint.post("addLink", "/api/pipeline/references/links", {
+      ...pipelineEndpoint,
+      payload: Knowledge.PipelineManualLink,
+      success: HttpApiSchema.NoContent,
+    }),
+    HttpApiEndpoint.delete("removeLink", "/api/pipeline/references/links", {
+      ...pipelineEndpoint,
+      query: Knowledge.PipelineManualLink,
+      success: HttpApiSchema.NoContent,
+    }),
+    HttpApiEndpoint.post("editSnippet", "/api/pipeline/references/snippets", {
+      ...pipelineEndpoint,
+      payload: Knowledge.SnippetAction,
+      success: pipelineObjectResult,
+    }),
+    HttpApiEndpoint.get("overview", "/api/pipeline/crystal/overview", {
+      ...pipelineEndpoint,
+      success: Knowledge.CrystalOverview,
+    }),
+    HttpApiEndpoint.get("config", "/api/pipeline/crystal/config", {
+      ...pipelineEndpoint,
+      success: Knowledge.CrystalConfig,
+    }),
+    HttpApiEndpoint.put("setConfig", "/api/pipeline/crystal/config", {
+      ...pipelineEndpoint,
+      payload: Schema.Record(Schema.String, Schema.Unknown),
+      success: Knowledge.CrystalConfig,
+    }),
+    HttpApiEndpoint.get("crystal", "/api/pipeline/crystal/:id", {
+      ...pipelineEndpoint,
+      params: Knowledge.PipelineObjectPath,
+      success: Knowledge.CrystalDetail,
+    }),
+    HttpApiEndpoint.post("crystalAction", "/api/pipeline/crystal/actions", {
+      ...pipelineEndpoint,
+      payload: Knowledge.CrystalAction,
+      success: pipelineObjectResult,
+    }),
+    HttpApiEndpoint.post("confirm", "/api/pipeline/crystal/:id/confirm", {
+      ...pipelineEndpoint,
+      params: Knowledge.PipelineObjectPath,
+      payload: Knowledge.CrystalConfirm,
+      success: Knowledge.Crystal,
+    }),
+    HttpApiEndpoint.get("scratch", "/api/pipeline/references/scratch", {
+      ...pipelineEndpoint,
+      query: pipelineThreadQuery,
+      success: Schema.Array(Knowledge.ScratchItem),
+    }),
+    HttpApiEndpoint.post("capture", "/api/pipeline/references/scratch", {
+      ...pipelineEndpoint,
+      payload: Knowledge.ScratchCapture,
+      success: Knowledge.ScratchItem,
+    }),
+    HttpApiEndpoint.post("promote", "/api/pipeline/references/scratch/:id/promote", {
+      ...pipelineEndpoint,
+      params: Knowledge.PipelineObjectPath,
+      payload: Knowledge.ScratchPromote,
+      success: Schema.Struct({ uri: Knowledge.ReferenceUri }),
+    }),
+    HttpApiEndpoint.delete("removeScratch", "/api/pipeline/references/scratch/:id", {
+      ...pipelineEndpoint,
+      params: Knowledge.PipelineObjectPath,
+      success: HttpApiSchema.NoContent,
+    }),
+  )
+  .middleware(EnvironmentAuthenticatedAuth) {}
+
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
     headers: OptionalBearerHeaders,
@@ -1240,6 +1346,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentBwsHttpApi)
+  .add(PipelineKnowledgeHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)

@@ -85,6 +85,8 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { BwsToolkit } from "./toolkits/bws/tools.ts";
 import * as BwsHandlers from "./toolkits/bws/handlers.ts";
+import { PipelineReferencesToolkit } from "./toolkits/pipelineReferences/tools.ts";
+import * as PipelineReferencesHandlers from "./toolkits/pipelineReferences/handlers.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -1791,6 +1793,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   servedToolkitRegistration(BwsToolkit, BwsHandlers.layer),
+  servedToolkitRegistration(PipelineReferencesToolkit, PipelineReferencesHandlers.layer),
 );
 
 const enabledWhenFallbackClient = {

@@ -62,6 +62,7 @@ import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PipelineReferences from "../pipeline/references/context.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeFindRemovedWorktree,
@@ -483,6 +484,7 @@ export const layer: Layer.Layer<
   | ProjectStore.ProjectStoreV2
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | ProviderAuthService.ProviderAuthService
+  | PipelineReferences.TurnReferences
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
@@ -505,6 +507,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+    const pipelineReferences = yield* PipelineReferences.TurnReferences;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2095,7 +2098,31 @@ export const layer: Layer.Layer<
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
-      // Part of the user text, so every way a turn starts carries it, after the user's own words.
+      const referencedObjects = slashCommand
+        ? ""
+        : yield* pipelineReferences
+            .forTurn({
+              threadId,
+              messageId: providerMessage.id,
+              createdAt: DateTime.formatIso(providerMessage.createdAt),
+              text: providerMessage.text,
+              scope: {
+                threadId,
+                projectId: projection.thread.projectId,
+                canReadBws:
+                  projection.thread.linkOrigin === undefined &&
+                  projection.thread.runtimeMode === "full-access" &&
+                  projection.thread.interactionMode === "default",
+                canReadFiles: projection.thread.linkOrigin === undefined,
+              },
+            })
+            .pipe(
+              Effect.catch(() =>
+                Effect.logWarning("Pipeline references unavailable for turn start").pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? promptText
@@ -2233,6 +2260,7 @@ export const layer: Layer.Layer<
             compactionMessageIds: compactionMessageIds(),
           });
       const turnContext = [
+        referencedObjects,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

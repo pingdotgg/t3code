@@ -37,6 +37,7 @@ import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavail
 import { isOfficeDocumentSurface, keptDocumentSurfaceIds } from "./rightPanelKeptDocuments.logic";
 import {
   IssueDetailPanel,
+  KnowledgePanel,
   loadPullRequestDetailPanel,
   ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
@@ -99,6 +100,7 @@ interface RightPanelSurfaceContentProps {
     image: ComposerImageAttachment | null,
   ) => void;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
+  readonly onInsertKnowledgeReference?: ((token: string) => boolean) | undefined;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
@@ -398,6 +400,18 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
                 ...(host ? { host } : {}),
               });
             }}
+          />
+        </Suspense>
+      );
+    case "knowledge":
+      return (
+        <Suspense fallback={null}>
+          <KnowledgePanel
+            key={scopedThreadKey(threadRef)}
+            environmentId={props.environmentId}
+            threadId={props.serverThreadRef?.threadId ?? null}
+            projectId={props.files.projectId ?? null}
+            onInsert={props.onInsertKnowledgeReference}
           />
         </Suspense>
       );

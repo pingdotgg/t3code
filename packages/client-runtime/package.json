@@ -183,6 +183,7 @@
     "./state/usage-selection": "./src/state/usageSelection.ts",
     "./state/usage-progress": "./src/state/usageProgress.ts",
     "./state/bws": "./src/state/bws.ts",
+    "./state/pipelineKnowledge": "./src/state/pipelineKnowledge.ts",
     "./state/server": "./src/state/server.ts",
     "./state/outdatedServerUpdate": "./src/state/outdatedServerUpdate.ts",
     "./state/session": "./src/state/session.ts",

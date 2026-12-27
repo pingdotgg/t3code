@@ -1,5 +1,6 @@
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
+import { extractReferences, parsePickerQuery } from "./pipelineReferences.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -166,7 +167,8 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   const match = PATH_TRIGGER_PATTERN.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
-  if (isLineReferenceQuery(query)) return null;
+  if (isLineReferenceQuery(query) && parsePickerQuery(query).kind === null) return null;
+  if (query.startsWith("[") && extractReferences(`@${query}`).length > 0) return null;
   // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
   if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
     return null;

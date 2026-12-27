@@ -24,6 +24,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
+import { TurnReferences } from "../src/pipeline/references/context.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "../src/preview/PreviewAgentActivity.ts";
@@ -194,6 +195,7 @@ export interface ProviderReplayLayerOptions {
     SqlClient.SqlClient,
     Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
   >;
+  readonly turnReferences?: Layer.Layer<TurnReferences>;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
   readonly recoverOnStartup?: boolean;
@@ -353,6 +355,7 @@ export function layerWithRegistry<Error>(
       Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
     ),
     layerContinuationRequests,
+    options.turnReferences ?? Layer.succeed(TurnReferences, { forTurn: () => Effect.succeed("") }),
     RuntimePolicy.layerEnforcingCeiling.pipe(
       Layer.provide(
         scenario.runtimePolicyOverride === undefined

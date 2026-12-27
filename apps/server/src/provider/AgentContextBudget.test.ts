@@ -35,6 +35,11 @@ import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
 import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as Bws from "../secrets/BwsBlindProxy.ts";
+import * as PipelineKnowledge from "../pipeline/layer.ts";
+import { TurnReferences } from "../pipeline/references/context.ts";
+import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
+import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
@@ -291,7 +296,10 @@ const layerVcsStatusAndTasks = Layer.mergeAll(
   TaskFolders.layer,
 ).pipe(Layer.provideMerge(layerGitWorkflow));
 
-const layerRuntime = RuntimeLayer.layerProduction.pipe(Layer.provideMerge(layerVcsStatusAndTasks));
+const layerRuntime = RuntimeLayer.layerProduction.pipe(
+  Layer.provide(Layer.succeed(TurnReferences, { forTurn: () => Effect.succeed("") })),
+  Layer.provideMerge(layerVcsStatusAndTasks),
+);
 
 const layerPeerCore = Layer.mergeAll(PeerLinks.layer, HandoffGit.layer).pipe(
   Layer.provideMerge(layerRuntime),
@@ -313,6 +321,16 @@ const layerPeersAndHandoff = Layer.mergeAll(
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
+  Layer.provide(PipelineKnowledge.layerLive),
+  Layer.provide(WorkspaceFileSystem.layer),
+  Layer.provide(
+    KnownWorkspaces.layer.pipe(
+      Layer.provide(ProjectStore.layer),
+      Layer.provide(GitVcsDriver.layer),
+    ),
+  ),
+  Layer.provide(WorkspaceEntries.layer),
+  Layer.provide(WorkspacePaths.layer),
   Layer.provide(Bws.layer),
   Layer.provide(layerPeersAndHandoff),
 );
@@ -344,6 +362,29 @@ const codexAdditionalContext = () =>
     .join("");
 
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
+  it.effect("advertises only read-only reference tools and leaves confirmation to HTTP", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const registered = mcp.tools.map(({ tool }) => tool);
+      expect(
+        Object.fromEntries(
+          registered
+            .filter(({ name }) => name.startsWith("pipeline_ref_"))
+            .map(({ name, annotations }) => [name, annotations?.readOnlyHint]),
+        ),
+      ).toEqual({
+        pipeline_ref_resolve: true,
+        pipeline_ref_search: true,
+        pipeline_ref_backlinks: true,
+      });
+      expect(
+        registered.some(({ name }) =>
+          /confirm.*crystal|crystal.*confirm|confirmFormal/i.test(name),
+        ),
+      ).toBe(false);
+    }),
+  );
+
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
     "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",

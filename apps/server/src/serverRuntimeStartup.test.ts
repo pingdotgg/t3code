@@ -59,6 +59,7 @@ import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "./persistence/Sqlite.ts";
+import { TurnReferences } from "./pipeline/references/context.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -277,6 +278,7 @@ const layerStartupDependencies = (options: {
         McpProviderSessions.layer,
         McpSessionRegistryTestkit.layer,
         ProviderInstanceRegistry.layerEmpty,
+        Layer.succeed(TurnReferences, { forTurn: () => Effect.succeed("") }),
         CommandOutputHub.layer.pipe(
           Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
         ),

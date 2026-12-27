@@ -38,6 +38,8 @@ import {
 } from "../../questionAttachments";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope, AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { formatReferenceToken } from "@t3tools/shared/pipelineReferences";
+import { composerSearchQuery } from "@t3tools/client-runtime/composer-editor/trigger-continuation";
 import type {
   EnvironmentId,
   ProjectId,
@@ -1591,6 +1593,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    activeProjectId,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
@@ -2692,6 +2695,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    if (item.type === "reference") {
+      if (trigger.kind !== "path" || item.searchQuery !== composerSearchQuery(trigger)) return;
+      const replacement = `${formatReferenceToken(item.label, item.reference.uri)} `;
+      const rangeEnd = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, rangeEnd, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, rangeEnd),
+        })
+      )
+        setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;

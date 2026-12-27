@@ -248,6 +248,12 @@ const T3_MCP_TOOL_DEFINITIONS = {
   ),
   bws_list_secret_keys: tool(["List", "Listing", "Listed", "Bitwarden keys"], "secret-request"),
   bws_http_request: tool(["Send", "Sending", "Sent", "a Bitwarden HTTP request"], "secret-request"),
+  pipeline_ref_resolve: tool(
+    ["Resolve", "Resolving", "Resolved", "a Pipeline reference"],
+    "thread-read",
+  ),
+  pipeline_ref_search: tool(["Find", "Finding", "Found", "Pipeline references"], "thread-list"),
+  pipeline_ref_backlinks: tool(["Find", "Finding", "Found", "reference backlinks"], "thread-read"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),

@@ -20,6 +20,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
+import type { PipelineReferenceCandidate } from "@t3tools/contracts/pipelineKnowledge";
+import { ReferenceKindBadge } from "../knowledge/ReferenceKindBadge";
 import {
   memo,
   useEffect,
@@ -43,6 +45,14 @@ import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
+  | {
+      id: string;
+      type: "reference";
+      reference: PipelineReferenceCandidate;
+      searchQuery: string;
+      label: string;
+      description: string;
+    }
   | {
       id: string;
       type: "path";
@@ -424,6 +434,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             kind={skillSourceKind}
             showSkillSuffix={props.triggerKind === "skill"}
           />
+        ) : null}
+        {props.item.type === "reference" ? (
+          <ReferenceKindBadge kind={props.item.reference.kind} />
         ) : null}
       </span>
     </CommandItem>

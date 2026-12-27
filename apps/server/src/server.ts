@@ -111,6 +111,10 @@ import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as Bws from "./secrets/BwsBlindProxy.ts";
 import * as BwsHttp from "./secrets/bwsHttp.ts";
+import * as PipelineKnowledge from "./pipeline/layer.ts";
+import * as CrystalClerk from "./pipeline/crystal/clerk.ts";
+import * as PipelineKnowledgeHttp from "./pipeline/http.ts";
+import * as PipelineKnowledgeReactor from "./pipeline/PipelineKnowledgeReactor.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
@@ -892,7 +896,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ),
 ).pipe(
-  Layer.provideMerge(layerOrchestrationApplication),
+  Layer.provideMerge(
+    layerOrchestrationApplication.pipe(Layer.provideMerge(PipelineKnowledge.layerLive)),
+  ),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(Layer.merge(layerTaskFolders, LayoutCommandApprovalWrites.layer)),
@@ -1046,6 +1052,7 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
       Layer.provide(BwsHttp.layer),
+      Layer.provide(PipelineKnowledgeHttp.layer),
       Layer.provide(PreviewHttp.layer.pipe(Layer.provide(ThreadBrowser.layer))),
       Layer.provide(ProjectHttp.layer),
       Layer.provide(speechHttpApiLayer),
@@ -1516,6 +1523,7 @@ export const layerApplication = Layer.unwrap(
     const layerServerApplication = Layer.mergeAll(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
+      PipelineKnowledgeReactor.layer.pipe(Layer.provide(CrystalClerk.layer)),
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,

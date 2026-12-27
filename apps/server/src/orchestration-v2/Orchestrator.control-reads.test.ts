@@ -42,7 +42,9 @@ import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
+import { formatReferenceToken } from "@t3tools/shared/pipelineReferences";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { TurnReferences } from "../pipeline/references/context.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -4724,6 +4726,70 @@ const forkSourceThread = Effect.fn(function* () {
       json_set(payload_json, '$.id', 'failed-' || i, '$.ordinal', ordinal + i, '$.status', 'failed')
     FROM copies, orchestration_v2_projection_runs WHERE run_id = ${run.id}`;
   return { threadId, run };
+});
+
+it.effect("prepends reference context at the provider boundary of an ordinary turn", () => {
+  const uri = "pipeline://bws/BILLING_KEY";
+  const prompt = `Use ${formatReferenceToken("Billing", uri)}.`;
+  const context = [
+    "<referenced_objects>",
+    "Referenced in this turn",
+    `- ${uri} (key: BILLING_KEY); note: Fixture metadata`,
+    "</referenced_objects>",
+  ].join("\n");
+  let delivered = "";
+  const captureAdapter: typeof adapter = {
+    ...liveSessionAdapter,
+    openSession: (input) =>
+      liveSessionAdapter.openSession(input).pipe(
+        Effect.map((session) => ({
+          ...session,
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          startTurn: (turn) =>
+            Effect.sync(() => {
+              delivered = turn.message.text;
+            }),
+        })),
+      ),
+  };
+  const references = Layer.succeed(TurnReferences, {
+    forTurn: ({ text, scope }) =>
+      Effect.sync(() => {
+        assert.equal(text, prompt);
+        assert.isTrue(scope.canReadBws);
+        return context;
+      }),
+  });
+  const layer = Layer.merge(
+    layerDatabase,
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "pipeline-reference-prompt" },
+      ProviderAdapterRegistry.layerSingle(captureAdapter),
+      { databaseLayer: layerDatabase, runEffectWorker: false, turnReferences: references },
+    ),
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sql = yield* SqlClient.SqlClient;
+    const { threadId } = yield* forkSourceThread();
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}`;
+    const messageId = MessageId.make("message:reference-prompt");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-reference-prompt"),
+      threadId,
+      messageId,
+      text: prompt,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+    assert.equal(delivered, `${context}\n\nUser message:\n${prompt}`);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.equal(projection.messages.find(({ id }) => id === messageId)?.text, prompt);
+  }).pipe(Effect.provide(layer));
 });
 
 it.effect.each<{

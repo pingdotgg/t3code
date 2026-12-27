@@ -16,6 +16,8 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { parsePickerQuery } from "@t3tools/shared/pipelineReferences";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -57,6 +59,8 @@ import {
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
 import { threadOpens } from "~/state/threadOpens";
+import { pipelineKnowledge } from "~/state/pipelineKnowledge";
+import { useEnvironmentScope } from "~/state/session";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -78,6 +82,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  activeProjectId,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -101,6 +106,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly activeProjectId: ProjectId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -141,12 +147,33 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-  const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
+  const referenceKind = parsePickerQuery(pathTriggerQuery).kind;
+  const showWorkspaceMatches = isPathTrigger && referenceKind === null;
+  const canSearchReferences = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const referenceQuery =
+    isPathTrigger && canSearchReferences && questionAttachmentTarget === null
+      ? pathTriggerQuery.slice(0, 200)
+      : null;
+  const settledReferenceQuery = useDebouncedValue(referenceQuery, 120);
+  const referenceResults = useEnvironmentQuery(
+    referenceQuery !== null && settledReferenceQuery === referenceQuery
+      ? pipelineKnowledge.search({
+          environmentId,
+          input: {
+            q: referenceQuery,
+            ...(activeThreadId ? { threadId: activeThreadId } : {}),
+            ...(activeProjectId ? { projectId: activeProjectId } : {}),
+          },
+        })
+      : null,
+  );
+  const referencesPending = referenceQuery !== settledReferenceQuery || referenceResults.isPending;
+  const environmentThreadShells = useVisibleThreadShells(showWorkspaceMatches);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   const { isPending: isThreadSearchPending } = useThreadSearch(
-    isPathTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
+    showWorkspaceMatches ? [environmentId, ...linkedEnvironments.keys()] : [],
     pathTriggerQuery,
     { titlesOnly: true },
   );
@@ -157,8 +184,8 @@ export function useComposerMenuItems({
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
-      cwd: isPathTrigger ? gitCwd : null,
-      query: isPathTrigger ? pathTriggerQuery : null,
+      cwd: showWorkspaceMatches ? gitCwd : null,
+      query: showWorkspaceMatches ? pathTriggerQuery : null,
     },
     messages,
   );
@@ -229,6 +256,15 @@ export function useComposerMenuItems({
   const results = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      const references: ComposerCommandItem[] = (referenceResults.data ?? []).map((reference) => ({
+        id: reference.uri,
+        type: "reference",
+        reference,
+        searchQuery: pathTriggerQuery,
+        label: reference.title,
+        description: reference.subtitle ?? "",
+      }));
+      if (!showWorkspaceMatches) return references;
       return [
         ...matchComposerThreadItems(
           {
@@ -259,6 +295,7 @@ export function useComposerMenuItems({
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
           query: pathTriggerQuery,
         }),
+        ...references,
         ...matchComposerProjectItems({
           projects,
           environmentId,
@@ -475,13 +512,16 @@ export function useComposerMenuItems({
     }
     return [];
   })();
-  const { items, trigger: settledTrigger } = settleComposerSearch({
-    trigger: composerTrigger,
-    results,
-    isPending: workspaceEntries.isPending || isThreadSearchPending,
-  });
+  const { items, trigger: settledTrigger } =
+    referenceKind !== null
+      ? { items: results, trigger: composerTrigger }
+      : settleComposerSearch({
+          trigger: composerTrigger,
+          results,
+          isPending: workspaceEntries.isPending || isThreadSearchPending || referencesPending,
+        });
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" && (workspaceEntries.isPending || referencesPending)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&
@@ -509,6 +549,7 @@ export function useComposerMenuItems({
         ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
         : gt`No pull requests found in this repository.`;
     }
+    if (referenceKind !== null) return gt`No matching references.`;
     return composerTriggerKind === "path"
       ? gt`No matching files or folders.`
       : gt`No matching command.`;

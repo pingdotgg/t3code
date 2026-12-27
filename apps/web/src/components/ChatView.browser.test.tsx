@@ -28,6 +28,15 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  CrystalAction,
+  CrystalConfirm,
+  ScratchCapture,
+  type Crystal,
+  type PipelineGraph,
+  type ScratchItem,
+} from "@t3tools/contracts/pipelineKnowledge";
+import { CHECKLIST_SPECS } from "@t3tools/shared/crystalChecklist";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -44,7 +53,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -2009,4 +2018,394 @@ it("attaches a newly verified Bitwarden key without sending its value or a file 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("NEW_KEY");
   expect(verifiedKeys).toEqual([{ key: "NEW_KEY", provider: "bws" }]);
   expect(attachedReferences).toEqual([{ threadId: thread.id, reference: bwsReference }]);
+});
+
+describe("Wave B Knowledge", () => {
+  const json = (value: unknown) => Response.json(value);
+  const decodeAction = Schema.decodeUnknownSync(CrystalAction);
+  const decodeConfirm = Schema.decodeUnknownSync(CrystalConfirm);
+  const decodeCapture = Schema.decodeUnknownSync(ScratchCapture);
+  const timestamp = "2026-12-28T00:00:00.000Z";
+  const key = "pipeline://bws/BILLING_KEY";
+  const thread = threadWithHistory("knowledge-mentions", 0);
+
+  async function openKnowledge() {
+    await page.getByRole("button", { name: "Toggle right panel", exact: true }).click();
+    const launcher = page.getByText("Open a surface", { exact: true });
+    await expect.element(launcher).toBeVisible();
+    await page.getByText("Knowledge", { exact: true }).click();
+    await expect.element(page.getByRole("region", { name: "Knowledge" })).toBeVisible();
+  }
+
+  it("searches typed Pipeline prefixes and inserts a canonical token in the real composer", async () => {
+    const queries = new Set<string>();
+    const fixtures = [
+      { uri: key, kind: "bws", title: "BILLING_KEY", subtitle: "Billing integration" },
+      { uri: "pipeline://file/repo/src/index.ts", kind: "file", title: "src/index.ts" },
+      { uri: "pipeline://feishu/123", kind: "feishu", title: "123" },
+    ] as const;
+    using _environment = installFakeEnvironment([thread], {
+      serveShellOverHttp: true,
+      httpResponse(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/api/observability/v1/traces")
+          return new Response(null, { status: 204 });
+        if (url.pathname !== "/api/pipeline/references/search") return;
+        const q = url.searchParams.get("q") ?? "";
+        queries.add(q);
+        const list = q.startsWith("file:")
+          ? [fixtures[1]]
+          : q.startsWith("飞书")
+            ? [fixtures[2]]
+            : [fixtures[0]];
+        return json(
+          list.map((row) => ({ ...row, score: 100, updatedAt: timestamp, backlinkCount: 0 })),
+        );
+      },
+    });
+    await page.viewport(1400, 900);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    const editor = page.getByTestId("composer-editor");
+    await editor.click();
+    await cdp().send("Input.insertText", { text: "@bws:BILLING" });
+    await page.getByRole("option", { name: /BILLING_KEY.*BWS key/ }).click();
+    const draft = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    expect(readComposerDraftPrompt(draft)).toContain(`@[BILLING_KEY](${key})`);
+    await cdp().send("Input.insertText", { text: "@file:index" });
+    await page.getByRole("option", { name: /src\/index.ts.*File/ }).click();
+    expect(readComposerDraftPrompt(draft)).toContain(
+      "@[src/index.ts](pipeline://file/repo/src/index.ts)",
+    );
+    await cdp().send("Input.insertText", { text: "@飞书:123" });
+    await page.getByRole("option", { name: /123.*Feishu/ }).click();
+    expect(readComposerDraftPrompt(draft)).toContain("@[123](pipeline://feishu/123)");
+    expect([...queries]).toEqual(expect.arrayContaining(["bws:BILLING", "file:index", "飞书:123"]));
+  });
+
+  it("opens Knowledge from the panel launcher, moves a seed, and confirms an edited checklist", async () => {
+    const thread = threadWithHistory("knowledge-crystal", 0);
+    let crystal: Crystal | undefined;
+    let version = 0;
+    let confirmation: typeof CrystalConfirm.Type | null = null;
+    const material = {
+      id: 1,
+      ref: { kind: "turn", threadId: thread.id, anchorId: "user-1" },
+      source: "user",
+      preview: "definition: Quartz index",
+    };
+    using _environment = installFakeEnvironment([thread], {
+      serveShellOverHttp: true,
+      httpResponse(request) {
+        const url = new URL(request.url);
+        if (url.pathname === "/api/observability/v1/traces")
+          return new Response(null, { status: 204 });
+        const path = url.pathname;
+        if (path === "/api/pipeline/crystal/overview")
+          return json({
+            contourCount: 2,
+            slots: crystal?.slot ? [crystal] : [],
+            backpack: crystal?.stage === "candidate" && crystal.slot === null ? [crystal] : [],
+            formal: crystal?.stage === "formal" ? [crystal] : [],
+          });
+        if (path === "/api/pipeline/crystal/cry_seed" && crystal)
+          return json({
+            crystal,
+            materials: [material],
+            validation: { ready: false, missing: [], conflicted: [] },
+            related: [{ id: "cry_related", name: "Related Quartz", stage: "candidate", shared: 1 }],
+          });
+        if (path === "/api/pipeline/crystal/actions")
+          return (async () => {
+            const action = decodeAction(await request.json());
+            const updatedAt = `2026-12-28T00:00:0${++version}.000Z`;
+            if (action.action === "createSeed") {
+              crystal = {
+                id: "cry_seed",
+                name: action.name,
+                origin: "seed",
+                stage: "candidate",
+                type: null,
+                slot: 1,
+                dormant: false,
+                notified: false,
+                checklist: {},
+                createdAt: timestamp,
+                updatedAt,
+                formalAt: null,
+              };
+            } else if (crystal) {
+              if (action.action === "setSlot")
+                crystal = {
+                  ...crystal,
+                  slot: action.slot,
+                  dormant: action.slot === null,
+                  updatedAt,
+                };
+              if (action.action === "setType")
+                crystal = { ...crystal, type: action.type, updatedAt };
+              if (action.action === "saveChecklist")
+                crystal = { ...crystal, checklist: action.checklist, updatedAt };
+              if (action.action === "prefill")
+                crystal = {
+                  ...crystal,
+                  updatedAt,
+                  checklist: Object.fromEntries(
+                    CHECKLIST_SPECS.concept.map((field) => [
+                      field,
+                      {
+                        value: field === "definition" ? "Quartz index" : field,
+                        sources: ["turn:user-1"],
+                      },
+                    ]),
+                  ),
+                };
+            }
+            return json({ id: "cry_seed" });
+          })();
+        if (path === "/api/pipeline/crystal/cry_seed/confirm" && crystal) {
+          const candidate = crystal;
+          return (async () => {
+            confirmation = decodeConfirm(await request.json());
+            crystal = {
+              ...candidate,
+              checklist: confirmation.checklist ?? {},
+              slot: null,
+              stage: "formal",
+              formalAt: timestamp,
+              updatedAt: "2026-12-28T00:01:00.000Z",
+            };
+            return json(crystal);
+          })();
+        }
+      },
+    });
+    await page.viewport(1400, 900);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await openKnowledge();
+    await expect.element(page.getByText("Contours 2", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Slot 3", { exact: true })).toBeVisible();
+    await page.getByRole("textbox", { name: "Seed name" }).fill("Quartz");
+    await page.getByRole("button", { name: "Plant seed", exact: true }).click();
+    await page.getByRole("button", { name: "Move Quartz to backpack" }).click();
+    await expect.element(page.getByText("Dormant", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Activate", exact: true }).click();
+    const type = page.getByRole("combobox", { name: "Checklist type" });
+    await type.click();
+    await page.getByRole("option", { name: "Concept", exact: true }).click();
+    const confirm = page.getByRole("button", { name: "Confirm Formal" });
+    await expect.element(confirm).toBeDisabled();
+    await page.getByRole("button", { name: "Prefill", exact: true }).click();
+    await expect
+      .element(page.getByRole("textbox", { name: "Definition", exact: true }))
+      .toHaveValue("Quartz index");
+    await expect.element(page.getByText("turn:user-1", { exact: true }).first()).toBeVisible();
+    await page.getByRole("textbox", { name: "Sources for Definition", exact: true }).click();
+    await userEvent.keyboard("{Tab} ");
+    await expect.element(confirm).toBeDisabled();
+    await expect
+      .element(page.getByText("Resolve flagged conflicts before confirming."))
+      .toBeVisible();
+    await userEvent.keyboard(" ");
+    await page
+      .getByRole("textbox", { name: "Definition", exact: true })
+      .fill("Quartz index and pointers");
+    await confirm.click();
+    await expect.element(page.getByRole("button", { name: "Insert @", exact: true })).toBeVisible();
+    expect(confirmation).toMatchObject({
+      checklist: { definition: { value: "Quartz index and pointers", sources: ["turn:user-1"] } },
+    });
+    await expect
+      .element(page.getByRole("button", { name: /Related Quartz.*1 shared/ }))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Insert @", exact: true }).click();
+    expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toContain(
+      "@[Quartz](pipeline://crystal/cry_seed)",
+    );
+  });
+
+  it("re-centers the SVG and adds or removes a manual edge while keeping highlighted backlink context", async () => {
+    const thread = threadWithHistory("knowledge-graph", 0);
+    const origin = `pipeline://thread/${thread.id}`;
+    const snippet = "pipeline://snippet/snp_fixture";
+    const neighbor = "pipeline://thread/knowledge-source";
+    let linked = false;
+    const requested: string[] = [];
+    const baseEdge = {
+      fromUri: neighbor,
+      toUri: key,
+      toKind: "bws",
+      source: "message",
+      threadId: "knowledge-source",
+      messageId: "source-msg",
+      role: "user",
+      label: "Billing",
+      createdAt: timestamp,
+    } as const;
+    using _environment = installFakeEnvironment(
+      [thread, threadWithHistory("knowledge-source", 0)],
+      {
+        serveShellOverHttp: true,
+        httpResponse(request) {
+          const url = new URL(request.url);
+          if (url.pathname === "/api/observability/v1/traces")
+            return new Response(null, { status: 204 });
+          if (url.pathname === "/api/pipeline/references/search")
+            return json([
+              {
+                uri: snippet,
+                kind: "snippet",
+                title: "Decision",
+                score: 100,
+                updatedAt: timestamp,
+                backlinkCount: 0,
+              },
+            ]);
+          if (url.pathname === "/api/pipeline/references/links") {
+            linked = request.method === "POST";
+            return new Response(null, { status: 204 });
+          }
+          if (url.pathname === "/api/pipeline/references/graph") {
+            const uri = url.searchParams.get("uri");
+            requested.push(uri ?? "");
+            const manual = {
+              ...baseEdge,
+              source: "manual",
+              threadId: null,
+              messageId: null,
+              role: null,
+              fromUri: key,
+              toUri: snippet,
+              toKind: "snippet",
+              label: null,
+            } as const;
+            return json({
+              nodes: [
+                { uri: origin, kind: "thread", title: "Conversation", summary: "", exists: true },
+                {
+                  uri: key,
+                  kind: "bws",
+                  title: "BILLING_KEY",
+                  summary: "Billing integration",
+                  exists: true,
+                },
+                {
+                  uri: neighbor,
+                  kind: "thread",
+                  title: "Earlier thread",
+                  summary: "",
+                  exists: true,
+                },
+                ...(linked
+                  ? [
+                      {
+                        uri: snippet,
+                        kind: "snippet",
+                        title: "Decision",
+                        summary: "",
+                        exists: true,
+                      } as const,
+                    ]
+                  : []),
+              ],
+              edges: [baseEdge, ...(linked ? [manual] : [])],
+              backlinks:
+                uri === key
+                  ? [
+                      {
+                        ...baseEdge,
+                        threadTitle: "Earlier thread",
+                        excerpt: { before: "Use ", match: "@Billing", after: " here." },
+                      },
+                    ]
+                  : [],
+              outlinks: linked ? [manual] : [],
+            } satisfies typeof PipelineGraph.Type);
+          }
+          if (url.pathname === "/api/pipeline/crystal/overview")
+            return json({ contourCount: 0, slots: [], backpack: [], formal: [] });
+        },
+      },
+    );
+    await page.viewport(1400, 900);
+    await using app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await openKnowledge();
+    await page.getByRole("button", { name: "Reference graph", exact: true }).click();
+    await page
+      .getByRole("group", { name: "Reference neighborhood" })
+      .getByRole("button", { name: "BILLING_KEY" })
+      .click();
+    await expect.element(page.getByRole("link", { name: "Earlier thread" })).toBeVisible();
+    expect(requested).toContain(key);
+    await expect.element(page.getByText("@Billing", { exact: true })).toBeVisible();
+    expect(page.getByText("@Billing", { exact: true }).element().tagName).toBe("MARK");
+    await page.getByRole("button", { name: "Manual link", exact: true }).click();
+    await page.getByRole("textbox", { name: "Link target" }).fill(snippet);
+    await page.getByRole("button", { name: "Link", exact: true }).click();
+    const unlink = page.getByRole("button", { name: "Remove manual link", exact: true });
+    await expect.element(unlink).toBeVisible();
+    await unlink.click();
+    await expect.element(unlink).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("link", { name: "Earlier thread" }));
+    expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/knowledge-source`);
+  });
+
+  it("shows a cited expiring scratch card, inserts it, and promotes it to a snippet", async () => {
+    const thread = threadWithHistory("knowledge-scratch", 0);
+    let item: ScratchItem | null = null;
+    const uri = "pipeline://scratch/scr_fixture";
+    const snippet = "pipeline://snippet/snp_fixture";
+    using _environment = installFakeEnvironment([thread], {
+      serveShellOverHttp: true,
+      httpResponse(request) {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/api/observability/v1/traces") return new Response(null, { status: 204 });
+        if (pathname === "/api/pipeline/crystal/overview")
+          return json({ contourCount: 0, slots: [], backpack: [], formal: [] });
+        if (pathname === "/api/pipeline/references/scratch") {
+          if (request.method === "GET") return json(item ? [item] : []);
+          return (async () => {
+            const capture = decodeCapture(await request.json());
+            item = {
+              id: "scr_fixture",
+              uri,
+              threadId: thread.id,
+              content: capture.content,
+              label: "Scratch proof",
+              sourceUri: null,
+              sourceKind: "text",
+              promotedUri: null,
+              createdAt: "2026-12-27T23:32:00.000Z",
+              expiresAt: "2026-12-28T00:02:00.000Z",
+              isCited: true,
+              status: "expiring_soon",
+            };
+            return json(item);
+          })();
+        }
+        if (pathname === "/api/pipeline/references/scratch/scr_fixture/promote" && item) {
+          item = { ...item, promotedUri: snippet };
+          return json({ uri: snippet });
+        }
+      },
+    });
+    await page.viewport(1400, 900);
+    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await openKnowledge();
+    using _clock = fakeTimers({ now: new Date(timestamp) });
+    await page.getByRole("button", { name: "Scratch tray", exact: true }).click();
+    await page.getByRole("textbox", { name: "Scratch content" }).fill("Evidence for the meeting");
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await expect.element(page.getByText("Cited", { exact: true })).toBeVisible();
+    const expiry = page.getByText("2m", { exact: true });
+    await expect.element(expiry).toHaveClass(/text-warning-foreground/);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await expect.element(page.getByText("1m", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Insert @", exact: true }).click();
+    const draft = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    expect(readComposerDraftPrompt(draft)).toContain(`@[Scratch proof](${uri})`);
+    await page.getByRole("button", { name: "Promote to snippet", exact: true }).click();
+    await expect.element(page.getByText("Kept", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Insert @", exact: true }).click();
+    expect(readComposerDraftPrompt(draft)).toContain(`@[Scratch proof](${snippet})`);
+  });
 });
