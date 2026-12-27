@@ -284,6 +284,7 @@ export type AcpRegistryLogoutResult = typeof AcpRegistryLogoutResult.Type;
 export const AcpRegistryProbeModel = Schema.Struct({
   id: AcpRegistryProbeText,
   name: AcpRegistryProbeText,
+  subProvider: Schema.optionalKey(AcpRegistryProbeText),
   description: AcpRegistryProbeDescription,
   // The reasoning control the agent advertises for this model; null when it has none.
   reasoningEffort: Schema.optionalKey(Schema.NullOr(ProviderOptionDescriptor)),

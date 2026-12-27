@@ -13,6 +13,7 @@ import { getProviderOptionDescriptors } from "@t3tools/shared/model";
 export type ModelOption = {
   readonly key: string;
   readonly label: string;
+  readonly subProvider?: string;
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
@@ -153,6 +154,7 @@ function computeModelOptions(
       options.set(key, {
         key,
         label: model.name,
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
         shortName:
           resolveModelShortName(
             model,

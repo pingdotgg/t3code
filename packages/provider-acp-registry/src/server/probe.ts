@@ -110,6 +110,7 @@ function normalizedModel(id: string, candidate: AcpRegistryProbeModel): AcpRegis
   return {
     id,
     name: boundedText(candidate.name, MAX_NAME_LENGTH) || id,
+    ...(candidate.subProvider ? { subProvider: candidate.subProvider } : {}),
     description:
       candidate.description === null
         ? null
@@ -218,7 +219,7 @@ export function acpRegistryLiveCatalogKey(
 ): string {
   if (configuration.models.length === 0) return "";
   return `${configuration.modelsFromModelSelect ? "select" : "list"}:${configuration.models
-    .map((model) => `${model.id}\0${model.name}`)
+    .map((model) => `${model.id}\0${model.name}\0${model.subProvider ?? ""}`)
     .join("\u001f")}`;
 }
 
@@ -237,11 +238,16 @@ export function normalizeAcpRegistryLiveConfiguration(
           name: model.name,
           description: model.description ?? null,
         }))
-      : flattenSelectChoices(modelOption.options).map((model) => ({
-          id: model.value,
-          name: model.name,
-          description: model.description ?? null,
-        }));
+      : modelOption.options.flatMap((entry) => {
+          const grouped = "options" in entry;
+          const subProvider = grouped ? boundedText(entry.name, MAX_NAME_LENGTH) : "";
+          return (grouped ? entry.options : [entry]).map((model) => ({
+            id: model.value,
+            name: model.name,
+            ...(subProvider ? { subProvider } : {}),
+            description: model.description ?? null,
+          }));
+        });
   const boundedCurrentModelId =
     currentModelId === undefined
       ? null
