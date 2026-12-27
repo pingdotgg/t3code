@@ -32,6 +32,7 @@ import {
   HighlightFindMatches,
   LockSelectionDuringTimelineDrag,
   TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+  TitleWhenCutOff,
   TrackTimelineNavigation,
 } from "./mounts.ts";
 
@@ -603,4 +604,39 @@ it.live(
           .toBe(true),
       );
     }),
+);
+
+/** A cut-off project name, which a button renames. */
+const CutOffNameHost = Html.component({
+  name: "CutOffNameHost",
+  model: Schema.String,
+  message: Schema.String,
+}).make({
+  init: () => "A project with a long name",
+  update: ($, name) => $.set(name),
+  view: (h, name) =>
+    h.div.children(
+      h.button.on("click", "A renamed project with a long name").children("Rename"),
+      h.span
+        .style({ display: "block", width: "40px", overflow: "hidden", whiteSpace: "nowrap" })
+        .attr("data-test-name", "")
+        .onMount(TitleWhenCutOff({ text: name }))
+        .children(name),
+    ),
+});
+
+it.live("a renamed project's cut-off name shows its new name on hover, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (container) => Effect.sync(() => container.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(CutOffNameHost, {}, container));
+    const title = () => container.querySelector("[data-test-name]")?.getAttribute("title");
+    yield* Effect.promise(() => expectBrowser.poll(title).toBe("A project with a long name"));
+    container.querySelector("button")!.click();
+    yield* Effect.promise(() =>
+      expectBrowser.poll(title).toBe("A renamed project with a long name"),
+    );
+  }).pipe(Effect.scoped),
 );

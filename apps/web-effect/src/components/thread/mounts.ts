@@ -1023,21 +1023,32 @@ export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: 
 export const TitleWhenCutOff = Mount.make(
   "TitleWhenCutOff",
   { args: { text: Schema.String } },
-  (node: HTMLElement, { text }) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const measure = () => {
-          if (node.scrollWidth > node.clientWidth) node.setAttribute("title", text);
-          else node.removeAttribute("title");
-        };
-        measure();
-        if (typeof ResizeObserver === "undefined") return null;
-        const resize = new ResizeObserver(measure);
-        resize.observe(node);
-        return resize;
-      }),
-      (resize) => Effect.sync(() => resize?.disconnect()),
-    ).pipe(Effect.as(Component.noop)),
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      let text = initial.text;
+      const measure = () => {
+        if (node.scrollWidth > node.clientWidth) node.setAttribute("title", text);
+        else node.removeAttribute("title");
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          measure();
+          if (typeof ResizeObserver === "undefined") return null;
+          const resize = new ResizeObserver(measure);
+          resize.observe(node);
+          return resize;
+        }),
+        (resize) => Effect.sync(() => resize?.disconnect()),
+      );
+      // A renamed name keeps its node, so it is measured again with the new text.
+      yield* Stream.runForEach(changes, (args) =>
+        Effect.sync(() => {
+          text = args.text;
+          measure();
+        }),
+      );
+      return Component.noop;
+    }),
 );
 
 /**
