@@ -4399,7 +4399,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   : yield* resolvePromptPayload(
                       /\p{Sc}/u.test(history)
                         ? history +
-                            piUserMessageMark(history.length) +
+                            piUserMessageMark(input.threadId) +
                             turnInput.message.text.slice(history.length)
                         : turnInput.message.text,
                       turnInput.message.attachments,

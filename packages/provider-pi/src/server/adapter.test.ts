@@ -2121,9 +2121,7 @@ describe("PiAdapter", () => {
         const prompt = yield* fake.takeRequest("prompt");
         assert.equal(
           prompt["message"],
-          listed
-            ? "/git/hello WORLD"
-            : `${history}${piUserMessageMark(history.length)}/git/hello WORLD`,
+          listed ? "/git/hello WORLD" : `${history}${piUserMessageMark(THREAD_ID)}/git/hello WORLD`,
         );
         assert.deepEqual(steps, [listed ? "bare" : "context"]);
         assert.equal(

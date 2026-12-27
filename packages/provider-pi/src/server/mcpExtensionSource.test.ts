@@ -64,7 +64,10 @@ async function loadHooks(
   const handlers = new Map<string, unknown>();
   await mcpExtensionScript.runInNewContext({
     process: {
-      env: toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {},
+      env: {
+        T3CODE_THREAD_ID: "thread-1",
+        ...(toolPolicy ? { T3_PI_RUNTIME_MODE: toolPolicy.mode } : {}),
+      },
       argv,
       platform: NodePath.sep === "\\" ? "win32" : "posix",
       cwd: () => toolPolicy?.cwd,
@@ -1014,17 +1017,19 @@ describe("Pi skill references", () => {
       assert.include(bold?.text ?? "", "BETA_INSTRUCTIONS");
       const history = "User: $alpha\n\nUser message:\n";
       const handedOff = await hook(
-        { text: `${history}${piUserMessageMark(history.length)}Use $beta ${piUserMessageMark(0)}` },
+        { text: `${history}${piUserMessageMark("thread-1")}Use $beta ${piUserMessageMark("11")}` },
         { ui: { notify: assert.fail } },
       );
-      assert.isTrue(handedOff?.text.startsWith(`${history}Use $beta ${piUserMessageMark(0)}\n\n`));
+      assert.isTrue(
+        handedOff?.text.startsWith(`${history}Use $beta ${piUserMessageMark("11")}\n\n`),
+      );
       assert.include(handedOff?.text ?? "", "BETA_INSTRUCTIONS");
       assert.notInclude(handedOff?.text ?? "", "ALPHA_INSTRUCTIONS");
       const unmentioned = await hook(
-        { text: `${history}${piUserMessageMark(history.length)}Hello` },
+        { text: `Note: ${history}${piUserMessageMark("thread-1")}Hello` },
         { ui: { notify: assert.fail } },
       );
-      assert.equal(unmentioned?.text, `${history}Hello`);
+      assert.equal(unmentioned?.text, `Note: ${history}Hello`);
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }
