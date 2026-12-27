@@ -75,7 +75,6 @@ import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
-  withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
@@ -1267,11 +1266,7 @@ function ChatsContent() {
     [providersByEnvironmentId],
   );
   const threadRowLayout = useMemo(
-    () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
-      ),
+    () => resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
     [preferences.threadRowLayout],
   );
   const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, focused);

@@ -2,6 +2,10 @@
 
 Use the composer to send prompts, attach files, reference threads or pull requests, invoke skills, and steer or queue follow-ups.
 
+## Start Codex while drafting
+
+Enable **Pre-warm draft sessions** in **Settings → Labs** to start Codex when you type in a new local draft. The draft text stays in the composer until you send it. An unused session closes after a minute.
+
 ## Limits and large pastes
 
 - **Message length**: Up to 120,000 characters.

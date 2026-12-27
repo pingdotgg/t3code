@@ -3,6 +3,9 @@ import {
   type ThreadGroupDestination,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { terminalEnvironment } from "../../state/terminal";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -2373,7 +2376,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     : muteTitle
       ? rowAppearance.mutedForegroundClassName
       : rowAppearance.foregroundClassName;
+  const canReadTerminal = useEnvironmentScope(thread.environmentId, AuthTerminalReadScope);
+  const terminalMarker = useAtomValue(
+    terminalEnvironment.activeThreads(canReadTerminal ? thread.environmentId : null),
+    (active) => active.get(thread.id),
+  );
   const rowItemContent: ThreadRowItemContent = {
+    terminalMarker,
     environmentId: thread.environmentId,
     title: thread.title,
     titleClassName: cn(
@@ -2816,6 +2825,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           {showsSlimIssues
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent, m)
             : null}
+          {terminalMarker && !rowLayout.hidden.some((token) => token.id === "terminals") ? (
+            <Text className="font-mono text-xs text-adaptive-sky-600-400">{terminalMarker}</Text>
+          ) : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {inFolder && statusNode ? (
             fadeCard ? (
@@ -2955,6 +2967,7 @@ export function useThreadRowMetrics() {
 
 /** What a thread row shows for each layout item, so the list and the settings preview match. */
 export interface ThreadRowItemContent {
+  readonly terminalMarker?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
@@ -3226,7 +3239,11 @@ export function threadRowItemNode(
     case "spacer":
       return <View className="flex-1" />;
     case "terminals":
-      return null;
+      return content.terminalMarker ? (
+        <Text className="font-mono text-xs text-adaptive-sky-600-400">
+          {content.terminalMarker}
+        </Text>
+      ) : null;
   }
 }
 

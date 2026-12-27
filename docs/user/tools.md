@@ -84,11 +84,13 @@ in multiple pages start with every session because the next page can depend on t
 After 15 minutes, or longer if the server requests it, the next session that uses the server
 refreshes the list in the background. If the tool list is empty, more than four hours old,
 or the server reported a change and never sent a new list, the next session starts the server
-to get a new list. Each session has its own process, so the server can ask for consent again
-when it starts. If a connected server exits, the next call starts a new process. If startup
+to get a new list. Agents using the gateway's shared command relay use one process when the
+command, arguments, working directory and environment match. They share any state the server
+keeps in that process. Claude's own launch path and servers set to **Start with every session**
+still use separate processes. If a connected server exits, the next call starts a new process. If startup
 fails, open the command palette and select **Restart agent session**, or start a new thread.
 
-A server stops soon after the agent that used it disconnects, or after about ten minutes if T3 Code
+A server stops soon after its last client disconnects, or after about ten minutes if T3 Code
 can't tell, and starts again on the next call. Changing or switching off a server stops it in open sessions too;
 restart the agent session to use a changed one.
 An OpenCode 2 server set by URL starts command servers itself, with every session, and Codex starts

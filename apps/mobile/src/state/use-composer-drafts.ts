@@ -2570,6 +2570,12 @@ export function useComposerDraftSettings(draftKey: string | null): ComposerDraft
   return settings;
 }
 
+export function useDraftHasText(draftKey: string | null) {
+  return useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM, (draft) =>
+    Boolean(draft.text.trim()),
+  );
+}
+
 export function useComposerDraft(draftKey: string | null): ComposerDraft {
   const draft = useAtomValue(draftKey ? composerDraftAtom(draftKey) : EMPTY_DRAFT_ATOM);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts loading persisted composer drafts from native storage on first use

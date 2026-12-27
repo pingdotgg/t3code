@@ -1,3 +1,4 @@
+import { TerminalManager } from "../terminal/Manager.ts";
 import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -16,6 +17,8 @@ import {
 import {
   type SubagentRequestAwareness,
   projectThreadAwarenessV2,
+  terminalActivityByThread,
+  type ProjectThreadAwarenessV2Input,
   subagentUserWait,
   turnItemCanChangeUserWait,
 } from "@t3tools/shared/agentAwareness";
@@ -36,7 +39,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -69,6 +72,8 @@ export class AgentAwarenessRelay extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/relay/AgentAwarenessRelay") {}
+
+const isThreadId = Schema.is(ThreadId);
 
 function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
   return event.threadId;
@@ -345,6 +350,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
+  readonly terminalActivity?: ProjectThreadAwarenessV2Input["terminalActivity"];
   readonly pendingSubagentRequest: SubagentWait | null;
 }): {
   readonly projectId: string | null;
@@ -377,6 +383,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     environmentId: input.environmentId,
     project: input.project.value,
     thread: input.thread.value,
+    terminalActivity: input.terminalActivity,
   };
   const state = projectThreadAwarenessV2({
     ...awarenessInput,
@@ -389,7 +396,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   const subagentWait = childDrivesWait ? input.pendingSubagentRequest : null;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
+    state: (
+      input.terminalActivity &&
+      state?.phase === "completed" &&
+      state.updatedAt === input.terminalActivity.updatedAt
+        ? isSnoozed(input.thread.value, Date.parse(state.updatedAt))
+        : snoozedCompletion(input.thread.value, state)
+    )
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait,
@@ -468,6 +481,8 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const scope = yield* Effect.scope;
+  const terminalManager = yield* Effect.serviceOption(TerminalManager);
+  let activities = terminalActivityByThread([]);
   const startedAt = (yield* DateTime.now).epochMilliseconds;
   const catchUpRequests = yield* Queue.dropping<void>(1);
   const catchUpIdle = yield* Latch.make(true);
@@ -750,6 +765,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       environmentId,
       thread,
       project,
+      terminalActivity: activities.get(threadId),
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
     const publishIdentity = agentAwarenessPublishIdentity(
@@ -1240,6 +1256,25 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           ),
         ),
       );
+      if (Option.isSome(terminalManager)) {
+        const terminals = terminalManager.value;
+        const unsubscribe = yield* terminals.subscribeMetadata(
+          Effect.fn("AgentAwarenessRelay.terminal")(function* (event) {
+            const next = terminalActivityByThread(
+              event.type === "snapshot" ? event.terminals : yield* terminals.listMetadata,
+            );
+            const previous = activities;
+            activities = next;
+            for (const id of new Set([...previous.keys(), ...next.keys()])) {
+              const current = next.get(id);
+              if (current?.phase === previous.get(id)?.phase || !isThreadId(id)) continue;
+              if (event.type === "snapshot" && current?.phase === "completed") continue;
+              yield* enqueueThreadPublish(id);
+            }
+          }),
+        );
+        yield* Scope.addFinalizer(scope, Effect.sync(unsubscribe));
+      }
       const isForegroundItem = makeForegroundWorkTracker();
       yield* forkParked(
         Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {

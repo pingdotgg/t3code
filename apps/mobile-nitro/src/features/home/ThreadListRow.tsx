@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { terminalEnvironment } from "../../state/terminal.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -733,6 +737,7 @@ type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
 
 /** What a listed card reads and does beyond drawing its thread. */
 interface ThreadCardLive {
+  readonly terminalMarker: string | undefined;
   readonly hostPressure: ThreadHostPressureNote | null;
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
@@ -884,6 +889,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
+        terminalMarker: live?.terminalMarker,
         subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
       }}
@@ -1087,6 +1093,11 @@ function defaultThreadCard(
           </View>
         )}
         <View layout={STATUS_CLUSTER_LAYOUT}>
+          {live.terminalMarker ? (
+            <Text color={theme.working} fontSize={13}>
+              {live.terminalMarker}
+            </Text>
+          ) : null}
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
           ) : null}
@@ -1276,6 +1287,11 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item, context } = props;
   const { thread, variant } = item.item;
+  const canReadTerminal = useEnvironmentScope(thread.environmentId, AuthTerminalReadScope);
+  const terminalMarker = useAtomValue(
+    terminalEnvironment.activeThreads(canReadTerminal ? thread.environmentId : null),
+    (active) => active.get(thread.id),
+  );
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;
@@ -1625,6 +1641,7 @@ function ThreadListRowView(props: ThreadRowData) {
           });
         };
   const live: ThreadCardLive = {
+    terminalMarker,
     hostPressure,
     onOpenPullRequest: (pr) => {
       if (selectionMode) return;
@@ -1816,6 +1833,11 @@ function ThreadListRowView(props: ThreadRowData) {
               theme,
             )
           : null}
+        {terminalMarker && !context.rowLayout.hidden.some((token) => token.id === "terminals") ? (
+          <Text color={theme.working} fontSize={13}>
+            {terminalMarker}
+          </Text>
+        ) : null}
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}

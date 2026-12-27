@@ -1,3 +1,6 @@
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -26,6 +29,7 @@ import {
 } from "./commandOutput.ts";
 
 import {
+  runAtomCommand,
   createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -129,6 +133,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       ? {}
       : { onAnswer: options.onCheckpointDiffAnswer };
   const shellState = options.shellState;
+  const prewarmDraft = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:orchestration:prewarm-draft",
+    tag: ORCHESTRATION_V2_WS_METHODS.prewarmDraft,
+  });
   const liveTurnItem = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:turn-item",
     tag: ORCHESTRATION_V2_WS_METHODS.getTurnItem,
@@ -157,6 +165,30 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     });
   };
   return {
+    scheduleDraftPrewarm(
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      { instanceId, model }: ModelSelection,
+    ) {
+      const handle = Effect.runFork(
+        Effect.delay(
+          Effect.sync(() => {
+            if (!registry.get(prewarmDraft.permissionAtom(environmentId))) return;
+            void runAtomCommand(
+              registry,
+              prewarmDraft,
+              { environmentId, input: { projectId, instanceId, model } },
+              { reportFailure: false },
+            );
+          }),
+          250,
+        ),
+      );
+      return () => {
+        handle.interruptUnsafe();
+      };
+    },
     threadTitles: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
       // Timeline rows ask one by one and unmount as they scroll away; coming back must not ask again.
@@ -256,6 +288,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,

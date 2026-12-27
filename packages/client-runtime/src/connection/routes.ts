@@ -1,3 +1,4 @@
+import { transportRank } from "@t3tools/shared/transportRace";
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
@@ -203,26 +204,16 @@ export function isNearbyAddress(httpBaseUrl: string): boolean {
   }
 }
 
-const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
-  loopback: 0,
-  lan: 1,
-  tailnet: 2,
-  vpn: 2,
-  public: 3,
-  ssh: 4,
-  relay: 5,
-};
-
 export function insertRoute(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
   { aheadOfSameKind = false }: { readonly aheadOfSameKind?: boolean } = {},
 ): ReadonlyArray<ConnectionRoute> {
   const kind = connectionRouteKind(route);
-  const rank = ROUTE_KIND_RANK[kind];
+  const rank = transportRank[kind];
   const index = routes.findIndex((existing) => {
     const existingKind = connectionRouteKind(existing);
-    return ROUTE_KIND_RANK[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
+    return transportRank[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
   });
   return index === -1
     ? [...routes, route]

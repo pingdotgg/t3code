@@ -699,7 +699,7 @@ const CLIENT_CHECK = "30 seconds";
 const CLIENT_IDLE_CHECKS = 20;
 
 /**
- * One address several clients connect to, each with a route and process of its own: an agent's
+ * One address several clients connect to, each with a route of its own: an agent's
  * subagents, or a client it makes for every turn. Claude has one client, which `makeStdioRoute`
  * serves alone.
  */

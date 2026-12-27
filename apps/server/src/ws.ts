@@ -3771,6 +3771,18 @@ const layerWsRpc = (
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),
+          [ORCHESTRATION_V2_WS_METHODS.prewarmDraft]: Effect.fn("ws.prewarmDraft")(
+            function* (input) {
+              if (!(yield* serverSettings.getSettings).draftSessionPrewarm) return;
+              const project = yield* projectStore.get(input.projectId);
+              if (Option.isNone(project) || project.value.archivedAt !== null) return;
+              yield* providerSessionManager.prewarmDraft({
+                cwd: project.value.workspaceRoot,
+                modelSelection: { instanceId: input.instanceId, model: input.model },
+              });
+            },
+            (effect) => Effect.ignore(effect),
+          ),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>

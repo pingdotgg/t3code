@@ -196,6 +196,9 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
+export const draftSessionPrewarmDescription = msg(
+  "Start Codex while you compose a new local thread. Unused sessions close after a minute.",
+);
 export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {

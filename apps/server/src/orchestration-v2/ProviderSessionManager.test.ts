@@ -821,11 +821,16 @@ function layerTest(input: {
       ...(input.runtime && { runtime: input.runtime }),
     }).pipe(
       Effect.map((adapter) =>
-        ProviderAdapterRegistry.layerSingle({
-          ...adapter,
-          ...(input.retired && { retired: Deferred.await(input.retired) }),
-          ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
-        }),
+        ProviderAdapterRegistry.layerFromAdapters(
+          [
+            {
+              ...adapter,
+              ...(input.retired && { retired: Deferred.await(input.retired) }),
+              ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
+            },
+          ],
+          { continuationKeys: {} },
+        ),
       ),
     ),
   );
@@ -1662,6 +1667,37 @@ it.effect(
           }),
         ),
       );
+    }),
+);
+
+it.effect(
+  "prewarms once without creating a draft thread, reuses the process and reaps idle drafts",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        const warm = manager.prewarmDraft({ cwd: runtimePolicy.cwd, modelSelection });
+        yield* Effect.all([warm, warm], { concurrency: "unbounded" });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.isTrue(yield* manager.isLive(providerSessionId));
+        yield* TestClock.adjust("61 seconds");
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+        yield* warm;
+        const threadId = ThreadId.make("draft-claimed");
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+      }).pipe(Effect.provide(layerTest({ state })));
     }),
 );
 

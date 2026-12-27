@@ -1,4 +1,7 @@
-import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import {
+  draftSessionPrewarmDescription,
+  backgroundCompactionDescription,
+} from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -35,6 +38,7 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
+  | "draftSessionPrewarm"
   | "backgroundCompactionEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -156,6 +160,21 @@ export function LabsScreen() {
               key={entry.environmentId}
               environment={entry}
               setting="deleteOldToolCalls"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="prewarm"
+          title={m(msg`Beta: ${{ feature: m(msg("Pre-warm draft sessions")) }}`)}
+          footer={m(draftSessionPrewarmDescription)}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="draftSessionPrewarm"
             />
           ))}
         </GroupedSection>

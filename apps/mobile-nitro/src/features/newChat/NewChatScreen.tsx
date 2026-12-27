@@ -35,6 +35,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
+  defaultNewThreadModel,
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
@@ -45,6 +46,8 @@ import {
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
+import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { readPreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { type ComposerSettings, composerSettingsAtom } from "../../state/threads.ts";
@@ -206,6 +209,26 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ? NO_SETTINGS
       : composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
+  const warmDraft =
+    screenFocused &&
+    environmentReady &&
+    hasText &&
+    workspaceMode === "local" &&
+    context.config?.settings.draftSessionPrewarm;
+  const pickedModel = settings?.modelSelection;
+  useEffect(() => {
+    if (!warmDraft || !environmentId || !project) return;
+    const selection =
+      pickedModel ??
+      defaultNewThreadModel(context.config, project, readPreferences().lastModelSelection);
+    if (selection)
+      return orchestrationEnvironment.scheduleDraftPrewarm(
+        appAtomRegistry,
+        environmentId,
+        project.id,
+        selection,
+      );
+  }, [warmDraft, environmentId, project, context.config, pickedModel]);
   const importsPending = useDraftImportsPending(draftKey);
   const hasContent = hasText || attachments.length > 0 || importsPending;
   const draftReady = useAtomValue(newChatReadyAtom(draftKey));

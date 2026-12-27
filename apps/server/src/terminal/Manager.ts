@@ -1,8 +1,10 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto digest is effectful; a sync hash keeps historyPath a plain function.
 import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
+import { writeManagedTerminalWrappers } from "./managedTerminalWrappers.ts";
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import * as ProgressReporterService from "../progress/ProgressReporterService.ts";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -91,6 +93,7 @@ import {
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
 import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { TerminalCommandActivity, managedCommand, terminalHook } from "./subprocessActivity.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProcessRunner from "../processRunner.ts";
@@ -380,6 +383,7 @@ interface TerminalSessionState {
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
   childCommandLabel: string | null;
+  commandActivity: TerminalCommandActivity;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
   runtimeUnsetEnv: ReadonlyArray<string>;
@@ -604,6 +608,11 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    ...(session.commandActivity.phase && { commandActivity: session.commandActivity.phase }),
+    ...(session.commandActivity.phase &&
+      session.commandActivity.changedAt && {
+        commandActivityAt: session.commandActivity.changedAt,
+      }),
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -1089,7 +1098,17 @@ function deriveSubprocessInspectResult(
       pending.push(pid);
     }
   }
-  const normalized = commandName(childPid);
+  // Wrappers (bash, env, npm) often own the direct child while the actual build is several levels down.
+  let normalized = commandName(childPid);
+  if (!managedCommand(normalized)) {
+    for (const pid of processIds) {
+      const name = commandName(pid);
+      if (managedCommand(name)) {
+        normalized = name;
+        break;
+      }
+    }
+  }
   return {
     hasRunningSubprocess: true,
     childCommand: normalized ? truncateTerminalWireLabel(normalized) : null,
@@ -1849,6 +1868,7 @@ export function sanitizeTerminalHistoryChunk(
   pending: PendingHistorySequence,
   data: string,
   omitted?: string[],
+  onOsc?: (content: string) => void,
 ): { visibleText: string; pendingControlSequence: PendingHistorySequence } {
   if (pending.length === 0 && !UNKEPT_SEQUENCE_START.test(data)) {
     return { visibleText: data, pendingControlSequence: "" };
@@ -2006,6 +2026,13 @@ export function sanitizeTerminalHistoryChunk(
         const content = stripStringTerminator(
           prefix.slice(2) + input.slice(contentStart, c1?.index ?? end),
         );
+        if (
+          !oversized &&
+          nextCodePoint === 0x5d &&
+          /[\x07]$|\x1b\\$/.test(input.slice(index, end))
+        ) {
+          onOsc?.(content);
+        }
         // ST ends what the query's ESC cut short and leaves ground state, as the query does when it
         // has its own terminator. Without one, the query ends at the next ESC, which history may
         // strip, so ST would not replay the same and the query stays.
@@ -2235,6 +2262,7 @@ interface TerminalManagerOptions {
   managedBinaryToolsDir?: string;
   /** What integrated terminals get as BROWSER unless they already have one. */
   browserCommand?: string;
+  terminalHooksDir?: string;
   subprocessInspector?: TerminalSubprocessInspector;
   processTable?: Effect.Effect<
     ReadonlyArray<ResourceMonitorProcessTableEntry>,
@@ -2384,6 +2412,11 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       env,
     }),
   );
+  const terminalHooksDir = yield* writeManagedTerminalWrappers(config.stateDir).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Managed terminal hooks unavailable", { cause }).pipe(Effect.as(undefined)),
+    ),
+  );
   const browserCommand = yield* writeTerminalBrowserCommand(config).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("terminal BROWSER command unavailable", { cause }).pipe(
@@ -2393,6 +2426,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   );
   return yield* makeWithOptions({
     logsDir: terminalLogsDir,
+    ...(terminalHooksDir && { terminalHooksDir }),
     ptyAdapter,
     processTable: nativeTelemetry.processTable.pipe(
       Effect.mapError(
@@ -3481,16 +3515,29 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
         if (nextEvent.type === "output") {
           const omitted: string[] = [];
+          const previousPhase = session.commandActivity.phase;
           const sanitized = sanitizeTerminalHistoryChunk(
             session.pendingHistoryControlSequence,
             nextEvent.data,
             omitted,
+            (content) => {
+              const phase = terminalHook(content);
+              if (phase) session.commandActivity.hook(phase);
+            },
           );
+          const eventStamp = advanceEventSequence(session);
+          if (previousPhase !== session.commandActivity.phase) {
+            session.commandActivity.changedAt = eventStamp.updatedAt;
+            enqueueMetadataChange({
+              type: "changed",
+              threadId: session.threadId,
+              terminalId: session.terminalId,
+            });
+          }
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
-          const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
           }
@@ -3519,6 +3566,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pid = null;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
+        const previousPhase = session.commandActivity.phase;
+        session.commandActivity.inspect(false, null);
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
         session.omittedQueries = [];
@@ -3532,6 +3581,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           ? nextEvent.event.signal
           : null;
         const eventStamp = advanceEventSequence(session);
+        if (previousPhase !== session.commandActivity.phase)
+          session.commandActivity.changedAt = eventStamp.updatedAt;
 
         return {
           type: "exit",
@@ -3824,6 +3875,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
               }
             }
+            if (options.terminalHooksDir && terminalEnv.PATH) {
+              terminalEnv.PATH = mergePathEntries(
+                terminalEnv.PATH,
+                options.terminalHooksDir,
+                platform,
+              );
+            }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
@@ -3836,6 +3894,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               sequence: session.eventSequence,
             };
             yield* modifyManagerState((state) => {
+              session.commandActivity = new TerminalCommandActivity();
               session.process = ptyProcess;
               session.shell = spawnResult.shell;
               session.pid = processPid;
@@ -4087,9 +4146,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           return [Option.none(), state] as const;
         }
 
+        const previousPhase = session.commandActivity.phase;
+        session.commandActivity.inspect(next.hasRunningSubprocess, nextChildLabel);
         liveSession.value.hasRunningSubprocess = next.hasRunningSubprocess;
         liveSession.value.childCommandLabel = nextChildLabel;
         const eventStamp = advanceEventSequence(liveSession.value);
+        if (previousPhase !== session.commandActivity.phase)
+          session.commandActivity.changedAt = eventStamp.updatedAt;
         // Only this poll's own event may advance the mark without waking it.
         mark += 1;
 
@@ -4268,6 +4331,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeExit: null,
         hasRunningSubprocess: false,
         childCommandLabel: null,
+        commandActivity: new TerminalCommandActivity(),
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,

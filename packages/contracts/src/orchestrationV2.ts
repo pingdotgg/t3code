@@ -4590,6 +4590,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
+  prewarmDraft: "orchestration.prewarmDraft",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
@@ -5457,6 +5458,14 @@ export const OrchestrationV2RpcSchemas = {
   },
   stopWorkflow: {
     input: OrchestrationV2StopWorkflowInput,
+    output: Schema.Void,
+  },
+  prewarmDraft: {
+    input: Schema.Struct({
+      projectId: ProjectId,
+      instanceId: ProviderInstanceId,
+      model: Schema.String,
+    }),
     output: Schema.Void,
   },
   forceStopThread: {

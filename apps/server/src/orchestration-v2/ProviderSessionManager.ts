@@ -1,3 +1,4 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -291,6 +292,10 @@ export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error
 
 export interface ProviderSessionManagerV2Shape {
   readonly shutdown: Effect.Effect<void>;
+  readonly prewarmDraft: (input: {
+    readonly cwd: string;
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<void>;
   readonly open: (input: {
     readonly threadId: ThreadId;
     readonly providerSessionId: ProviderSessionId;
@@ -779,7 +784,10 @@ export const layerWithOptions = (
         providerThreadId?: ProviderThreadId,
         requestIdleRelease?: Deferred.Deferred<void>,
       ) {
-        const override = options.idleTimeoutMs ?? runtime.idleTimeoutMs;
+        const entryAtStart = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
+        const override =
+          options.idleTimeoutMs ??
+          (entryAtStart?.attachedThreadIds.size === 0 ? 60_000 : runtime.idleTimeoutMs);
         const canResume =
           runtime.canResumeAfterRestart ??
           runtime.providerSession.capabilities.turns.supportsNativeResume === true;
@@ -4069,13 +4077,8 @@ export const layerWithOptions = (
           ),
         );
 
-      return ProviderSessionManagerV2.of({
-        shutdown,
-        checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
-          const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
-          yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
-        }),
-        open: (input) =>
+      const open = Effect.fn("ProviderSessionManager.open")(
+        (input: Parameters<ProviderSessionManagerV2Shape["open"]>[0], draft = false) =>
           sessionOpen.withLock(
             input.providerSessionId,
             Effect.gen(function* () {
@@ -4107,6 +4110,7 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
+              if (draft && existing) return existing.exposedRuntime;
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
@@ -4197,10 +4201,9 @@ export const layerWithOptions = (
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
-              const prepared = yield* prepareMcpSession(
-                input.threadId,
-                input.modelSelection.instanceId,
-              );
+              const prepared = draft
+                ? { issued: false, mcpCredentialId: undefined }
+                : yield* prepareMcpSession(input.threadId, input.modelSelection.instanceId);
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
@@ -4218,7 +4221,7 @@ export const layerWithOptions = (
               // Added before the adapter's finalizers so it runs after them: the pump drains shutdown events first.
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
-              yield* agentScope.clear(input.threadId);
+              if (!draft) yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
               const requestIdleRelease =
                 adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
@@ -4313,7 +4316,7 @@ export const layerWithOptions = (
                   .supportsMultipleProviderThreadsPerSession;
               const entry: LiveSessionEntry = {
                 openedCwd: cwd,
-                attachedThreadIds: new Set([input.threadId]),
+                attachedThreadIds: new Set(draft ? [] : [input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
@@ -4349,47 +4352,49 @@ export const layerWithOptions = (
               yield* dropReservation;
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
-              const attachedSession = yield* withActivityError(
-                input.providerSessionId,
-                threadCommands.withLock(
-                  input.threadId,
-                  Effect.gen(function* () {
-                    const thread = yield* projectionStore.findThread(input.threadId);
-                    if (thread !== null && thread.deletedAt !== null) {
-                      return yield* new ProviderSessionOpenError({
-                        instanceId: runtime.instanceId,
-                        providerSessionId: input.providerSessionId,
-                        cause: `Thread ${input.threadId} was deleted while its session opened.`,
-                      });
-                    }
-                    const snapshot = runtime.providerSession;
-                    yield* writeProviderSessionEvents({
-                      runtime,
-                      threadIds: [input.threadId],
-                      type: "provider-session.attached",
-                      payload: snapshot,
-                    });
-                    return snapshot;
-                  }),
-                ),
-              ).pipe(
-                // Release on interruption too; no event pump or idle timer exists to clean up yet.
-                Effect.onError((cause) =>
-                  releaseEntry(
-                    Cause.hasInterruptsOnly(cause)
-                      ? {
-                          providerSessionId: input.providerSessionId,
-                          reason: "manual_shutdown",
-                          detail: "The provider session start was interrupted.",
+              const attachedSession = draft
+                ? runtime.providerSession
+                : yield* withActivityError(
+                    input.providerSessionId,
+                    threadCommands.withLock(
+                      input.threadId,
+                      Effect.gen(function* () {
+                        const thread = yield* projectionStore.findThread(input.threadId);
+                        if (thread !== null && thread.deletedAt !== null) {
+                          return yield* new ProviderSessionOpenError({
+                            instanceId: runtime.instanceId,
+                            providerSessionId: input.providerSessionId,
+                            cause: `Thread ${input.threadId} was deleted while its session opened.`,
+                          });
                         }
-                      : {
-                          providerSessionId: input.providerSessionId,
-                          reason: "runtime_error",
-                          detail: "Failed to persist the provider-session attachment.",
-                        },
-                  ).pipe(logReleaseFailure(input.providerSessionId)),
-                ),
-              );
+                        const snapshot = runtime.providerSession;
+                        yield* writeProviderSessionEvents({
+                          runtime,
+                          threadIds: [input.threadId],
+                          type: "provider-session.attached",
+                          payload: snapshot,
+                        });
+                        return snapshot;
+                      }),
+                    ),
+                  ).pipe(
+                    // Release on interruption too; no event pump or idle timer exists to clean up yet.
+                    Effect.onError((cause) =>
+                      releaseEntry(
+                        Cause.hasInterruptsOnly(cause)
+                          ? {
+                              providerSessionId: input.providerSessionId,
+                              reason: "manual_shutdown",
+                              detail: "The provider session start was interrupted.",
+                            }
+                          : {
+                              providerSessionId: input.providerSessionId,
+                              reason: "runtime_error",
+                              detail: "Failed to persist the provider-session attachment.",
+                            },
+                      ).pipe(logReleaseFailure(input.providerSessionId)),
+                    ),
+                  );
               yield* startEventPump(entry, sessionClosed, attachedSession);
               if (adapter.retired !== undefined) {
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
@@ -4401,6 +4406,50 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+      );
+      return ProviderSessionManagerV2.of({
+        shutdown,
+        checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
+          const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
+          yield* checkDriver(input, live?.runtime.driver ?? (yield* lookupAdapter(input)).driver);
+        }),
+        open: (input) => open(input),
+        prewarmDraft: Effect.fn("ProviderSessionManager.prewarmDraft")(
+          function* ({ cwd, modelSelection }) {
+            const providerInstanceId = modelSelection.instanceId;
+            const providerSessionId = idAllocator.derive.providerSession({ providerInstanceId });
+            if (
+              !registry.getMetadata ||
+              (yield* Ref.get(sessions)).has(sessionKey(providerSessionId))
+            )
+              return;
+            const metadata = yield* registry.getMetadata(providerInstanceId);
+            // Codex initializes one app-server per instance. Other drivers capture thread credentials,
+            // workspace environment or approval policy during open, before a draft has any of them.
+            if (
+              !metadata.enabled ||
+              metadata.driver !== "codex" ||
+              !metadata.capabilities.sessions.supportsMultipleProviderThreadsPerSession
+            )
+              return;
+            yield* open(
+              {
+                providerSessionId,
+                threadId: ThreadId.make("draft:" + providerSessionId),
+                expectedDriver: metadata.driver,
+                modelSelection,
+                runtimePolicy: {
+                  cwd,
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                },
+              },
+              true,
+            );
+          },
+          Effect.scoped,
+          (effect) => Effect.ignore(effect),
+        ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),

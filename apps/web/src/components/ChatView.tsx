@@ -473,6 +473,7 @@ import {
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useComposerHandleContext } from "../composerHandleContext";
+import { orchestrationEnvironment } from "../state/orchestration";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import {
@@ -2757,6 +2758,26 @@ export default function ChatView(props: ChatViewProps) {
   const worktreeRepositoryChoices = useWorktreeRepositoryChoices(activeProject, {
     revalidateOnReturn: isLocalDraftThread || canOverrideServerThreadEnvMode,
   });
+  const composingDraft = useComposerDraftStore((store) =>
+    Boolean(draftId && store.getComposerDraft(draftId)?.prompt.trim()),
+  );
+  const warmSelection =
+    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+    activeThread?.modelSelection;
+  const warmProject =
+    isLocalDraftThread && envMode === "local" && composingDraft && settings.draftSessionPrewarm
+      ? draftThread?.projectId
+      : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel pending provider startup when leaving a draft
+  useEffect(() => {
+    if (warmProject && warmSelection)
+      return orchestrationEnvironment.scheduleDraftPrewarm(
+        appAtomRegistry,
+        environmentId,
+        warmProject,
+        warmSelection,
+      );
+  }, [environmentId, warmProject, warmSelection]);
   const workspaceModesOffered = offersWorkspaceModes({
     isScratchProject: activeProjectIsScratch,
     isGitRepo,

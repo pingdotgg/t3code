@@ -14,6 +14,12 @@ Example for Git Bash on Windows (PowerShell, then fully quit and reopen T3 Code)
 
 > Note: Use `bin\bash.exe`, not `git-bash.exe`. Remove with `$null` to restore the default.
 
+## Follow a build or CLI agent
+
+Thread indicators show terminal activity. For long builds, T3 Code can recognize tools such as `ninja` even when a shell script starts them. Enable thread notifications to hear when a recognized command finishes.
+
+On Linux and macOS, run `ak-run ./build.sh` to track the whole script. Use `ak-claude` to get permission prompts and completion alerts, or `ak-codex` for completion alerts. These launchers add hooks for that invocation only. Run the original command directly to use your usual hooks.
+
 ## Links that open a browser
 
 When a command in a terminal on a Linux host opens a web page, such as `gh auth login --web` or a dev server's `--open`:

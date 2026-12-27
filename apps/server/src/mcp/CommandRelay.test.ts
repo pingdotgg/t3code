@@ -29,18 +29,19 @@ const rpc = (method: string, params: object = {}) =>
 const text = (response: HttpServerResponse.HttpServerResponse) =>
   Effect.promise(() => HttpServerResponse.toWeb(response).text());
 
-it.live("starts a server on each client's first call, once a thread has saved its tools", () =>
+it.live("multiplexes parallel threads and subagents until the configuration retires", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped();
     const log = path.join(cwd, "starts");
     const script = `
-      require("node:fs").appendFileSync("starts", process.env.T3CODE_THREAD_ID + " ");
+      require("node:fs").appendFileSync("starts", "start ");
       let calls = 0;
       require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
         const {method,id}=JSON.parse(line);
         if(id===undefined)return;
+        if(method==="crash")process.exit(1);
         const result=method==="initialize"?{protocolVersion:"2025-06-18",capabilities:{tools:{}}}:
           method==="tools/list"?{tools:[{name:"count"}]}:
           {content:[{type:"text",text:"call "+ ++calls}]};
@@ -110,19 +111,24 @@ it.live("starts a server on each client's first call, once a thread has saved it
       });
       // Nothing is saved yet, so the first thread has to start it.
       yield* connect(yield* relayFor("first"));
-      assert.deepEqual(yield* starts, ["first"]);
+      assert.deepEqual(yield* starts, ["start"]);
 
       const second = yield* relayFor("second");
       const parent = yield* connect(second);
       const subagent = yield* connect(second);
-      assert.deepEqual(yield* starts, ["first"]);
-      assert.include(yield* parent.call, "call 1");
-      assert.include(yield* parent.call, "call 2");
-      assert.include(yield* subagent.call, "call 1");
-      assert.deepEqual(yield* starts, ["first", "second", "second"]);
+      assert.deepEqual(yield* starts, ["start"]);
+      const replies = yield* Effect.all([parent.call, subagent.call], { concurrency: "unbounded" });
+      assert.include(replies.join(" "), "call 1");
+      assert.include(replies.join(" "), "call 2");
+      assert.deepEqual(yield* starts, ["start"]);
       // One client leaving does not take the other's server.
       yield* second.handle("DELETE", subagent.id, undefined);
       assert.include(yield* parent.call, "call 3");
+
+      const stopped = yield* second.handle("POST", parent.id, rpc("crash"));
+      assert.include(yield* text(stopped), "stopped");
+      assert.include(yield* parent.call, "call 1");
+      assert.deepEqual(yield* starts, ["start", "start"]);
 
       // Switched off, its process stops. Its client's session still works once it is on again.
       const gateway = yield* McpGateway.McpGateway;

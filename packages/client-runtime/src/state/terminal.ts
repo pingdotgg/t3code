@@ -32,6 +32,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
 import {
+  terminalCommandRunning,
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
   EMPTY_TERMINAL_BUFFER_STATE,
@@ -291,6 +292,24 @@ export function createTerminalEnvironmentAtoms<R, E>(
       },
     }),
     metadataFeed,
+    activeThreads: Atom.family((environmentId: EnvironmentId | null) =>
+      Atom.make((get) => {
+        const active = new Map<string, string>();
+        if (environmentId === null) return active;
+        const feed = get(metadataFeed({ environmentId, input: null }));
+        if (AsyncResult.isSuccess(feed)) {
+          for (const terminal of feed.value.terminals) {
+            if (
+              terminalCommandRunning(terminal) &&
+              (!active.has(terminal.threadId) || terminal.commandActivity === "waiting")
+            ) {
+              active.set(terminal.threadId, terminal.commandActivity === "waiting" ? ">?" : ">_");
+            }
+          }
+        }
+        return active;
+      }),
+    ),
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
     open,

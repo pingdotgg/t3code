@@ -1,4 +1,5 @@
 import {
+  draftSessionPrewarmDescription,
   backgroundCompactionDescription,
   managedCapabilityDenial,
 } from "@t3tools/client-runtime/contract-labels";
@@ -58,6 +59,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
+        <DraftSessionPrewarmRow />
         <BackgroundCompactionRow />
         <FastWorktreeCheckoutRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
@@ -415,6 +417,30 @@ function WorkflowSkippedRunsRow() {
             </NumberFieldGroup>
           </NumberField>
         </div>
+      }
+    />
+  );
+}
+
+function DraftSessionPrewarmRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("draft-session-prewarm")}
+      settingKeys={["draftSessionPrewarm"]}
+      description={m(draftSessionPrewarmDescription)}
+      control={
+        <ScopedSwitch
+          settingKeys={["draftSessionPrewarm"]}
+          checked={settings.draftSessionPrewarm}
+          onCheckedChange={(checked) => updateSettings({ draftSessionPrewarm: Boolean(checked) })}
+          aria-label={gt`Pre-warm draft sessions`}
+        />
       }
     />
   );

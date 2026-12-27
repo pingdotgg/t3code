@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
-  withoutSidebarRowItem,
 } from "@t3tools/client-runtime/thread-row-layout";
 import { DEFAULT_THREAD_SWIPES } from "@t3tools/client-runtime/state/thread-list";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -19,15 +18,7 @@ export function useThreadRowLayout() {
       ? (preferences.value.threadRowLayout ?? EMPTY_LAYOUT)
       : EMPTY_LAYOUT,
   );
-  // The thread list does not track terminals, so the item never takes a line here.
-  return useMemo(
-    () =>
-      withoutSidebarRowItem(
-        resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT),
-        "terminals",
-      ),
-    [stored],
-  );
+  return useMemo(() => resolveSidebarRowLayout(stored, MOBILE_DEFAULT_STORED_LAYOUT), [stored]);
 }
 
 export function useThreadSwipes() {

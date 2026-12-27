@@ -22,7 +22,6 @@ import {
   sidebarRowItemForms,
   sidebarRowLayoutEditedAt,
   storedSidebarRowLayout,
-  withoutSidebarRowItem,
   type SidebarRowItemForm,
   type SidebarRowLayout,
   type SidebarRowLine,
@@ -206,7 +205,7 @@ export function ThreadRowsScreen() {
     },
   ] as const;
   const layout = resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
-  const rowLayout = withoutSidebarRowItem(layout, "terminals");
+  const rowLayout = layout;
   const isDefault = isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT);
   const sameHeight = layout.keepLines.length > 0;
 

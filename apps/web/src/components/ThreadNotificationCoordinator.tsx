@@ -9,6 +9,10 @@ import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-al
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { terminalActivityByThread } from "@t3tools/shared/agentAwareness";
+import { AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { environmentSession, sessionHasScope } from "../state/session";
+import { terminalEnvironment } from "../state/terminal";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -260,6 +264,7 @@ export function startThreadNotifications(
     state: NotificationState,
     kind: ThreadNotificationKind,
     m: MessageResolver,
+    terminal = false,
   ) => {
     const { thread, status } = state;
     if (
@@ -277,8 +282,11 @@ export function startThreadNotifications(
       !resolveThreadAlertKinds(notificationsOnlyWhenNeeded).notifyOnCompletion
         ? "off"
         : notificationMode;
-    const title =
-      kind === "completion"
+    const title = terminal
+      ? kind === "completion"
+        ? m(msg("Terminal command finished"))
+        : m(msg("Terminal needs input"))
+      : kind === "completion"
         ? m(msg("Thread completed"))
         : status === "approval"
           ? m(msg("Approval needed"))
@@ -517,7 +525,53 @@ export function startThreadNotifications(
       environmentThreadShells.delegatedUnderParentAtom,
       reobserve,
     );
+    let unsubscribeTerminal: (() => void) | undefined;
+    const unsubscribeAccess = registry.subscribe(
+      environmentSession.sessionStateAtom(environmentId),
+      (session) => {
+        const canRead = sessionHasScope(session, AuthTerminalReadScope);
+        if (canRead === Boolean(unsubscribeTerminal)) return;
+        if (!canRead) {
+          unsubscribeTerminal?.();
+          unsubscribeTerminal = undefined;
+          return;
+        }
+        let previous = terminalActivityByThread([]);
+        unsubscribeTerminal = registry.subscribe(
+          terminalEnvironment.metadata({ environmentId, input: null }),
+          (result) => {
+            const next = terminalActivityByThread(result._tag === "Success" ? result.value : []);
+            for (const [id, { phase }] of next) {
+              const before = previous.get(id);
+              if (!before || before.phase === phase || phase === "running" || entry.reconnecting)
+                continue;
+              const state = entry.previous.get(id as ThreadId);
+              if (!state || isSnoozedForNotification(state.thread, null, Date.now())) continue;
+              void getMessages().then((m) => {
+                if (
+                  watched.get(environmentId) === entry &&
+                  previous.get(id)?.phase === phase &&
+                  unsubscribeTerminal
+                )
+                  present(
+                    environmentId,
+                    state,
+                    phase === "completed" ? "completion" : "input",
+                    m,
+                    true,
+                  );
+              });
+            }
+            previous = next;
+          },
+          { immediate: true },
+        );
+      },
+      { immediate: true },
+    );
     entry.unsubscribe = () => {
+      unsubscribeAccess();
+      unsubscribeTerminal?.();
       unsubscribeShell();
       unsubscribeRequests();
       unsubscribeDelegated();

@@ -400,6 +400,8 @@ export const TerminalSummary = Schema.Struct({
   exitCode: Schema.NullOr(Schema.Int),
   exitSignal: Schema.NullOr(Schema.Int),
   hasRunningSubprocess: Schema.Boolean,
+  commandActivityAt: Schema.optionalKey(Schema.String),
+  commandActivity: Schema.optionalKey(Schema.Literals(["running", "waiting", "completed"])),
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
 });

@@ -1350,6 +1350,47 @@ it.layer(
     }),
   );
 
+  it.effect(
+    "tracks nested ROM builds and split OSC agent hooks without losing process liveness",
+    () =>
+      Effect.gen(function* () {
+        const shell = { pid: 9000, ppid: 1, name: "bash" };
+        let table = [
+          shell,
+          { pid: 200, ppid: 9000, name: "bash" },
+          { pid: 201, ppid: 200, name: "ninja" },
+        ];
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          processTable: Effect.sync(() => table),
+          subprocessPollIntervalMs: 1000,
+          processKillGraceMs: 0,
+        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+        yield* manager.open(openInput());
+        yield* TestClock.adjust("1 second");
+        expect((yield* manager.listMetadata)[0]).toMatchObject({
+          label: "ninja",
+          commandActivity: "running",
+        });
+        table = [shell];
+        yield* TestClock.adjust("5 seconds");
+        expect((yield* manager.listMetadata)[0]?.commandActivity).toBe("completed");
+        table = [shell, { pid: 301, ppid: 9000, name: "codex" }];
+        yield* TestClock.adjust("1 second");
+        const pty = ptyAdapter.processes[0]!;
+        pty.emitData("\x1b]633;SYNARA_AGENT_");
+        pty.emitData("EVENT=PermissionRequest\x07");
+        yield* TestClock.adjust("1 second");
+        expect((yield* manager.listMetadata)[0]?.commandActivity).toBe("waiting");
+        pty.emitData("\x1b]633;T3CODE_AGENT_EVENT=Stop\x1b\\");
+        yield* TestClock.adjust("1 second");
+        expect((yield* manager.listMetadata)[0]).toMatchObject({
+          commandActivity: "completed",
+          hasRunningSubprocess: true,
+        });
+        yield* manager.close({ threadId: "thread-1" });
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("backs off polling a steady command and still sees it exit within five seconds", () =>
     Effect.gen(function* () {
       const shell = { pid: 9000, ppid: 1, name: "zsh" };

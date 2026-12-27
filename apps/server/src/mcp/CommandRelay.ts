@@ -1,3 +1,4 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 // Starts T3 Code's command servers for agents that connect to them over HTTP, each on its first
 // call. Claude's adapter prepares its own, since Claude's settings decide what they inherit.
 import { mcpServerVariableRecord, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
@@ -20,7 +21,8 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as LaunchedChild from "../process/launchedChild.ts";
 import * as SpawnWorker from "../process/SpawnWorker.ts";
 import * as McpGateway from "./McpGateway.ts";
-import { digest, lastingVariables, openCatalogRoute } from "./StdioCatalog.ts";
+import { digest, openCatalogRoute } from "./StdioCatalog.ts";
+import { StdioMultiplexer } from "./StdioMultiplexer.ts";
 import { type Connect, connectStdio, makeSharedStdioRoute, type StdioServer } from "./StdioMcp.ts";
 
 export class CommandRelay extends Context.Service<
@@ -35,6 +37,7 @@ export class CommandRelay extends Context.Service<
 >()("t3/mcp/CommandRelay") {}
 
 const make = Effect.gen(function* () {
+  const pool = new StdioMultiplexer();
   const gateway = yield* McpGateway.McpGateway;
   const agentScope = yield* AgentScope;
   const platform = yield* HostProcess.Platform;
@@ -47,7 +50,6 @@ const make = Effect.gen(function* () {
     platform === "linux" ? LaunchedChild.makeLaunch(spawner) : LaunchedChild.spawnNative;
 
   const start = Effect.fn("CommandRelay.start")(function* (
-    session: McpProviderSessionConfig,
     { transport }: StdioServer,
     { agent, cwd }: McpCommandHost,
     env: NodeJS.ProcessEnv,
@@ -74,8 +76,7 @@ const make = Effect.gen(function* () {
         });
     child.stderr?.resume();
     child.once("spawn", () => {
-      const unregister =
-        child.pid && agentScope.processes?.register(child.pid, agent, session.threadId);
+      const unregister = child.pid && agentScope.processes?.register(child.pid, agent);
       if (unregister) child.once("exit", unregister);
     });
     const { unit } = scoped ?? {};
@@ -96,25 +97,35 @@ const make = Effect.gen(function* () {
         Effect.fnUntraced(function* ({ name, transport, eager }) {
           if (transport.type !== "stdio" || eager) return { name, transport };
           const server = { name, transport };
-          const env = {
+          const env: NodeJS.ProcessEnv = {
             ...host.environment,
             ...mcpServerVariableRecord(transport.env),
-            [PortScanner.AGENT_THREAD_ENV]: session.threadId,
             [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
           };
+          const processKey = digest([
+            transport.command,
+            transport.args,
+            path.resolve(host.cwd),
+            Object.keys(env)
+              .filter((key) => env[key] !== undefined)
+              .sort()
+              .map((key) => [key, env[key]]),
+          ]);
           const key = [session.providerInstanceId, session.mcpProject?.id];
           // The same for equal settings: agents take a new address for a new server, and some are
           // given their servers again every turn.
-          const id = `~${digest([key, host.cwd, lastingVariables(env), name, transport])}`;
+          const id = `~${digest([key, processKey, name])}`;
           if (!routes.has(id)) {
+            routes.closeWhere((route) => route.shared && route.name === name);
             const open = openCatalogRoute({
               server,
               session,
               directory,
               environment: env,
               key,
-              connect: (push) =>
-                Effect.runPromiseWith(context)(start(session, server, host, env, push)),
+              connect: pool.share(processKey, (push) =>
+                Effect.runPromiseWith(context)(start(server, host, env, push)),
+              ),
             });
             routes.set(
               id,

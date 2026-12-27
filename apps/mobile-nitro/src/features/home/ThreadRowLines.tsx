@@ -165,6 +165,7 @@ export interface ThreadRowPrDisplay {
 }
 
 export interface ThreadRowItemContent {
+  readonly terminalMarker?: string | undefined;
   /** The row's text colors on its surface; the screen's when absent. */
   readonly tone?: { readonly foreground: string; readonly tertiary: string; readonly time: string };
   readonly environmentId: EnvironmentId;
@@ -462,7 +463,11 @@ export function renderThreadRowToken(
     case "spacer":
       return <View layout={FLEX_GROW_LAYOUT} />;
     case "terminals":
-      return null;
+      return content.terminalMarker ? (
+        <Text color={theme.working} fontSize={13}>
+          {content.terminalMarker}
+        </Text>
+      ) : null;
   }
 }
 

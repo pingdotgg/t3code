@@ -1,10 +1,12 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
+import * as Clock from "effect/Clock";
+import { makeProbeBudgets, raceTransports } from "@t3tools/shared/transportRace";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -63,24 +65,12 @@ export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "un
 
 export type RouteOrder = "responsive" | "saved";
 
-/**
- * "saved" waits for each route's check in saved order instead of giving direct
- * routes a shared head start, trading slower relay fallback for saved priority.
- */
 export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
   "@t3tools/client-runtime/connection/driver/ConnectionRouteOrder",
   { defaultValue: () => "responsive" },
 );
 
-const ROUTE_CHECK_TIMEOUT_MS = 2_500;
-// Preferred direct routes share one head start, so a relay connection does not
-// wait the full probe timeout for a LAN the device has already left. A route
-// that misses it connects over relay, then upgrades beside the live session.
-const ROUTE_CHECK_HEAD_START_MS = 500;
-// A reachable LAN answers about as soon as a farther route does, so once a
-// farther direct route has answered, a LAN still silent gets only this long,
-// even the one used last: a better-route check moves back to it if it answers.
-const NEARBY_ROUTE_GRACE_MS = 100;
+const ROUTE_CHECK_TIMEOUT_MS = 1_500;
 
 export interface ConnectionConnectOptions {
   /** Cooled-down routes attempted only after every non-cooled route fails. */
@@ -178,119 +168,24 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
-    const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-    const headStart =
-      routeOrder === "responsive"
-        ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
-        : undefined;
-    const isNearby = routes.map((route) => {
-      const kind = connectionRouteKind(route);
-      return kind === "loopback" || kind === "lan";
-    });
-    const nearbyHeadStart =
-      headStart === undefined || !isNearby.includes(false)
-        ? headStart
-        : yield* Effect.raceAll(
-            checks
-              .filter((_, index) => !isNearby[index])
-              .map((check) =>
-                Fiber.join(check).pipe(Effect.filterOrFail((answer) => answer === "answered")),
-              ),
-          ).pipe(
-            Effect.andThen(Effect.sleep(NEARBY_ROUTE_GRACE_MS)),
-            Effect.catch(() => Effect.never),
-            Effect.raceFirst(Fiber.join(headStart)),
-            Effect.forkChild,
-          );
-    const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
-    const stillSilent: typeof silent = [];
-    for (let start = 0; start < routes.length;) {
-      const kind = connectionRouteKind(routes[start]!);
-      let end = start + 1;
-      const isPrioritized =
-        options?.prioritizedRouteId !== undefined &&
-        connectionRouteId(routes[start]!.target) === options.prioritizedRouteId;
-      if (headStart !== undefined && !isPrioritized) {
-        while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
-          end += 1;
-        }
-      }
-      const patience = isNearby[start] ? nearbyHeadStart : headStart;
-      if (end - start === 1) {
-        const route = routes[start]!;
-        const checked = Fiber.join(checks[start]!);
-        const check = yield* patience === undefined
-          ? checked
-          : Effect.raceFirst(checked, Fiber.join(patience).pipe(Effect.as<RouteCheck>("silent")));
-        if (check === "silent") {
-          (headStart === undefined ? stillSilent : silent).push({ route, index: start });
-        } else {
-          const result = yield* attemptInTier(route);
-          if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds };
-          }
-          // An incompatible server is the same server on every route.
-          if (result.failure.reason === "unsupported") return yield* result.failure;
-        }
-      } else {
-        // Multiple routes share the same tier (e.g. work LAN and home LAN): race their checks so a
-        // reachable peer connects immediately instead of waiting out a silent peer's head start.
-        const pending = Array.from({ length: end - start }, (_, offset) => ({
-          route: routes[start + offset]!,
-          index: start + offset,
-        }));
-        while (pending.length > 0) {
-          const raced = yield* Effect.raceAllFirst([
-            ...pending.map((candidate, position) =>
-              Fiber.join(checks[candidate.index]!).pipe(
-                Effect.map((check) => ({ _tag: "Checked" as const, candidate, position, check })),
-              ),
-            ),
-            Fiber.join(patience!).pipe(Effect.as({ _tag: "HeadStartExpired" as const })),
-          ]);
-          if (raced._tag === "HeadStartExpired") {
-            silent.push(...pending);
-            break;
-          }
-          pending.splice(raced.position, 1);
-          if (raced.check === "silent") {
-            silent.push(raced.candidate);
-            continue;
-          }
-          const result = yield* attemptInTier(raced.candidate.route);
-          if (result._tag === "Success") {
-            return { ...result.success, refusedRouteIds };
-          }
-          if (result.failure.reason === "unsupported") return yield* result.failure;
-        }
-      }
-      start = end;
-    }
-    while (silent.length > 0) {
-      const { candidate, position, check } = yield* Effect.raceAllFirst(
-        silent.map((candidate, position) =>
-          Fiber.join(checks[candidate.index]!).pipe(
-            Effect.map((check) => ({ candidate, position, check })),
-          ),
-        ),
-      );
-      silent.splice(position, 1);
-      if (check === "silent") {
+    const checks = yield* raceTransports(routes, connectionRouteKind, checkRoute);
+    const stillSilent: ConnectionRoute[] = [];
+    for (const { candidate, result: check } of checks) {
+      if ((yield* check) === "silent") {
         stillSilent.push(candidate);
         continue;
       }
-      const result = yield* attemptInTier(candidate.route);
+      const result = yield* attemptInTier(candidate);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
-    stillSilent.sort((left, right) => left.index - right.index);
     const offset =
       routeOrder === "responsive" && stillSilent.length > 1
         ? (options?.silentRouteOffset ?? 0) % stillSilent.length
         : 0;
     const orderedSilent =
       offset === 0 ? stillSilent : [...stillSilent.slice(offset), ...stillSilent.slice(0, offset)];
-    for (const { route } of orderedSilent) {
+    for (const route of orderedSilent) {
       // A route still silent after its whole check can hold the attempt open far
       // longer than the check did. Once another route in this tier failed in a way
       // that retries, the retry reaches the next rotated silent route sooner than waiting here.
@@ -370,15 +265,27 @@ export const make = Effect.gen(function* () {
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
 
+  const budgets = makeProbeBudgets();
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
-  const checkDescriptor = (httpBaseUrl: string, environmentId: string, keepsItsHost: boolean) =>
-    fetchRemoteEnvironmentDescriptor({
+  const checkDescriptor = Effect.fn("ConnectionDriver.checkDescriptor")(function* (
+    httpBaseUrl: string,
+    environmentId: string,
+    keepsItsHost: boolean,
+    racing = false,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    return yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
-      // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
+      timeoutMs: racing ? budgets.budget(httpBaseUrl, now, ROUTE_CHECK_TIMEOUT_MS) : 2_500,
       hedge: false,
     }).pipe(
+      Effect.tapError((error) =>
+        racing && error._tag === "RemoteEnvironmentAuthTimeoutError"
+          ? Clock.currentTimeMillis.pipe(Effect.map((time) => budgets.timeout(httpBaseUrl, time)))
+          : Effect.void,
+      ),
+      Effect.tap(() => Effect.sync(() => budgets.answered(httpBaseUrl))),
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
       // failure, replaces what an older check remembered.
@@ -394,11 +301,17 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+  });
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return checkDescriptor(
+      httpBaseUrl,
+      entry.target.environmentId,
+      routeKeepsItsHost(route),
+      true,
+    ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),

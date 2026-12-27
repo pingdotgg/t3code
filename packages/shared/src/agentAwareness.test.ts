@@ -50,6 +50,30 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
+  it("publishes terminal transitions on an idle thread without displacing agent work", () => {
+    const input = {
+      environmentId: "env-1" as EnvironmentId,
+      project,
+      thread: v2Thread({ status: "idle" }),
+      terminalActivity: { phase: "running" as const, updatedAt: "2026-05-22T12:01:00.000Z" },
+    };
+    expect(projectThreadAwarenessV2(input)).toMatchObject({
+      phase: "running",
+      modelTitle: "Terminal",
+    });
+    const terminalActivity = { ...input.terminalActivity, phase: "completed" as const };
+    expect(projectThreadAwarenessV2({ ...input, terminalActivity })?.phase).toBe("completed");
+    expect(
+      projectThreadAwarenessV2({ ...input, terminalActivity, thread: v2Thread() })?.phase,
+    ).toBe("running");
+    expect(
+      projectThreadAwarenessV2({
+        ...input,
+        terminalActivity: { ...terminalActivity, phase: "waiting" },
+      })?.phase,
+    ).toBe("waiting_for_input");
+  });
+
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     [

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./transportRace": "./src/transportRace.ts",
     "./dataDirPointer": "./src/dataDirPointer.ts",
     "./progressReporter": "./src/progressReporter.ts",
     "./quickChat": "./src/quickChat.ts",

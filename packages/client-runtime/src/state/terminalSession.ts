@@ -75,11 +75,21 @@ export interface KnownTerminalSession {
   readonly state: TerminalSessionState;
 }
 
+export function terminalCommandRunning(terminal: TerminalSummary) {
+  return terminal.commandActivity === undefined
+    ? terminal.hasRunningSubprocess
+    : terminal.commandActivity !== "completed";
+}
+
 export function selectRunningSubprocessTerminalIds(
   sessions: ReadonlyArray<KnownTerminalSession>,
 ): ReadonlyArray<string> {
   return sessions
-    .filter((session) => session.state.hasRunningSubprocess)
+    .filter((session) =>
+      session.state.summary
+        ? terminalCommandRunning(session.state.summary)
+        : session.state.hasRunningSubprocess,
+    )
     .map((session) => session.target.terminalId);
 }
 

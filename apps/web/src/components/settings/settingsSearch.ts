@@ -692,6 +692,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "draft-session-prewarm",
+    title: msg("Pre-warm draft sessions"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [msg("codex startup")],
+  },
+  {
     id: "background-compaction-beta",
     title: msg("Background compaction"),
     to: "/settings/labs",

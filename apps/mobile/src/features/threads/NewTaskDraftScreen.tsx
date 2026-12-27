@@ -65,6 +65,7 @@ import {
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
   useComposerDraft,
+  useDraftHasText,
 } from "../../state/use-composer-drafts";
 import { useEnvironmentServerConfig, useProjects } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
@@ -104,6 +105,7 @@ import { idleShareFlagAtom, idleShareImportPhaseAtom } from "./incomingShareImpo
 import { newTaskFlowKey } from "./new-task-flow-state";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { vcsEnvironment } from "../../state/vcs";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -235,6 +237,27 @@ export function NewTaskDraftScreen(props: {
     selectedProject?.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
+  const hasDraftText = useDraftHasText(flow.draftKey);
+  const warmSelection = flow.selectedModel;
+  const warmTarget =
+    canOperate &&
+    environmentConnected &&
+    hasDraftText &&
+    flow.workspaceMode === "local" &&
+    !flow.selectedWorktreePath &&
+    selectedEnvironmentServerConfig?.settings.draftSessionPrewarm
+      ? selectedProject
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel pending provider startup when leaving a draft
+  useEffect(() => {
+    if (warmTarget && warmSelection)
+      return orchestrationEnvironment.scheduleDraftPrewarm(
+        appAtomRegistry,
+        warmTarget.environmentId,
+        warmTarget.id,
+        warmSelection,
+      );
+  }, [warmTarget, warmSelection]);
   const projectCloneState = useProjectClone(
     selectedProject
       ? { environmentId: selectedProject.environmentId, projectId: selectedProject.id }

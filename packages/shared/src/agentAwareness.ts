@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
+import type { TerminalSummary } from "@t3tools/contracts/terminal";
 import type { Project } from "@t3tools/contracts/project";
 import * as DateTime from "effect/DateTime";
 
@@ -114,6 +115,31 @@ export interface AgentAwarenessState {
   readonly deepLink: string;
 }
 
+export function terminalActivityByThread(terminals: readonly TerminalSummary[]) {
+  const byThread = new Map<
+    string,
+    { phase: NonNullable<TerminalSummary["commandActivity"]>; updatedAt: string }
+  >();
+  const rank = { waiting: 2, running: 1, completed: 0 };
+  for (const {
+    threadId,
+    commandActivity: phase,
+    commandActivityAt,
+    updatedAt: lastOutput,
+  } of terminals) {
+    const updatedAt = commandActivityAt ?? lastOutput;
+    if (!phase) continue;
+    const previous = byThread.get(threadId);
+    if (
+      !previous ||
+      rank[phase] > rank[previous.phase] ||
+      (phase === previous.phase && updatedAt > previous.updatedAt)
+    )
+      byThread.set(threadId, { phase, updatedAt });
+  }
+  return byThread;
+}
+
 function buildAgentAwarenessDeepLink(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -141,6 +167,9 @@ export interface ProjectThreadAwarenessV2Input {
     | "title"
     | "updatedAt"
   >;
+  readonly terminalActivity?:
+    | { phase: NonNullable<TerminalSummary["commandActivity"]>; updatedAt: string }
+    | undefined;
   /** What a live subagent below this thread is waiting on the user for. */
   readonly pendingSubagentRequest?: SubagentRequestAwareness | null;
 }
@@ -153,6 +182,32 @@ export function projectThreadAwarenessV2(
   if (!sideChat && !isListedThreadLineage(thread.lineage)) return null;
   const subagentRequest = input.pendingSubagentRequest ?? null;
   const phase = resolveThreadAwarenessPhaseV2(thread, subagentRequest);
+  const terminal = input.terminalActivity;
+  if (
+    terminal &&
+    !sideChat &&
+    thread.delegatedFrom == null &&
+    thread.settledOverride !== "settled" &&
+    (phase === null || phase === "completed" || phase === "failed") &&
+    (terminal.phase !== "completed" || terminal.updatedAt > DateTime.formatIso(thread.updatedAt))
+  ) {
+    return {
+      environmentId,
+      threadId: thread.id,
+      projectTitle: project.title,
+      threadTitle: thread.title,
+      phase: terminal.phase === "waiting" ? "waiting_for_input" : terminal.phase,
+      headline:
+        terminal.phase === "waiting"
+          ? "Terminal needs input"
+          : terminal.phase === "running"
+            ? "Terminal running"
+            : "Terminal command finished",
+      modelTitle: "Terminal",
+      updatedAt: terminal.updatedAt,
+      deepLink: buildAgentAwarenessDeepLink({ environmentId, threadId: thread.id }),
+    };
+  }
   if (phase === null) {
     return null;
   }
