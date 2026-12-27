@@ -10379,6 +10379,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, candidate.sessionId);
             yield* setActiveSessionSetup(candidate);
+            if (!options.keepRewoundCommands) rewoundProviderThread = null;
             yield* clearConversationState(options);
           },
         );
@@ -10450,7 +10451,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if ((yield* Ref.get(activeTurn)) !== null) return;
             if ((yield* Ref.get(activeSessionId)) !== null) return;
             if (threadId !== runtimeThreadId) return;
-            if (yield* freshSessionLosesWork(threadId)) return;
+            // Nobody asked for this session yet, so it must not end a command by restarting.
+            if (yield* readPendingBackgroundWork(yield* freshSessionKeepsProcess(threadId))) return;
             const { mcpSignature, terminalEnvSignature, terminalEnv } =
               yield* readPrewarmSignatures(threadId);
             itemIdentityVersion = 2;
@@ -11588,20 +11590,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
             const active = yield* Ref.get(activeTurn);
             const owners = yield* Ref.get(detachedUnawaitedTools);
+            const rewound = new Set<string>();
             const nativeThreadIds = new Set(
               [...released].flatMap((toolCallId) => {
                 const owner = owners.get(toolCallId);
-                return owner === undefined ? [] : [owner.nativeThreadId];
+                if (owner === undefined) return [];
+                if (!rewoundTurns.has(owner)) return [owner.nativeThreadId];
+                rewound.add(toolCallId);
+                return [];
               }),
             );
-            yield* dropRewoundTasks(
-              new Set(
-                [...released].filter((toolCallId) => {
-                  const owner = owners.get(toolCallId);
-                  return owner !== undefined && rewoundTurns.has(owner);
-                }),
-              ),
-            );
+            if (rewound.size > 0) yield* dropRewoundTasks(rewound);
             for (const nativeThreadId of nativeThreadIds) {
               // A running turn on this thread lists what is still awaited when it finalizes.
               if (
@@ -13732,9 +13731,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return false;
         });
         const sessionHasPendingBackgroundWork = readPendingBackgroundWork(false);
-        // A rewound prompt keeps running when the fresh session reuses the process.
-        const freshSessionLosesWork = (threadId: ThreadId | null) =>
-          Effect.flatMap(freshSessionKeepsProcess(threadId), readPendingBackgroundWork);
+        // The user already left rewound work behind, so it never blocks the message sent next.
+        const freshSessionLosesWork = readPendingBackgroundWork(true);
         const rewoundSnapshot = Effect.fnUntraced(function* (
           rollbackInput: ProviderAdapter.ProviderAdapterRollbackThreadInput,
         ) {
@@ -13800,7 +13798,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           // (includeSubagents) ask what a fresh session would lose.
           hasPendingBackgroundWorkForThread: (providerThread, options) =>
             options?.includeSubagents === true
-              ? freshSessionLosesWork(providerThread.appThreadId)
+              ? freshSessionLosesWork
               : Effect.sync(() =>
                   [...trailingTranscriptDrains].some(
                     (subagent) =>
@@ -13817,7 +13815,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (threadInput.forceNewNativeThread || (yield* Ref.get(activeSessionId)) === null)
                   ) {
                     const currentTurn = yield* Ref.get(activeTurn);
-                    const pendingWork = yield* freshSessionLosesWork(threadInput.threadId);
+                    const pendingWork = yield* freshSessionLosesWork;
                     if (currentTurn !== null || pendingWork)
                       return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                         driver,

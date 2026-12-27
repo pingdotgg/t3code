@@ -3756,53 +3756,62 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("keeps a rewound command's process when the next session needs a restart", () =>
-    Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-agy-rewind-restart-");
-      const agy = yield* openRunningCommand(
-        { WaitMsBeforeAsync: 10000 },
-        {
-          profileDirectory: profile.dir,
-          agentVersion: "1.5.29",
-          holdsFirstPrompt: true,
-          beforeFirstPromptEnds: Effect.never,
-          skipInitialUsage: true,
-          onFollowUpPrompt: () =>
-            profile
-              .appendStep(17, 3, "mediaresolve: request inline media budget exceeded")
-              .pipe(Effect.as(END_TURN)),
-        },
-      );
-      const turn1 = yield* agy.thread.startTurn("turn 1");
-      yield* agy.harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "assistant_message",
-      );
-      yield* profile.writePlannerStep(0, { status: 3 });
-      yield* agy.send(AGY_USAGE);
-      yield* TestClock.adjust("11 seconds");
-      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
-      const turn2 = yield* agy.thread.startTurn("turn 2");
-      assert.equal((yield* turn2.awaitTerminal()).failure?.code, "INLINE_MEDIA_BUDGET_EXCEEDED");
+  it.effect.each([
+    { prompt: "still open", oldPromptEnds: false },
+    { prompt: "ended", oldPromptEnds: true },
+  ])(
+    "restarts under a rewound command only for the next message, old prompt $prompt",
+    ({ oldPromptEnds }) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-rewind-restart-");
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            ...(oldPromptEnds ? {} : { beforeFirstPromptEnds: Effect.never }),
+            skipInitialUsage: true,
+            onFollowUpPrompt: () =>
+              profile
+                .appendStep(17, 3, "mediaresolve: request inline media budget exceeded")
+                .pipe(Effect.as(END_TURN)),
+          },
+        );
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("11 seconds");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const turn2 = yield* agy.thread.startTurn("turn 2");
+        assert.equal((yield* turn2.awaitTerminal()).failure?.code, "INLINE_MEDIA_BUDGET_EXCEEDED");
 
-      yield* agy.harness.session.rollbackThread({
-        providerThread: agy.thread.currentProviderThread(),
-        providerThreadTurns: [],
-        target: {
-          type: "thread_start",
-          checkpointId: CheckpointId.make("checkpoint-agy-rewind-restart"),
-          appRunOrdinal: 0,
-        },
-      });
-      yield* TestClock.adjust("1 second");
-      // Waits for the prewarm, which holds the same permit.
-      const refused = yield* agy.harness
-        .ensureThread({ threadId: agy.threadId })
-        .pipe(Effect.result);
-      assert.equal(refused._tag, "Failure");
+        yield* agy.harness.session.rollbackThread({
+          providerThread: agy.thread.currentProviderThread(),
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint-agy-rewind-restart"),
+            appRunOrdinal: 0,
+          },
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal(agy.spawnCount(), 1, "the prewarm must not end the command");
 
-      assert.equal(agy.spawnCount(), 1, "a restart would end the command");
-    }).pipe(Effect.provide(layerSession)),
+        const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
+        assert.equal(agy.spawnCount(), 2);
+        assert.lengthOf(fresh.currentProviderThread().pendingBackgroundTasks ?? [], 0);
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) =>
+            e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId &&
+            e.turnItem.status === "failed",
+        );
+      }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #55866 the wake turn must not keep advertising the command that woke it
