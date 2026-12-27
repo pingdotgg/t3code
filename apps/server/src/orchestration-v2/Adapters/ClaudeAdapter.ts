@@ -15179,7 +15179,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               batch !== undefined &&
               // T3 declines a plan it captured to end the turn, but the plan is what the turn was for.
-              (capturedPlanToolUseIds.has(toolResult.tool_use_id) ||
+              (capturedPlanToolUseIds.delete(toolResult.tool_use_id) ||
                 !isClaudeToolResultError(toolResult)) &&
               !CLAUDE_BOOKKEEPING_TOOL_NAMES.has(toolName)
             ) {
