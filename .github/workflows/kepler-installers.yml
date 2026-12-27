@@ -1,6 +1,14 @@
 name: Build Kepler installers
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kepler-installers.yml"
+      - "kepler/package.mjs"
+      - "kepler/chat.mjs"
+      - "kepler/agents.mjs"
+      - "kepler/test/desktop.mjs"
 
 permissions:
   contents: read
@@ -40,7 +48,28 @@ jobs:
           cp kepler/test/{host,reader}.mjs "$KEPLER_BUNDLE/kepler/test/"
           cd "$KEPLER_BUNDLE"
           ./node --test kepler/test/host.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Check packaged macOS runtime
+        if: runner.os == 'macOS'
+        run: |
+          pkgutil --expand-full dist/kepler/*.pkg "$RUNNER_TEMP/expanded"
+          launcher=$(find "$RUNNER_TEMP/expanded" -name Kepler -path '*/Contents/MacOS/Kepler' -type f -print -quit)
+          test -x "$launcher"
+          cd "$(dirname "$launcher")/../Resources"
+          test -f apps/server/dist/client/index.html
+          ./node apps/server/dist/bin.mjs --help
+      - name: Check packaged Windows runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $package = Get-Item dist/kepler/*.exe
+          $dest = Join-Path $env:RUNNER_TEMP "installed"
+          7z x $package.FullName "-o$dest" -y
+          if ($LASTEXITCODE -ne 0) { throw "Cannot extract installer" }
+          Set-Location $dest
+          if (!(Test-Path apps/server/dist/client/index.html)) { throw "Missing client" }
+          & ./node.exe apps/server/dist/bin.mjs --help
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: kepler-${{ runner.os }}-${{ runner.arch }}
           path: dist/kepler/Kepler-*
