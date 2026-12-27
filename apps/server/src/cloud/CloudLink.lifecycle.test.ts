@@ -1149,6 +1149,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "not_linked",
     },
     {
+      name: "stays removed after an update when its tunnel was turned off too",
+      mode: "direct",
+      access: null,
+      answer: null,
+      status: "revoked",
+    },
+    {
       name: "is linked by a new link command after a crash",
       mode: "managed",
       requested: true,
@@ -1245,17 +1252,23 @@ describe("releaseManagedTunnelOnShutdown", () => {
   });
 
   it.effect.each([
-    { name: "stopped cleanly", secrets: [] },
-    { name: "crashed", secrets: [tunnelSecret, confirmedOriginSecret] },
-  ])("turns a tunnel off that was turned off after the server $name", ({ secrets }) => {
+    { name: "stopped cleanly", secrets: [[CLOUD_DIRECT_ACCESS, "true"]] },
+    {
+      name: "crashed",
+      secrets: [[CLOUD_DIRECT_ACCESS, "true"], tunnelSecret, confirmedOriginSecret],
+    },
+    { name: "stopped cleanly for an update", secrets: [] },
+  ] as const)("turns a tunnel off that was turned off after the server $name", ({ secrets }) => {
     const { values, applyConfigCalls, requests, run } = makeReleaseHarness(
-      [
-        ...linkSecrets,
-        ...secrets,
-        [CLOUD_DIRECT_ACCESS, "true"],
-        [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"],
-      ],
-      { respond: () => Response.json({ endpoint: manualEndpoint, endpointRuntime: null }) },
+      [...linkSecrets, ...secrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "direct"]],
+      {
+        respond: () =>
+          Response.json(
+            requests.length === 1
+              ? { status: "recovery_required" }
+              : { endpoint: manualEndpoint, endpointRuntime: null },
+          ),
+      },
     );
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -1263,7 +1276,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toEqual({
         status: "tunnel_off",
       });
-      expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual([false]);
+      expect(requests.map(({ body }) => sentJson(body)?.enabled)).toEqual([undefined, false]);
       expect(applyConfigCalls).toEqual([null]);
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(false);
       // Only then does it tell the account its addresses.

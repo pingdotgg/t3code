@@ -253,22 +253,24 @@ function formatCloudStatus(
             "",
             "This link only publishes agent activity. Remote access through T3 Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
           ]
-        : !status.tunnel
-          ? [
-              "",
-              `Your devices reach this machine over LAN or Tailscale only. To reach it from anywhere, run \`${commands.tunnelOn}\`.`,
-            ]
-          : status.reachability === null
+        : !status.tunnel && status.revoked
+          ? []
+          : !status.tunnel
             ? [
                 "",
-                `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
+                `Your devices reach this machine over LAN or Tailscale only. To reach it from anywhere, run \`${commands.tunnelOn}\`.`,
               ]
-            : status.reachability.status === "reachable"
+            : status.reachability === null
               ? [
                   "",
-                  `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                  `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
                 ]
-              : ["", formatReachabilityFailure(status.reachability)]),
+              : status.reachability.status === "reachable"
+                ? [
+                    "",
+                    `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                  ]
+                : ["", formatReachabilityFailure(status.reachability)]),
     ...(nextStep ? ["", `Next: ${nextStep}`] : []),
   ].join("\n");
 }
@@ -872,7 +874,7 @@ const connectStatusCommand = Command.make("status", {
         // A stopped CLI host gave its tunnel back and asks for it again when it starts.
         const tunnel =
           Option.isSome(managedTunnel) ||
-          (cliDesired && linkMode === "managed" && !(running && linked));
+          (cliDesired && linkMode === "managed" && !(running && (yield* linkedWithoutTunnel)));
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
         const reachability = desired && tunnel ? yield* checkLiveReachability() : null;
