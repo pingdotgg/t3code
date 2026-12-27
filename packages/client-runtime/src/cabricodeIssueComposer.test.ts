@@ -1,11 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { IssueTemplate } from "@t3tools/contracts/issue";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  type IssueCapabilities,
+  type IssueListResult,
+  type IssueTemplate,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 
 import {
   applyIssueTemplateToDraft,
   EMPTY_ISSUE_DRAFT,
   issueDraftProblem,
   issueTemplateDiscardsBody,
+  newIssueScopes,
   toggleIssueDraftLabel,
 } from "./cabricodeIssueComposer.ts";
 
@@ -68,4 +75,58 @@ it("names what keeps a draft from being sent", () => {
   const names = Array.from({ length: 51 }, (_, index) => `label-${index}`);
   expect(issueDraftProblem({ ...draft, labels: names })).toBe("too-many-labels");
   expect(issueDraftProblem({ ...draft, assignees: names })).toBe("too-many-assignees");
+});
+
+const environmentId = EnvironmentId.make("env-1");
+const capabilities: IssueCapabilities = {
+  create: true,
+  edit: true,
+  comment: true,
+  labels: true,
+  assignees: true,
+  reactions: true,
+  templates: true,
+  linkedPullRequests: false,
+  events: false,
+  search: false,
+};
+
+const tracker = (kind: string, host: string, create: boolean) => ({
+  tracker: IssueTrackerKind.make(kind),
+  host,
+  projectCount: 1,
+  configured: true,
+  capabilities: { ...capabilities, create },
+  detail: null,
+});
+const scope = (kind: string, host: string, name: string) => ({
+  projectId: ProjectId.make("project-1"),
+  tracker: IssueTrackerKind.make(kind),
+  host,
+  scope: name,
+});
+
+it("offers only the scopes whose own host's tracker takes new issues", () => {
+  const listing: IssueListResult = {
+    viewers: {},
+    errors: [],
+    entries: [],
+    nextCursors: {},
+    trackers: [
+      tracker("linear", "linear.app", false),
+      tracker("gitlab", "gitlab.com", false),
+      tracker("gitlab", "git.example.com", true),
+    ],
+    scopes: [
+      scope("linear", "linear.app", "ENG"),
+      scope("gitlab", "gitlab.com", "public/repo"),
+      scope("gitlab", "git.example.com", "team/repo"),
+    ],
+  };
+  expect(newIssueScopes([[environmentId, listing]], [])).toEqual([
+    expect.objectContaining({
+      environmentId,
+      input: scope("gitlab", "git.example.com", "team/repo"),
+    }),
+  ]);
 });

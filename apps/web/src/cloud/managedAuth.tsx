@@ -12,17 +12,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
-import { useEffect, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import type { CabriCodeAuthClient } from "./cabricodeAuthClient";
-import {
-  CabriCodeAuthRequestError,
-  cabricodeAuthStore,
-  loadCabriCodeAuthClient,
-} from "./cabricodeAuth";
+import { cabricodeAuthStore } from "./cabricodeAuth";
 
 export function deactivateManagedRelayAuthentication(): void {
   setManagedRelaySession(appAtomRegistry, null);
@@ -69,59 +64,21 @@ const managedRelayAccountService = createCloudAccountService<CloudAccountSource>
     activateManagedRelayAuthentication(accountId, cabricodeAuthStore.getJwt),
 });
 
-function useClientAtom<State>(atom: {
-  readonly listen: (onChange: () => void) => () => void;
-  readonly get: () => State;
-}) {
-  return useSyncExternalStore(atom.listen, atom.get);
-}
-
-// The client's own hooks are not statically known to React, so these read the atoms behind them.
-export function useOrganizations(client: CabriCodeAuthClient) {
-  type State = ReturnType<typeof client.useListOrganizations>;
-  return useClientAtom<State>(client.$store.atoms.listOrganizations!).data;
-}
-
-export function useActiveOrganization(client: CabriCodeAuthClient) {
-  type State = ReturnType<typeof client.useActiveOrganization>;
-  return useClientAtom<State>(client.$store.atoms.activeOrganization!).data;
-}
-
-/** Whether to offer inviting people to the active organization. The server decides for itself. */
-export function useCanInviteMembers(client: CabriCodeAuthClient): boolean {
-  type MemberRole = ReturnType<typeof client.useActiveMemberRole>;
-  type Session = ReturnType<typeof client.useSession>;
-  const memberRole = useClientAtom<MemberRole>(client.$store.atoms.activeMemberRole!).data?.role;
-  const session = useClientAtom<Session>(client.$store.atoms.session!).data;
-  return (
-    session?.user.role === "superadmin" ||
-    (memberRole?.split(",").some((role) => role === "owner" || role === "admin") ?? false)
-  );
-}
-
-async function setActiveOrganization(organizationId: string): Promise<void> {
-  const client = await loadCabriCodeAuthClient();
-  const { error } = await client.organization.setActive({ organizationId });
-  if (error) throw CabriCodeAuthRequestError.from(error);
-}
-
 /**
- * Relay credentials belong to the organization that was active when they were issued, so a switch
- * drops them and starts the relay session over.
+ * Relay credentials and saved routes belong to the organization that was active when they were
+ * issued, so changing it (switching, joining or leaving) drops both and starts the session over.
  */
-export async function switchActiveOrganization(
-  organizationId: string,
-  setActive = setActiveOrganization,
-): Promise<void> {
-  await setActive(organizationId);
+export async function changeOrganization(change: () => Promise<unknown>): Promise<void> {
+  await change();
   // Swapping the session in place would keep its readers, so it has to go away first.
   deactivateManagedRelayAuthentication();
-  await resetRelayTokenCache("cloud organization switch");
+  const [cleanUp] = await Promise.allSettled([cleanUpManagedRelayAccount()]);
   // The account service activates any other account by itself.
   const state = managedRelayAccountService.getState();
   if (state._tag === "Active") {
     activateManagedRelayAuthentication(state.accountId, cabricodeAuthStore.getJwt);
   }
+  if (cleanUp.status === "rejected") throw cleanUp.reason;
 }
 
 export const attachManagedRelayAccount = () =>

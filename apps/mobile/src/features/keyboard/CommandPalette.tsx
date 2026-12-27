@@ -60,6 +60,7 @@ import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/prefer
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { canShareSnapshotAtom } from "../cloud/cabricodeSharedThreads";
+import { newIssueEnvironmentIdsAtom } from "../issues/cabricodeNewIssueState";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
@@ -113,6 +114,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   usage: "chart.bar.xaxis",
   wrapped: "star",
   archive: "archivebox",
+  newIssue: "plus",
   files: "doc.text",
   agents: "person.2",
   terminal: "terminal",
@@ -322,6 +324,7 @@ export function CommandPalette(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+  const canCreateIssue = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canShareSnapshot = useAtomValue(
     canShareSnapshotAtom(activeThreadRef?.environmentId ?? null),
@@ -439,6 +442,15 @@ export function CommandPalette(props: {
           gt`Boring sidebar (group by project)`,
         ],
         run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
+      });
+    }
+    if (canCreateIssue) {
+      actions.push({
+        key: "newIssue",
+        kind: "action",
+        title: gt`New issue`,
+        searchTerms: ["create issue", "file", "bug", "report", "ticket", "tracker"],
+        run: () => navigation.navigate("NewIssue"),
       });
     }
     if (canTriage) {
@@ -618,6 +630,7 @@ export function CommandPalette(props: {
     boringSidebarEnabled,
     savePreferences,
     environments.length,
+    canCreateIssue,
     canTriage,
     canShareWithGuest,
     canShareSnapshot,

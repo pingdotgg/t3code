@@ -25,9 +25,12 @@ describe("shouldHandleAppLink", () => {
     },
   );
 
-  it.each(["cabricode://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
-    expect(shouldHandleAppLink(url, true)).toBe(false);
-  });
+  it.each(["cabricode://expo-sharing/anything", "cabricode://auth/callback#token=x"])(
+    "ignores lifecycle URL %s",
+    (url) => {
+      expect(shouldHandleAppLink(url, true)).toBe(false);
+    },
+  );
 });
 
 describe("consumeInitialAppURL", () => {

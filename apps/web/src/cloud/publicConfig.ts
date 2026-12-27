@@ -2,7 +2,7 @@ import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { makeConsent } from "@t3tools/shared/relayTracing";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 
-import { isHostedStaticApp } from "../hostedPairing";
+import { configuredRelayUrl, isHostedStaticApp } from "../hostedPairing";
 
 export interface CloudPublicConfig {
   readonly relayUrl: string | null;
@@ -24,12 +24,6 @@ function normalizeSecureUrl(value: string): string | null {
   } catch {
     return null;
   }
-}
-
-function configuredRelayUrl(): string | null {
-  const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);
-  if (relayUrl || typeof window === "undefined") return relayUrl;
-  return window.desktopBridge?.connectConfig?.relayUrl ?? null;
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {

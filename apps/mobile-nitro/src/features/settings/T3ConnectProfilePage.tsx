@@ -37,6 +37,7 @@ import {
   cloudAccountAtom,
   decideManagedRelayHostRequestCommand,
   deregisterRelayEnvironment,
+  finishProviderSignIn,
   useManagedRelayHostRequests,
   managedRelayQueries,
   relayEnvironmentDiscovery,
@@ -50,8 +51,10 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { RELAY_URL } from "../../cloud/config.ts";
+import { AccountOrganizations, AccountSecurity } from "./AccountSettings.tsx";
 import { AccountSignInForm } from "./AccountSignInForm.tsx";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
+import { ProfileButtonRow, ProfileCell, ProfileRow, ProfileSectionHeader } from "./ProfileRows.tsx";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
@@ -103,18 +106,31 @@ export const accountSheetOpenAtom = Atom.make((get) => get(accountSheetAtom) !==
   Atom.withLabel("nitro:t3-connect:account-sheet-open"),
 );
 
+/** Closed by hand while signing in: a sheet above or after it must stay. */
+function closeSignInSheet() {
+  if (appAtomRegistry.get(accountSheetAtom) === "sign-in") uikit().dismissSheet();
+}
+
+/** Ends a provider's sign-in with the link the browser reopened the app with. */
+export async function finishAccountSignIn(url: string): Promise<void> {
+  try {
+    if (await finishProviderSignIn(url)) closeSignInSheet();
+  } catch (error) {
+    await showAlert(
+      mNow(msg("Could not sign in")),
+      errorDisplayMessage(error) ?? mNow(msg("Try again in a moment.")),
+      [{ title: mNow(msg("OK")), style: "cancel" }],
+    );
+  }
+}
+
 function AccountSheet() {
   const page = useAtomValue(accountSheetAtom);
   if (page === "closed") return null;
   return page === "profile" ? (
     <T3ConnectProfilePage />
   ) : (
-    <AccountSignInForm
-      onSignedIn={() => {
-        // Closed by hand while signing in: a sheet above or after it must stay.
-        if (appAtomRegistry.get(accountSheetAtom) === "sign-in") uikit().dismissSheet();
-      }}
-    />
+    <AccountSignInForm onSignedIn={closeSignInSheet} />
   );
 }
 
@@ -194,15 +210,7 @@ function HostRequestRows() {
 
   return (
     <View key="host-requests">
-      <Text
-        fontSize={12}
-        fontWeight="medium"
-        color={theme.muted}
-        layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
-      >
-        {m(msg("Machines waiting to join")).toUpperCase()}
-      </Text>
-      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+      <ProfileSectionHeader>{m(msg("Machines waiting to join"))}</ProfileSectionHeader>
       {requests.error !== null ? (
         <ProfileCell key="host-requests-error">
           <View layout={{ flex: 1 }}>{muted("error", requests.error, theme.danger)}</View>
@@ -447,25 +455,13 @@ Trace ID: ${{ traceId }}`)
     >
       <View key="account">
         <ProfileRow title={account?.email ?? ""} subtitle={m(msg("Signed in"))} />
-        <Pressable onPress={() => void signOut()}>
-          <ProfileCell>
-            <Text fontSize={16} fontWeight="semibold" color={theme.danger}>
-              {m(msg("Sign out"))}
-            </Text>
-          </ProfileCell>
-        </Pressable>
+        <ProfileButtonRow label={m(msg("Sign out"))} destructive onPress={() => void signOut()} />
       </View>
+      <AccountOrganizations key="organizations" />
+      <AccountSecurity key="security" />
       <HostRequestRows key="host-requests" />
       <View key="header">
-        <Text
-          fontSize={12}
-          fontWeight="medium"
-          color={theme.muted}
-          layout={{ paddingLeft: 24, paddingRight: 24, paddingTop: 32, paddingBottom: 16 }}
-        >
-          {m(msg("Registered servers")).toUpperCase()}
-        </Text>
-        <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+        <ProfileSectionHeader>{m(msg("Registered servers"))}</ProfileSectionHeader>
       </View>
       {rows}
       <Text
@@ -479,49 +475,6 @@ Trace ID: ${{ traceId }}`)
         {m(msg("Connections on this device are managed in Settings."))}
       </Text>
     </ScrollPage>
-  );
-}
-
-function ProfileCell(props: { readonly children: ReactNode }) {
-  const theme = useTheme();
-  return (
-    <View>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          paddingLeft: 24,
-          paddingRight: 24,
-          paddingTop: 16,
-          paddingBottom: 16,
-        }}
-      >
-        {props.children}
-      </View>
-      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-    </View>
-  );
-}
-
-function ProfileRow(props: {
-  readonly title: string;
-  readonly subtitle: string;
-  readonly accessory?: ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <ProfileCell>
-      <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-          {props.title}
-        </Text>
-        <Text fontSize={14} color={theme.muted} numberOfLines={2}>
-          {props.subtitle}
-        </Text>
-      </View>
-      {props.accessory}
-    </ProfileCell>
   );
 }
 

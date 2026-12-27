@@ -1,6 +1,14 @@
 /** The draft of a new issue, shared by every client's composer. */
-import { IssueCreateInput, type IssueTemplate } from "@t3tools/contracts/issue";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  IssueCreateInput,
+  type IssueListResult,
+  type IssueTemplate,
+} from "@t3tools/contracts/issue";
 import * as Schema from "effect/Schema";
+
+import { holdIssuePages, issueFilterScopes } from "./issueList.ts";
+import type { EnvironmentProject } from "./state/models.ts";
 
 export interface IssueComposerDraft {
   readonly title: string;
@@ -91,4 +99,23 @@ export function issueDraftProblem(draft: IssueComposerDraft): IssueDraftProblem 
   if (!isBody(draft.body)) return "body-too-long";
   if (!isLabels(draft.labels)) return "too-many-labels";
   return isAssignees(draft.assignees) ? null : "too-many-assignees";
+}
+
+/** The repositories and teams of the listed projects whose tracker takes new issues. */
+export function newIssueScopes(
+  answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  projects: ReadonlyArray<EnvironmentProject>,
+) {
+  const held = holdIssuePages(answers, new Map());
+  return issueFilterScopes(held, projects).flatMap(({ environmentId, input }) => {
+    const capabilities = held
+      .get(environmentId)
+      ?.answer.trackers.find(
+        ({ tracker, host }) =>
+          tracker === input.tracker && host.toLowerCase() === input.host?.toLowerCase(),
+      )?.capabilities;
+    return capabilities?.create
+      ? [{ id: JSON.stringify([environmentId, input]), environmentId, input, capabilities }]
+      : [];
+  });
 }

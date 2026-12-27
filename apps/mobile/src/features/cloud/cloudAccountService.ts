@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { relayEnvironmentDiscovery } from "../../state/relay";
 import {
   getComposerCloudAccountId,
   restoreCloudComposerDrafts,
@@ -26,6 +27,7 @@ import {
 import { getJwt, signOut } from "./cabricodeAuth";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
+import { refreshManagedRelayEnvironments } from "./managedRelayState";
 
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
@@ -93,6 +95,28 @@ export const cloudAccountService = createCloudAccountService<CloudAccountSource>
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
 });
+
+/**
+ * Relay credentials, saved routes and the server list belong to the organization that was active
+ * when they were read, so changing it (switching, joining or leaving) drops them and reads again.
+ */
+export async function changeOrganization(change: () => Promise<unknown>): Promise<void> {
+  await change();
+  // Swapping the session in place would keep its readers, so it has to go away first.
+  setManagedRelaySession(appAtomRegistry, null);
+  const accountId = await getComposerCloudAccountId();
+  const [cleanUp] = await Promise.allSettled([
+    cleanUpCloudAccount(accountId, false).then(() =>
+      accountId === null ? undefined : restoreCloudComposerDrafts(accountId),
+    ),
+  ]);
+  // The account service activates any other account by itself.
+  const state = cloudAccountService.getState();
+  if (state._tag === "Active") activateCloudRelayAccount(state.accountId, getJwt);
+  refreshManagedRelayEnvironments();
+  await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+  if (cleanUp.status === "rejected") throw cleanUp.reason;
+}
 
 /** Stops the relay's pushes while the session can still authorize it, then ends the session. */
 export async function signOutOfCloud(): Promise<void> {

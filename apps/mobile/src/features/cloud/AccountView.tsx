@@ -1,13 +1,9 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { ManagedRelay, parseInvitationId } from "@t3tools/client-runtime/relay";
-import {
-  reportAtomCommandResult,
-  runAtomCommand,
-  settleAsyncResult,
-} from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import { parseInvitationId } from "@t3tools/client-runtime/relay";
 import type { CabriCodeInvitationPreview } from "@t3tools/contracts/cabricodeCloud";
-import * as Effect from "effect/Effect";
-import { useGT, useMessages } from "gt-react-native";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { type TextInputInstance, View } from "react-native";
 
@@ -19,64 +15,25 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
-import { runtime } from "../../lib/runtime";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { relayEnvironmentDiscovery } from "../../state/relay";
+import { AccountSecurityView, InviteMemberView } from "./AccountSettings";
+import {
+  cabricodeAccount,
+  runAccountCommand,
+  useFailureMessage,
+  useRequest,
+} from "./cabricodeAccount";
 import {
   acceptInvitation,
   authenticateInvitee,
   previewInvitation,
-  setActiveOrganization,
   signIn,
+  signInWithProvider,
   useAuth,
-  useOrganizations,
   useUser,
 } from "./cabricodeAuth";
-import { signOutOfCloud } from "./cloudAccountService";
-import { refreshManagedRelayEnvironments } from "./managedRelayState";
+import { changeOrganization, signOutOfCloud } from "./cloudAccountService";
 import { ProfileButtonRow, ProfileRow, ProfileSectionHeader } from "./ProfileRows";
 import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
-
-/** Relay tokens and the server list belong to the organization they were read for. */
-async function reloadForOrganization() {
-  const reset = await settleAsyncResult(() =>
-    runtime.runPromiseExit(
-      ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
-    ),
-  );
-  reportAtomCommandResult(reset, { label: "cloud organization change" });
-  refreshManagedRelayEnvironments();
-  await runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
-}
-
-function useFailureMessage() {
-  const gt = useGT();
-  const m = useMessages();
-  return (error: unknown) => errorDisplayMessage(error, m) ?? gt`Something went wrong. Try again.`;
-}
-
-/** Runs one request at a time and keeps what went wrong for the form to show. */
-function useRequest() {
-  const failureMessage = useFailureMessage();
-  const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const running = useRef(false);
-  const run = async (request: () => Promise<unknown>) => {
-    if (running.current) return;
-    running.current = true;
-    setPending(true);
-    setProblem(null);
-    try {
-      await request();
-    } catch (error) {
-      setProblem(failureMessage(error));
-    }
-    // Not in a finally clause: React Compiler skips a hook that has one.
-    running.current = false;
-    setPending(false);
-  };
-  return { pending, problem, run };
-}
 
 /** Sign-in or the profile. Signing in or out finishes its job, so it closes. */
 export function AccountView(props: { readonly onClose: () => void }) {
@@ -93,14 +50,39 @@ export function AccountView(props: { readonly onClose: () => void }) {
   }, [isLoaded, isSignedIn, onClose, shownSignedIn]);
 
   if (shownSignedIn === null) return null;
-  return shownSignedIn ? <T3ConnectProfilePage header={<ProfileHeader />} /> : <SignedOutView />;
+  return shownSignedIn ? <SignedInView /> : <SignedOutView />;
 }
 
-function ProfileHeader() {
+function useActiveOrganizations() {
+  const state = Option.getOrNull(AsyncResult.value(useAtomValue(cabricodeAccount.activeOrgAtom)));
+  return {
+    organizations: state?.organizations ?? [],
+    active: state?.organizations.find(({ id }) => id === state.activeOrganizationId) ?? null,
+  };
+}
+
+function SignedInView() {
+  const [mode, setMode] = useState<"profile" | "invite" | "security">("profile");
+  const { active } = useActiveOrganizations();
+  const showProfile = () => setMode("profile");
+  if (mode === "security") return <AccountSecurityView onBack={showProfile} />;
+  if (mode === "invite" && active) {
+    return <InviteMemberView key={active.id} organization={active} onBack={showProfile} />;
+  }
+  return (
+    <T3ConnectProfilePage
+      header={
+        <ProfileHeader onInvite={() => setMode("invite")} onSecurity={() => setMode("security")} />
+      }
+    />
+  );
+}
+
+function ProfileHeader(props: { readonly onInvite: () => void; readonly onSecurity: () => void }) {
   const gt = useGT();
   const failureMessage = useFailureMessage();
   const { user } = useUser();
-  const { organizations, activeOrganizationId } = useOrganizations();
+  const { organizations, active } = useActiveOrganizations();
   const [pending, setPending] = useState(false);
 
   const run = (title: string, request: () => Promise<unknown>) => {
@@ -115,6 +97,11 @@ function ProfileHeader() {
       <ProfileSectionHeader>{gt`Account`}</ProfileSectionHeader>
       {user ? <ProfileRow title={user.email} subtitle={user.name} /> : null}
       <ProfileButtonRow
+        label={gt`Password and sessions`}
+        disabled={pending}
+        onPress={props.onSecurity}
+      />
+      <ProfileButtonRow
         label={gt`Sign out`}
         destructive
         disabled={pending}
@@ -128,28 +115,59 @@ function ProfileHeader() {
           })
         }
       />
-      {organizations?.length ? (
+      {organizations.length ? (
         <>
           <ProfileSectionHeader>{gt`Organizations`}</ProfileSectionHeader>
           <View className="px-2 pt-2">
             <ListSection separated>
-              {organizations.map(({ id, name }) => (
+              {organizations.map(({ id, name, suspendedAt }) => (
                 <ListChoiceRow
                   key={id}
                   label={name}
-                  selected={id === activeOrganizationId}
-                  disabled={pending}
+                  {...(suspendedAt === null ? {} : { description: gt`Suspended` })}
+                  selected={id === active?.id}
+                  disabled={pending || suspendedAt !== null}
                   onPress={() => {
-                    if (id === activeOrganizationId) return;
-                    run(gt`Could not switch organization`, async () => {
-                      await setActiveOrganization(id);
-                      await reloadForOrganization();
-                    });
+                    if (id === active?.id) return;
+                    run(gt`Could not switch organization`, () =>
+                      changeOrganization(() =>
+                        runAccountCommand(cabricodeAccount.setActiveOrg, id),
+                      ),
+                    );
                   }}
                 />
               ))}
             </ListSection>
           </View>
+          {/* The server decides for itself; this only hides a form it would refuse. */}
+          {active?.role === "owner" || active?.role === "admin" ? (
+            <ProfileButtonRow
+              label={gt`Invite member`}
+              disabled={pending}
+              onPress={props.onInvite}
+            />
+          ) : null}
+          {active ? (
+            <ProfileButtonRow
+              label={gt`Leave ${{ organization: active.name }}`}
+              destructive
+              disabled={pending}
+              onPress={() =>
+                void Dialog.confirm({
+                  title: gt`Leave ${{ organization: active.name }}?`,
+                  message: gt`Machines you linked in this organization go offline in ${{ product: "CabriCode Cloud" }} until you link them again. You need a new invitation to come back.`,
+                  confirmText: gt`Leave organization`,
+                  destructive: true,
+                  onConfirm: () =>
+                    run(gt`Could not leave the organization`, () =>
+                      changeOrganization(() =>
+                        runAccountCommand(cabricodeAccount.leaveOrg, active.id),
+                      ),
+                    ),
+                })
+              }
+            />
+          ) : null}
         </>
       ) : null}
     </>
@@ -223,6 +241,7 @@ function SignInForm(props: { readonly onInvitation: () => void }) {
         loading={pending}
         onPress={submit}
       />
+      <ProviderSignInButtons request={{ pending, run }} />
       <Button
         label={gt`I have an invitation`}
         tone="text"
@@ -232,6 +251,27 @@ function SignInForm(props: { readonly onInvitation: () => void }) {
       />
     </View>
   );
+}
+
+function ProviderSignInButtons(props: {
+  readonly request: Pick<ReturnType<typeof useRequest>, "pending" | "run">;
+}) {
+  const gt = useGT();
+  // The password still works when this read fails, so there is nothing to report.
+  const providers = AsyncResult.getOrElse(
+    useAtomValue(cabricodeAccount.ssoProvidersAtom),
+    () => [],
+  );
+  const { pending, run } = props.request;
+  return providers.map(({ providerId, displayName }) => (
+    <Button
+      key={providerId}
+      label={gt`Continue with ${{ provider: displayName }}`}
+      fullWidth
+      disabled={pending}
+      onPress={() => void run(() => signInWithProvider(providerId))}
+    />
+  ));
 }
 
 function InvitationForm(props: { readonly onSignIn: () => void }) {
@@ -303,12 +343,10 @@ function JoinForm(props: {
       await authenticateInvitee({ invitation, name: name.trim(), password });
       // Signing in closes this form, so a failure from here on needs a dialog of its own.
       try {
-        await acceptInvitation(invitation);
+        await changeOrganization(() => acceptInvitation(invitation));
       } catch (error) {
         Dialog.alert(gt`Could not join the organization`, failureMessage(error));
-        return;
       }
-      await reloadForOrganization();
     });
   };
 

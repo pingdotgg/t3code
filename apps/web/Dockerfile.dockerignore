@@ -1,0 +1,24 @@
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!.pnpmfile.cjs
+!patches
+!tsconfig.base.json
+!tsconfig.effect.json
+!apps/web
+!packages
+!scripts/lib
+# The app's icons and what its third-party license page quotes.
+!assets/prod
+!third-party-licenses
+!third-party-licenses.config.json
+!native/libghostty-vt/LICENSE
+!apps/server/package.json
+!apps/server/src/device/deviceToolVersions.json
+!apps/desktop/package.json
+**/node_modules
+**/dist
+**/*.test.ts
+**/*.test.tsx
+**/.env*

@@ -130,7 +130,7 @@ function isLiveActivitiesEnabled(): boolean {
   return liveActivitiesOverride ?? readPreferences().liveActivitiesEnabled !== false;
 }
 
-function appUrlScheme(bundleId: string): string {
+export function appUrlScheme(bundleId: string): string {
   return bundleId.endsWith(".dev") ? "cabricode-dev" : "cabricode";
 }
 

@@ -42,6 +42,7 @@ import { PullRequestEditScreen } from "./features/pull-requests/PullRequestEditS
 import { PullRequestFilterSearchScreen } from "./features/pull-requests/PullRequestFilterSearchScreen";
 import { IssueAssigneesScreen } from "./features/issues/IssueAssigneesScreen";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen";
+import { NewIssueScreen } from "./features/issues/NewIssueScreen";
 import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
@@ -749,6 +750,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: IssueRouteScreen,
       linking: "issues/:environmentId/:projectId/:tracker/:scope/:issueKey",
       options: pageRoute({ duoMinimize: "never" }),
+    }),
+    NewIssue: createNativeStackScreen({
+      screen: NewIssueScreen,
+      options: sheetRoute({ detent: 0.75, android: "fullScreen" }),
     }),
     IssueEdit: createNativeStackScreen({
       screen: IssueEditScreen,

@@ -5,6 +5,7 @@ import {
   readDesktopSignInRequest,
   readSignInReturnHref,
   signInPageHref,
+  withoutProviderParams,
 } from "./authRedirect";
 
 const ORIGIN = "https://app.example.test";
@@ -22,6 +23,12 @@ describe("sign-in return page", () => {
       expect(readSignInReturnHref(signInPage(returnTo)).replace(`${ORIGIN}/`, "/")).toBe("/");
     },
   );
+});
+
+it("keeps an OAuth request's signed query across a refused provider", () => {
+  const signed = "client_id=cli&scope=openid+profile&sig=abc%3D";
+  const page = `${ORIGIN}/sign-in?${signed}&provider=acme&error=access_denied&error_description=No#return=x`;
+  expect(withoutProviderParams(new URL(page)).href).toBe(`${ORIGIN}/sign-in?${signed}`);
 });
 
 describe("desktop sign-in request", () => {

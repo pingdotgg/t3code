@@ -1,9 +1,13 @@
 import { makeCabriCodeAccountSource, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   activateCloudRelayAccount,
+  changeOrganization,
   cloudAccountService,
   deactivateCloudRelayAccount,
 } from "./cloudAccountService";
@@ -25,7 +29,16 @@ vi.mock("../../connection/catalog", () => ({
   },
 }));
 
-vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: {} }));
+vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  runAtomCommand: vi.fn(),
+  settleAsyncResult: vi.fn(async () => AsyncResult.success(undefined)),
+}));
+vi.mock("../../state/relay", () => ({
+  relayEnvironmentDiscovery: { refreshAfterMutation: "refresh" },
+}));
+vi.mock("./managedRelayState", () => ({ refreshManagedRelayEnvironments: vi.fn() }));
+vi.mock("./cloud-drafts", () => ({ removeCloudEnvironments: "remove" }));
 vi.mock("./connectOnboarding", () => ({
   clearConnectOnboardingRequest: vi.fn(),
   requestConnectOnboarding: vi.fn(),
@@ -95,5 +108,31 @@ describe("cloudAccountService", () => {
     expect(vi.mocked(restoreCloudComposerDrafts)).toHaveBeenCalledWith("account-1");
     // The first answer already had this account, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["succeeds", AsyncResult.success(undefined)],
+    ["fails", AsyncResult.failure(Cause.fail(new Error("Disk full.")))],
+  ])("starts the session over on an organization change whose cleanup %s", async (_, cleanup) => {
+    const { source, signIn } = fakeSessionPort();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(source) };
+    signIn("account-1");
+    const accountId = () => appAtomRegistry.get(managedRelaySessionAtom)?.accountId ?? null;
+    await vi.waitFor(() => expect(accountId()).toBe("account-1"));
+
+    const steps: Array<readonly [string, string | null]> = [];
+    vi.mocked(runAtomCommand).mockImplementation(async (_registry, command) => {
+      steps.push([String(command), accountId()]);
+      return (String(command) === "remove" ? cleanup : AsyncResult.success(undefined)) as never;
+    });
+    const changed = changeOrganization(async () => void steps.push(["change", accountId()]));
+    if (cleanup._tag === "Success") await changed;
+    else await expect(changed).rejects.toThrow("Disk full.");
+
+    expect(steps).toEqual([
+      ["change", "account-1"],
+      ["remove", null],
+      ["refresh", "account-1"],
+    ]);
   });
 });

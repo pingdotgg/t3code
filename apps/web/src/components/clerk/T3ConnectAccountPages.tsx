@@ -1,4 +1,4 @@
-import { ServerIcon, SmartphoneIcon } from "lucide-react";
+import { ServerIcon, ShieldIcon, SmartphoneIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 
@@ -15,6 +15,7 @@ import {
 } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { AccountSecurityPage } from "./AccountSecurityPage";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
 
@@ -31,6 +32,12 @@ const T3_CONNECT_ACCOUNT_PAGES = [
     url: "mobile-clients",
     icon: <SmartphoneIcon className="size-4" />,
     content: <MobileClientsUserProfilePage />,
+  },
+  {
+    label: msg("Security"),
+    url: "security",
+    icon: <ShieldIcon className="size-4" />,
+    content: <AccountSecurityPage />,
   },
 ] as const;
 

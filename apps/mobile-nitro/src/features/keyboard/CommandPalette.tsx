@@ -65,6 +65,7 @@ import {
   canToggleActiveSidebar,
   openAppLink,
   openNewChatWithDraft,
+  openNewIssue,
   openTabDetail,
 } from "../../navigation/rootNavigation.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -87,6 +88,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { newIssueEnvironmentIdsAtom } from "../issues/cabricodeNewIssueState.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
 import { startTriage } from "../triage/useStartTriage.ts";
 import {
@@ -128,6 +130,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   usage: "chart.bar.xaxis",
   wrapped: "star",
   archive: "archivebox",
+  newIssue: "plus",
   triage: "stethoscope",
   agents: "person.2",
   files: "doc.text",
@@ -381,6 +384,7 @@ function OpenCommandPaletteContent() {
     appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
       .capabilities.triage === true;
   const canTriage = triagePermitted && triageCapable;
+  const canCreateIssue = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
   );
@@ -536,6 +540,16 @@ function OpenCommandPaletteContent() {
       run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
     });
 
+    if (canCreateIssue) {
+      actions.push({
+        key: "newIssue",
+        kind: "action",
+        title: m(msg("New issue")),
+        searchTerms: ["create issue", "file", "bug", "report", "ticket", "tracker"],
+        run: openNewIssue,
+      });
+    }
+
     if (canTriage && triageEnvironmentId !== null) {
       const label = labelByEnvironmentId.get(triageEnvironmentId);
       actions.push({
@@ -687,6 +701,7 @@ function OpenCommandPaletteContent() {
     canMoveWorkspace,
     shareWithGuestAllowed,
     canShareSnapshot,
+    canCreateIssue,
     canTriage,
     labelByEnvironmentId,
     m,

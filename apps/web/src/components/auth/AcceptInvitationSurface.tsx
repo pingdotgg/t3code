@@ -10,7 +10,7 @@ import {
   useCabriCodeAuth,
 } from "../../cloud/cabricodeAuth";
 import { CabriCodeCloudError, readInvitation } from "../../cloud/cabricodeCloudApi";
-import { switchActiveOrganization } from "../../cloud/managedAuth";
+import { changeOrganization } from "../../cloud/managedAuth";
 import { Button } from "../ui/button";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import {
@@ -20,6 +20,7 @@ import {
   NEW_PASSWORD_LIMITS,
   useAuthSubmit,
 } from "./CloudAuthForm";
+import { ProviderSignInButtons, useProviderRefusal } from "./ProviderSignIn";
 
 const isCloudError = Schema.is(CabriCodeCloudError);
 
@@ -27,7 +28,11 @@ async function acceptInvitation(invitationId: string): Promise<void> {
   const client = await loadCabriCodeAuthClient();
   const { data, error } = await client.organization.acceptInvitation({ invitationId });
   if (error) throw CabriCodeAuthRequestError.from(error);
-  await switchActiveOrganization(data.invitation.organizationId);
+  await changeOrganization(async () => {
+    const { organizationId } = data.invitation;
+    const active = await client.organization.setActive({ organizationId });
+    if (active.error) throw CabriCodeAuthRequestError.from(active.error);
+  });
   window.location.assign("/");
 }
 
@@ -107,6 +112,7 @@ function Invitation({
   // Signing up changes `userEmail` before the invitation is accepted; the form stays until then.
   const [signingUp, setSigningUp] = useState(false);
   const submit = useAuthSubmit();
+  const refusal = useProviderRefusal();
   const title = gt`Join ${{ organization: invitation.organizationName }}`;
 
   if (userEmail === null || (signingUp && submit.pending)) {
@@ -120,6 +126,11 @@ function Invitation({
             </T>
           }
         />
+        {refusal === null ? null : (
+          <div className="mt-6">
+            <AuthError>{refusal}</AuthError>
+          </div>
+        )}
         <AuthForm
           submit={submit}
           submitLabel={submit.pending ? gt`Joining…` : gt`Create account and join`}
@@ -158,6 +169,7 @@ function Invitation({
             onChange={(event) => setPassword(event.currentTarget.value)}
           />
         </AuthForm>
+        <ProviderSignInButtons submit={submit} />
       </StandalonePage>
     );
   }

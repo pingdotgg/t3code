@@ -65,6 +65,7 @@ import {
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
+import { newIssueEnvironmentIdsAtom } from "./cabricodeNewIssueState.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
@@ -287,6 +288,7 @@ export function IssuesScreen() {
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(16);
   const environments = useAtomValue(forgeEnvironmentsAtom);
+  const canCreate = useAtomValue(newIssueEnvironmentIdsAtom).length > 0;
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
@@ -494,6 +496,17 @@ export function IssuesScreen() {
   // apps/mobile's issue filter row: saved views, state, involvement, project, labels, assignee, sort.
   const filtersNode = (
     <ChipRow>
+      {canCreate ? (
+        <ButtonChip
+          key="new"
+          chip={{
+            id: "new",
+            label: m(msg("New issue")),
+            icon: "plus",
+            onPress: () => navigation.push("NewIssue"),
+          }}
+        />
+      ) : null}
       <SavedViewsChip<IssueSavedViewScope>
         list="issue"
         matches={issueViewMatches}

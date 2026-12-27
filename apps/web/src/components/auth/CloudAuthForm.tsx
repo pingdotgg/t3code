@@ -1,3 +1,4 @@
+import { sharedThreadErrorMessage } from "@t3tools/client-runtime/state/cabricodeSharedThreads";
 import { msg, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, type SubmitEvent, useId, useState } from "react";
 
@@ -35,9 +36,10 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 function submitErrorMessage(error: unknown, m: MessageResolver): string {
-  // Better Auth and the cloud API both reject with their HTTP status; a network failure has none.
+  // Better Auth and the plain cloud requests reject with their HTTP status. What is left is a
+  // refusal of the typed cloud API or a network failure.
   if (typeof error !== "object" || error === null || !("status" in error)) {
-    return m(msg("Could not reach the server. Check your connection, then try again."));
+    return sharedThreadErrorMessage(error, m);
   }
   if (error.status === 429) return m(msg("Too many attempts. Wait a minute, then try again."));
   const known = "code" in error ? ERROR_MESSAGES[String(error.code)] : undefined;

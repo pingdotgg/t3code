@@ -288,6 +288,7 @@ export type DetailRoutes = AddProjectRoutes & {
     /** The issue on its host, for Open and Share when the detail fails to load. */
     readonly url?: string;
   };
+  NewIssue: undefined;
   IssueEdit: Omit<DetailRoutes["Issue"], "title"> & { readonly field: "title" | "body" };
   IssueLabels: Omit<DetailRoutes["Issue"], "title">;
   IssueAssignees: Omit<DetailRoutes["Issue"], "title">;
