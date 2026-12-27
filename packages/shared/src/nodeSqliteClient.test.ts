@@ -611,13 +611,19 @@ it.effect("writes again after the writer stops, with the caller's pragmas intact
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const worker = startedWorkers.filter((entry) => !checkpointWorkers.includes(entry)).at(-1)!;
-      yield* sql`PRAGMA foreign_keys = ON`;
+      // Node turns foreign keys on by default, so only OFF shows that the setting was restored.
+      yield* sql`PRAGMA foreign_keys(OFF)`;
+      yield* sql.withTransaction(sql`PRAGMA foreign_keys = ON`);
+      yield* sql
+        .batch([sql`PRAGMA cache_size = -1234`, sql`SELECT * FROM missing`])
+        .pipe(Effect.flip);
       yield* sql`CREATE TABLE after_stop(name TEXT NOT NULL)`;
       yield* Effect.promise(() => worker.terminate());
 
       yield* sql`INSERT INTO after_stop VALUES ('saved')`;
       assert.deepEqual(yield* sql`SELECT name FROM after_stop`, [{ name: "saved" }]);
-      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 1 }]);
+      assert.deepEqual(yield* sql`PRAGMA foreign_keys`, [{ foreign_keys: 0 }]);
+      assert.deepEqual(yield* sql`PRAGMA cache_size`, [{ cache_size: -1234 }]);
 
       // A transaction must not carry on outside itself on the replacement.
       const error = yield* sql
