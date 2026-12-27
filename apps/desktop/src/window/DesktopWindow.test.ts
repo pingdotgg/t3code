@@ -24,6 +24,8 @@ vi.mock("electron", async (importOriginal) => ({
     })),
   },
   screen: {
+    getCursorScreenPoint: () => ({ x: 80, y: 140 }),
+    getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1024, height: 1040 } }),
     getAllDisplays: vi.fn(() => [
       {
         bounds: { x: 0, y: 0, width: 1920, height: 1080 },
@@ -314,6 +316,7 @@ function layerTest(input: {
     setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
     setWslDistro: () => Effect.die("unexpected WSL distro change"),
     setWslOnly: () => Effect.die("unexpected WSL-only toggle"),
+    setDesktopTools: () => Effect.die("unexpected desktop tools change"),
     setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
     setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
     applyWslWindowsFallback: Effect.die("unexpected WSL Windows fallback"),
@@ -1138,6 +1141,17 @@ describe("DesktopWindow", () => {
           [1024, 800, "hiddenInset"],
         );
         assert.deepEqual(openHandler(popout), { action: "deny" });
+
+        const quick = { ...popout, frameName: "t3-thread-popout:quick-1" };
+        assert.deepEqual(openHandler(quick), { action: "deny" });
+        yield* desktopWindow.allowThreadPopout(quick.frameName);
+        const panel = openHandler(quick);
+        const bounds = panel.action === "allow" ? panel.overrideBrowserWindowOptions : undefined;
+        assert.deepEqual(
+          [bounds?.width, bounds?.height, bounds?.alwaysOnTop, bounds?.type],
+          [620, 268, true, "panel"],
+        );
+        assert.deepEqual(openHandler(quick), { action: "deny" });
 
         const answerPermission = vi.mocked(
           fakeWindow.window.webContents.session.setPermissionRequestHandler,

@@ -1,0 +1,308 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+
+import AppKit
+import Foundation
+import SwiftUI
+
+/// What the host last told the island to show. The host owns every decision
+/// (which state leads, which count is shown, which rows fit); the island only
+/// draws it, so the logic stays in the tested TypeScript side.
+struct NotchIslandSnapshot: Decodable, Equatable {
+    enum Lead: String, Decodable {
+        case needsYou = "needs-you"
+        case working
+        case failed
+        case finished
+        case idle
+    }
+
+    /// Matches the sidebar's status pills.
+    enum RowState: String, Decodable {
+        case approval
+        case input
+        case plan
+        case working
+        case done
+        case failed
+
+        var needsYou: Bool { self == .approval || self == .input || self == .plan }
+
+        /// The section a row sits under, in the order sections are shown.
+        var group: Int {
+            switch self {
+            case .approval, .input, .plan: 0
+            case .working: 1
+            case .failed: 2
+            case .done: 3
+            }
+        }
+    }
+
+    struct Row: Decodable, Equatable, Identifiable {
+        let threadId: String
+        let title: String
+        let project: String?
+        let provider: String?
+        let state: RowState
+
+        var id: String { threadId }
+    }
+
+    let lead: Lead
+    /// The number on the closed island; zero shows none.
+    let count: Int
+    let needsYou: Int
+    let working: Int
+    let done: Int
+    let failed: Int
+    let rows: [Row]
+
+    static let idle = NotchIslandSnapshot(
+        lead: .idle, count: 0, needsYou: 0, working: 0, done: 0, failed: 0, rows: []
+    )
+
+    init(lead: Lead, count: Int, needsYou: Int, working: Int, done: Int, failed: Int, rows: [Row]) {
+        self.lead = lead
+        self.count = count
+        self.needsYou = needsYou
+        self.working = working
+        self.done = done
+        self.failed = failed
+        self.rows = rows
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case lead, count, needsYou, working, done, failed, rows
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        lead = try container.decode(Lead.self, forKey: .lead)
+        count = try container.decode(Int.self, forKey: .count)
+        needsYou = try container.decodeIfPresent(Int.self, forKey: .needsYou) ?? 0
+        working = try container.decodeIfPresent(Int.self, forKey: .working) ?? 0
+        done = try container.decodeIfPresent(Int.self, forKey: .done) ?? 0
+        failed = try container.decodeIfPresent(Int.self, forKey: .failed) ?? 0
+        rows = Array(try container.decode([Row].self, forKey: .rows).prefix(NotchIslandGeometry.maxRows))
+    }
+}
+
+/// One chat's live transcript, as the host mirrors it from the app. The host
+/// caps how many items and how much text it sends.
+struct NotchIslandChat: Decodable, Equatable {
+    struct Item: Decodable, Equatable, Identifiable {
+        enum Kind: String, Decodable {
+            case user
+            case assistant
+            case narration
+            case tool
+            case group
+            case turn
+            case more
+            case note
+            case working
+            case detail
+
+            /// Lines of work stack tightly; everything else gets air.
+            var isWorkLine: Bool {
+                switch self {
+                case .tool, .group, .more, .working, .detail: true
+                case .user, .assistant, .narration, .turn, .note: false
+                }
+            }
+        }
+
+        let id: String
+        let kind: Kind
+        let text: String
+        /// A line of work's glyph, as a key into the island's icons.
+        var icon: String? = nil
+        var failure: String? = nil
+        var running: String? = nil
+        var added: Int? = nil
+        var removed: Int? = nil
+        var open: Bool? = nil
+        var nested: Bool? = nil
+        var startedAt: Double? = nil
+        var rule: Bool? = nil
+        var shimmer: Bool? = nil
+        var detail: Detail? = nil
+    }
+
+    /// How to draw one block of an opened tool call.
+    struct Detail: Decodable, Equatable {
+        enum Format: String, Decodable { case code, diff, fields, files, text }
+        enum Tone: String, Decodable { case error, added, removed }
+
+        let format: Format
+        var title: String? = nil
+        var header: String? = nil
+        var tone: Tone? = nil
+        var badge: String? = nil
+        var warning: String? = nil
+    }
+
+    /// What the agent is waiting on, answered with Allow or Deny.
+    struct Approval: Decodable, Equatable {
+        let requestId: String
+        let summary: String
+        let detail: String?
+    }
+
+    let threadId: String
+    let title: String
+    let project: String?
+    let provider: String?
+    let state: NotchIslandSnapshot.RowState?
+    let working: Bool
+    let canOperate: Bool
+    let items: [Item]
+    let approval: Approval?
+}
+
+/// Visible text, already localized by the host. Missing keys keep English.
+struct NotchIslandLabels: Decodable, Equatable {
+    var empty = "No active chats"
+    var openApp = "Open AK Code"
+    var needYou = "need you"
+    var working = "working"
+    var approval = "Pending approval"
+    var input = "Awaiting input"
+    var plan = "Plan ready"
+    var stateWorking = "Working"
+    var completed = "Completed"
+    var stateFailed = "Failed"
+    var review = "Review"
+    /// Section labels, as the Inbox names them.
+    var needsYouTitle = "Needs you"
+    var readyForReview = "Ready for review"
+    /// The chat opened from the island.
+    var chats = "Chats"
+    var reply = "Reply…"
+    var steer = "Queue a message…"
+    var allow = "Allow"
+    var deny = "Deny"
+    var popOut = "Pop out"
+    var loadingChat = "Loading chat"
+    var send = "Send"
+    var stop = "Stop"
+
+    static let fallback = NotchIslandLabels()
+
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case empty, openApp, needYou, working, approval, input, plan
+        case stateWorking, completed, stateFailed, review, needsYouTitle, readyForReview
+        case chats, reply, steer, allow, deny, popOut, loadingChat, send, stop
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        func read(_ key: CodingKeys, _ fallback: String) throws -> String {
+            try container.decodeIfPresent(String.self, forKey: key) ?? fallback
+        }
+        let base = NotchIslandLabels()
+        empty = try read(.empty, base.empty)
+        openApp = try read(.openApp, base.openApp)
+        needYou = try read(.needYou, base.needYou)
+        working = try read(.working, base.working)
+        approval = try read(.approval, base.approval)
+        input = try read(.input, base.input)
+        plan = try read(.plan, base.plan)
+        stateWorking = try read(.stateWorking, base.stateWorking)
+        completed = try read(.completed, base.completed)
+        stateFailed = try read(.stateFailed, base.stateFailed)
+        review = try read(.review, base.review)
+        needsYouTitle = try read(.needsYouTitle, base.needsYouTitle)
+        readyForReview = try read(.readyForReview, base.readyForReview)
+        chats = try read(.chats, base.chats)
+        reply = try read(.reply, base.reply)
+        steer = try read(.steer, base.steer)
+        allow = try read(.allow, base.allow)
+        deny = try read(.deny, base.deny)
+        popOut = try read(.popOut, base.popOut)
+        loadingChat = try read(.loadingChat, base.loadingChat)
+        send = try read(.send, base.send)
+        stop = try read(.stop, base.stop)
+    }
+
+    func status(_ state: NotchIslandSnapshot.RowState) -> String {
+        switch state {
+        case .approval: approval
+        case .input: input
+        case .plan: plan
+        case .working: stateWorking
+        case .done: completed
+        case .failed: stateFailed
+        }
+    }
+}
+
+@available(macOS 13.0, *)
+@MainActor
+final class NotchIslandModel: ObservableObject {
+    @Published var snapshot = NotchIslandSnapshot.idle
+    @Published var labels = NotchIslandLabels.fallback
+    /// Provider glyphs the host sent, rendered from the app's own SVG markup.
+    @Published var icons: [String: NSImage] = [:]
+    @Published var isExpanded = false
+    @Published var isSuppressed = false
+    @Published var placementKind: NotchIslandPlacementKind = .notch
+    @Published var notchSize = CGSize(width: NotchIslandGeometry.pillBodyWidth, height: 24)
+    @Published var reduceMotion = false
+    /// The chat open inside the island, if any.
+    @Published var chatThreadId: String?
+    /// The open chat's transcript; nil until the host sends it.
+    @Published var chat: NotchIslandChat?
+    /// The row under the pointer, which a right-click opens. Not published:
+    /// nothing is drawn from it.
+    var hoveredThreadId: String?
+
+    var onOpenThread: (String) -> Void = { _ in }
+    var onOpenApp: () -> Void = {}
+    var onCloseChat: () -> Void = {}
+    var onShowChatList: () -> Void = {}
+    var onPopOutChat: () -> Void = {}
+    var onSendChat: (String) -> Void = { _ in }
+    var onResolveApproval: (_ requestId: String, _ allow: Bool) -> Void = { _, _ in }
+    var onStopChat: () -> Void = {}
+    var onToggleItem: (_ itemId: String, _ open: Bool) -> Void = { _, _ in }
+
+    var isChatDocked: Bool { chatThreadId != nil }
+
+    /// The open chat's row in the list, which names it before its transcript arrives.
+    var chatRow: NotchIslandSnapshot.Row? {
+        chatThreadId.flatMap { id in snapshot.rows.first { $0.threadId == id } }
+    }
+
+    var presence: NotchIslandPresence {
+        NotchIslandGeometry.presence(
+            kind: placementKind,
+            hasActivity: snapshot.lead != .idle,
+            isExpanded: isExpanded,
+            isSuppressed: isSuppressed,
+            isChatDocked: isChatDocked
+        )
+    }
+
+    var islandSize: CGSize {
+        NotchIslandGeometry.islandSize(for: presence, notch: notchSize, list: listShape)
+    }
+
+    var listShape: NotchIslandListShape {
+        let rows = snapshot.rows
+        return NotchIslandListShape(
+            rows: rows.count,
+            sections: Set(rows.map(\.state.group)).count
+        )
+    }
+
+    func icon(for row: NotchIslandSnapshot.Row) -> NSImage? {
+        row.provider.flatMap { icons[$0] }
+    }
+
+    func icon(provider: String?) -> NSImage? {
+        provider.flatMap { icons[$0] }
+    }
+}

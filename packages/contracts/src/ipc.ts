@@ -1191,7 +1191,99 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+export const DesktopNotchIslandState = Schema.Struct({
+  supported: Schema.Boolean,
+  enabled: Schema.Boolean,
+});
+export const DesktopQuickChatState = Schema.Struct({
+  shortcut: Schema.NullOr(Schema.String),
+  registered: Schema.Boolean,
+});
+export const DesktopNotchIslandRow = Schema.Struct({
+  threadId: Schema.NonEmptyString,
+  title: Schema.String,
+  project: Schema.NullOr(Schema.String),
+  state: Schema.Literals(["approval", "input", "plan", "working", "done", "failed"]),
+});
+export type DesktopNotchIslandRow = typeof DesktopNotchIslandRow.Type;
+export const DesktopNotchIslandSnapshot = Schema.Struct({
+  lead: Schema.Literals(["needs-you", "working", "failed", "finished", "idle"]),
+  count: Schema.Int,
+  needsYou: Schema.Int,
+  working: Schema.Int,
+  done: Schema.Int,
+  failed: Schema.Int,
+  rows: Schema.Array(DesktopNotchIslandRow).check(Schema.isMaxLength(4)),
+});
+export type DesktopNotchIslandSnapshot = typeof DesktopNotchIslandSnapshot.Type;
+export const DesktopNotchIslandChat = Schema.Struct({
+  threadId: Schema.NonEmptyString,
+  title: Schema.String,
+  working: Schema.Boolean,
+  canOperate: Schema.Boolean,
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      kind: Schema.Literals(["user", "assistant", "note", "tool", "detail"]),
+      text: Schema.String,
+      open: Schema.optionalKey(Schema.Boolean),
+    }),
+  ).check(Schema.isMaxLength(40)),
+  approval: Schema.NullOr(
+    Schema.Struct({
+      requestId: Schema.NonEmptyString,
+      summary: Schema.String,
+      detail: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+export type DesktopNotchIslandChat = typeof DesktopNotchIslandChat.Type;
+export const DesktopNotchIslandChatCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("close") }),
+  Schema.Struct({
+    type: Schema.Literals(["open", "popout", "navigate", "stop"]),
+    threadId: Schema.NonEmptyString,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("send"),
+    threadId: Schema.NonEmptyString,
+    text: Schema.NonEmptyString.check(Schema.isMaxLength(20000)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("toggle"),
+    threadId: Schema.NonEmptyString,
+    itemId: Schema.String,
+    open: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("approval"),
+    threadId: Schema.NonEmptyString,
+    requestId: Schema.NonEmptyString,
+    decision: Schema.Literals(["accept", "decline"]),
+  }),
+]);
+export type DesktopNotchIslandChatCommand = typeof DesktopNotchIslandChatCommand.Type;
+
 export interface DesktopBridge {
+  notchIsland?: {
+    getState: () => Promise<typeof DesktopNotchIslandState.Type>;
+    setEnabled: (enabled: boolean) => Promise<typeof DesktopNotchIslandState.Type>;
+    publishSnapshot: (snapshot: DesktopNotchIslandSnapshot | null) => Promise<void>;
+    publishChat: (chat: DesktopNotchIslandChat | null) => Promise<void>;
+    onChatCommand: (listener: (command: DesktopNotchIslandChatCommand) => void) => () => void;
+  };
+  quickChat?: {
+    getState: () => Promise<typeof DesktopQuickChatState.Type>;
+    setShortcut: (shortcut: string | null) => Promise<typeof DesktopQuickChatState.Type>;
+    onToggle: (listener: () => void) => () => void;
+    expand: (name: string) => Promise<void>;
+  };
+  keepAwake?: {
+    getEnabled: () => Promise<boolean>;
+    setEnabled: (enabled: boolean) => Promise<boolean>;
+    setActivity: (active: boolean) => Promise<void>;
+  };
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

@@ -4,6 +4,7 @@ import {
   type DesktopServerExposureMode,
   type DesktopUpdateChannel,
 } from "@t3tools/contracts/ipc";
+import { DEFAULT_QUICK_CHAT_SHORTCUT } from "@t3tools/shared/quickChat";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Context from "effect/Context";
@@ -34,7 +35,13 @@ const CustomFrontend = Schema.Union([
 ]);
 export type CustomFrontend = typeof CustomFrontend.Type;
 
-export interface DesktopSettings {
+export interface DesktopToolSettings {
+  readonly notchIslandEnabled: boolean;
+  readonly keepAwakeOnAC: boolean;
+  readonly quickChatShortcut: string | null;
+}
+
+export interface DesktopSettings extends DesktopToolSettings {
   readonly customFrontend: CustomFrontend | null;
   readonly localEnvironmentEnabled: boolean;
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
@@ -78,6 +85,9 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
 } as const;
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  notchIslandEnabled: true,
+  keepAwakeOnAC: false,
+  quickChatShortcut: DEFAULT_QUICK_CHAT_SHORTCUT,
   customFrontend: null,
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
@@ -107,6 +117,9 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
+  notchIslandEnabled: optionalReadableKey(Schema.Boolean),
+  keepAwakeOnAC: optionalReadableKey(Schema.Boolean),
+  quickChatShortcut: optionalReadableKey(Schema.NullOr(Schema.String)),
   customFrontend: optionalReadableKey(CustomFrontend),
   localEnvironmentEnabled: optionalReadableKey(Schema.Boolean),
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
@@ -168,6 +181,9 @@ export class DesktopAppSettings extends Context.Service<
     readonly load: Effect.Effect<DesktopSettings>;
     readonly get: Effect.Effect<DesktopSettings>;
     readonly getPreferences: Effect.Effect<DesktopSettings>;
+    readonly setDesktopTools: (
+      patch: Partial<DesktopToolSettings>,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setCustomFrontend: (
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -248,6 +264,12 @@ function normalizeDesktopSettingsDocument(
     (parsed.wslBackendEnabled === undefined && parsed.wslMode === "wsl");
 
   return {
+    notchIslandEnabled: parsed.notchIslandEnabled ?? defaultSettings.notchIslandEnabled,
+    keepAwakeOnAC: parsed.keepAwakeOnAC ?? defaultSettings.keepAwakeOnAC,
+    quickChatShortcut:
+      parsed.quickChatShortcut === undefined
+        ? defaultSettings.quickChatShortcut
+        : parsed.quickChatShortcut,
     customFrontend: parsed.customFrontend ?? null,
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
@@ -274,6 +296,12 @@ function toDesktopSettingsDocument(
 ): DesktopSettingsDocument {
   const document: Mutable<DesktopSettingsDocument> = {};
 
+  if (settings.notchIslandEnabled !== defaults.notchIslandEnabled)
+    document.notchIslandEnabled = settings.notchIslandEnabled;
+  if (settings.keepAwakeOnAC !== defaults.keepAwakeOnAC)
+    document.keepAwakeOnAC = settings.keepAwakeOnAC;
+  if (settings.quickChatShortcut !== defaults.quickChatShortcut)
+    document.quickChatShortcut = settings.quickChatShortcut;
   if (settings.customFrontend) document.customFrontend = settings.customFrontend;
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled) {
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -682,6 +710,9 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslOnly(settings, enabled), "wsl-mode");
     }),
+    setDesktopTools: Effect.fn("desktop.settings.setDesktopTools")((patch) =>
+      persist((settings) => ({ ...settings, ...patch })),
+    ),
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
     ),
@@ -784,6 +815,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled), "wsl-mode");
         }),
+        setDesktopTools: Effect.fn("desktop.settings.setDesktopTools")((patch) =>
+          update((settings) => ({ ...settings, ...patch })),
+        ),
         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
           update((settings) => ({ ...settings, customFrontend })),
         ),

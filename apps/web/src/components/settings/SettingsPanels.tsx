@@ -130,6 +130,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { DesktopToolsSettings } from "./DesktopToolsSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -953,6 +954,7 @@ export function GeneralSettingsPanel() {
         ) : null}
       </SettingsSection>
 
+      {isElectron ? <DesktopToolsSettings /> : null}
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
         <SettingsRow

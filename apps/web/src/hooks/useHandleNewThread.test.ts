@@ -330,6 +330,24 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("keeps Quick Chat separate from the project draft and the main window route", async () => {
+    testState.reset(null);
+    testState.openEmptyDraft("draft-open");
+    const project = {
+      environmentId: "environment-ssh" as EnvironmentId,
+      projectId: "project-remote" as ProjectId,
+    };
+    const opened = await useNewThreadHandler()(project, { quickChat: true });
+    expect(opened?.draftId).not.toBe("draft-open");
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "quick-chat:environment-ssh:project-remote",
+      project,
+      opened?.draftId,
+      expect.objectContaining({ threadId: opened?.threadId }),
+    );
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+  });
+
   it("leaves a draft with a preparing screenshot on its original machine", async () => {
     const draftId = "draft-image";
     testState.reset({

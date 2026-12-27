@@ -101,6 +101,7 @@ const LinuxDesktopEntryConfig = Config.all({
   t3Home: trimmedString("T3CODE_HOME"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
+  wayland: trimmedString("WAYLAND_DISPLAY"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
   relaunchedByUpdater: trimmedString("APPIMAGE_SILENT_INSTALL"),
 });
@@ -246,6 +247,13 @@ export const make = Effect.gen(function* () {
     if (linux !== null) {
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
+      if (Option.isSome(linuxDesktopEntryConfig.wayland)) {
+        const features = readCommandLineSwitchValue(Electron.app.commandLine, "enable-features");
+        Electron.app.commandLine.appendSwitch(
+          "enable-features",
+          [features, "GlobalShortcutsPortal"].filter(Boolean).join(","),
+        );
+      }
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
       }

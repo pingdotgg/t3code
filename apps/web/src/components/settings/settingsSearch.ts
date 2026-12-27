@@ -1091,6 +1091,28 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "quick-chat",
+    title: msg("Global Quick Chat shortcut"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [msg("Spotlight floating mini chat keyboard shortcut")],
+  },
+  {
+    id: "notch-island",
+    title: msg("Notch island"),
+    to: "/settings/general",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: [msg("Dynamic Island macOS chats")],
+  },
+  {
+    id: "keep-awake-on-ac",
+    title: msg("Keep awake on AC power"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [msg("sleep power plugged in remote sessions")],
+  },
+  {
     id: "keep-awake-while-agents-work",
     title: msg("Keep awake while agents work"),
     to: "/settings/maintenance",

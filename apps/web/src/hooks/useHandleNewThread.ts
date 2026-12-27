@@ -113,6 +113,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      quickChat?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -272,9 +273,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       };
       return { envMode, applyProjectFile };
     };
-    const logicalProjectKey = project
-      ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
-      : scopedProjectKey(projectRef);
+    const logicalProjectKey = options?.quickChat
+      ? `quick-chat:${scopedProjectKey(projectRef)}`
+      : project
+        ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
+        : scopedProjectKey(projectRef);
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
@@ -293,6 +296,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         : null;
     if (storedDraftThreadRef && reusableStoredDraftThread === null) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
+    }
+    if (options?.quickChat && reusableStoredDraftThread) {
+      return Promise.resolve({
+        draftId: reusableStoredDraftThread.draftId,
+        threadId: reusableStoredDraftThread.threadId,
+      });
     }
     const emptyStoredDraftThread =
       reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
@@ -440,6 +449,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
+      if (options?.quickChat) return { draftId, threadId };
       await router.navigate({
         to: "/draft/$draftId",
         params: { draftId },

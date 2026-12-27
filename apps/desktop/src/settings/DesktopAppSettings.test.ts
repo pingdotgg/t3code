@@ -98,6 +98,21 @@ function writeSettingsPatch(patch: typeof DesktopSettingsPatch.Type) {
 }
 
 describe("DesktopSettings", () => {
+  it.effect("restores the disabled global shortcut and desktop preferences after restart", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.load;
+        yield* settings.setDesktopTools({ quickChatShortcut: null, notchIslandEnabled: false });
+        yield* settings.setDesktopTools({ keepAwakeOnAC: true });
+        const loaded = yield* settings.load;
+        assert.isNull(loaded.quickChatShortcut);
+        assert.isFalse(loaded.notchIslandEnabled);
+        assert.isTrue(loaded.keepAwakeOnAC);
+      }),
+    ),
+  );
+
   it.effect(
     "preserves another build's preferences and refuses to replace a damaged shared profile",
     () =>
@@ -319,6 +334,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
@@ -350,6 +366,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,

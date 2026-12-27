@@ -103,7 +103,13 @@ export function ThreadRouteView({
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
   // One view per thread: its own window has the chat, so this one offers the way back.
-  const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
+  const popout = useThreadPopout(
+    serverThreadRef ??
+      (draftSession
+        ? { environmentId: draftSession.environmentId, threadId: draftSession.threadId }
+        : null),
+  );
+  const poppedOut = popout !== undefined;
   const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
   const environmentUnreachable = useAtomValue(
     environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
@@ -206,6 +212,8 @@ export function ThreadRouteView({
     ) {
       // A draft whose thread is already live and hidden (mid-promotion): never mount it.
       redirect = <Navigate to="/" replace />;
+    } else if (draftSession && popout) {
+      view = <PoppedOutThreadState threadRef={popout.threadRef} />;
     } else if (draftSession) {
       view = (
         <ChatView

@@ -159,30 +159,44 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
       [`CARGO_TARGET_${target.toUpperCase()}_RUSTFLAGS`]: `-Clink-arg=--target=${cpu}-apple-macos${deployment} -Clink-arg=-fuse-ld=lld`,
     },
   };
-  yield* run(
-    "swiftc",
+  const islandSources = (yield* fs.readDirectory(path.join(root, "native/notch-island")))
+    .filter((name) => name.endsWith(".swift"))
+    .map((name) => path.join(root, "native/notch-island", name));
+  for (const [binary, deploymentTarget, sources] of [
     [
-      "-O",
-      "-swift-version",
-      "5",
-      "-parse-as-library",
-      "-target",
-      `${cpu}-apple-macos26.0`,
-      "-sdk",
-      sdk.root,
-      "-Xfrontend",
-      "-enable-cross-import-overlays",
-      "-use-ld=lld",
-      "-module-cache-path",
-      path.join(work, "modules"),
-      ...(sdk.resources ? ["-resource-dir", sdk.resources] : []),
-      "native/apple-speech/AppleSpeech.swift",
-      "native/apple-speech/AppleSpeechEngine.swift",
-      "-o",
-      path.join(work, "t3-apple-speech"),
+      "t3-apple-speech",
+      "26.0",
+      [
+        "-parse-as-library",
+        "native/apple-speech/AppleSpeech.swift",
+        "native/apple-speech/AppleSpeechEngine.swift",
+      ],
     ],
-    options,
-  );
+    ["ak-notch-island", "13.0", islandSources],
+  ] as const) {
+    yield* run(
+      "swiftc",
+      [
+        "-O",
+        "-swift-version",
+        "5",
+        "-target",
+        `${cpu}-apple-macos${deploymentTarget}`,
+        "-sdk",
+        sdk.root,
+        "-Xfrontend",
+        "-enable-cross-import-overlays",
+        "-use-ld=lld",
+        "-module-cache-path",
+        path.join(work, "modules"),
+        ...(sdk.resources ? ["-resource-dir", sdk.resources] : []),
+        ...sources,
+        "-o",
+        path.join(work, binary),
+      ],
+      options,
+    );
+  }
   yield* run(
     "cargo",
     [
@@ -204,7 +218,7 @@ const compile = Effect.fn("release.compileAppleHelpers")(function* (
     path.join(work, rust, "release/t3-resource-monitor"),
     path.join(work, "t3-resource-monitor"),
   );
-  return `source build using macOS SDK ${sdk.version} at ${sdk.root} (monitor target ${deployment}, speech target 26.0)`;
+  return `source build using macOS SDK ${sdk.version} at ${sdk.root} (monitor target ${deployment}, speech target 26.0, notch target 13.0)`;
 });
 
 const extract = Effect.fn("release.extractAppleHelpers")(function* (input: Input, work: string) {
@@ -272,7 +286,9 @@ export const prepareApple = Effect.fn("release.prepareApple")(function* (input: 
     ? undefined
     : env[`T3_FORK_MACOS_HELPERS_${arch.toUpperCase()}`];
   let provenance: string;
+  let hasIsland = false;
   if (explicit) {
+    hasIsland = yield* fs.exists(path.join(explicit, "ak-notch-island"));
     provenance = `explicit helper directory ${path.resolve(explicit)}`;
   } else {
     const configured = input.requireSdk ? undefined : env.T3_FORK_MACOS_SDK || env.SDKROOT;
@@ -297,6 +313,11 @@ export const prepareApple = Effect.fn("release.prepareApple")(function* (input: 
         { flag: "a", mode: 0o600 },
       );
       provenance = yield* compile(input, sdk, work).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            hasIsland = true;
+          }),
+        ),
         Effect.catch((cause) => {
           if (configured || input.requireSdk)
             return Effect.logError(
@@ -312,7 +333,13 @@ export const prepareApple = Effect.fn("release.prepareApple")(function* (input: 
     }
   }
   const output = yield* fs.makeTempDirectory({ directory, prefix: `macos-helpers-${arch}-` });
-  for (const name of helpers) {
+  const names = hasIsland ? [...helpers, "ak-notch-island"] : helpers;
+  if (!hasIsland) {
+    yield* Effect.logWarning(
+      "Legacy macOS helpers omit the notch island. Supply a macOS SDK or include ak-notch-island in the helper directory to enable it.",
+    );
+  }
+  for (const name of names) {
     const file = path.join(explicit || work, name);
     const data = yield* fs.readFile(file);
     if (!macExecutable(data, arch)) {
@@ -324,7 +351,7 @@ export const prepareApple = Effect.fn("release.prepareApple")(function* (input: 
   }
   yield* fs.writeFileString(
     log,
-    `[macOS ${arch}] Validated ${helpers.join(" and ")} from ${provenance}\n`,
+    `[macOS ${arch}] Validated ${names.join(" and ")} from ${provenance}\n`,
     { flag: "a", mode: 0o600 },
   );
   return output;

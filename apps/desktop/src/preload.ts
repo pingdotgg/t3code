@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopNotchIslandChatCommand,
   DesktopWindowChrome,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
@@ -105,6 +106,14 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
   }
   return result as Awaited<ReturnType<DesktopBridge["ensureSshEnvironment"]>>;
 }
+
+// A global shortcut can create the main window before React has mounted the host.
+let quickChatToggle: (() => void) | undefined;
+let queuedQuickChat = false;
+ipcRenderer.on(IpcChannels.QUICK_CHAT_TOGGLE, () => {
+  if (quickChatToggle) quickChatToggle();
+  else queuedQuickChat = !queuedQuickChat;
+});
 
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
@@ -301,6 +310,46 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   copyFile: (input) => ipcRenderer.invoke(IpcChannels.COPY_FILE_CHANNEL, input),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+  ...(clientPlatform === "darwin"
+    ? {
+        notchIsland: {
+          getState: () => ipcRenderer.invoke(IpcChannels.NOTCH_STATE),
+          setEnabled: (enabled: boolean) => ipcRenderer.invoke(IpcChannels.NOTCH_ENABLE, enabled),
+          publishSnapshot: (snapshot) => ipcRenderer.invoke(IpcChannels.NOTCH_SNAPSHOT, snapshot),
+          publishChat: (chat) => ipcRenderer.invoke(IpcChannels.NOTCH_CHAT, chat),
+          onChatCommand: (listener) => {
+            const receive = (
+              _event: Electron.IpcRendererEvent,
+              command: DesktopNotchIslandChatCommand,
+            ) => listener(command);
+            ipcRenderer.on(IpcChannels.NOTCH_COMMAND, receive);
+            return () => {
+              ipcRenderer.removeListener(IpcChannels.NOTCH_COMMAND, receive);
+            };
+          },
+        },
+      }
+    : {}),
+  quickChat: {
+    getState: () => ipcRenderer.invoke(IpcChannels.QUICK_CHAT_STATE),
+    setShortcut: (shortcut) => ipcRenderer.invoke(IpcChannels.QUICK_CHAT_SET, shortcut),
+    expand: (name) => ipcRenderer.invoke(IpcChannels.QUICK_CHAT_EXPAND, name),
+    onToggle: (listener) => {
+      quickChatToggle = listener;
+      if (queuedQuickChat) {
+        queuedQuickChat = false;
+        listener();
+      }
+      return () => {
+        if (quickChatToggle === listener) quickChatToggle = undefined;
+      };
+    },
+  },
+  keepAwake: {
+    getEnabled: () => ipcRenderer.invoke(IpcChannels.AWAKE_STATE),
+    setEnabled: (enabled) => ipcRenderer.invoke(IpcChannels.AWAKE_SET, enabled),
+    setActivity: (active) => ipcRenderer.invoke(IpcChannels.AWAKE_ACTIVITY, active),
+  },
   appleSpeech: {
     supportedLocales: () =>
       ipcRenderer.invoke(IpcChannels.APPLE_SPEECH_AVAILABLE_CHANNEL, undefined),

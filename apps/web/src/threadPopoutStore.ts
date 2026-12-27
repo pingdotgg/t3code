@@ -2,6 +2,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import type { DraftId } from "./composerDraftStore";
+import { MINI_CHAT_PREFIX } from "@t3tools/shared/quickChat";
 import { create } from "zustand";
 
 import { isElectron } from "./env";
@@ -9,6 +11,7 @@ import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { trackPenPresses } from "./lib/pressPointer";
 
 export interface ThreadPopout {
+  readonly quickDraftId?: DraftId;
   readonly key: string;
   /** The window's name, which is how the desktop app finds it. */
   readonly name: string;
@@ -267,6 +270,7 @@ export async function openThreadPopout(
   // The caller imports the chat. The EPUB preview page bundles this store too, and an import()
   // here makes Rolldown move the main page's modules into extra eagerly loaded chunks.
   loadChat: () => Promise<typeof import("./components/threadPopoutChat")>,
+  quickDraftId?: DraftId,
 ): Promise<boolean> {
   if (revealThreadPopout(threadRef)) return true;
   const key = scopedThreadKey(threadRef);
@@ -284,7 +288,7 @@ export async function openThreadPopout(
   cancelPendingOpens.add(cancel);
   try {
     openedPopouts += 1;
-    const name = `t3-thread-popout:${openedPopouts}`;
+    const name = `${quickDraftId ? MINI_CHAT_PREFIX : "t3-thread-popout:"}${openedPopouts}`;
     await window.desktopBridge?.allowThreadPopout(name);
     if (cancelled) return true;
     const child = window.open("about:blank", name, "popup");
@@ -314,6 +318,7 @@ export async function openThreadPopout(
     // The chat's file icons point at a sprite, which they find only in their own document.
     ready[0].ensurePierreIconSprite(child.document);
     const popout: ThreadPopout = {
+      ...(quickDraftId ? { quickDraftId } : {}),
       key,
       name,
       threadRef,

@@ -1,6 +1,8 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import { MINI_CHAT_PREFIX } from "@t3tools/shared/quickChat";
+import { miniChatWindowOptions } from "../miniChatWindow.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -982,6 +984,13 @@ export const make = Effect.gen(function* () {
           autoHideMenuBar: true,
           ...iconOption,
           ...appWindowOptions(),
+          ...(details.frameName.startsWith(MINI_CHAT_PREFIX)
+            ? miniChatWindowOptions(
+                Electron.screen.getDisplayNearestPoint(Electron.screen.getCursorScreenPoint())
+                  .workArea,
+                environment.platform === "darwin",
+              )
+            : {}),
         },
       };
     });
@@ -1047,6 +1056,15 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
+      if (frameName.startsWith(MINI_CHAT_PREFIX)) {
+        popout.setAlwaysOnTop(true, "floating");
+        if (environment.platform !== "win32")
+          popout.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
+        popout.focus();
+      }
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);

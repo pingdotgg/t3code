@@ -9,6 +9,8 @@ import { T } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useComposerDraftStore } from "../composerDraftStore";
+import { MiniChat } from "../miniChat/MiniChat";
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
@@ -122,12 +124,15 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const { threadRef, ChatView } = popout;
   const router = useRouter();
   const [popoutRouter] = useState(() => createPopoutRouter(router));
+  const draft = useComposerDraftStore((store) =>
+    popout.quickDraftId ? store.getDraftSession(popout.quickDraftId) : null,
+  );
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   // An archived or deleted thread leaves the shell, so its own detail says which it was.
   const unlistedDetail = useEnvironmentThread(
-    shell === null ? threadRef.environmentId : null,
-    shell === null ? threadRef.threadId : null,
+    shell === null && !draft ? threadRef.environmentId : null,
+    shell === null && !draft ? threadRef.threadId : null,
   );
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom).has(
     threadKey(threadRef),
@@ -140,7 +145,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       serverThreadExists: shell !== null,
       serverThreadDeleted: shell?.deletedAt != null,
       unlistedThreadDetail: unlistedDetail,
-      draftThreadExists: false,
+      draftThreadExists: draft !== null,
     }) === "missing";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the native window once its thread is deleted, archived or hidden by a tag filter
   useEffect(() => {
@@ -169,10 +174,23 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
             <ConfirmDialogHost />
             <SharedTooltipProvider>
               <ComposerHandleContext value={composerRef}>
+                {popout.quickDraftId ? (
+                  <MiniChat
+                    popout={popout}
+                    compact={draft !== null && shell === null}
+                    composerRef={composerRef}
+                  />
+                ) : null}
                 <ChatView
                   environmentId={threadRef.environmentId}
                   threadId={threadRef.threadId}
-                  routeKind="server"
+                  {...(draft && popout.quickDraftId
+                    ? {
+                        routeKind: "draft" as const,
+                        draftId: popout.quickDraftId,
+                        forceExpandedMobileComposer: true,
+                      }
+                    : { routeKind: "server" as const })}
                 />
               </ComposerHandleContext>
             </SharedTooltipProvider>

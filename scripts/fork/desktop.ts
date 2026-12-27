@@ -117,12 +117,18 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
     input.resourceMonitor,
     path.join(monitor, path.basename(input.resourceMonitor)),
   );
+  const island = path.join(path.dirname(input.resourceMonitor), "ak-notch-island");
+  const hasIsland = mac && (yield* fs.exists(island));
   if (mac) {
     yield* fs.makeDirectory(path.join(resources, "apple-speech"));
     yield* fs.copyFile(
       path.join(path.dirname(input.resourceMonitor), "t3-apple-speech"),
       path.join(resources, "apple-speech/t3-apple-speech"),
     );
+    if (hasIsland) {
+      yield* fs.makeDirectory(path.join(resources, "notch-island"));
+      yield* fs.copyFile(island, path.join(resources, "notch-island/ak-notch-island"));
+    }
   }
   if (platform !== "win") yield* stageIcons(root, version, resources, mac);
   const zip = yield* electronZip(root, input.cache, platformName, arch);
@@ -166,6 +172,7 @@ export const buildDesktop = Effect.fn("release.buildDesktop")(function* (input: 
       `MacOS/${product}`,
       "Resources/app.asar",
       "Resources/apple-speech/t3-apple-speech",
+      ...(hasIsland ? ["Resources/notch-island/ak-notch-island"] : []),
       "Resources/resource-monitor/t3-resource-monitor",
     ]) {
       yield* fs.stat(path.join(contents, member));

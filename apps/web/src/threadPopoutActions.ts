@@ -4,6 +4,7 @@ import { type M, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
 import { useOwnerWindow } from "./lib/ownerWindow";
+import { useComposerDraftStore } from "./composerDraftStore";
 import { closeThreadPopout, openThreadPopout, useThreadPopoutStore } from "./threadPopoutStore";
 import { buildThreadRouteParams } from "./threadRoutes";
 
@@ -34,7 +35,12 @@ export function useReturnToMainWindow(): (() => void) | null {
   );
   if (threadRef === undefined) return null;
   return () => {
+    const draftId = useComposerDraftStore.getState().getDraftIdByRef(threadRef);
     closeThreadPopout(threadRef);
+    if (draftId) {
+      void navigate({ to: "/draft/$draftId", params: { draftId } });
+      return;
+    }
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   };
 }

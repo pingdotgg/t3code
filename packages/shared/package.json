@@ -5,6 +5,7 @@
   "exports": {
     "./dataDirPointer": "./src/dataDirPointer.ts",
     "./progressReporter": "./src/progressReporter.ts",
+    "./quickChat": "./src/quickChat.ts",
     "./providerFallback": "./src/providerFallback.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
