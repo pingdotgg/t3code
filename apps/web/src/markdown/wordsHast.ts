@@ -2274,7 +2274,7 @@ export function markdownTree(
 
 const MATH_FENCE_RE = /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
 const SVG_SOURCEPOS_RE = /<svg\b[^>]*?\bdata-sourcepos="(\d+)-(\d+)"/y;
-const DOLLAR_HREF_RE = /<a\b[^>]*\bhref="[^"]*(?:\$|%24|&#(?:36|x0*24);)/i;
+const DOLLAR_HREF_RE = /\bhref="[^"]*(?:\$|%24|&#(?:36|x0*24);)/i;
 
 // Inline `$` formulas need a closing `$` on the same line not preceded by a space.
 function mayContainWordsMath(text: string): boolean {
