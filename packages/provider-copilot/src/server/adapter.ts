@@ -1342,9 +1342,19 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           const finished = state.finishedAgents.get(agentId);
           if (event.type !== "user.message" || finished === undefined) return;
           state.finishedAgents.delete(agentId);
+          // The run that launched the agent may have stopped listening for its output.
+          if (state.turn !== null) {
+            state.turn.hasSubagents = true;
+            state.agentTurns.set(agentId, state.turn);
+          }
           state.agents.set(
             agentId,
-            yield* projection.reopenSubagent(finished, event.id, event.data.content),
+            yield* projection.reopenSubagent(
+              finished,
+              state.turn?.lane ?? finished.parent,
+              event.id,
+              event.data.content,
+            ),
           );
           // An answer already on its way can still list the agent as idle.
           return yield* readTasks(state);
