@@ -2068,6 +2068,12 @@ function isUserMessageEntry(entry: ThreadFeedEntry | undefined): boolean {
   return entry?.type === "message" && entry.message.role === "user";
 }
 
+function isTurnPromptEntry(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "message" && entry.message.role === "user" && !isSteerMessage(entry.message)
+  );
+}
+
 /**
  * A user message starts every fold and is never hidden or grouped, so the
  * rows before it depend only on the entries before it, their runs, and the
@@ -2661,8 +2667,10 @@ export function deriveThreadFeedPresentation(
     liveFold !== null &&
     activeRunId !== null &&
     !sourceFeed.some((entry) => isUserMessageEntry(entry) && feedEntryRunId(entry) === activeRunId);
+  let latestTurnRow = Math.max(0, result.findLastIndex(isTurnPromptEntry));
   for (let sourceIndex = 0; sourceIndex < sourceFeed.length; sourceIndex += 1) {
     const entry = sourceFeed[sourceIndex]!;
+    if (isTurnPromptEntry(entry)) latestTurnRow = result.length;
     const feedIndex = sourceFeedIndices[sourceIndex]!;
     if (liveFold !== null && !liveFoldPlaced && feedEntryRunId(entry) === activeRunId) {
       if (isUserMessageEntry(entry)) {
@@ -2860,8 +2868,11 @@ export function deriveThreadFeedPresentation(
       );
     }
   }
-  // Zen and pruned histories can have an agent family without a visible work fold.
-  if (display.hasSubagents && !result.some((row) => row.type === "run-fold" && row.agents)) {
+  // Only the latest turn's own count replaces this row: earlier turns load at different times per device.
+  if (
+    display.hasSubagents &&
+    result.findLastIndex((row) => row.type === "run-fold" && row.agents) < latestTurnRow
+  ) {
     const last = result.at(-1);
     const runId = RunId.make("runless:agents");
     result.push({
