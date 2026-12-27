@@ -82,7 +82,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onFocusChange = listener
   }
 
-  func setOnSubmit(listener: (any Callback<(Bool), Void>)?) throws {
+  func setOnSubmit(listener: (any Callback<(Bool, Bool), Void>)?) throws {
     view.onSubmit = listener
   }
 
@@ -642,7 +642,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onChange: (any Callback<(ComposerEditorState), Void>)?
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
-  var onSubmit: (any Callback<(Bool), Void>)?
+  var onSubmit: (any Callback<(Bool, Bool), Void>)?
   var onPasteImages: (any Callback<([String], Bool, Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
@@ -679,7 +679,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
       guard let self else { return }
       self.onPasteText?.callAndForget(text, self.currentState())
     }
-    textView.onSubmit = { [weak self] alternate in self?.onSubmit?.callAndForget(alternate) }
+    textView.onSubmit = { [weak self] alternate in self?.onSubmit?.callAndForget(alternate, true) }
     let chipTap = UITapGestureRecognizer(target: self, action: #selector(openChip(_:)))
     chipTap.cancelsTouchesInView = false
     chipTap.delegate = self

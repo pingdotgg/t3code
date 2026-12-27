@@ -21,6 +21,7 @@ import android.text.TextWatcher
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -180,7 +181,7 @@ private constructor(
   private var onChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
-  private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
+  private var onSubmit: Callback<(alternate: Boolean, hardware: Boolean) -> Unit>? = null
   private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean, providerFailed: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
@@ -227,11 +228,11 @@ private constructor(
       if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
         val submitOnEnter = enterBehavior == "send" || enterBehavior == "submit"
         if (event.isCtrlPressed || event.isMetaPressed) {
-          onSubmit?.callAndForget(event.isShiftPressed)
+          onSubmit?.callAndForget(event.isShiftPressed, isFromPhysicalKeyboard(event))
           return@setOnKeyListener true
         }
         if (submitOnEnter && !event.isShiftPressed) {
-          onSubmit?.callAndForget(false)
+          onSubmit?.callAndForget(false, isFromPhysicalKeyboard(event))
           return@setOnKeyListener true
         }
       }
@@ -247,12 +248,21 @@ private constructor(
             event.action == KeyEvent.ACTION_DOWN &&
             !event.isShiftPressed)
       ) {
-        onSubmit?.callAndForget(false)
+        onSubmit?.callAndForget(false, false)
         true
       } else {
         false
       }
     }
+  }
+
+  // IMEs can send Return from device 0 without FLAG_SOFT_KEYBOARD, so only a real alphabetic keyboard counts.
+  private fun isFromPhysicalKeyboard(event: KeyEvent): Boolean {
+    val device = event.device
+    return (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0 &&
+      device != null &&
+      !device.isVirtual &&
+      device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
   }
 
   private var documentId = 0.0
@@ -337,7 +347,7 @@ private constructor(
     onFocusChange = listener
   }
 
-  override fun setOnSubmit(listener: Callback<(alternate: Boolean) -> Unit>?) {
+  override fun setOnSubmit(listener: Callback<(alternate: Boolean, hardware: Boolean) -> Unit>?) {
     onSubmit = listener
   }
 

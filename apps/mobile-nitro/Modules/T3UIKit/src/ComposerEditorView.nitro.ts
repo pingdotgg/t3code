@@ -88,8 +88,11 @@ export declare class ComposerEditorView extends View {
   setOnChange(listener: ((state: ComposerEditorState) => void) | undefined): void;
   setOnSelectionChange(listener: ((state: ComposerEditorState) => void) | undefined): void;
   setOnFocusChange(listener: ((focused: boolean) => void) | undefined): void;
-  /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
-  setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
+  /**
+   * Keyboard submit; `alternate` for the other follow-up mode's shortcut. `hardware` is false for
+   * Send on Android's soft keyboard; iOS submits only from a hardware keyboard.
+   */
+  setOnSubmit(listener: ((alternate: boolean, hardware: boolean) => void) | undefined): void;
   /**
    * Temporary image URLs, whether more are loading and whether this batch lost any images. On iOS
    * a document copied in another app arrives here too, staged as `<uuid>-<name>`.

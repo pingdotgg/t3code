@@ -130,7 +130,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onChange: (state: ComposerEditorState) => void;
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
-  readonly onSubmit?: (alternate: boolean) => void;
+  readonly onSubmit?: (alternate: boolean, hardware: boolean) => void;
   readonly onPasteImages?: (
     urls: ReadonlyArray<string>,
     loading: boolean,
@@ -165,7 +165,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       if (state.documentId === documentId) handlers.current.onSelectionChange(state);
     });
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
-    view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
+    view.setOnSubmit((alternate, hardware) => handlers.current.onSubmit?.(alternate, hardware));
     view.setOnPasteImages((urls, loading, providerFailed) =>
       handlers.current.onPasteImages?.(urls, loading, providerFailed),
     );

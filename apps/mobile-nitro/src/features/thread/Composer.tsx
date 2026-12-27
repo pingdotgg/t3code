@@ -1390,7 +1390,8 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
-    if (!keepFocus) editor.current?.blur();
+    // A side chat opens over this thread, so this composer must not keep taking the typing.
+    if (!keepFocus || sideChat) editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
@@ -2134,13 +2135,12 @@ export const Composer = memo(function Composer(props: {
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
                 }
-                onSubmit={(alternate) =>
+                onSubmit={(alternate, hardware) =>
                   void (dictating ? sendDictation : send)(
                     alternate && presentation.alternate !== null
                       ? presentation.alternate
                       : undefined,
-                    // Android's soft keyboard Send also submits here and should still dismiss.
-                    Platform.OS === "ios",
+                    hardware,
                   )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
