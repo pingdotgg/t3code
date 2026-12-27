@@ -389,9 +389,9 @@ const closeRun = (
   );
 };
 
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // Windows takes about a second to fail a refused connection to a non-loopback address such as a
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
-const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const STAGGERED_READINESS_POLLERS = 4;
 const READINESS_POLLER_STAGGER = Duration.millis(250);
 // A backend that answers before it is ready answers fast, which would have every poller retry on
