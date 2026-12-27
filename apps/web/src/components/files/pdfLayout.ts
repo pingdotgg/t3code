@@ -207,6 +207,34 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
   });
 }
 
+const SOFT_HYPHEN_WRAP = /(?<=[^\s\u00ad])(?:\u00ad+\n)+(?=\u00ad*[^\s\u00ad])/gu;
+
+// Soft hyphens are discretionary break hints: strip them inside words, and drop them together with
+// the line break when they wrap between non-whitespace characters.
+function stripPdfSoftHyphens(text: string) {
+  return text.includes("\u00ad") ? text.replace(SOFT_HYPHEN_WRAP, "").replace(/\u00ad/g, "") : text;
+}
+
+function stripPdfSoftHyphensFromRuns(runs: readonly string[], page: string) {
+  if (!page.includes("\u00ad")) return runs;
+  const drops = new Set<number>();
+  for (const match of page.matchAll(SOFT_HYPHEN_WRAP)) {
+    for (let index = match.index; index < match.index + match[0].length; index++) {
+      if (page[index] === "\n") drops.add(index);
+    }
+  }
+  let offset = 0;
+  return runs.map((run) => {
+    const start = offset;
+    offset += run.length;
+    return run.includes("\u00ad") || (drops.size > 0 && run.includes("\n"))
+      ? run.replace(/[\u00ad\n]/g, (char, index) =>
+          char === "\u00ad" || drops.has(start + index) ? "" : char,
+        )
+      : run;
+  });
+}
+
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
  * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
@@ -224,6 +252,7 @@ function pdfFindText(runs: readonly string[]) {
   );
   let text = "";
   let last = "";
+  let lastBase = "";
   const owner: (readonly number[])[] = [];
   for (let index = 0; index < chars.length; index++) {
     const { char, runs: owners } = chars[index]!;
@@ -234,18 +263,20 @@ function pdfFindText(runs: readonly string[]) {
       if (!text.endsWith(" ")) {
         text += " ";
         last = " ";
+        lastBase = " ";
         owner.push(owners);
       }
     } else if (
       char === "-" &&
       chars[index + 1]?.char === "\n" &&
-      /\p{L}/u.test(last) &&
+      /\p{L}/u.test(lastBase) &&
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
     } else {
       text += char;
       last = char;
+      if (!/\p{M}/u.test(char)) lastBase = char;
       for (let unit = 0; unit < char.length; unit++) owner.push(owners);
     }
   }
@@ -255,29 +286,33 @@ function pdfFindText(runs: readonly string[]) {
 /** A page's text folded under the same rules as `pdfFindMatchRuns`, without mapping characters back
  * to runs: the page scan checks every page on each query. */
 export function foldPdfPageText(text: string) {
-  return foldPdfFindCharacters(text.replace(COMPOUND_WRAP, ""))
-    .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+  return foldPdfFindCharacters(stripPdfSoftHyphens(text).replace(COMPOUND_WRAP, ""))
     .replace(CJK_WRAP, "$1")
+    .replace(/(?<=\p{L}\p{M}*)-\n(?=\p{L})/gu, "")
     .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ");
 }
 
+function foldPdfFindQuery(query: string) {
+  return foldPdfFindCharacters(stripPdfSoftHyphens(query)).replace(/\s+/g, " ");
+}
+
 /** Whether a page's `foldPdfPageText` holds the query. */
 export function pdfFindIncludes(foldedText: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return false;
   return foldedText.includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
 export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return runs.map(() => false);
-  const page = runs.join("");
+  const rawPage = runs.join("");
   if (!needle.includes(" ")) {
     // ASCII folding preserves offsets. A single word can't cross collapsed whitespace.
-    if (!/[^\x00-\x7f]/.test(page) && !page.includes("-\n")) {
-      const lower = page.toLowerCase();
+    if (!/[^\x00-\x7f]/.test(rawPage) && !rawPage.includes("-\n")) {
+      const lower = rawPage.toLowerCase();
       let end = 0;
       let match = lower.indexOf(needle);
       return runs.map((run) => {
@@ -290,13 +325,15 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
       });
     }
   }
+  const cleanRuns = stripPdfSoftHyphensFromRuns(runs, rawPage);
+  const page = cleanRuns === runs ? rawPage : cleanRuns.join("");
   // Remove only the line breaks, preserving run indices even for a standalone <br>.
   const breaks = new Set(Array.from(page.matchAll(COMPOUND_WRAP), (match) => match.index));
   let offset = 0;
   const joined =
     breaks.size === 0
-      ? runs
-      : runs.map((run) => {
+      ? cleanRuns
+      : cleanRuns.map((run) => {
           const start = offset;
           offset += run.length;
           return run.replace(/\n/g, (newline, index) => (breaks.has(start + index) ? "" : newline));
