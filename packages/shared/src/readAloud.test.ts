@@ -602,6 +602,10 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
   expect(readAloudSentenceStart(text, 2)).toBe(0);
   for (const [spoken, word, sentence] of [
     ['It says "Done." Restart the server.', "server", "Restart"],
+    ["Use a tool, e.g. ripgrep. Ask Dr. Smith about No. 7 first.", "first", "Ask"],
+    ["Nimm z. B. ripgrep dafür.", "dafür", "Nimm"],
+    ["Ship to 12 Main Dr. Then notify Sam.", "Sam", "Then"],
+    ["Is it safe? No. Run the tests.", "tests", "Run"],
     ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
     ["Fue «¿Listo?» Después seguimos.", "seguimos", "Después"],
     ["„Fertig!“ Danach läuft der Test.", "Test", "Danach"],
