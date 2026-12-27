@@ -93,8 +93,13 @@ interface Reply {
   readonly message?: string;
 }
 
+const VALUE_TIMEOUT_MS = 15_000;
+
 /** Resolves once `atom` holds a value; a cold launch has none until its environment loads. */
-function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise<A | null> {
+function waitForValue<A>(
+  atom: Atom.Atom<A | null>,
+  timeoutMs = VALUE_TIMEOUT_MS,
+): Promise<A | null> {
   const current = appAtomRegistry.get(atom);
   if (current !== null) return Promise.resolve(current);
   return new Promise((resolve) => {
@@ -145,9 +150,11 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
     }
     case "sendMessage": {
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
+      const loadBy = Date.now() + VALUE_TIMEOUT_MS;
       openAppLink({ kind: "thread", ...ref });
       await waitForConnection(request.environmentId);
-      if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
+      const threadAtom = environmentThreadDetails.threadAtom(ref);
+      if ((await waitForValue(threadAtom, loadBy - Date.now())) === null) {
         return threadMissingReply();
       }
       if (expired()) return expiredReply();

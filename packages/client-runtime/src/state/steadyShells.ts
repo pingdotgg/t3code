@@ -7,6 +7,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { shellRuntime, threadRuntimeIsActive } from "./models.ts";
 import { sameData } from "./sameData.ts";
@@ -60,6 +61,42 @@ export interface SteadyShellInput {
   readonly rowActions: number;
   /** The supervisor's `confirmedResumes`: it grows when the socket answers a resume probe. */
   readonly confirmedResumes: number;
+}
+
+/** How long a return of the app keeps a reconnect out of a running thread's row. */
+const RECONNECTING_SHOW_DELAY_MS = 800;
+
+/**
+ * The connection phase for thread rows. A closed app rests its lost connections, so opening it
+ * always finds them connecting. A running thread keeps its own status meanwhile, unless the
+ * connection takes longer than a moment.
+ */
+export function createRowConnectionPhaseAtom(input: {
+  readonly connectionPhaseAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<EnvironmentConnectionPhase | undefined>;
+  readonly appOpenAtom: Atom.Atom<boolean>;
+}) {
+  let wasClosed = false;
+  const returningAtom = Atom.make((get) => {
+    if (!get(input.appOpenAtom)) {
+      wasClosed = true;
+      return true;
+    }
+    if (!wasClosed) return false;
+    wasClosed = false;
+    const timer = setTimeout(() => get.setSelf(false), RECONNECTING_SHOW_DELAY_MS);
+    get.addFinalizer(() => clearTimeout(timer));
+    return true;
+  }).pipe(Atom.withLabel("row-connection-returning"));
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const phase = get(input.connectionPhaseAtom(environmentId));
+      const connecting = phase === "connecting" || phase === "reconnecting";
+      // Read on every pass, so the return is noticed while the connection is still up.
+      return get(returningAtom) && connecting ? "connected" : phase;
+    }).pipe(Atom.withLabel(`row-connection-phase:${environmentId}`)),
+  );
 }
 
 /** Signals from outside the shells that decide when rows show. */

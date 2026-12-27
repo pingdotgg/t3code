@@ -1887,6 +1887,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         unusedSinceMs !== null &&
         (yield* Clock.currentTimeMillis) - unusedSinceMs >= CONNECTS_AFTER_USE_MS
       ) {
+        // Only the attempt that would follow now may ignore an offline report.
+        replacing = false;
+        if (currentIntent.network === "offline") continue;
         resetRetryLadder();
         yield* clearLease;
         yield* setState(connectingState(currentIntent, generation, 1, latestFailure));

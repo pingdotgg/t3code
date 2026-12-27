@@ -9,7 +9,10 @@ import {
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
+import {
+  createRowConnectionPhaseAtom,
+  createSteadyShellAtoms,
+} from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -44,9 +47,15 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+/** False while the app is in the background; `App.tsx` sets it. */
+export const appOpenAtom = Atom.make(true).pipe(Atom.keepAlive, Atom.withLabel("mobile-app-open"));
+const rowConnectionPhaseAtom = createRowConnectionPhaseAtom({
+  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  appOpenAtom,
+});
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: rowConnectionPhaseAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
@@ -58,8 +67,6 @@ export const foregroundReturnsAtom = Atom.make(0).pipe(
   Atom.keepAlive,
   Atom.withLabel("mobile-foreground-returns"),
 );
-/** False while the app is in the background; `App.tsx` sets it. */
-export const appOpenAtom = Atom.make(true).pipe(Atom.keepAlive, Atom.withLabel("mobile-app-open"));
 /**
  * `flag` is true from the first mount of `mount` until its last unmount. The registry drops an
  * unmounted atom one task later, so a view that hands over to another in one commit keeps it true.
@@ -126,7 +133,7 @@ export function useLiveThreadRows() {
 }
 const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
+  connectionPhaseAtom: rowConnectionPhaseAtom,
   snapshotAtom: steadyShells.snapshotAtom,
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
