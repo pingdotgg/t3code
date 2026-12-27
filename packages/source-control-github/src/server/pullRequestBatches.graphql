@@ -91,7 +91,12 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
 }
 
 # github.com only: Enterprise Server has no pull request stacks.
-query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int!) {
+query PullRequestSummaryWithStacks(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $detailedChecks: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
@@ -103,7 +108,7 @@ query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int
       }
       statusCheckRollup {
         state
-        contexts(first: 100) {
+        contexts(first: 100) @include(if: $detailedChecks) {
           nodes {
             ... on CheckRun {
               name

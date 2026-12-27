@@ -191,6 +191,7 @@ interface CheckFields {
   readonly completedAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
+  readonly placeholder?: boolean;
 }
 
 interface PageInfoFields {
@@ -787,6 +788,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(check.placeholder ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
         at:
@@ -1184,6 +1186,8 @@ function linkedChecksState(pr: LinkedPullRequest) {
     (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
   );
   if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
+  // A rollup without its contexts cannot establish which required checks reported.
+  if (pr.statusCheckRollup !== null && contexts === undefined) return null;
   return contexts?.pageInfo.hasNextPage ? undefined : "pending";
 }
 
@@ -1372,7 +1376,9 @@ export function toPullRequestCore(
           ? [
               {
                 context: "Overall check status",
-                state: rollup.state,
+                ...(missing.length > 0 && rollup.state === "SUCCESS"
+                  ? { state: null, placeholder: true }
+                  : { state: rollup.state }),
                 description:
                   "Individual checks are unavailable with the current GitHub credential.",
                 targetUrl: `${pr.url}/checks`,

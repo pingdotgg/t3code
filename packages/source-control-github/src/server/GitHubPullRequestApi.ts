@@ -2521,7 +2521,10 @@ export const make = Effect.gen(function* () {
       }
       const result =
         input.host.toLowerCase() === "github.com"
-          ? yield* GraphQLResolver.request(lookup, stackedSummaryResolver).pipe(
+          ? yield* GraphQLResolver.request(
+              { ...lookup, detailedChecks: true },
+              stackedSummaryResolver,
+            ).pipe(
               Effect.catchIf(
                 (error) =>
                   isGraphQlClientError(error) &&
@@ -2531,7 +2534,11 @@ export const make = Effect.gen(function* () {
                       type === "FORBIDDEN" &&
                       path?.slice(1, 4).join(".") === "pullRequest.statusCheckRollup.contexts",
                   ),
-                () => GraphQLResolver.request(lookup, summaryResolver),
+                () =>
+                  GraphQLResolver.request(
+                    { ...lookup, detailedChecks: false },
+                    stackedSummaryResolver,
+                  ),
               ),
             )
           : (yield* isLegacy(input.host))

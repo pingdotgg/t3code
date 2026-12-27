@@ -1164,6 +1164,42 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each([
+    { state: "SUCCESS", expected: null },
+    { state: "FAILURE", expected: "failing" },
+    { state: "PENDING", expected: "pending" },
+  ])(
+    "does not assume required checks passed when GitHub only shares $state",
+    ({ state, expected }) =>
+      Effect.gen(function* () {
+        const pr = coreResponse({
+          latestReviews: { nodes: [] },
+          latestOpinionatedReviews: { nodes: [] },
+          stackEntry: null,
+          baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("build")]) },
+          statusCheckRollup: { state },
+        }).data.repository.pullRequest;
+        const refusal = {
+          data: { _0_repository: { pullRequest: null } },
+          errors: [
+            {
+              type: "FORBIDDEN",
+              message: "Resource not accessible by integration",
+              path: ["_0_repository", "pullRequest", "statusCheckRollup", "contexts"],
+            },
+          ],
+        };
+        const aggregate = { data: { _0_repository: { pullRequest: pr } } };
+        mockedExecute
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        expect((yield* Fiber.join(read)).checksState).toBe(expected);
+      }),
+  );
+
   it.effect("keeps other merge verdicts when a node is inaccessible", () =>
     Effect.gen(function* () {
       const node = {
@@ -3860,8 +3896,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       ...suffix,
     ],
   });
-  const aggregateOnly = (state: string) =>
+  const aggregateOnly = (state: string, required = false) =>
     coreResponse({
+      baseRef: {
+        compare: null,
+        refUpdateRule: null,
+        rules: required ? branchRules([requiredChecksRule("build")]) : null,
+      },
       body: "Keep the description",
       labels: { nodes: [{ name: "bug", color: "ff0000", description: null }] },
       commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
@@ -3869,6 +3910,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect.each([
     { name: "contexts", state: "SUCCESS", status: "success", checksState: "passing" },
+    { name: "required", state: "SUCCESS", status: "neutral", checksState: null },
     { name: "each-context", state: "FAILURE", status: "failure", checksState: "failing" },
     { name: "with-reviewer", state: "PENDING", status: "pending", checksState: "pending" },
     { name: "http-403", state: "SUCCESS", status: "success", checksState: "passing" },
@@ -3907,7 +3949,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
           return Effect.succeed(
             refuses
               ? output(encodeJson(refusal), false, false, {}, name === "http-403" ? 403 : 200)
-              : output(encodeJson(readsChecks ? firstPage : aggregateOnly(state))),
+              : output(
+                  encodeJson(readsChecks ? firstPage : aggregateOnly(state, name === "required")),
+                ),
           );
         });
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
@@ -3926,6 +3970,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
             {
               name: "Overall check status",
               status,
+              ...(name === "required" ? { placeholder: true } : {}),
               url: "https://github.com/acme/web/pull/7/checks",
             },
           ],

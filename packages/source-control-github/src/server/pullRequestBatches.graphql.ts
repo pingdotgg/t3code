@@ -462,7 +462,7 @@ export const PullRequestStatusCheckRollupStatusCheckRollup = Schema.Struct({
   /** The combined status for the commit. */
   state: GraphQL.enumLiterals(Shared.StatusState.literals),
   /** A list of status contexts and check runs for this commit. */
-  contexts: PullRequestStatusCheckRollupContextsStatusCheckRollupContextConnection
+  contexts: Schema.optionalKey(PullRequestStatusCheckRollupContextsStatusCheckRollupContextConnection)
 })
 export interface PullRequestStatusCheckRollupStatusCheckRollup extends Schema.Struct.Type<typeof PullRequestStatusCheckRollupStatusCheckRollup.fields> {}
 
@@ -511,10 +511,11 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
     variables: [
       { name: "owner", body: "String!" },
       { name: "name", body: "String!" },
-      { name: "number", body: "Int!" }
+      { name: "number", body: "Int!" },
+      { name: "detailedChecks", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{state contexts(first:100){nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage}}}stack{number size baseRefName}stackEntry{position}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...PullRequestSummaryFields baseRef{...PullRequestRefUpdateRule rules(first:100){...PullRequestMergeRules}}statusCheckRollup{state contexts(first:100)@include(if:$", "detailedChecks", "){nodes{__typename...on CheckRun{name}...on StatusContext{context}}pageInfo{hasNextPage}}}stack{number size baseRefName}stackEntry{position}}}"] }
     ],
     fragments: [
       { name: "PullRequestSummaryFields", body: ["on PullRequest{...PullRequestSummaryFieldsBase latestReviews(first:20){nodes{state isMinimized author{__typename login}}}latestOpinionatedReviews(first:20){nodes{state isMinimized}}}"] },
@@ -526,7 +527,8 @@ export const PullRequestSummaryWithStacks = GraphQL.query("PullRequestSummaryWit
   variables: {
     owner: Schema.String,
     name: Schema.String,
-    number: Shared.Int
+    number: Shared.Int,
+    detailedChecks: Schema.Boolean
   },
   result: Schema.Struct({
     /** Lookup a given repository by the owner and repository name. */
