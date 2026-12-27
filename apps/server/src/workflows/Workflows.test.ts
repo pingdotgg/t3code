@@ -51,7 +51,6 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
-import WorkflowStepTurnIdsMigration from "../persistence/Migrations/190_WorkflowStepTurnIds.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1144,7 +1143,6 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStepMessageMigration),
-      Effect.andThen(WorkflowStepTurnIdsMigration),
     ),
     database,
   );

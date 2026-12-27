@@ -82,18 +82,12 @@ interface RunningThread {
     readonly environment?: string;
     readonly turnId?: string;
   };
-  /** Every turn the step has started on that thread since it last began, `turn` included. */
+  /** The step's turns on that thread, `turn` and the ones its corrections took over from. */
   readonly turnIds: ReadonlyArray<string>;
 }
 
-// At most the step's first turn and its corrections: a step that begins again starts the list anew.
-const withTurn = (sql: SqlClient.SqlClient, turnId: string) => sql`
-  CASE
-    WHEN EXISTS (SELECT 1 FROM json_each(COALESCE(turn_ids, '[]')) WHERE value = ${turnId})
-    THEN turn_ids
-    ELSE json_insert(COALESCE(turn_ids, '[]'), '$[#]', ${turnId})
-  END
-`;
+// Marks a turn a step's correction took over from, as JSON of its step, thread and turn.
+const EARLIER_TURN = "engine/step-turn/";
 
 export interface StepRow {
   readonly name: string;
@@ -616,8 +610,7 @@ export const adoptStepTurn = Effect.fn("WorkflowStore.adoptStepTurn")(function* 
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql`
     UPDATE workflow_steps
-    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId},
-        turn_ids = ${withTurn(sql, turn.turnId)}
+    SET thread_id = ${turn.threadId}, environment_id = NULL, turn_id = ${turn.turnId}
     WHERE status = 'running' AND message_id = ${turn.messageId} AND EXISTS (
       SELECT 1 FROM workflow_runs r WHERE r.run_id = workflow_steps.run_id AND r.ended_at IS NULL
     )
@@ -1165,7 +1158,7 @@ export const make = Effect.gen(function* () {
         VALUES (${runId}, ${name}, ${kind}, 'running', 1, ${at}, ${messageId ?? null})
         ON CONFLICT (run_id, name) DO UPDATE
         SET status = 'running', attempts = attempts + 1, detail = NULL, ended_at = NULL,
-            started_at = excluded.started_at, message_id = excluded.message_id, turn_ids = NULL
+            started_at = excluded.started_at, message_id = excluded.message_id
         RETURNING attempts
       `.pipe(
         Effect.orDie,
@@ -1175,10 +1168,19 @@ export const make = Effect.gen(function* () {
       return Number(rows[0]?.attempts ?? 1);
     }),
     stepMessage: Effect.fn("WorkflowStore.stepMessage")(function* (runId, name, messageId) {
+      // Only a correction sends a second message, and the turn it takes over from is still the
+      // step's: what that turn delegated is stopped with the step.
+      yield* sql`
+        INSERT INTO workflow_marks (run_id, name, count)
+        SELECT run_id, ${EARLIER_TURN} || json_array(name, thread_id, turn_id), 1
+        FROM workflow_steps
+        WHERE run_id = ${runId} AND name = ${name} AND turn_id IS NOT NULL
+        ON CONFLICT (run_id, name) DO NOTHING
+      `;
       yield* sql`
         UPDATE workflow_steps SET message_id = ${messageId} WHERE run_id = ${runId} AND name = ${name}
-      `.pipe(Effect.orDie);
-    }),
+      `;
+    }, Effect.orDie),
     stepCutOff: Effect.fn("WorkflowStore.stepCutOff")(function* (runId, name) {
       yield* write(
         runId,
@@ -1557,8 +1559,7 @@ export const make = Effect.gen(function* () {
           runId,
           sql`
           UPDATE workflow_steps
-          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId},
-              turn_ids = ${withTurn(sql, turnId)}
+          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
           WHERE run_id = ${runId} AND name = ${name}
         `,
         );
@@ -1570,10 +1571,20 @@ export const make = Effect.gen(function* () {
         thread_id: string;
         environment_id: string | null;
         turn_id: string | null;
-        turn_ids: string | null;
+        earlier: string;
       }>`
-        SELECT name, thread_id, environment_id, turn_id, turn_ids FROM workflow_steps
-        WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
+        SELECT s.name, s.thread_id, s.environment_id, s.turn_id, (
+          SELECT json_group_array(turn) FROM (
+            SELECT json_extract(substr(m.name, ${EARLIER_TURN.length + 1}), '$[2]') AS turn
+            FROM workflow_marks m
+            WHERE m.run_id = s.run_id AND m.name LIKE ${`${EARLIER_TURN}%`}
+              AND json_extract(substr(m.name, ${EARLIER_TURN.length + 1}), '$[0]') = s.name
+              AND json_extract(substr(m.name, ${EARLIER_TURN.length + 1}), '$[1]') = s.thread_id
+            ORDER BY m.rowid DESC LIMIT 15
+          )
+        ) AS earlier
+        FROM workflow_steps s
+        WHERE s.run_id = ${runId} AND s.status = 'running' AND s.thread_id IS NOT NULL
       `.pipe(Effect.orDie);
       return rows.map((row) => ({
         name: row.name,
@@ -1582,7 +1593,10 @@ export const make = Effect.gen(function* () {
           ...(row.environment_id === null ? {} : { environment: row.environment_id }),
           ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
         },
-        turnIds: row.turn_ids === null ? [] : (jsonValue(row.turn_ids) as ReadonlyArray<string>),
+        turnIds: [
+          ...(jsonValue(row.earlier) as ReadonlyArray<string>).toReversed(),
+          ...(row.turn_id === null ? [] : [row.turn_id]),
+        ],
       }));
     }),
     waitAt: Effect.fn("WorkflowStore.waitAt")(function* (address) {

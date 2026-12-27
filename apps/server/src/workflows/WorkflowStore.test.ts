@@ -25,7 +25,6 @@ import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
-import WorkflowStepTurnIdsMigration from "../persistence/Migrations/190_WorkflowStepTurnIds.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -57,7 +56,6 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
         Effect.andThen(WorkflowStepMessageMigration),
-        Effect.andThen(WorkflowStepTurnIdsMigration),
       ),
     );
     return yield* Effect.provide(
@@ -237,8 +235,9 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       yield* store.stepStarted("r3", "write", "agent");
       yield* store.stepThread("r3", "write", "thread-3", null, "turn-3");
       yield* store.stepStarted("r3", "check", "step");
-      // A correction is another turn of the same step; a step that begins again starts over.
-      yield* store.stepThread("r3", "write", "thread-3", null, "turn-4");
+      // A correction is another turn of the same step, on the same thread.
+      yield* store.stepMessage("r3", "write", "message-2");
+      yield* store.stepMessage("r3", "write", "message-2");
       yield* store.stepThread("r3", "write", "thread-3", null, "turn-4");
       assert.deepStrictEqual(yield* store.runningThreads("r3"), [
         {
@@ -247,11 +246,9 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
           turnIds: ["turn-3", "turn-4"],
         },
       ]);
-      yield* store.stepStarted("r2", "write", "agent");
-      yield* store.stepThread("r2", "write", "thread-1", null, "turn-5");
       assert.deepStrictEqual(
-        (yield* store.runningThreads("r2")).map((thread) => thread.turnIds),
-        [["turn-2"], ["turn-5"]],
+        (yield* store.runningThreads("r2")).map((thread) => thread.turnIds).toSorted(),
+        [["turn-1"], ["turn-2"]],
       );
       assert.deepStrictEqual(
         yield* store.latestThreads(["r1", "r2", "r3", "r2", "missing"]),

@@ -5346,6 +5346,93 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
   );
 
   it.effect(
+    "[#66950] cancelling a step stops a delegate that waits on its own background work",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const agents = yield* WorkflowAgents;
+        const projectId = ProjectId.make("workflow-cancel-background");
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow cancel",
+          workspaceRoot: `/tmp/${projectId}`,
+        });
+        const started = yield* agents.start({
+          key: `${projectId}/step/0`,
+          origin: { runId: projectId, workflow: "cancel", step: "step" },
+          title: "Step",
+          prompt: "Delegate the review, then wait for it.",
+          outputSchema: undefined,
+          model: modelSelection,
+          project: projectId,
+          environment: undefined,
+          thread: undefined,
+        });
+        const threadId = ThreadId.make(started.threadId);
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`${threadId}:delegate`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Review the diff",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const childThreadId = (yield* orchestrator.getThreadProjection(threadId)).subagents[0]!
+          .childThreadId!;
+        // The delegate ended its turn, and a task it left in the background keeps it at work.
+        const child = yield* orchestrator.getThreadProjection(childThreadId);
+        const childRun = child.runs[0]!;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${childThreadId}:ended`),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: childRun.id,
+              occurredAt: now,
+              payload: { ...childRun, status: "completed", startedAt: now, completedAt: now },
+            },
+            {
+              id: EventId.make(`${childThreadId}:background`),
+              type: "provider-thread.updated",
+              threadId: childThreadId,
+              occurredAt: now,
+              payload: {
+                ...child.providerThreads[0]!,
+                pendingBackgroundTasks: [
+                  { taskId: "background", kind: "background_task", runId: childRun.id },
+                ],
+              },
+            },
+          ],
+        });
+        const stops = Effect.map(orchestrator.getThreadProjection(childThreadId), ({ turnItems }) =>
+          turnItems
+            .filter((item) => item.type === "run_interrupt_request")
+            .map((item) => item.runId),
+        );
+        assert.deepEqual(yield* stops, []);
+
+        yield* agents.interrupt(started);
+        yield* effectWorker.drain();
+
+        assert.deepEqual(yield* stops, [childRun.id]);
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+  );
+
+  it.effect(
     "[#66950] cancelling a step after a correction stops what its first turn delegated",
     () =>
       Effect.gen(function* () {
