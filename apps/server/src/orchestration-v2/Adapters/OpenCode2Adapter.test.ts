@@ -1611,6 +1611,31 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("stops a background subagent launched while Stop interrupts the turn", () =>
+    Effect.gen(function* () {
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        out("session.interrupt", { sessionID: SESSION }),
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+        returnedRunning(),
+        execStart(CHILD),
+        reply("session.interrupt", { interrupted: true }),
+        execInt(),
+        ...interruptSeq(CHILD),
+        execInt(CHILD),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitStarted();
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      assert.deepEqual(
+        harness.subagents().map((each) => each.status),
+        ["interrupted"],
+      );
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
