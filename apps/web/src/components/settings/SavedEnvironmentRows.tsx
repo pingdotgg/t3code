@@ -11,7 +11,7 @@ import {
   RouteIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { AuthRelayWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -24,6 +24,7 @@ import {
   hasSavedBearerRoute,
   connectionErrorText,
   connectionStatusText,
+  connectionStatusTitle,
   environmentMcpUrl,
   localEnvironmentMcpUrl,
   type ConnectionCatalogEntry,
@@ -32,6 +33,7 @@ import * as Option from "effect/Option";
 import { mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
+import { useSetEnvironmentPinned } from "../../hooks/useEnvironmentPin";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
@@ -45,7 +47,11 @@ import {
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import {
+  EnvironmentRow,
+  EnvironmentTransportLabel,
+  environmentTransportLabel,
+} from "./EnvironmentRow";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -179,7 +185,6 @@ export function SavedBackendListRow({
   const [routesOpen, setRoutesOpen] = useState(initialRoutesOpen);
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
@@ -486,6 +491,81 @@ export function SavedBackendListRow({
         }
         label={blocked ? gt`Client not supported` : enabled ? gt`Switch off` : gt`Switch on`}
       />
+      <EnvironmentActionsMenu
+        environment={environment}
+        onSetPinned={onSetPinned}
+        disabled={isRemoving}
+      >
+        <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
+          <RouteIcon />
+          {routesOpen ? gt`Hide routes` : gt`Routes`}
+        </MenuItem>
+        {mcpUrl ? (
+          <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
+            <T>Copy MCP URL</T>
+          </MenuItem>
+        ) : null}
+        {errorTraceId ? (
+          <MenuItem onClick={() => copyTraceId(errorTraceId)}>
+            <T>Copy trace ID</T>
+          </MenuItem>
+        ) : null}
+        <MenuSeparator />
+        <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
+          {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
+        </MenuItem>
+      </EnvironmentActionsMenu>
+    </EnvironmentRow>
+  );
+}
+
+export function LocalEnvironmentRow({
+  environment,
+}: {
+  readonly environment: EnvironmentPresentation;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const onSetPinned = useSetEnvironmentPinned();
+  const version = environment.serverConfig?.environment.serverVersion;
+  const versionLabel =
+    version === undefined || environment.connection.phase === "connected"
+      ? version
+      : gt`Last known host version ${{ version }}`;
+  return (
+    <EnvironmentRow
+      kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+      label={environment.label}
+      subtitle={
+        <>
+          <EnvironmentTransportLabel environment={environment} />
+          {" · "}
+          {connectionStatusTitle(environment.connection, m)}
+          {versionLabel ? ` · ${versionLabel}` : ""}
+        </>
+      }
+    >
+      {environment.entry.target._tag === "PrimaryConnectionTarget" ? (
+        <EnvironmentActionsMenu environment={environment} onSetPinned={onSetPinned} />
+      ) : null}
+    </EnvironmentRow>
+  );
+}
+
+function EnvironmentActionsMenu({
+  environment,
+  onSetPinned,
+  disabled,
+  children,
+}: Pick<SavedBackendListRowProps, "environment" | "onSetPinned"> & {
+  readonly disabled?: boolean;
+  readonly children?: ReactNode;
+}) {
+  const gt = useGT();
+  const [renameOpen, setRenameOpen] = useState(false);
+  const { environmentId } = environment;
+  return (
+    <>
       <Menu>
         <MenuTrigger
           render={
@@ -493,7 +573,7 @@ export function SavedBackendListRow({
               type="button"
               variant="ghost-muted"
               size="icon-xs"
-              disabled={isRemoving}
+              disabled={disabled}
               aria-label={gt`More actions for ${{ label: environment.label }}`}
             />
           }
@@ -515,24 +595,7 @@ export function SavedBackendListRow({
             <PencilIcon />
             <T>Rename…</T>
           </MenuItem>
-          <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
-            <RouteIcon />
-            {routesOpen ? gt`Hide routes` : gt`Routes`}
-          </MenuItem>
-          {mcpUrl ? (
-            <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
-              <T>Copy MCP URL</T>
-            </MenuItem>
-          ) : null}
-          {errorTraceId ? (
-            <MenuItem onClick={() => copyTraceId(errorTraceId)}>
-              <T>Copy trace ID</T>
-            </MenuItem>
-          ) : null}
-          <MenuSeparator />
-          <MenuItem variant="destructive" onClick={() => onRemove(environment)}>
-            {isRemoving ? gt`Removing…` : gt`Remove from this device…`}
-          </MenuItem>
+          {children}
         </MenuPopup>
       </Menu>
       <RenameEnvironmentDialog
@@ -541,10 +604,11 @@ export function SavedBackendListRow({
         target={{
           environmentId,
           label: environment.label,
-          serverConfig: isConnected ? environment.serverConfig : null,
+          serverConfig:
+            environment.connection.phase === "connected" ? environment.serverConfig : null,
         }}
       />
-    </EnvironmentRow>
+    </>
   );
 }
 

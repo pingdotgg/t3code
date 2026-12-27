@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -23,7 +21,6 @@ import { retryClerkLoad } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
-import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
   type FleetFocus,
@@ -40,7 +37,7 @@ import {
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
-import { savedBackendStatus } from "./SavedEnvironmentRows";
+import { LocalEnvironmentRow, savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -133,7 +130,7 @@ export interface FleetDetailsProps {
   /** Opens the link flow from a one-way link's target back to its source. */
   readonly onLinkBack: (edge: FleetLinkEdge) => void;
   readonly onToggleStack: (stackId: string) => void;
-  /** The list's own row for a saved environment, or null where the list has none. */
+  /** Local environments have no saved route controls and use their own row. */
   readonly renderSavedEnvironment: (environment: EnvironmentPresentation) => ReactNode;
   readonly renderConnectMachine: (environmentId: EnvironmentId) => ReactNode;
   /** Pairs with a machine seen only through a link, as that machine and at its address. */
@@ -698,7 +695,6 @@ function NodeDetails({
   readonly onSelect: (focus: FleetFocus) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const labelOf = (id: string) => graph.nodes.find((entry) => entry.id === id)?.label ?? "";
   if (node.kind === "client") {
     const hosts = graph.nodes.filter((entry) => entry.kind === "environment");
@@ -793,24 +789,7 @@ function NodeDetails({
     <>
       {saved ??
         (environment ? (
-          <EnvironmentRow
-            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-            label={environment.label}
-            subtitle={
-              <>
-                <EnvironmentTransportLabel environment={environment} />
-                {" · "}
-                {connectionStatusTitle(environment.connection, m)}
-                {environment.serverConfig
-                  ? ` · ${
-                      environment.connection.phase === "connected"
-                        ? environment.serverConfig.environment.serverVersion
-                        : gt`Last known host version ${{ version: environment.serverConfig.environment.serverVersion }}`
-                    }`
-                  : ""}
-              </>
-            }
-          />
+          <LocalEnvironmentRow key={environment.environmentId} environment={environment} />
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}

@@ -154,6 +154,7 @@ import {
   CloudLinkRow,
   CloudRemoteEnvironmentRows,
   LocalEnvironmentMcpUrlRow,
+  LocalEnvironmentRow,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
@@ -336,7 +337,7 @@ function ConnectionsSettingsContent({
   const savedEnvironments = environments.filter(
     (environment) => environment.entry.target._tag !== "PrimaryConnectionTarget",
   );
-  const listedEnvironments = savedEnvironments.filter(
+  const listedEnvironments = environments.filter(
     (environment) => !isDesktopLocalConnectionTarget(environment.entry.target),
   );
   const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
@@ -1648,6 +1649,21 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
 
   if (showsAccess) return primarySettings;
 
+  const renderSavedEnvironment = (environment: EnvironmentPresentation) =>
+    environment.entry.target._tag !== "PrimaryConnectionTarget" &&
+    !isDesktopLocalConnectionTarget(environment.entry.target) ? (
+      <SavedBackendListRow
+        key={environment.environmentId}
+        environment={environment}
+        initialRoutesOpen={environmentsView === "map"}
+        removingEnvironmentId={removingSavedEnvironmentId}
+        onSetEnabled={handleSetSavedBackendEnabled}
+        onSetPinned={handleSetEnvironmentPinned}
+        onRemove={handleRemoveSavedBackend}
+        onAddRoute={openAddRoute}
+      />
+    ) : null;
+
   return (
     <SettingsPageContainer>
       {desktopBridge ? (
@@ -1700,22 +1716,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <EnvironmentsMap
             footerId={searchableSetting("linked-environments").id}
             onAddEnvironment={openAddEnvironment}
-            renderSavedEnvironment={(environment) =>
-              listedEnvironments.some(
-                (listed) => listed.environmentId === environment.environmentId,
-              ) ? (
-                <SavedBackendListRow
-                  key={environment.environmentId}
-                  environment={environment}
-                  initialRoutesOpen
-                  removingEnvironmentId={removingSavedEnvironmentId}
-                  onSetEnabled={handleSetSavedBackendEnabled}
-                  onSetPinned={handleSetEnvironmentPinned}
-                  onRemove={handleRemoveSavedBackend}
-                  onAddRoute={openAddRoute}
-                />
-              ) : null
-            }
+            renderSavedEnvironment={renderSavedEnvironment}
             renderConnectMachine={(environmentId) => (
               <CloudRemoteEnvironmentRows
                 only={environmentId}
@@ -1743,14 +1744,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       <T context="section heading for unpinned environments">Other environments</T>
                     </div>
                   ) : null}
-                  <SavedBackendListRow
-                    environment={environment}
-                    removingEnvironmentId={removingSavedEnvironmentId}
-                    onSetEnabled={handleSetSavedBackendEnabled}
-                    onSetPinned={handleSetEnvironmentPinned}
-                    onRemove={handleRemoveSavedBackend}
-                    onAddRoute={openAddRoute}
-                  />
+                  {renderSavedEnvironment(environment) ?? (
+                    <LocalEnvironmentRow environment={environment} />
+                  )}
                 </Fragment>
               );
             })}
