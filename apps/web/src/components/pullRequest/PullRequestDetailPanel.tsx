@@ -1117,10 +1117,12 @@ export function PullRequestDetailPanel({
   };
 
   const attachTarget = composerDraftTarget ?? null;
-  // Activity can arrive after the user switched drafts or started typing elsewhere.
+  const panelRef = useRef<HTMLDivElement>(null);
+  // A thread switch can unmount this panel while the shared composer moves to another draft.
   const canFocusAfterFetch = useStableCallback((target: ScopedThreadRef | DraftId) => {
     const doc = view.document;
     return (
+      panelRef.current !== null &&
       attachTarget !== null &&
       composerTargetKey(attachTarget) === composerTargetKey(target) &&
       shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
@@ -1813,7 +1815,7 @@ export function PullRequestDetailPanel({
   const settingsProvider = pullRequestAuthenticationSettingsProvider(detailFailure);
 
   return (
-    <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
+    <div ref={panelRef} className="relative flex h-full min-h-0 w-full flex-col bg-background">
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
           key={`${environmentId}:${detail.url}`}
