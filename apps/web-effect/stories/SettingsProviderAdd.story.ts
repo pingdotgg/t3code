@@ -158,3 +158,32 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "an invalid variable name under Advanced keeps the provider from being added and opens Advanced, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const before = Object.keys(host.serverConfig.settings.providerInstances);
+      yield* play.click(addProvider);
+      yield* play.click(HtmlLocator.role("button", { name: "Set up manually" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Run a local command" }));
+      yield* play.type(HtmlLocator.role("textbox", { name: "Name" }), "Mine");
+      yield* play.type(HtmlLocator.label("Executable"), "my-agent");
+      const advanced = HtmlLocator.role("button", { name: "Advanced" });
+      yield* play.click(advanced);
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("dialog", { name: "Add provider" }),
+          HtmlLocator.role("button", { name: "Add variable" }),
+        ),
+      );
+      yield* play.type(HtmlLocator.label("Environment variable name 1"), "1BAD");
+      yield* play.click(advanced);
+      yield* play.expect(advanced).toHaveAttribute("aria-expanded", "false");
+      yield* play.click(footerButton("Add provider"));
+      yield* play.expect(advanced).toHaveAttribute("aria-expanded", "true");
+      assert.deepStrictEqual(Object.keys(host.serverConfig.settings.providerInstances), before);
+    }).pipe(Effect.provide(providersApp)),
+);

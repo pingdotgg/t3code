@@ -157,6 +157,7 @@ import {
   ADD_STEPS,
   draftConfig,
   invalidDraftField,
+  variableBlocksSave,
   LOCAL_ACP_DRAFT,
   resolveAddNavigation,
 } from "./AgentsProviderAddSteps.ts";
@@ -634,7 +635,12 @@ const switchAddDriver = (model: ProvidersSettingsModel, driver: string) => {
 };
 
 type CreatePlan =
-  | { readonly kind: "blocked"; readonly step: number }
+  | {
+      readonly kind: "blocked";
+      readonly step: number;
+      /** The problem is in the Details step's Advanced fold, which then opens. */
+      readonly advanced?: true;
+    }
   | {
       readonly kind: "create";
       readonly instanceId: ProviderInstanceId;
@@ -649,17 +655,24 @@ const planCreateProvider = (
 ): CreatePlan => {
   if (environment === null) return { kind: "blocked", step: model.addStep };
   const typed = addInstanceIdOf(model, environment);
-  if (addDialogInstanceIdError(m, typed, environment) !== null) return { kind: "blocked", step: 1 };
+  if (addDialogInstanceIdError(m, typed, environment) !== null) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
   if (acpRequiredError(model, m) !== null) return { kind: "blocked", step: 1 };
   const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
-  if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 1 };
+  if (invalidDraftField(definition, model.addConfig) !== null) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   // A picked registry agent's config is already what apps/web saves.
   const drafted =
     model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
       ? model.addConfig
       : draftConfig(definition, model.addConfig);
   const local = model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === "local";
+  if (local && model.addVariables.some(variableBlocksSave)) {
+    return { kind: "blocked", step: 1, advanced: true };
+  }
   const config = local ? { ...drafted, commandArgs: model.addCommandArgs } : drafted;
   // apps/web publishes only rows with a valid name.
   const variables = local
@@ -3137,12 +3150,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         environmentOf($.queries),
         messagesFor($.reads.i18n.locale),
       );
-      // A problem in the Details step is in its Advanced fold: the instance ID or a launch setting.
       return plan.kind === "blocked"
         ? $.evolve({
             addStep: plan.step,
             addAttempted: true,
-            addAdvancedOpen: (open) => open || plan.step === 1,
+            addAdvancedOpen: (open) => open || plan.advanced === true,
           })
         : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },

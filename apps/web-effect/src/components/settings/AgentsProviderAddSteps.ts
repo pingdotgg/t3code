@@ -71,6 +71,11 @@ export const LOCAL_ACP_DRAFT: Draft = { source: "local" };
 const fieldInvalid = (field: AgentsRuntimeField, value: Draft[string] | undefined) =>
   typeof value === "string" && value.trim().length > 0 && !field.secret && !field.accepts(value);
 
+/** apps/web's ProviderEnvironmentSection: a row with no valid name is not saved, so it blocks adding. */
+export const variableBlocksSave = (variable: ProvidersSettingsModel["addVariables"][number]) =>
+  !isVariableName(variable.name) &&
+  (variable.name.trim().length > 0 || variable.value !== "" || !variable.sensitive);
+
 /** The first Config field whose typed value its schema rejects, or null. */
 export function invalidDraftField(
   definition: ProviderClientDefinition | undefined,
@@ -740,9 +745,7 @@ const LocalVariables = (
                 const valuePlaceholder = m(
                   msg({ context: "placeholder for an environment variable value" })`value`,
                 );
-                const blocked =
-                  !isVariableName(variable.name) &&
-                  (variable.name.trim().length > 0 || variable.value !== "" || !variable.sensitive);
+                const blocked = variableBlocksSave(variable);
                 return h.div
                   .key(String(index))
                   .class("flex min-w-0 flex-col gap-1.5 rounded-lg border p-2")
