@@ -177,6 +177,14 @@ it("keeps a change request's backslash-escaped brackets as text, as its forge do
   expect(renderWordsHtml("$x^2$", false, false, "dollar")).toContain("<svg ");
 });
 
+it("display math with a lone = line renders as one formula, as apps/web (#66458)", () => {
+  // Text after `\\[` makes it inline, where a lone `=` would underline a heading.
+  const html = renderWordsHtml("\\[ x_a\n=\ny_b \\]\n\n\\[Note] Identity\n=\nEnd with `\\]`.");
+  expect(html.match(/<svg /g)).toHaveLength(1);
+  expect(html.match(/<h1/g)).toHaveLength(1);
+  expect(html).toContain(">\\]</code>");
+});
+
 it("a wide-indented item after one whose directive stays text keeps its paragraph, as apps/web", () => {
   const items = (markdown: string) => {
     const template = document.createElement("template");

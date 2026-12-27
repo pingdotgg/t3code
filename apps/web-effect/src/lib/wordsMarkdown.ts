@@ -1,3 +1,4 @@
+import { markdownWithWholeDisplayMath } from "@t3tools/shared/markdownDisplayMath";
 import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import * as Command from "effect/ui/Command";
@@ -237,7 +238,9 @@ type WordsOptions = RenderOptions & { readonly frontmatter?: false };
  * Words' HTML for `markdown`, with the wide-indented list items apps/web's wordsHast reads as
  * Markdown again instead of code.
  */
-function wordsHtml(markdown: string, options: WordsOptions): string {
+function wordsHtml(text: string, options: WordsOptions): string {
+  // At the same offsets, so positions still point into `text`.
+  const markdown = options.texDelimiters ? markdownWithWholeDisplayMath(text, false) : text;
   const html = decoder.decode(wordsRenderToHtml(markdown, options));
   if (!mayHaveIndentedListItem(html)) return html;
   const render: RenderPositioned = (source, indent, recover) => {
