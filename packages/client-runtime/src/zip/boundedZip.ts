@@ -315,8 +315,9 @@ async function tryNativeBoundedZip(
 function splitBackslashPaths(files: ZipFilesMap): ZipFilesMap {
   const split: ZipFilesMap = new Map(
     [...files].map(([path, file]) => {
-      // The mobile apps skip empty path parts, so `/a` would hide `a`. A name with content is a file.
-      const name = path.replaceAll("\\", "/").replace(/^\/+/, "");
+      // JSZip and zip.js add `/` to a folder that already ends in `\`. The mobile apps skip empty
+      // path parts, so `/a` would hide `a`. A name with content is a file.
+      const name = path.replace(/\\\/$/, "/").replaceAll("\\", "/").replace(/^\/+/, "");
       return isSafeLocalName(name) && !(name.endsWith("/") && file.bytes.length > 0)
         ? [name, { ...file, directory: file.directory || name.endsWith("/") }]
         : [path, file];
@@ -343,7 +344,7 @@ export async function boundedZip(
   if (encrypted) {
     if (limits.password === undefined) throw new ZipError({ code: "password-required" });
     const { readEncryptedZip } = await import("./encryptedZip.ts");
-    return readEncryptedZip(bytes, limits.password, {
+    const encryptedFiles = await readEncryptedZip(bytes, limits.password, {
       entryLimit,
       totalLimit: Math.min(
         limits.totalLimit ?? ARCHIVE_MAX_BYTES,
@@ -354,6 +355,7 @@ export async function boundedZip(
       signal: limits.signal,
       decodeFileName,
     });
+    return backslashPaths ? splitBackslashPaths(encryptedFiles) : encryptedFiles;
   }
   const { signal } = limits;
   signal?.throwIfAborted();
