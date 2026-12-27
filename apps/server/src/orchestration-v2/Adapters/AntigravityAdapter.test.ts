@@ -2291,6 +2291,75 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("holds a steer for a permission that arrives while the steer queues to be sent", () =>
+    Effect.gen(function* () {
+      const scanning = yield* Deferred.make<void>();
+      const finishScan = yield* Deferred.make<void>();
+      const steerQueued = yield* Deferred.make<void>();
+      const armed = yield* Ref.make(false);
+      let unanswered = 0;
+      let unansweredAtSteer: number | undefined;
+      let prompts = 0;
+      const agy = yield* openAgyHarness({
+        agentVersion: "1.5.28",
+        runtimeMode: "full-access",
+        runtime: {
+          onPrompt: () =>
+            Effect.suspend(() => {
+              if (++prompts === 2) unansweredAtSteer = unanswered;
+              return Effect.never;
+            }),
+        },
+        flavorOverrides: {
+          watchPromptOutcome: () =>
+            Ref.get(armed).pipe(
+              Effect.tap((queued) =>
+                queued ? Deferred.succeed(steerQueued, undefined) : Effect.void,
+              ),
+              Effect.as(() => Effect.succeed("completed" as const)),
+            ),
+          subagentsOutlivingPrompt: () => Effect.succeed({ atWork: [], parked: [], ended: [] }),
+          outlivingSubagentsAtWork: () =>
+            Effect.gen(function* () {
+              if (yield* Ref.get(armed)) {
+                yield* Deferred.succeed(scanning, undefined);
+                yield* Deferred.await(finishScan);
+              }
+              return [];
+            }),
+        },
+      });
+      const turn = yield* agy.thread.startTurn("work");
+      yield* agy.send(u.msg("Working."));
+      yield* Ref.set(armed, true);
+      yield* agy.send(AGY_USAGE).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(scanning);
+
+      const steer = yield* turn
+        .steer("Also check the second file")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(steerQueued);
+      // Lets the steer take its place behind the scan.
+      yield* TestClock.adjust("1 millis");
+      unanswered += 1;
+      yield* agy
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "call_read", kind: "read", title: "Read", status: "pending" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(
+          Effect.tap(() => Effect.sync(() => void (unanswered -= 1))),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      yield* Deferred.succeed(finishScan, undefined);
+
+      yield* Fiber.join(steer);
+      assert.equal(unansweredAtSteer, 0);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("declines a waiting steer once the request turns out to need the user", () =>
     Effect.gen(function* () {
       const scanning = yield* Deferred.make<void>();

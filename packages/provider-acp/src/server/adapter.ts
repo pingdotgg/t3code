@@ -8110,12 +8110,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
+        const holdsAgentRequests = () =>
+          followsAgentWorkState ||
+          (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest === true);
+
         const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
-          if (
-            !followsAgentWorkState &&
-            !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-          )
-            return true;
+          if (!holdsAgentRequests()) return true;
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
@@ -8138,18 +8138,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           (generation: number, permission?: EffectAcpSchema.RequestPermissionRequest) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
-              !followsAgentWorkState &&
-              !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
+              !holdsAgentRequests()
                 ? effect
                 : Effect.acquireUseRelease(
-                    runRuntimeCallbackAtGeneration(
-                      generation,
-                      Effect.sync(() => {
-                        const token = {};
-                        agentRequests.add(token);
-                        return token;
-                      }),
-                    ),
+                    Effect.gen(function* () {
+                      if ((yield* Ref.get(runtimeCallbackGeneration)) !== generation)
+                        return Option.none<object>();
+                      // Counted before the permit: a steer queued ahead must see this request.
+                      const token = {};
+                      agentRequests.add(token);
+                      const held = yield* runRuntimeCallbackAtGeneration(
+                        generation,
+                        Effect.succeed(token),
+                      );
+                      if (Option.isNone(held)) agentRequests.delete(token);
+                      return held;
+                    }),
                     (token) => (Option.isNone(token) ? Effect.never : effect),
                     (token) =>
                       runRuntimeCallbackAtGeneration(
@@ -13214,6 +13218,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return yield* runtimeTransitionPermit.withPermit(startTurnUnlocked(turnInput));
         });
 
+        const awaitAutomaticAnswers = Effect.fnUntraced(function* (
+          providerTurnId: ActiveAcpTurn["providerTurnId"],
+        ) {
+          const context = yield* Ref.get(activeTurn);
+          if (!holdsAgentRequests() || context?.providerTurnId !== providerTurnId) return;
+          const answered = Effect.gen(function* () {
+            while (true) {
+              const changed = agentRequestsChanged;
+              if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return;
+              if (agentRequests.size === 0) return yield* awaitAdmittedNativeResponses;
+              yield* Deferred.await(changed);
+            }
+          });
+          yield* Effect.raceFirst(answered, Deferred.await(context.completed));
+        });
+
         const steerWithPrompt = Effect.fn("AcpAdapter.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterSteerInput,
           trackSteer = true,
@@ -13263,7 +13283,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
               const dispatched = yield* Deferred.make<void, never>();
               let pendingSteer: PendingPromptSteer | undefined;
-              let answersSent: Effect.Effect<unknown> = Effect.void;
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
@@ -13276,12 +13295,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                   }
                   // An agent can refuse a prompt until the answers T3 Code gives by itself arrive.
-                  if (trackSteer && agentRequests.size > 0) {
-                    answersSent = Deferred.await(agentRequestsChanged);
-                    return "answering" as const;
-                  }
-                  if (trackSteer && (yield* Ref.get(nativeResponseAcknowledgements)).size > 0) {
-                    answersSent = awaitAdmittedNativeResponses;
+                  if (
+                    trackSteer &&
+                    holdsAgentRequests() &&
+                    (agentRequests.size > 0 ||
+                      (yield* Ref.get(nativeResponseAcknowledgements)).size > 0)
+                  ) {
                     return "answering" as const;
                   }
                   const compactionMarker = (yield* Ref.get(compactionMarkers)).get(
@@ -13503,12 +13522,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   return true;
                 }),
               );
-              if (Option.contains(steered, "answering")) {
-                return {
-                  _tag: "Answering" as const,
-                  retry: Effect.raceFirst(answersSent, Deferred.await(context.completed)),
-                };
-              }
+              if (Option.contains(steered, "answering")) return "answering" as const;
               if (!Option.contains(steered, true)) return undefined;
               const promptDispatched = context.promptDispatched;
               // The provider prompt lives on if its caller stops waiting for dispatch.
@@ -13538,13 +13552,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
                 Effect.forkIn(sessionScope),
               );
-              return { _tag: "Sent" as const, accepted };
+              return { accepted };
             }),
           );
-          let dispatch = yield* dispatchSteer;
           // Waits without the permits, which the answers and Stop need.
-          while (dispatch?._tag === "Answering") {
-            yield* dispatch.retry;
+          if (trackSteer) yield* awaitAutomaticAnswers(turnInput.providerTurnId);
+          let dispatch = yield* dispatchSteer;
+          while (dispatch === "answering") {
+            yield* awaitAutomaticAnswers(turnInput.providerTurnId);
             dispatch = yield* dispatchSteer;
           }
           if (dispatch === undefined || !(yield* Fiber.join(dispatch.accepted))) {
