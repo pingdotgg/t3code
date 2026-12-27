@@ -651,7 +651,7 @@ export function showContextMenuFallback<T extends string>(
           // Not mouseenter: Chromium also sends that when a menu opens under a still pointer, and
           // taking focus then would let Enter run an item the user never chose.
           button.addEventListener("mousemove", () => {
-            if (isHovered) return;
+            if (isHovered && isFocused) return;
             const guard = safePolygonByLevel[level];
             if (guard) {
               if (guard.trigger === button) {
