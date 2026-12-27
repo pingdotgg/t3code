@@ -51,10 +51,12 @@ export const ComposerDictation = Extension.create({
             const { doc, selection } = state;
             if (previous) {
               const mapped = tr.mapping.mapResult(previous.anchor);
+              // Tiptap marks a silent `setContent`. Any other edit says exactly what it removed.
+              const redrawn = mapped.deletedAcross && tr.getMeta("preventUpdate");
               return {
-                anchor: mapped.deletedAcross
+                anchor: redrawn
                   ? keepPlace(before.doc, doc, previous.anchor)
-                  : mapped.pos,
+                  : Selection.near(doc.resolve(mapped.pos), -1).to,
                 replaces: tr.docChanged ? undefined : previous.replaces,
                 text: text ?? previous.text,
               };

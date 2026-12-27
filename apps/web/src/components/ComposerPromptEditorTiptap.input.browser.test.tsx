@@ -231,6 +231,11 @@ it("keeps the dictation preview in place when the draft is redrawn from outside"
   // Spaced as the final transcript will be.
   await screen.rerender(mounted("Now Alpha beta gamma", "、世界", "zh"));
   await vi.waitFor(() => expect(text()).toBe("Now Alpha、世界 beta gamma"));
+  // Deleting "a beta g" leaves an "a" that a text comparison would take for the first one.
+  await act(() => {
+    editorIn(screen.container).commands.deleteRange({ from: 9, to: 17 });
+  });
+  expect(editorRef.current!.readDictationPosition()).toBe("Now Alph".length);
 });
 
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
