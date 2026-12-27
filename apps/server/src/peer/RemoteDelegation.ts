@@ -841,6 +841,9 @@ const make = Effect.gen(function* () {
     return { reply, error, run };
   });
 
+  /** A task's thread there that ended without a reply. */
+  const noReply = "(The thread in the linked environment ended without a reply.)";
+
   /**
    * The last reply `runId` gave on the task's thread there, which is its
    * result, read whole however long it is. A failed run prefers its error
@@ -861,7 +864,14 @@ const make = Effect.gen(function* () {
       newestFirst ?? (yield* findOldestFirst(scope, remote, runId, failed, probeSuccess));
     const reply = error ?? found.reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    if (reply === undefined)
+      return {
+        text:
+          runId === null || run === undefined
+            ? undefined
+            : withExecutedModelNote(noReply, run.model, run.executedModel),
+        executedModel,
+      };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -900,9 +910,6 @@ const make = Effect.gen(function* () {
     },
     Effect.orElseSucceed(() => undefined),
   );
-
-  /** A task's thread there that ended without a reply. */
-  const noReply = "(The thread in the linked environment ended without a reply.)";
 
   const syncQuestions = Effect.fn("RemoteDelegation.syncQuestions")(function* (
     parentThreadId: ThreadId,
