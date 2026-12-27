@@ -10975,9 +10975,19 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "#!/bin/sh\necho formatted >> other.txt\ngit add other.txt\n",
         );
         yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+        yield* git(cwd, ["config", "commit.cleanup", "strip"]);
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/prepare-commit-msg",
+          "#!/bin/sh\necho '# internal hook note' >> \"$1\"\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/prepare-commit-msg"), 0o755);
 
-        yield* driver.commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } });
+        yield* driver.commit(cwd, "Add other", "- Guard init", {
+          stage: { filePaths: ["other.txt"] },
+        });
 
+        assert.equal(yield* git(cwd, ["log", "-1", "--format=%B"]), "Add other\n\n- Guard init");
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD~1"]), head);
         assert.equal(yield* git(cwd, ["show", "--pretty=", "--name-only", "HEAD"]), "other.txt");
         assert.equal(yield* git(cwd, ["show", "HEAD:other.txt"]), "other\nformatted");
