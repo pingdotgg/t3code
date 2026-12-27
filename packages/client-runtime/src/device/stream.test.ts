@@ -497,6 +497,8 @@ describe("iOS key protocol", () => {
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
       expect(tap("KeyE", "\u00e9")).toEqual(["+1f", "-1f"]);
       expect(tap("KeyE", "\u00ea")).toEqual(["+2f", "-2f", "+8", "-8"]);
+      // An iPhone reports an accent that does not combine together with the next key.
+      expect(tap("KeyB", "^b")).toEqual(["+2f", "-2f", "+2c", "-2c", "+5", "-5"]);
       key("down", "ControlLeft", "Control", ["Control"]);
       expect(tap("Semicolon", "\u00ea", ["Control"])).toEqual(["+33", "-33"]);
       expect(key("up", "ControlLeft", "Control")).toEqual(["-e0"]);
@@ -1121,6 +1123,11 @@ describe("WebRTC device streams", () => {
     sockets[0]!.onopen?.();
     client.pressButton("back");
     expect(sockets[0]!.send).toHaveBeenCalledWith(JSON.stringify({ type: "back" }));
+    client.sendKey(
+      { code: "KeyB", key: "^b", getModifierState: () => false } as unknown as KeyboardEvent,
+      "down",
+    );
+    expect(sockets[0]!.send).toHaveBeenLastCalledWith(JSON.stringify({ type: "text", text: "^b" }));
     events.onStatus.mockClear();
     sockets[0]!.onclose?.({ code: 1001, reason: "going away" });
     await vi.advanceTimersByTimeAsync(1_000);

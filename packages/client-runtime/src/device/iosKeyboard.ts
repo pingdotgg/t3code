@@ -12,6 +12,9 @@ export const isModifierUsage = (usage: number | null): usage is number =>
 
 const isAltGraph = (event: KeyboardEvent) => event.getModifierState("AltGraph");
 
+/** False for named keys like "Enter". One key can type two characters, as in "^b". */
+export const isTypedText = (key: string) => key !== "" && !/^[A-Z]\w+$/.test(key);
+
 /** Whether the modifiers make a shortcut. AltGr, which can report Ctrl, and Option type text. */
 export const isKeyChord = (event: KeyboardEvent) =>
   !isAltGraph(event) &&
@@ -37,7 +40,8 @@ const characterKeys = (
   if (event.code.startsWith("Numpad") && character !== ",") return [];
   // Shift+Space scrolls up, so Space keeps its modifiers.
   if (event.code === "Space" && character === " ") return [];
-  if (!isKeyChord(event)) return layout.keysFor(character);
+  if (!isKeyChord(event))
+    return isTypedText(character) ? [...character].flatMap((typed) => layout.keysFor(typed)) : [];
   // Shortcuts name digits by position: AZERTY reports Ctrl+1 as Ctrl+"&".
   if (event.code.startsWith("Digit")) return [];
   const isLetter = /^[a-z]$/i.test(character);
@@ -131,7 +135,7 @@ export function createIosKeyboard(
       }
       if (!isOpen()) return;
       // iOS does not repeat characters. After an accent, the browser repeats it or its bare letter.
-      if (event.repeat && character.length === 1 && !pressed.has(event.code)) return;
+      if (event.repeat && isTypedText(character) && !pressed.has(event.code)) return;
       syncHeld(event);
       const keys = layout === null ? [] : characterKeys(event, character, layout);
       const chord = isKeyChord(event);

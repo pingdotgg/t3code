@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import { createIosKeyboard, isKeyChord, isModifierUsage } from "./iosKeyboard.ts";
+import { createIosKeyboard, isKeyChord, isModifierUsage, isTypedText } from "./iosKeyboard.ts";
 import { createKeyboardLayout, type KeyboardLayout } from "./keyboardLayout.ts";
 import { DeviceKeyboardLayout, type DevicePlatform } from "@t3tools/contracts/device";
 import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
@@ -1644,7 +1644,7 @@ export function createDeviceStreamClient(
       return true;
     }
     // The key can be the accent and the letter together, as in "^b".
-    const isNamedKey = /^[A-Z]\w+$/.test(event.key);
+    const isNamedKey = !isTypedText(event.key);
     const isTextFieldInput = event.isComposing || (event.keyCode === 229 && !isNamedKey);
     if (!isTextFieldInput && (!deadKeyBefore || isNamedKey || isKeyChord(event))) return false;
     accentedKey = event;
@@ -1676,7 +1676,7 @@ export function createDeviceStreamClient(
     iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
     // Ctrl+Space picks another keyboard, but this app keeps its own.
     if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
-    else if (character.length === 1 && !isKeyChord(event)) void confirmIosKeyboardLayout();
+    else if (isTypedText(character) && !isKeyChord(event)) void confirmIosKeyboardLayout();
     // Spotlight opens an app with Enter and closes with Escape. Cmd shortcuts switch apps too.
     if (platform === "ios" && (event.metaKey || event.key === "Enter" || event.key === "Escape"))
       iosAppMayHaveChanged = true;
@@ -1688,7 +1688,7 @@ export function createDeviceStreamClient(
     if (keycode !== undefined) return send(JSON.stringify({ type: "key", keycode }));
     // Firefox on Windows reports AltGr as Ctrl and Alt.
     const isShortcut = (event.ctrlKey || event.metaKey) && !event.getModifierState("AltGraph");
-    if (character.length === 1 && !isShortcut) {
+    if (isTypedText(character) && !isShortcut) {
       send(JSON.stringify({ type: "text", text: character }));
     }
   };
