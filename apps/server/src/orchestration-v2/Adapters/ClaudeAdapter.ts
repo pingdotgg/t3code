@@ -185,6 +185,7 @@ import {
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure note filter.
 import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Clock from "effect/Clock";
@@ -791,6 +792,25 @@ export const selectMacOsSessionJobs = Effect.fnUntraced(function* (
   const serving = new Set([...listening].map((pid) => rootOf.get(pid)));
   return jobs.filter((row) => !serving.has(rootOf.get(row.pid)));
 });
+
+/**
+ * Which of `pids` hold a TCP listener, from `lsof -Fp`. lsof exits 1 in silence when none does.
+ * Any other failure answers all of them, so a server is never stopped on a probe that did not run.
+ */
+export function parseMacOsListenerProbe(
+  result: { readonly code: number | null; readonly stdout: string; readonly stderr: string },
+  pids: ReadonlyArray<number>,
+): ReadonlySet<number> {
+  if (result.code !== 0 && (result.code !== 1 || result.stderr.trim() !== "")) {
+    return new Set(pids);
+  }
+  return new Set(
+    result.stdout.split("\n").flatMap((line) => {
+      const pid = Number(line.slice(1));
+      return line.startsWith("p") && Number.isSafeInteger(pid) ? [pid] : [];
+    }),
+  );
+}
 
 function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
   return {
@@ -1985,53 +2005,61 @@ export const makeClaudeQueryRunner = (
         ),
       );
     };
-    // One directory for this server's shell records, made when the first CLI needs it.
-    const layerScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope));
-    const shellRecordDirectory = yield* Effect.cached(
-      fileSystem
-        .makeTempDirectory({ prefix: "t3code-claude-shells-" })
-        .pipe(
-          Effect.tap((directory) =>
-            layerScope === undefined
-              ? Effect.void
-              : Scope.addFinalizer(
-                  layerScope,
-                  Effect.ignore(fileSystem.remove(directory, { recursive: true, force: true })),
-                ),
-          ),
-        ),
+    // One directory for this server's shell records. No Bash shell runs before its CLI has
+    // started, so the files are written in the background and no launch waits for them.
+    const shellRecordDirectory = path.join(
+      NodeOS.tmpdir(),
+      `t3code-claude-shells-${NodeCrypto.randomUUID()}`,
     );
+    const shellRecordWrites = Semaphore.makeUnsafe(1);
+    let shellRecordDirectoryMade = false;
+    let shellRecordsFailed = false;
+    const writeShellRecordFile = (file: string, content: string) =>
+      runFork(
+        shellRecordWrites.withPermits(1)(
+          Effect.gen(function* () {
+            if (!shellRecordDirectoryMade) {
+              yield* fileSystem.makeDirectory(shellRecordDirectory, { mode: 0o700 });
+              shellRecordDirectoryMade = true;
+            }
+            yield* fileSystem.writeFileString(file, content, { flag: "a" });
+          }).pipe(Effect.catch(() => Effect.sync(() => void (shellRecordsFailed = true)))),
+        ),
+      );
+    const layerScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope));
+    if (layerScope !== undefined && platform === "darwin") {
+      yield* Scope.addFinalizer(
+        layerScope,
+        Effect.ignore(fileSystem.remove(shellRecordDirectory, { recursive: true, force: true })),
+      );
+    }
+    // One script per inherited CLAUDE_ENV_FILE, which the provider environments configure.
     const shellRecordScripts = new Map<string, string>();
     /** The environment that makes a CLI's Bash shells record themselves, and where they do. */
-    const prepareShellRecord = Effect.fn("ClaudeAgentSdkQueryRunner.prepareShellRecord")(
-      function* (cliId: string, env: NodeJS.ProcessEnv) {
-        // The PowerShell tool takes hook variables only while every env file is plain assignments.
-        if (env.CLAUDE_CODE_USE_POWERSHELL_TOOL) return undefined;
-        const directory = yield* shellRecordDirectory;
-        const previous = env.CLAUDE_ENV_FILE ?? "";
-        let script = shellRecordScripts.get(previous);
-        if (script === undefined) {
-          script = path.join(directory, `env-${NodeCrypto.randomUUID()}.sh`);
-          yield* fileSystem.writeFileString(script, claudeShellRecordScript(previous));
-          shellRecordScripts.set(previous, script);
-        }
-        const file = path.join(directory, cliId);
-        // zsh with NO_CLOBBER refuses to append to a file that does not exist. No shell runs
-        // before the CLI has started, so the launch does not wait for this.
-        runFork(Effect.ignore(fileSystem.writeFileString(file, "", { flag: "a" })));
-        return { script, file };
-      },
-      Effect.orElseSucceed(() => undefined),
-    );
-    /** Which of `pids` hold a TCP listener; all of them when that cannot be read. */
+    const prepareShellRecord = (cliId: string, env: NodeJS.ProcessEnv) => {
+      // The PowerShell tool takes hook variables only while every env file is plain assignments.
+      if (shellRecordsFailed || env.CLAUDE_CODE_USE_POWERSHELL_TOOL) return undefined;
+      const previous = env.CLAUDE_ENV_FILE ?? "";
+      let script = shellRecordScripts.get(previous);
+      if (script === undefined) {
+        script = path.join(shellRecordDirectory, `env-${NodeCrypto.randomUUID()}.sh`);
+        shellRecordScripts.set(previous, script);
+        writeShellRecordFile(script, claudeShellRecordScript(previous));
+      }
+      const file = path.join(shellRecordDirectory, cliId);
+      // zsh with NO_CLOBBER refuses to append to a file that does not exist.
+      writeShellRecordFile(file, "");
+      return { script, file };
+    };
     const readListeners = (pids: ReadonlyArray<number>) =>
       processRunner
         .run({
           command: "/bin/sh",
-          // Node raises RLIMIT_NOFILE and macOS lsof closes every fd up to it.
+          // Node raises RLIMIT_NOFILE and macOS lsof closes every fd up to it. The server's PATH
+          // may leave out /usr/sbin.
           args: [
             "-c",
-            'ulimit -n 256 2>/dev/null; exec lsof "$@"',
+            'ulimit -n 256 2>/dev/null; exec /usr/sbin/lsof "$@"',
             "lsof",
             "-nP",
             "-iTCP",
@@ -2044,15 +2072,7 @@ export const makeClaudeQueryRunner = (
           timeout: "5 seconds",
         })
         .pipe(
-          Effect.map(
-            (result) =>
-              new Set(
-                result.stdout.split("\n").flatMap((line) => {
-                  const pid = Number(line.slice(1));
-                  return line.startsWith("p") && Number.isSafeInteger(pid) ? [pid] : [];
-                }),
-              ),
-          ),
+          Effect.map((result) => parseMacOsListenerProbe(result, pids)),
           Effect.orElseSucceed(() => new Set(pids)),
         );
     // Each read is a synchronous call, so a long list is read in parts between other work.
@@ -2245,7 +2265,7 @@ export const makeClaudeQueryRunner = (
       const cliId = NodeCrypto.randomUUID();
       const shellRecord =
         platform === "darwin" && unit === undefined && options.spawnClaudeCodeProcess === undefined
-          ? yield* prepareShellRecord(cliId, queryOptions.env)
+          ? prepareShellRecord(cliId, queryOptions.env)
           : undefined;
       const spawnProcess =
         options.spawnClaudeCodeProcess ??
@@ -2346,7 +2366,7 @@ export const makeClaudeQueryRunner = (
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
                 descendants?.commands.add(pid);
-                descendants?.helpers.add(pid);
+                if (platform === "darwin") descendants?.helpers.add(pid);
                 return () => {
                   descendants?.commands.delete(pid);
                   unregister?.();

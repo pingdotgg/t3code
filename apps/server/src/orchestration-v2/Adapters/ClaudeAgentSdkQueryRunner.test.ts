@@ -40,6 +40,7 @@ import {
   layerQueryRunner,
   makeClaudeDescendantPoll,
   makeLayerQueryRunner,
+  parseMacOsListenerProbe,
   selectMacOsSessionJobs,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
@@ -1005,6 +1006,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       assert.deepStrictEqual(asked, [[800, 820, 830, 840, 700, 701]]);
     }),
   );
+
+  it("spares every job when the listener probe did not run", () => {
+    const probe = (code: number | null, stdout = "", stderr = "") => [
+      ...parseMacOsListenerProbe({ code, stdout, stderr }, [800, 801]),
+    ];
+    assert.deepStrictEqual(probe(0, "p801\n"), [801]);
+    // lsof found no listener among them.
+    assert.deepStrictEqual(probe(1), []);
+    // The shell could not find lsof, or lsof failed.
+    assert.deepStrictEqual(probe(127), [800, 801]);
+    assert.deepStrictEqual(probe(1, "", "lsof: status error"), [800, 801]);
+    assert.deepStrictEqual(probe(null), [800, 801]);
+  });
 
   it.effect("records a shell only in its own CLI's file when CLIs nest", () =>
     Effect.gen(function* () {
