@@ -776,10 +776,10 @@ describe("CursorAgentSdkRunner", () => {
       });
       yield* summarizeRun.wait;
 
-      // A model-less send also uses the retained model (model-b).
+      // A model-less send also uses the retained model (model-b), not the open-time model (model-a).
       const retainedRun = yield* session.send({
         message: "continue with retained model",
-        localModelCatalog: refreshedCatalog,
+        localModelCatalog: initialCatalog,
       });
       yield* retainedRun.wait;
 
@@ -795,7 +795,7 @@ describe("CursorAgentSdkRunner", () => {
       assert.deepStrictEqual(catalogSeenBySend, [
         JSON.stringify(refreshedCatalog),
         undefined,
-        JSON.stringify(refreshedCatalog),
+        undefined,
         undefined,
       ]);
     }).pipe(Effect.provide(layerTest)),

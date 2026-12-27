@@ -175,13 +175,15 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           ...launch.env,
           ELECTRON_RUN_AS_NODE: "1",
         };
-        const wrapped = yield* agentScope.wrap({
-          command: launch.command,
-          args: launch.args,
-          name: "cursor-sdk",
-          env,
-          shared: true,
-        });
+        const wrapped = yield* agentScope
+          .wrap({
+            command: launch.command,
+            args: launch.args,
+            name: "cursor-sdk",
+            env,
+            shared: true,
+          })
+          .pipe(Effect.onError(() => teardownScope()));
 
         const handle = yield* Scope.provide(
           Effect.acquireRelease(
@@ -211,8 +213,14 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.spawn", cause)),
         );
 
-        yield* trackAgentProcess(agentScope, workerScope, handle.pid, "cursor");
-        if (wrapped.unit !== undefined) yield* agentScope.hold(wrapped.unit, handle.pid);
+        yield* trackAgentProcess(agentScope, workerScope, handle.pid, "cursor").pipe(
+          Effect.onError(() => teardownScope()),
+        );
+        if (wrapped.unit !== undefined) {
+          yield* agentScope
+            .hold(wrapped.unit, handle.pid)
+            .pipe(Effect.onError(() => teardownScope()));
+        }
         if (launch.registerProcess !== undefined) {
           const unregister = yield* Effect.try({
             try: () => launch.registerProcess!(handle.pid),
@@ -738,19 +746,21 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
     let shared: WorkerLease | undefined;
     const sharedLock = yield* Semaphore.make(1);
     const acquireWorker = sharedLock.withPermits(1)(
-      Effect.suspend(() => {
-        if (shared !== undefined && shared.worker.isAlive()) {
-          shared.users += 1;
-          return Effect.succeed(shared);
-        }
-        return spawnWorker().pipe(
-          Effect.map((worker) => {
-            const lease: WorkerLease = { worker, users: 1 };
-            shared = lease;
-            return lease;
-          }),
-        );
-      }),
+      Effect.uninterruptibleMask((restore) =>
+        Effect.suspend(() => {
+          if (shared !== undefined && shared.worker.isAlive()) {
+            shared.users += 1;
+            return Effect.succeed(shared);
+          }
+          return restore(spawnWorker()).pipe(
+            Effect.map((worker) => {
+              const lease: WorkerLease = { worker, users: 1 };
+              shared = lease;
+              return lease;
+            }),
+          );
+        }),
+      ),
     );
     const releaseWorker = (lease: WorkerLease) =>
       sharedLock
@@ -1210,24 +1220,23 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         function* (input) {
           let prewarmId: number | undefined;
           const leaseOpt = yield* Effect.acquireRelease(
-            acquireWorker.pipe(Effect.option),
-            (heldOpt) =>
-              Option.isSome(heldOpt)
-                ? (prewarmId === undefined
-                    ? Effect.void
-                    : heldOpt.value.worker
-                        .request(
-                          (id) => ({
-                            id,
-                            type: "releasePrewarmWorkspace",
-                            prewarmId: prewarmId!,
-                          }),
-                          "releasePrewarmWorkspace",
-                        )
-                        .pipe(Effect.timeoutOption(WORKER_CLOSE_TIMEOUT), Effect.ignore)
-                  ).pipe(Effect.ensuring(releaseWorker(heldOpt.value)))
-                : Effect.void,
-          );
+            acquireWorker,
+            (lease) =>
+              (prewarmId === undefined
+                ? Effect.void
+                : lease.worker
+                    .request(
+                      (id) => ({
+                        id,
+                        type: "releasePrewarmWorkspace",
+                        prewarmId: prewarmId!,
+                      }),
+                      "releasePrewarmWorkspace",
+                    )
+                    .pipe(Effect.timeoutOption(WORKER_CLOSE_TIMEOUT), Effect.ignore)
+              ).pipe(Effect.ensuring(releaseWorker(lease))),
+            { interruptible: true },
+          ).pipe(Effect.option);
           if (Option.isNone(leaseOpt)) return;
           const { worker } = leaseOpt.value;
           const id = worker.nextId();
