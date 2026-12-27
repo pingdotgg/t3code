@@ -853,6 +853,9 @@ mod windows_processes {
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
+    use windows::Win32::System::SystemInformation::{
+        GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+    };
     use windows::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
@@ -908,6 +911,21 @@ mod windows_processes {
         (ticks / 10_000_000).checked_sub(11_644_473_600)
     }
 
+    /// Whether some processors are efficiency cores and others are not.
+    pub fn has_efficiency_cores() -> bool {
+        let mut bytes = 0;
+        let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut bytes, None, None) };
+        let entry_size = size_of::<SYSTEM_CPU_SET_INFORMATION>();
+        let mut cpus =
+            vec![SYSTEM_CPU_SET_INFORMATION::default(); (bytes as usize).div_ceil(entry_size)];
+        let read = unsafe {
+            GetSystemCpuSetInformation(Some(cpus.as_mut_ptr()), bytes, &mut bytes, None, None)
+        };
+        let class =
+            |cpu: &SYSTEM_CPU_SET_INFORMATION| unsafe { cpu.Anonymous.CpuSet.EfficiencyClass };
+        read.as_bool() && cpus.iter().any(|cpu| class(cpu) != class(&cpus[0]))
+    }
+
     pub fn disable_throttling(pid: u32) {
         let Ok(handle) = (unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }) else {
             return;
@@ -930,10 +948,13 @@ mod windows_processes {
 }
 
 // Windows runs background processes on efficiency cores, and children do not inherit the
-// opt-out. Poll: a job object could report new processes, but it nests with libuv's
-// kill-on-close job, so detached processes would die with the server.
+// opt-out, so PCs with such cores poll for new ones. A job object could report them, but it
+// nests with libuv's kill-on-close job, so detached processes would die with the server.
 #[cfg(target_os = "windows")]
 fn spawn_throttling_opt_out(root_pid: u32) {
+    if !windows_processes::has_efficiency_cores() {
+        return;
+    }
     thread::spawn(move || {
         let mut config = CollectorConfig {
             root_pid,
@@ -942,7 +963,12 @@ fn spawn_throttling_opt_out(root_pid: u32) {
         };
         let mut collector = Collector::new();
         loop {
+            thread::sleep(THROTTLING_POLL_INTERVAL);
             let (rows, _) = collector.discovery_rows(&config);
+            // Listing failed. Keep the known processes for the next poll.
+            if rows.is_empty() {
+                continue;
+            }
             // Known processes stay roots, so their children are found after a launcher exits.
             let is_known = |pid: u32, start_time_ms: u64| {
                 config.external_processes.get(&pid) == Some(&Some(start_time_ms))
@@ -961,7 +987,6 @@ fn spawn_throttling_opt_out(root_pid: u32) {
                 known.insert(*pid, Some(*start));
             }
             config.external_processes = known;
-            thread::sleep(THROTTLING_POLL_INTERVAL);
         }
     });
 }
