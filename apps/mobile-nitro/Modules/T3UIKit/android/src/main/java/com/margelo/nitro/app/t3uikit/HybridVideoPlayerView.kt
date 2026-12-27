@@ -1,5 +1,6 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.content.Context
 import android.graphics.Color
 import android.media.MediaPlayer
 import android.net.Uri
@@ -85,7 +86,7 @@ private constructor(
   private fun updateController() {
     if ((controller != null) == showsControls) return
     controller?.let(root::removeView)
-    controller = if (showsControls) InlineMediaController(videoView) else null
+    controller = if (showsControls) InlineMediaController(root.context) else null
     controller?.let {
       root.addView(
         it,
@@ -145,51 +146,30 @@ private constructor(
 }
 
 /**
- * Android's playback controls as a child of the video. MediaController otherwise shows them in a
- * window of its own, which stays in place when the video scrolls.
+ * Android's playback controls as a child of the video, so they scroll with it. MediaController's own
+ * window still opens, with only a key target in it: Back and the time updates depend on that window.
  */
-private class InlineMediaController(private val videoView: VideoView) :
-  MediaController(videoView.context) {
-  private val tick = Runnable { refresh() }
-  private val reveal = Runnable {
-    visibility = View.VISIBLE
-    scheduleTick()
-  }
-
+private class InlineMediaController(context: Context) : MediaController(context) {
   init {
-    (parent as? ViewGroup)?.removeView(this)
+    val window = parent as ViewGroup
+    window.removeView(this)
+    val keyTarget = View(context)
+    keyTarget.isFocusableInTouchMode = true
+    keyTarget.setOnKeyListener { _, _, event -> dispatchKeyEvent(event) }
+    // A view without a size cannot take focus.
+    window.addView(keyTarget, 1, 1)
+    keyTarget.requestFocus()
     visibility = View.INVISIBLE
   }
-
-  // Without an anchor, MediaController builds and updates the controls but never opens its window.
-  override fun setAnchorView(view: View?) = super.setAnchorView(null)
-
-  override fun isShowing() = visibility == View.VISIBLE
 
   override fun show(timeout: Int) {
     super.show(timeout)
-    // MediaController posts its time update, so appearing after it never shows an old time.
-    removeCallbacks(reveal)
-    post(reveal)
+    if (isShowing) visibility = View.VISIBLE
   }
 
   override fun hide() {
+    super.hide()
     visibility = View.INVISIBLE
-    removeCallbacks(reveal)
-    removeCallbacks(tick)
-  }
-
-  // MediaController advances the time only while its window is open.
-  private fun refresh() {
-    super.show(0)
-    scheduleTick()
-  }
-
-  private fun scheduleTick() {
-    removeCallbacks(tick)
-    if (isShowing() && videoView.isPlaying) {
-      postDelayed(tick, 1000L - videoView.currentPosition % 1000)
-    }
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {

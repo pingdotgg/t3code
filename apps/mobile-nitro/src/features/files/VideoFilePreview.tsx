@@ -2,6 +2,7 @@ import { loneVideoFrame } from "@t3tools/client-runtime/lone-video-frame";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
@@ -32,6 +33,8 @@ const SAVED_STATE_MS = 2_000;
 const POSTER_EDGE = 960;
 const LONE_VIDEO_MAX_HEIGHT = 360;
 const PLAY_BUTTON_SIZE = 48;
+/** Android draws its playback controls, 88 high at the default text size, inside the frame. */
+const MIN_PLAYING_HEIGHT = Platform.OS === "android" ? 96 : 0;
 /** Room for the name under the play button. */
 const NAMED_VIDEO_MIN_HEIGHT = 112;
 const ON_MEDIA = "#ffffff";
@@ -406,7 +409,7 @@ function VideoFile(
             <View
               layout={{
                 width: lone?.width ?? "100%",
-                height,
+                height: playing ? Math.max(height, MIN_PLAYING_HEIGHT) : height,
                 alignSelf: "flex-end",
                 overflow: "hidden",
               }}
