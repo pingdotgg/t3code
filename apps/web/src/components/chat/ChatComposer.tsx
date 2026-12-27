@@ -2101,11 +2101,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
 
-  // A pasted terminal status line ending in `/rc` starts dismissed, but pasting into an
-  // open query keeps its menu open.
-  const continuesOpenTrigger = (candidate: ComposerTrigger) =>
-    composerTrigger?.kind === candidate.kind && composerTrigger.rangeStart === candidate.rangeStart;
-
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2119,14 +2114,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     refreshWorkspaceSnapshotOnTyping();
     const updateTrigger = () => {
       if (textChanged) {
-        if (fromPaste && !cursorAdjacentToMention) {
-          const candidate = detectComposerTrigger(nextPrompt, expandedCursor);
-          if (candidate && !continuesOpenTrigger(candidate)) {
-            dismissComposerTrigger(candidate);
-            return;
-          }
-        }
-        editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention);
+        editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention, fromPaste);
       } else {
         followComposerCaret(nextPrompt, expandedCursor, cursorAdjacentToMention);
       }
@@ -2357,15 +2345,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onTypingGuardDraftChange();
     }
     setComposerCursor(nextCursor);
-    // Same rule as onPromptChange: a trigger a paste brought in starts dismissed.
-    const candidate = isLiteralPendingAnswer
-      ? null
-      : detectComposerTrigger(next.text, nextExpandedCursor);
-    if (options?.fromPaste && candidate && !continuesOpenTrigger(candidate)) {
-      dismissComposerTrigger(candidate);
-    } else {
-      setComposerTrigger(candidate);
-    }
+    setComposerTrigger(
+      isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
+      options?.fromPaste,
+    );
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
