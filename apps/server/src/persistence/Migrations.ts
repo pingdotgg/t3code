@@ -550,6 +550,11 @@ const migrationEntries = [
   [191, "PipelineKnowledge", () => import("./Migrations/191_PipelineKnowledge.ts")],
   [192, "PipelineReadingPaths", () => import("./Migrations/192_PipelineReadingPaths.ts")],
   [193, "PipelineFeishu", () => import("./Migrations/193_PipelineFeishu.ts")],
+  [
+    194,
+    "PipelineNullableSnippetThread",
+    () => import("./Migrations/194_PipelineNullableSnippetThread.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

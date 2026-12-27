@@ -229,7 +229,7 @@ export const ScratchPromote = Schema.Struct({
 export const PipelineSnippet = Schema.Struct({
   id: Id,
   uri: ReferenceUri,
-  threadId: Id,
+  threadId: Schema.NullOr(Id),
   messageId: Schema.NullOr(Id),
   title: Short,
   text: Text,
@@ -240,7 +240,7 @@ export const SnippetAction = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("save"),
     id: Schema.optionalKey(Id),
-    threadId: Id,
+    threadId: Schema.optionalKey(Schema.NullOr(Id)),
     messageId: Schema.optionalKey(Id),
     title: Schema.optionalKey(Short),
     text: Text,

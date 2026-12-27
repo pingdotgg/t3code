@@ -51,6 +51,7 @@ describe("runMigrations", () => {
           [191, "PipelineKnowledge"],
           [192, "PipelineReadingPaths"],
           [193, "PipelineFeishu"],
+          [194, "PipelineNullableSnippetThread"],
         ]);
         const rows = yield* sql<{ name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'pipeline_%'
@@ -76,6 +77,39 @@ describe("runMigrations", () => {
         );
         assert.deepStrictEqual(yield* runMigrations(), []);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("preserves existing snippets and their reference links when upgrading from 193", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 193 });
+      yield* sql`
+        INSERT INTO pipeline_snippets
+          (id, thread_id, message_id, title, text, text_hash, created_at, updated_at)
+        VALUES ('snippet', 'thread', 'message', 'Notes', 'Original text', 'hash',
+                '2026-12-27T00:00:00.000Z', '2026-12-28T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO pipeline_reference_links (from_uri, to_uri, to_kind, source, thread_id, created_at)
+        VALUES ('pipeline://snippet/snippet', 'pipeline://thread/thread', 'thread', 'body', 'thread',
+                '2026-12-28T00:00:00.000Z')
+      `;
+      const snippets = yield* sql`SELECT * FROM pipeline_snippets`;
+      const links = yield* sql`SELECT * FROM pipeline_reference_links`;
+
+      assert.deepStrictEqual(yield* runMigrations(), [[194, "PipelineNullableSnippetThread"]]);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_snippets`, snippets);
+      assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_reference_links`, links);
+      const index = yield* sql<{ name: string }>`
+        SELECT name FROM pragma_index_info('pipeline_snippets_thread') ORDER BY seqno
+      `;
+      assert.deepStrictEqual(
+        index.map(({ name }) => name),
+        ["thread_id", "updated_at"],
+      );
+      yield* sql`DELETE FROM pipeline_snippets WHERE id = 'snippet'`;
+      assert.deepStrictEqual(yield* sql`SELECT * FROM pipeline_reference_links`, []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("refuses to start when another migration took a V2 id", () =>

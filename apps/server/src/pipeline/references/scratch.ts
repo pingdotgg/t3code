@@ -160,10 +160,13 @@ const make = Effect.gen(function* () {
       `
           : [];
         if (input.id && !saved) return yield* new PipelineKnowledgeMissing({ code: "not_found" });
-        const threadId = saved?.threadId ?? input.threadId;
-        yield* requireThread(threadId);
+        const threadId = saved ? saved.threadId : (input.threadId ?? null);
+        if (threadId !== null) yield* requireThread(threadId);
         const messageId = input.messageId ?? saved?.messageId ?? null;
-        if (messageId && !(yield* getKnowledgeMessage(sql, threadId, messageId))) {
+        if (
+          messageId !== null &&
+          (threadId === null || !(yield* getKnowledgeMessage(sql, threadId, messageId)))
+        ) {
           return yield* new PipelineKnowledgeMissing({ code: "not_found" });
         }
         if (!input.text.trim())
@@ -212,11 +215,9 @@ const make = Effect.gen(function* () {
           });
           uri = formatReferenceUri("crystal", seed.id);
         } else {
-          const threadId = item.threadId ?? input.threadId;
-          if (!threadId) return yield* new PipelineKnowledgeInvalid({ code: "invalid_input" });
           const snippet = yield* editSnippet({
             action: "save",
-            threadId,
+            threadId: item.threadId ?? input.threadId ?? null,
             text: content,
             title: item.label,
           });

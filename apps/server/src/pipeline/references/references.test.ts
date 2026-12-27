@@ -293,6 +293,28 @@ it.effect(
     }).pipe(Effect.provide(layerKnowledgeTest)),
 );
 
+it.effect("promotes a scratch reference before a thread exists and indexes its snippet body", () =>
+  Effect.gen(function* () {
+    const scratch = yield* Scratch.ScratchReferences;
+    const links = yield* Links.ReferenceLinks;
+    const registry = yield* Registry.ReferenceRegistry;
+    const item = yield* scratch.capture({ content: "Before the first send", sourceUri: ticket });
+
+    const { uri } = yield* scratch.promote(item.id, { target: "snippet" });
+    const snippet = yield* registry.resolve(uri, true, {});
+    expect(snippet).toMatchObject({
+      kind: "snippet",
+      exists: true,
+      body: `${item.content}\n\n@[Source](${ticket})`,
+    });
+    expect(snippet).not.toHaveProperty("threadId");
+    expect(yield* links.outlinks(uri)).toMatchObject([
+      { toUri: ticket, source: "body", threadId: null },
+    ]);
+    expect((yield* scratch.get(item.id))?.promotedUri).toBe(uri);
+  }).pipe(Effect.provide(layerKnowledgeTest)),
+);
+
 it.effect(
   "builds bounded current and earlier cards using persisted thread messages and never trusts a BWS label",
   () =>

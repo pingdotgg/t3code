@@ -34,7 +34,7 @@ export class ReferenceLinks extends Context.Service<
       uri: string,
       text: string,
       at: string,
-      threadId?: string,
+      threadId?: string | null,
     ) => Effect.Effect<void, SqlError.SqlError>;
     readonly addManual: (
       input: LinkInput,
@@ -150,12 +150,12 @@ const make = Effect.gen(function* () {
     uri: string,
     text: string,
     at: string,
-    threadId?: string,
+    threadId: string | null = null,
   ) {
     yield* replace(uri, text, {
       source: "body",
       createdAt: at,
-      threadId: threadId ?? null,
+      threadId,
       messageId: null,
       role: null,
     });

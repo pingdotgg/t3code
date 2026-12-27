@@ -451,7 +451,7 @@ const make = Effect.gen(function* () {
         const [row] = yield* sql<{
           title: string;
           text: string;
-          threadId: string;
+          threadId: string | null;
           messageId: string | null;
         }>`
           SELECT title, text, thread_id AS threadId, message_id AS messageId FROM pipeline_snippets WHERE id = ${ref.id}
@@ -460,7 +460,7 @@ const make = Effect.gen(function* () {
         return {
           title: row.title,
           summary: squashText(row.text),
-          threadId: row.threadId,
+          ...(row.threadId === null ? {} : { threadId: row.threadId }),
           ...(row.messageId ? { messageId: row.messageId } : {}),
           ...(full ? { body: row.text } : {}),
         };

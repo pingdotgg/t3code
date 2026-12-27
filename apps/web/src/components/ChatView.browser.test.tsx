@@ -2516,12 +2516,15 @@ describe("Wave B Knowledge", () => {
     expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/knowledge-source`);
   });
 
-  it("shows a cited expiring scratch card, inserts it, and promotes it to a snippet", async () => {
-    const thread = threadWithHistory("knowledge-scratch", 0);
+  it("inserts and promotes a cited scratch card from a draft before the thread exists", async () => {
+    const draftId = DraftId.make("draft-knowledge-scratch");
+    const threadId = ThreadId.make("knowledge-scratch");
     let item: ScratchItem | null = null;
+    let captureInput: unknown;
+    let promoteInput: unknown;
     const uri = "pipeline://scratch/scr_fixture";
     const snippet = "pipeline://snippet/snp_fixture";
-    using _environment = installFakeEnvironment([thread], {
+    using _environment = installFakeEnvironment([], {
       serveShellOverHttp: true,
       httpResponse(request) {
         const { pathname } = new URL(request.url);
@@ -2531,11 +2534,12 @@ describe("Wave B Knowledge", () => {
         if (pathname === "/api/pipeline/references/scratch") {
           if (request.method === "GET") return json(item ? [item] : []);
           return (async () => {
-            const capture = decodeCapture(await request.json());
+            captureInput = await request.json();
+            const capture = decodeCapture(captureInput);
             item = {
               id: "scr_fixture",
               uri,
-              threadId: thread.id,
+              threadId: capture.threadId ?? null,
               content: capture.content,
               label: "Scratch proof",
               sourceUri: null,
@@ -2550,29 +2554,37 @@ describe("Wave B Knowledge", () => {
           })();
         }
         if (pathname === "/api/pipeline/references/scratch/scr_fixture/promote" && item) {
-          item = { ...item, promotedUri: snippet };
-          return json({ uri: snippet });
+          const promoted = { ...item, promotedUri: snippet };
+          return request.json().then((payload: unknown) => {
+            promoteInput = payload;
+            item = promoted;
+            return json({ uri: snippet });
+          });
         }
       },
     });
+    useComposerDraftStore
+      .getState()
+      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
     await page.viewport(1400, 900);
-    await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+    await using _app = await openApp(`/draft/${draftId}`);
     await openKnowledge();
     using _clock = fakeTimers({ now: new Date(timestamp) });
     await page.getByRole("button", { name: "Scratch tray", exact: true }).click();
     await page.getByRole("textbox", { name: "Scratch content" }).fill("Evidence for the meeting");
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     await expect.element(page.getByText("Cited", { exact: true })).toBeVisible();
+    expect(captureInput).toEqual({ content: "Evidence for the meeting" });
     const expiry = page.getByText("2m", { exact: true });
     await expect.element(expiry).toHaveClass(/text-warning-foreground/);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     await expect.element(page.getByText("1m", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Insert @", exact: true }).click();
-    const draft = scopeThreadRef(ENVIRONMENT_ID, thread.id);
-    expect(readComposerDraftPrompt(draft)).toContain(`@[Scratch proof](${uri})`);
+    expect(readComposerDraftPrompt(draftId)).toContain(`@[Scratch proof](${uri})`);
     await page.getByRole("button", { name: "Promote to snippet", exact: true }).click();
     await expect.element(page.getByText("Kept", { exact: true })).toBeVisible();
+    expect(promoteInput).toEqual({ target: "snippet" });
     await page.getByRole("button", { name: "Insert @", exact: true }).click();
-    expect(readComposerDraftPrompt(draft)).toContain(`@[Scratch proof](${snippet})`);
+    expect(readComposerDraftPrompt(draftId)).toContain(`@[Scratch proof](${snippet})`);
   });
 });

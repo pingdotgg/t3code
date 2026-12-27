@@ -867,7 +867,7 @@ jobs:
     name: Mobile Native Static Analysis
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.mobile_native != 'false' }}
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       # The excluded paths hold no Swift or Kotlin that lint:mobile checks. Manifests and
@@ -912,9 +912,18 @@ jobs:
       # Runs in the background while Vite+ installs; the step before linting waits for it.
       - name: Start installing mobile native static analysis tools
         run: |
+          linuxbrew=/home/linuxbrew/.linuxbrew
+          if [ -x "$linuxbrew/bin/brew" ]; then
+            export PATH="$linuxbrew/bin:$linuxbrew/sbin:$PATH"
+            printf '%s\n' "$linuxbrew/bin" "$linuxbrew/sbin" >> "$GITHUB_PATH"
+          fi
           (
             set +e
-            brew bundle install --file apps/mobile/Brewfile
+            if [ "$(uname -s)" = Darwin ]; then
+              brew bundle install --file apps/mobile/Brewfile
+            else
+              brew install ktlint detekt
+            fi
             echo "$?" > "$RUNNER_TEMP/brew-status"
           ) > "$RUNNER_TEMP/brew.log" 2>&1 < /dev/null &
 
@@ -931,7 +940,7 @@ jobs:
           # Give up before the step timeout so a stuck install still prints its log.
           for _ in $(seq 280); do test -s "$RUNNER_TEMP/brew-status" && break; sleep 1; done
           cat "$RUNNER_TEMP/brew.log"
-          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::brew bundle install did not finish in 280s"; exit 1; }
+          test -s "$RUNNER_TEMP/brew-status" || { echo "::error::Homebrew install did not finish in 280s"; exit 1; }
           exit "$(cat "$RUNNER_TEMP/brew-status")"
 
       - name: Lint mobile native sources
@@ -997,8 +1006,8 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           # A job may skip only when `changes` said every gate it represents was
-          # not needed. Gates are keyed by job name, except merged Build and the
-          # macOS lint.
+          # not needed. Gates are keyed by job name, except merged Build and
+          # Mobile Native Static Analysis.
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
             | {build: ["build", "desktop_launch"], mobile_native_static_analysis: ["mobile_native"]} as $renamed
             | all(to_entries[];

@@ -180,7 +180,7 @@ export function ScratchTray(props: KnowledgeViewProps & { readonly onSeed: (id: 
                   <Button
                     size="xs"
                     variant="ghost"
-                    disabled={pending || !props.threadId}
+                    disabled={pending}
                     onClick={() => void keep(item, "snippet")}
                   >
                     <T>Promote to snippet</T>
