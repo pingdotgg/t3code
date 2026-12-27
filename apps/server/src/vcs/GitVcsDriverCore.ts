@@ -11098,14 +11098,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             if (incomplete) deferredFailure ??= clone.failure;
             yield* finishReference;
             if (Result.isSuccess(clone)) continue;
-            if (
-              clone.failure.reason === "authentication_failed" ||
-              clone.failure.reason === "host_key_unverified"
-            )
-              return yield* clone.failure;
             if (incomplete) continue;
-            // A reference can disappear between discovery and clone. Let the ordinary
-            // update retry a missing clone.
+            // The reference can be gone, or the login can fail. The ordinary update retries this
+            // clone, reports its error and still clones the other submodules.
             break;
           }
         }

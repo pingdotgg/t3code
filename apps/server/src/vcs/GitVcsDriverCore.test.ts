@@ -9516,6 +9516,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "shared"]);
+        // The source checkout has this one's history, but the server can no longer log in to it.
+        const privateRepo = yield* makeTmpDir("git-submodule-");
+        yield* initRepoWithCommit(privateRepo);
+        const random = yield* SecureRandom.SecureRandom;
+        yield* fileSystem.writeFile(
+          pathService.join(privateRepo, "history.bin"),
+          yield* random.randomBytes(4 * 1024 * 1024),
+        );
+        yield* git(privateRepo, ["add", "."]);
+        yield* git(privateRepo, ["commit", "-m", "history"]);
+        yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(privateRepo).href, "private"]);
+        const privateUrl = "ssh://git@private.invalid/repo.git";
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.private.url", privateUrl]);
+        yield* git(cwd, ["submodule", "sync", "private"]);
         yield* fileSystem.writeFileString(
           pathService.join(cwd, ".gitmodules"),
           (yield* fileSystem.readFileString(pathService.join(cwd, ".gitmodules"))) +
@@ -9552,11 +9566,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.lengthOf(results, 1);
         assert.isFalse(results[0]!.ok);
         assert.include(results[0]!.detail, "GitVcsDriver.createWorktree.updateSubmodules");
+        assert.isTrue(yield* fileSystem.exists(pathService.join(worktreePath, "shared", ".git")));
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
         // Resuming is best effort too: an unreachable submodule must not fail every later turn.
         yield* driver.updateWorktreeSubmodules(worktreePath);
-      }).pipe(withGitFileProtocol),
+      }).pipe(
+        Effect.updateService(HostProcess.Environment, (env) => ({
+          ...env,
+          GIT_ALLOW_PROTOCOL: "file:ssh",
+          GIT_SSH_COMMAND:
+            "echo 'git@private.invalid: Permission denied (publickey).' >&2; exit 255;",
+          GIT_SSH_VARIANT: "simple",
+        })),
+      ),
     );
 
     it.effect("resumes submodule clones that stopped before checkout, keeping edits", () =>
