@@ -815,6 +815,12 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
    * watches and stop every task it delegated. `runId` is then not used.
    */
   stop: Schema.optional(Schema.Boolean),
+  /**
+   * Also stop the tasks these runs of the thread delegated and the turns their
+   * results started, leaving the rest of the thread and a person's own work
+   * alone. A workflow sends its step's turns when the run is cancelled.
+   */
+  delegatedBy: Schema.optional(Schema.Array(RunId).check(Schema.isMaxLength(16))),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;

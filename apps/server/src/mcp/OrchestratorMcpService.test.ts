@@ -5589,6 +5589,120 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 
+  // A linked workflow's agent ends its turn to wait for a task; cancelling the run names that turn.
+  it.effect("t3_thread_interrupt with delegatedBy stops what an ended run delegated", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-thread-interrupt-delegated");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-thread-interrupt-delegated",
+        adapters: [liveAdapter(cwd)],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-interrupt-delegated"),
+          title: "Step",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const running = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:work"),
+          threadId,
+          messageId: MessageId.make("message:work"),
+          text: "Delegate, then wait.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const childRunning = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "provider-turn.updated" &&
+              event.threadId !== threadId &&
+              event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make("delegate"),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "child work",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(childRunning);
+        const now = yield* DateTime.now;
+        const current = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:step-ended"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...current, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+
+        assert.deepEqual(
+          yield* service.interruptThread(client, {
+            threadId,
+            runId: run.id,
+            delegatedBy: [run.id],
+          }),
+          { threadId, runId: run.id, status: "completed" },
+        );
+        const { subagents, runs } = yield* orchestrator.getThreadProjection(threadId);
+        const child = yield* orchestrator.getThreadProjection(subagents[0]!.childThreadId!);
+        // The delegate is told to stop, and its result is owed to no one, so it starts no turn.
+        assert.deepEqual(
+          [
+            child.turnItems.filter((item) => item.type === "run_interrupt_request").length,
+            subagents.map((task) => task.completionDelivery?.state),
+            runs.length,
+          ],
+          [1, ["disposed"], 1],
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
   it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");

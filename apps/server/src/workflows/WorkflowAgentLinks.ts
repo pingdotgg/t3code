@@ -362,7 +362,10 @@ export const make = Effect.gen(function* () {
     const tool = "t3_thread_interrupt";
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
-      ...(runId === undefined ? {} : { runId }),
+      // A peer from before `delegatedBy` drops it and stops only the turn.
+      ...(runId === undefined
+        ? {}
+        : { runId, delegatedBy: [...new Set([runId, ...(options?.turnIds ?? [])])] }),
       reason: options?.reason ?? "Its workflow run was cancelled",
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(

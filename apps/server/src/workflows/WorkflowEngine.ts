@@ -1456,9 +1456,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     const threads = yield* store.runningThreads(runId);
     const stopped = yield* Effect.filter(
       threads,
-      ({ name, turn }) =>
+      ({ name, turn, turnIds }) =>
         Effect.gen(function* () {
-          const result = yield* stopTurn(turn, { once: true }).pipe(
+          const result = yield* stopTurn(turn, { once: true, turnIds }).pipe(
             Effect.result,
             Effect.timeoutOption(STOP_TIMEOUT),
           );

@@ -390,7 +390,8 @@ const make = Effect.gen(function* () {
         yield* threads
           .stopRunDelegatedTasks({
             threadId,
-            runIds: [target.turnId as RunId],
+            // A correction is a new turn, and an earlier turn's tasks are still the step's.
+            runIds: [...new Set([target.turnId, ...(options?.turnIds ?? [])])] as Array<RunId>,
             commandId: CommandId.make(
               `workflow:interrupt-delegated:${thread}:${target.turnId}:${yield* Clock.currentTimeMillis}`,
             ),

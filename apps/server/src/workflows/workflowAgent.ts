@@ -106,6 +106,8 @@ export const TurnWatch = Schema.Struct({
   agent: Schema.Struct({
     step: Schema.String,
     turn: AgentTurn,
+    /** The step's turns on that thread so far, `turn` among them. */
+    turnIds: Schema.optional(Schema.Array(Schema.String)),
     startedAt: Schema.optional(Schema.Number),
     timeoutMs: Schema.optional(Schema.Number),
     quietMs: Schema.optional(Schema.Number),
@@ -178,7 +180,7 @@ export const settleTurn = Effect.fn("workflow.agent.settle")(function* ({
     const stopping = agents
       .interrupt(
         { ...threadOf, turnId: turn.turnId },
-        { reason: "Its workflow step ran out of time" },
+        { reason: "Its workflow step ran out of time", turnIds: watch.turnIds },
       )
       .pipe(Effect.retry({ times: 2 }));
     const stop: "stopped" | "ended" | "failed" = yield* watch.onFailure === "pause"
@@ -321,6 +323,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
    */
   const ended = Effect.fn("workflow.agent.ended")(function* (
     turn: AgentTurn,
+    turnIds: ReadonlyArray<string>,
     startedAt: number | undefined,
     round: number,
     correction: number,
@@ -330,6 +333,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         agent: {
           step: name,
           turn,
+          turnIds,
           startedAt,
           timeoutMs,
           quietMs: quiet === undefined ? undefined : Duration.toMillis(quiet),
@@ -412,12 +416,14 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     );
     // Counted from the step's first turn, so corrections do not buy more time.
     const startedAt = turn.startedAt;
+    // A correction is a turn of its own, and what an earlier turn delegated is stopped with it.
+    const turnIds = [turn.turnId];
     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
     let stopped = false;
     let died = false;
     let limited = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
-      const result = yield* ended(turn, startedAt, round, correction);
+      const result = yield* ended(turn, turnIds, startedAt, round, correction);
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
@@ -470,6 +476,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         break;
       }
       turn = corrected;
+      turnIds.push(corrected.turnId);
     }
     // The turn may only be out of sight, not dead: it is stopped before another does its work again.
     // A stop that does not get through pauses the run unrecorded, or gives up a step that returns.
@@ -484,7 +491,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         agents
           .interrupt(
             { ...threadOf(lost), turnId: lost.turnId },
-            { reason: "Its workflow step gave up on this turn" },
+            { reason: "Its workflow step gave up on this turn", turnIds },
           )
           .pipe(
             Effect.retry({ times: 2 }),

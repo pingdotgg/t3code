@@ -51,6 +51,7 @@ import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_Wo
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
+import WorkflowStepTurnIdsMigration from "../persistence/Migrations/190_WorkflowStepTurnIds.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -649,6 +650,13 @@ const fakeAgents = () => {
     readonly environment?: string | undefined;
     readonly turnId?: string | undefined;
   }> = [];
+  const stops: Array<Parameters<WorkflowAgents["Service"]["interrupt"]>[1]> = [];
+  const watched = new Map<string, Deferred.Deferred<void>>();
+  const watch = (turnId: string) => {
+    const known = watched.get(turnId) ?? Deferred.makeUnsafe<void>();
+    watched.set(turnId, known);
+    return known;
+  };
   let threads = 0;
   let refusals = 0;
   const unreadable = new Set<string>();
@@ -697,16 +705,20 @@ const fakeAgents = () => {
         if (once(unreadable)) {
           return Effect.fail(new WorkflowAgentError({ reason: "the result could not be read" }));
         }
-        return once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended);
+        return Effect.andThen(
+          Deferred.succeed(watch(started.turnId), undefined),
+          once(unanswered) ? Effect.never : Deferred.await(turn(started.turnId).ended),
+        );
       },
       // Counted per try, so a retry of the same stop uses up a refusal too.
-      interrupt: (thread) =>
+      interrupt: (thread, options) =>
         Effect.gen(function* () {
           if (yield* SqlClient.SafeIntegers) {
             return yield* new WorkflowAgentError({ reason: "SafeIntegers leaked into a stop" });
           }
           if (refusals-- > 0) return yield* new WorkflowAgentError({ reason: "the link is down" });
           interrupted.push(thread);
+          stops.push(options);
           const ended =
             thread.turnId !== undefined && turns.has(thread.turnId)
               ? yield* Deferred.isDone(turns.get(thread.turnId)!.ended)
@@ -715,6 +727,10 @@ const fakeAgents = () => {
         }),
     }),
     interrupted,
+    /** What each stop was asked with, in the order of `interrupted`. */
+    stops,
+    /** The engine is watching the turn of `runId` with this key, so the step has recorded it. */
+    watched: (runId: string, key: string) => Deferred.await(watch(`${runId}/${key}`)),
     /** The next read of a turn with this key fails. */
     unreadableResult: (key: string) => {
       unreadable.add(key);
@@ -1128,6 +1144,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
       Effect.andThen(WorkflowStepMessageMigration),
+      Effect.andThen(WorkflowStepTurnIdsMigration),
     ),
     database,
   );
@@ -2399,6 +2416,35 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
         assert.equal(
           (yield* workflows.get(runId)).steps.find((step) => step.name === "write")?.status,
           "failed",
+        );
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("[#66950] cancelling a run after a correction names every turn of its agent step", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "fix",
+          { project: "p1" },
+          { idempotencyKey: "c1" },
+        );
+        yield* agents.started(runId, "write/0");
+        // It delegated and ended its turn without the result, so it is asked for it in a new turn.
+        yield* agents.end(runId, "write/0", { reply: "waiting" });
+        yield* agents.watched(runId, "write/0/correct/0");
+        yield* workflows.cancel(runId, "not needed");
+        // What the first turn delegated is still the step's, so the stop is given both.
+        assert.deepStrictEqual(
+          [
+            agents.interrupted.map((stop) => stop.turnId),
+            agents.stops.map((stop) => stop?.turnIds),
+          ],
+          [[`${runId}/write/0/correct/0`], [[`${runId}/write/0`, `${runId}/write/0/correct/0`]]],
         );
       }),
     );

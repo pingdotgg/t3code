@@ -4904,6 +4904,38 @@ const make = Effect.gen(function* () {
               ),
         ),
       );
+      if (input.delegatedBy !== undefined) {
+        // An ended run still has its tasks at work, and their results would start it again.
+        yield* threadManagement
+          .stopRunDelegatedTasks({
+            threadId: input.threadId,
+            runIds: input.delegatedBy,
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "thread-interrupt-delegated",
+            }),
+            reason: agentStopReason(input.reason),
+          })
+          .pipe(
+            Effect.provideService(DispatchModeLimit, limits),
+            Effect.catch((error) =>
+              Effect.logWarning("orchestrator-mcp.thread-interrupt-delegated-failed", {
+                threadId: input.threadId,
+                error,
+              }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    failure(
+                      "orchestration_error",
+                      `Unable to stop the tasks thread ${input.threadId} delegated.`,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+      }
       if (result.type === "no_active_run") {
         return {
           threadId: input.threadId,

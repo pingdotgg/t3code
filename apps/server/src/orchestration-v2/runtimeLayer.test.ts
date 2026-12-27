@@ -5258,7 +5258,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         // A cancel after the restart can only stop the turn its step knows.
         if (!cancelled) {
           assert.deepEqual(yield* store.runningThreads(runId), [
-            { name: "step", turn: { threadId, turnId: turn.turnId } },
+            { name: "step", turn: { threadId, turnId: turn.turnId }, turnIds: [turn.turnId] },
           ]);
         }
         assert.deepEqual(yield* agents.start(step), turn);
@@ -5342,6 +5342,92 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         );
         // The stopped task's result starts no turn in the cancelled step's thread.
         assert.deepEqual([runs.length, subagents[0]!.completionDelivery?.state], [1, "disposed"]);
+      }).pipe(Effect.provide(layerWorkflowAgentThreads)),
+  );
+
+  it.effect(
+    "[#66950] cancelling a step after a correction stops what its first turn delegated",
+    () =>
+      Effect.gen(function* () {
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const effectWorker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const agents = yield* WorkflowAgents;
+        const projectId = ProjectId.make("workflow-cancel-correction");
+        yield* projects.create({
+          commandId: CommandId.make(`${projectId}:project`),
+          projectId,
+          title: "Workflow cancel",
+          workspaceRoot: `/tmp/${projectId}`,
+        });
+        const step = {
+          origin: { runId: projectId, workflow: "cancel", step: "step" },
+          title: "Step",
+          outputSchema: undefined,
+          model: modelSelection,
+          project: projectId,
+          environment: undefined,
+        };
+        const first = yield* agents.start({
+          ...step,
+          key: `${projectId}/step/0`,
+          prompt: "Delegate the review, then wait for it.",
+          thread: undefined,
+        });
+        const threadId = ThreadId.make(first.threadId);
+        const end = Effect.fnUntraced(function* (runId: string) {
+          const now = yield* DateTime.now;
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.id === runId,
+          )!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${runId}:ended`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`${threadId}:delegate`),
+          parentThreadId: threadId,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          task: "Review the diff",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* end(first.turnId);
+        // The turn ended without its result, so the step asks for it in a new turn, which ends too.
+        const correction = yield* agents.start({
+          ...step,
+          key: `${projectId}/step/0/correct/0`,
+          prompt: "Your turn ended without an accepted result.",
+          thread: first.threadId,
+        });
+        assert.notEqual(correction.turnId, first.turnId);
+        yield* end(correction.turnId);
+
+        yield* agents.interrupt(correction, { turnIds: [first.turnId, correction.turnId] });
+        yield* effectWorker.drain();
+
+        const { subagents, runs } = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          [subagents.map((task) => [task.status, task.completionDelivery?.state]), runs.length],
+          [[["interrupted", "disposed"]], 2],
+        );
       }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 

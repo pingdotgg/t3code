@@ -404,13 +404,15 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.interrupt("thread-1", "env-b", "turn-1"),
+        links.interrupt("thread-1", "env-b", "turn-1", { turnIds: ["turn-0", "turn-1"] }),
       ),
       stopped.layer,
     );
+    // What the step's turns delegated there is stopped with it, the earlier turn's too.
     assert.deepInclude(stopped.calls.at(-1)?.arguments, {
       threadId: "thread-1",
       runId: "turn-1",
+      delegatedBy: ["turn-1", "turn-0"],
       reason: "Its workflow run was cancelled",
     });
 
