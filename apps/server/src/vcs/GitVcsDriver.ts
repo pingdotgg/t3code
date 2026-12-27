@@ -71,6 +71,7 @@ import {
 } from "./gitIndexStat.ts";
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
+import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -1320,6 +1321,62 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
+  // Callers set core.quotePath: it keeps paths ASCII, so a chunk boundary cannot split a character.
+  const streamLines = (
+    operation: string,
+    cwd: string,
+    args: ReadonlyArray<string>,
+    onLine: (line: string) => void,
+  ) => {
+    let pending = "";
+    return vcsProcess
+      .run({
+        operation,
+        command: "git",
+        cwd,
+        args,
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+        onStdoutChunk: (chunk) => {
+          const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+          pending = lines.pop() ?? "";
+          lines.forEach(onLine);
+        },
+      })
+      .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
+  };
+
+  // Quoted, from the repository root. Lists committed ignored paths too, so it streams rather than
+  // buffering.
+  const listIgnoredIndexPaths = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    excludePaths: ReadonlyArray<string> | undefined,
+  ) {
+    const paths = new Set<string>();
+    yield* streamLines(
+      operation,
+      cwd,
+      [
+        "-c",
+        "core.quotePath=true",
+        "ls-files",
+        "--cached",
+        "--ignored",
+        "--exclude-standard",
+        "--full-name",
+        "--",
+        ".",
+        ...excludedPathspecs(excludePaths),
+      ],
+      (line) => {
+        if (line.length > 0) paths.add(line);
+      },
+    );
+    return paths;
+  });
+
   // Newest first: the commit each HEAD move landed on, when, and Git's reason for it.
   const readHeadMoves = (cwd: string) =>
     execute({
@@ -1649,6 +1706,41 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           : Effect.void;
       }),
     );
+  const claimScratchSweep = (key: string, now: number) => {
+    const lastSweep = lastScratchSweepAt.get(key);
+    if (lastSweep !== undefined && now - lastSweep < STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS) {
+      return false;
+    }
+    if (lastScratchSweepAt.size >= 128) lastScratchSweepAt.clear();
+    lastScratchSweepAt.set(key, now);
+    return true;
+  };
+  const isOldScratch = (now: number, entry: string, fileOnly = false) =>
+    fileSystem.stat(entry).pipe(
+      Effect.map(
+        (s) =>
+          (!fileOnly || s.type === "File") &&
+          Option.isSome(s.mtime) &&
+          now - s.mtime.value.getTime() > STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+  // A server that crashed during an index refresh leaves its copy and Git's lock beside the index.
+  // Untraced: runs inside captureCheckpoint's span.
+  const reclaimIndexRefreshCopies = Effect.fnUntraced(function* (indexDirectory: string) {
+    const now = yield* Clock.currentTimeMillis;
+    if (!claimScratchSweep(path.join(indexDirectory, "index"), now)) return;
+    const entries = yield* fileSystem
+      .readDirectory(indexDirectory)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    for (const name of entries) {
+      const createdAt = indexRefreshCreatedAt(name);
+      if (createdAt === null || now - createdAt <= STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS) continue;
+      const target = path.join(indexDirectory, name);
+      if (!(yield* isOldScratch(now, target, true))) continue;
+      yield* fileSystem.remove(target, { force: true }).pipe(Effect.ignore);
+    }
+  });
   // Untraced: runs inside captureCheckpoint's span before acquiring new scratch paths.
   const reclaimCheckpointScratch = Effect.fnUntraced(function* (
     gitCommonDir: string,
@@ -1663,20 +1755,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       if (done) abandonedScratch.delete(target);
     }
     const now = yield* Clock.currentTimeMillis;
-    const lastSweep = lastScratchSweepAt.get(gitCommonDir);
-    if (lastSweep !== undefined && now - lastSweep < STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS) return;
-    if (lastScratchSweepAt.size >= 128) lastScratchSweepAt.clear();
-    lastScratchSweepAt.set(gitCommonDir, now);
-    const isOld = (entry: string, fileOnly = false) =>
-      fileSystem.stat(entry).pipe(
-        Effect.map(
-          (s) =>
-            (!fileOnly || s.type === "File") &&
-            Option.isSome(s.mtime) &&
-            now - s.mtime.value.getTime() > STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS,
-        ),
-        Effect.orElseSucceed(() => false),
-      );
+    if (!claimScratchSweep(gitCommonDir, now)) return;
     for (const [dir, prefix, recursive] of [
       [sharedObjects, "tmp_objdir-t3-checkpoint-", true],
       [gitCommonDir, CHECKPOINT_INDEX_PREFIX, false],
@@ -1692,14 +1771,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           if (createdAt === null || now - createdAt <= STALE_CHECKPOINT_SCRATCH_MAX_AGE_MS)
             continue;
         }
-        if (!(yield* isOld(target, !recursive))) continue;
+        if (!(yield* isOldScratch(now, target, !recursive))) continue;
         if (recursive) {
           const kids = yield* fileSystem
             .readDirectory(target, { recursive: true })
             .pipe(Effect.orElseSucceed(() => null));
           if (
             kids === null ||
-            (yield* Effect.forEach(kids, (c) => isOld(path.join(target, c)), {
+            (yield* Effect.forEach(kids, (c) => isOldScratch(now, path.join(target, c)), {
               concurrency: 16,
             })).includes(false)
           )
@@ -1809,6 +1888,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const sharedObjects = path.join(gitCommonDir, "objects");
       const quotedObjects = quoteGitPatchPath(sharedObjects);
       yield* reclaimCheckpointScratch(gitCommonDir, sharedObjects);
+      // A linked worktree's index is outside the common directory. Forked so staging does not wait;
+      // uninterruptible so a started sweep finishes, as the next one is an hour away.
+      yield* reclaimIndexRefreshCopies(
+        indexPath === undefined ? gitCommonDir : path.dirname(indexPath),
+      ).pipe(Effect.uninterruptible, Effect.forkScoped({ startImmediately: true }));
       const indexId = yield* random.uuidV4();
       const indexCreatedAt = yield* Clock.currentTimeMillis;
       const tempIndexPath = path.join(
@@ -2234,48 +2318,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
           // outside ignored workspaces so case-only renames do not collide and sparse indexes
           // stay collapsed.
-          // core.quotePath keeps both listings ASCII, so a chunk boundary cannot split a character.
-          const streamLines = (args: ReadonlyArray<string>, onLine: (line: string) => void) => {
-            let pending = "";
-            return vcsProcess
-              .run({
-                operation,
-                command: "git",
-                cwd: input.cwd,
-                args,
-                env: { GIT_OPTIONAL_LOCKS: "0" },
-                maxOutputBytes: 1,
-                outputMode: "truncate",
-                onStdoutChunk: (chunk) => {
-                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
-                  pending = lines.pop() ?? "";
-                  lines.forEach(onLine);
-                },
-              })
-              .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
-          };
           let ignoredPaths: Set<string> | undefined;
           if (!workspaceIgnored) {
-            // Lists committed ignored paths too, so it streams rather than buffering.
-            const paths = new Set<string>();
-            ignoredPaths = paths;
-            yield* streamLines(
-              [
-                "-c",
-                "core.quotePath=true",
-                "ls-files",
-                "--cached",
-                "--ignored",
-                "--exclude-standard",
-                "--full-name",
-                "--",
-                ".",
-                ...excludedPathspecs(input.excludePaths),
-              ],
-              (line) => {
-                if (line.length > 0) paths.add(line);
-              },
-            );
+            ignoredPaths = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
           }
           if (ignoredPaths === undefined || ignoredPaths.size > 0) {
             // Git's core.ignorecase folds ASCII letters only.
@@ -2338,7 +2383,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               diff.stdout.split("\n").forEach(collect);
             } else {
               // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
-              yield* streamLines(diffArgs, collect);
+              yield* streamLines(operation, input.cwd, diffArgs, collect);
             }
             if (additions.length > 0) {
               const updates: Array<string> = [];
@@ -2390,7 +2435,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (tracked.stdout.length === 0) {
+          if (!tracked.stdoutTruncated) {
             return yield* new VcsUnsupportedOperationError({
               operation,
               kind: "git",
@@ -3435,6 +3480,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prepared?.targetCommitOid ??
         (yield* resolveCheckpointCommit(input.cwd, input.checkpointRef));
 
+      const isCheckpoint = Boolean(commitOid);
       if (!commitOid && input.fallbackToHead === true) {
         commitOid = yield* resolveHeadCommit(input.cwd);
       }
@@ -3549,7 +3595,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ignoreCase: prepared.ignoreCase,
               cleanDirs,
             });
-        if (plan !== undefined) {
+        // The full restore below keeps ignored files.
+        const deletions = plan?.toDelete.map((entry) => entry.slice(prepared.prefix.length)) ?? [];
+        const deletesIgnored =
+          (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
+            .length < deletions.length;
+        if (plan !== undefined && !deletesIgnored) {
           mutationStarted = true;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
             const written =
@@ -3582,6 +3633,74 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
 
+      // restore deletes indexed files the checkpoint lacks, even an ignored one from before the turn
+      // that the turn staged. Untracked, it stays like any ignored file. A new .gitignore must still
+      // go, or clean would apply its rules. A failed listing stops the restore before it deletes any.
+      const stagedIgnored = new Set<string>();
+      const addedArgs = [
+        "-c",
+        "core.quotePath=true",
+        "-c",
+        "diff.relative=false",
+        "diff-index",
+        "--cached",
+        "--name-only",
+        "--diff-filter=A",
+        commitOid,
+        "--",
+        ...scope,
+      ];
+      const added = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: addedArgs,
+        maxOutputBytes: 1,
+        outputMode: "truncate",
+      });
+      // Listing ignored paths costs ten times as much, and usually nothing is added.
+      if (added.stdout.length > 0) {
+        const ignored = yield* listIgnoredIndexPaths(operation, input.cwd, input.excludePaths);
+        yield* streamLines(operation, input.cwd, addedArgs, (line) => {
+          if (ignored.has(line) && !/(?:^"?|\/)\.git[^/]*$/i.test(line)) stagedIgnored.add(line);
+        });
+      }
+      // A checkpoint's first parent is HEAD at capture. A file only that parent has was tracked but
+      // already deleted, so the turn wrote the one there now. log also accepts a parentless commit.
+      if (stagedIgnored.size > 0 && isCheckpoint) {
+        yield* streamLines(
+          operation,
+          input.cwd,
+          [
+            "-c",
+            "core.quotePath=true",
+            "-c",
+            "diff.relative=false",
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-walk",
+            "--format=",
+            "--first-parent",
+            "-m",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            commitOid,
+          ],
+          (line) => stagedIgnored.delete(line),
+        );
+      }
+      if (stagedIgnored.size > 0) {
+        const absent = `0 ${"0".repeat(commitOid.length)}`;
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "update-index", "--index-info"],
+          stdin: Array.from(stagedIgnored, (entry) => `${absent}\t${entry}\n`).join(""),
+          onSpawn,
+        });
+      }
+
       const { tracked, config } = yield* Effect.all(
         {
           tracked: execute({
@@ -3601,8 +3720,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         prepared?.ignoreRulesInWorkspace ??
         (yield* hasIgnoreRulesInWorkspace(input.cwd, config?.excludesFile));
 
-      // An empty index and checkpoint have nothing for git restore's pathspec to match.
-      if (tracked.stdout.length > 0) {
+      // An empty index and checkpoint have nothing for git restore's pathspec to match. The byte
+      // that is kept decodes to "" when it starts a longer character, so ask whether more was cut.
+      if (tracked.stdoutTruncated) {
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -3630,7 +3750,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
-          if (missing.stdout.length > 0) yield* restoreAll;
+          if (missing.stdoutTruncated) yield* restoreAll;
         }
         if (sparseCheckout) {
           // Sparse exclusions stay excluded; only skip-worktree paths the rules select are manual.
