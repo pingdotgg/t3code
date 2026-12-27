@@ -131,6 +131,51 @@ describe("the registered driver", () => {
     }),
   );
 
+  it.live("offers the templates that the org's admin wrote, and files an issue from one", () =>
+    Effect.gen(function* () {
+      const { cloud, ada, bob } = yield* startOrg;
+      const { tracker } = yield* startMachine(cloud, bob, "thread-a");
+      expect(yield* tracker.listTemplates(target)).toEqual({
+        templates: [],
+        blankIssuesEnabled: true,
+      });
+      const key = yield* Effect.promise(async () => {
+        const path = `/v1/admin/orgs/${ada.orgId}/issue-scopes/WEB`;
+        const label = await ada.api("POST", `${path}/labels`, { name: "Bug", color: null });
+        const input = {
+          name: "Bug report",
+          description: "Something is broken",
+          titlePrefix: "Bug: ",
+          body: "Steps to reproduce",
+          labelIds: [label.json.id],
+        };
+        expect((await bob.api("POST", `${path}/templates`, input)).status).toBe(404);
+        const template = await ada.api("POST", `${path}/templates`, input);
+        expect(template.status, template.text).toBe(200);
+        return template.json.id as string;
+      });
+      const { templates } = yield* tracker.listTemplates(target);
+      expect(templates).toEqual([
+        {
+          key,
+          name: "Bug report",
+          about: "Something is broken",
+          title: "Bug: ",
+          body: "Steps to reproduce",
+          labels: ["Bug"],
+          assignees: [],
+        },
+      ]);
+      const [{ title, body, labels }] = templates as [(typeof templates)[number]];
+      yield* tracker.create({ ...draft, title: `${title}no sound`, body, labels });
+      expect(yield* tracker.getIssue({ ...target, key: "WEB-1" })).toMatchObject({
+        title: "Bug: no sound",
+        body: "Steps to reproduce",
+        labels: [{ name: "Bug" }],
+      });
+    }),
+  );
+
   it.live("finds, edits, moves, discusses and reacts to issues", () =>
     Effect.gen(function* () {
       const { cloud, ada, bob, outsider } = yield* startOrg;
