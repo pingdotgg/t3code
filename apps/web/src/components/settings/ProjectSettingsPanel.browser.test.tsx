@@ -238,7 +238,7 @@ function projectKey() {
   })[0]!.projectKey;
 }
 
-async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
+async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}, locale = "en") {
   const key = projectKey();
   const rootRoute = createRootRoute();
   const settingsRoute = createRoute({
@@ -274,10 +274,10 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
       <RegistryContext.Provider value={appAtomRegistry}>
         <RouterProvider router={router} />
       </RegistryContext.Provider>,
-      { router: false },
+      { router: false, locale },
     ),
   );
-  await vi.waitFor(() => expect(nameInput(screen)).not.toBeNull());
+  await vi.waitFor(() => expect(screen.container.querySelector("input")).not.toBeNull());
   stack.move();
   return { ...screen, router };
 }
@@ -358,6 +358,14 @@ describe("project organization", () => {
       [primaryId, true],
       [remoteId, true],
     ]);
+  });
+
+  it("titles the archive row with the action in Spanish", async () => {
+    setup();
+    await using screen = await mountPanel({}, "es");
+    await expect
+      .element(screen.getByRole("heading", { name: "Archivar", exact: true }))
+      .toBeInTheDocument();
   });
 });
 
