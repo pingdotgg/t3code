@@ -2649,6 +2649,20 @@ export default function ChatView(props: ChatViewProps) {
     let focusedOnBlur = doc.activeElement;
     let pointerHeld = false;
     let refocusOnRelease = false;
+    const refocusComposer = () => {
+      if (doc.fullscreenElement) return;
+      if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+      // Tab in from the browser toolbar focuses a new control; switching windows back
+      // restores the old one, which still yields to the composer.
+      const active = doc.activeElement;
+      if (active !== focusedOnBlur && active?.matches(":focus-visible")) return;
+      if (
+        !isInSideChatPane(doc.activeElement) &&
+        shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
+      ) {
+        focusComposerStable();
+      }
+    };
     const onWindowBlur = () => {
       focusedOnBlur = doc.activeElement;
       pointerHeld = false;
@@ -2664,7 +2678,8 @@ export default function ChatView(props: ChatViewProps) {
       pointerHeld = false;
       if (!refocusOnRelease) return;
       refocusOnRelease = false;
-      onWindowFocus();
+      // Before the click: a control that resets on blur would lose what its click just did.
+      refocusComposer();
     };
     const onPointerCancel = (event: PointerEvent) => {
       if (!event.isPrimary) return;
@@ -2682,18 +2697,7 @@ export default function ChatView(props: ChatViewProps) {
             refocusOnRelease = true;
             return;
           }
-          if (doc.fullscreenElement) return;
-          if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
-          // Tab in from the browser toolbar focuses a new control; switching windows back
-          // restores the old one, which still yields to the composer.
-          const active = doc.activeElement;
-          if (active !== focusedOnBlur && active?.matches(":focus-visible")) return;
-          if (
-            !isInSideChatPane(doc.activeElement) &&
-            shouldRefocusComposerOnWindowFocus(doc.activeElement, doc.getSelection())
-          ) {
-            focusComposerStable();
-          }
+          refocusComposer();
         });
       });
     };
