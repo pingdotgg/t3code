@@ -130,6 +130,25 @@ describe("invite-only registration", () => {
     expect((await signUp("colleague@example.com", asAdmin)).status).toBe(200);
   });
 
+  it("refuses an invitation once its inviter could not send it anymore", async () => {
+    const hired = await invite("ivy@example.com");
+    const ivy = await cloud.signUp("Ivy", { "x-cabricode-invitation-id": hired });
+    const set = (change: string) =>
+      cloud.db.execute(`update "user" set ${change} where id = '${ivy.id}'`);
+    await set("role = 'superadmin'");
+    const invitation = await invite("jack@example.com", ivy);
+    // Straight in the database, so nothing has canceled the invitation.
+    for (const [change, undo] of [
+      ["banned = true", "banned = false"],
+      ["role = 'user'", "role = 'superadmin'"],
+    ] as const) {
+      await set(change);
+      await expectDenied("jack@example.com", invitation);
+      await set(undo);
+    }
+    expect((await signUp("jack@example.com", invitation)).status).toBe(200);
+  });
+
   it("refuses an invitation that was used, canceled or has expired", async () => {
     const used = await invite("grace@example.com");
     const grace = await cloud.signUp("Grace", { "x-cabricode-invitation-id": used });
@@ -725,16 +744,10 @@ describe("an open instance", () => {
     );
     const machine = makeMachine();
     await cloud.link(owner, machine);
+    const member = `/v1/admin/orgs/${owner.orgId}/members/${membership!.id}`;
+    expect((await owner.api("PATCH", `${member}/role`, { role: "admin" })).status).toBe(204);
+    expect((await owner.api("DELETE", member)).status).toBe(204);
     const replies = [
-      await owner.auth("POST", "/api/auth/organization/update-member-role", {
-        memberId: membership!.id,
-        role: "admin",
-        organizationId: owner.orgId,
-      }),
-      await owner.auth("POST", "/api/auth/organization/remove-member", {
-        memberIdOrEmail: membership!.id,
-        organizationId: owner.orgId,
-      }),
       await owner.api("DELETE", `/v1/client/environment-links/${machine.environmentId}`),
       await owner.auth("POST", "/api/auth/sign-out", {}),
     ];

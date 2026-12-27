@@ -580,7 +580,7 @@ describe("a grant", () => {
     await expectRefusal(guest, call);
 
     const subjectId = subject === "user" ? guest.id : role;
-    const { id } = (await done(give(admin, subject, subjectId, level))).json;
+    const { id } = (await done(give(owner, subject, subjectId, level))).json;
     await expectAccess(guest, call);
     await expectRefusal(bystander, await cloud.dpopClient(bystander));
     // Listed with the org it belongs to, and not with their own.
@@ -602,10 +602,10 @@ describe("a grant", () => {
       },
     ]);
 
-    expect(await revoke(admin, id)).toBe(204);
+    expect(await revoke(owner, id)).toBe(204);
     await expectRefusal(guest, call);
     for (const action of ["grant.created", "grant.revoked"]) {
-      const entries = await audit(owner, `action=${action}&actorUserId=${admin.id}`);
+      const entries = await audit(owner, `action=${action}&actorUserId=${owner.id}`);
       expect(
         entries.filter(({ metadata }) => metadata.grantId === id),
         action,
@@ -738,5 +738,485 @@ describe("a grant", () => {
     } while (paged.length < 100);
     expect(paged).toEqual(expected);
     expect((await admin.api("GET", "/v1/admin/audit-logs?cursor=nonsense")).status).toBe(400);
+  });
+});
+
+/** Findings of the Phase 2 security audit, each proven to stay closed. */
+describe("audit 8D", () => {
+  const invitations = () => `/v1/admin/orgs/${owner.orgId}/invitations`;
+  const invite = async (by: CloudUser, email: string, role = "member"): Promise<string> =>
+    (await done(by.api("POST", invitations(), { email, role }))).json.invitation.id;
+  const listInvitations = async (by: CloudUser): Promise<ReadonlyArray<string>> =>
+    (await done(by.api("GET", invitations()))).json.invitations.map(({ id }: { id: string }) => id);
+  const statusOf = async (id: string) =>
+    (await rows(`select status from invitation where id = '${id}'`))[0]!.status;
+  const accept = async (who: CloudUser, invitationId: string) =>
+    (await who.auth("POST", "/api/auth/organization/accept-invitation", { invitationId })).status;
+  const preview = async (id: string) =>
+    (await cloud.client()("GET", `/v1/invitations/${id}/preview`)).status;
+  const setRole = async (by: CloudUser, orgId: string, who: CloudUser, role: string) =>
+    (
+      await by.api("PATCH", `/v1/admin/orgs/${orgId}/members/${await memberId(orgId, who)}/role`, {
+        role,
+      })
+    ).status;
+  const remove = async (by: CloudUser, orgId: string, who: CloudUser) =>
+    (await by.api("DELETE", `/v1/admin/orgs/${orgId}/members/${await memberId(orgId, who)}`))
+      .status;
+  const onUser = async (action: "ban" | "unban" | "revoke-sessions", who: CloudUser) =>
+    (await root.api("POST", `/v1/admin/users/${who.id}/${action}`, {})).status;
+  const listed = async (who: CloudUser): Promise<ReadonlyArray<string>> =>
+    (await done(who.api("GET", "/v1/environments"))).json.environments.map(
+      ({ environmentId }: { environmentId: string }) => environmentId,
+    );
+  const toUser = (who: CloudUser) => ({
+    subjectType: "user",
+    subjectId: who.id,
+    accessLevel: "connect",
+  });
+  const unlink = (who: CloudUser, machine: Machine) =>
+    done(who.api("DELETE", `/v1/client/environment-links/${machine.environmentId}`));
+
+  it("H1, L3: keeps an owner's invitation from the org's admins, whichever way they reach for it", async () => {
+    const email = "chief@example.com";
+    const id = await invite(root, email, "owner");
+    const plain = await invite(owner, "clerk@example.com");
+    expect(await listInvitations(admin)).toContain(plain);
+    expect(await listInvitations(admin)).not.toContain(id);
+    for (const by of [owner, root]) expect(await listInvitations(by)).toContain(id);
+    const raw = `organizationId=${owner.orgId}`;
+    for (const path of [`get-full-organization?${raw}`, `list-invitations?${raw}`]) {
+      const reply = await done(admin.auth("GET", `/api/auth/organization/${path}`));
+      expect(reply.text, path).not.toContain(id);
+    }
+
+    const replacement = { email: email.toUpperCase(), role: "member" };
+    const attempts = {
+      cancel: admin.api("DELETE", `${invitations()}/${id}`),
+      replace: admin.api("POST", invitations(), replacement),
+      "raw cancel": admin.auth("POST", "/api/auth/organization/cancel-invitation", {
+        invitationId: id,
+      }),
+      "raw replace": admin.auth("POST", "/api/auth/organization/invite-member", {
+        ...replacement,
+        organizationId: owner.orgId,
+      }),
+      // In the org their session has active.
+      "raw replace here": admin.auth("POST", "/api/auth/organization/invite-member", replacement),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      expect((await attempt).status, name).toBe(403);
+    }
+    expect(await statusOf(id)).toBe("pending");
+
+    // The invitations admins may manage are still theirs, and an owner manages both.
+    expect(await invite(admin, "clerk@example.com")).not.toBe(plain);
+    expect(await statusOf(plain)).toBe("canceled");
+    expect((await owner.api("DELETE", `${invitations()}/${id}`)).status).toBe(204);
+  });
+
+  it("H1: writes no invitation id to the audit log, through either API", async () => {
+    const guest = await cloud.signUp("Ines");
+    const viaAdmin = await invite(owner, guest.email);
+    const viaPlugin = (
+      await done(
+        owner.auth("POST", "/api/auth/organization/invite-member", {
+          email: guest.email,
+          role: "member",
+          organizationId: owner.orgId,
+        }),
+      )
+    ).json.id as string;
+    expect(await accept(guest, viaPlugin)).toBe(200);
+    const canceled = await invite(owner, "never@example.com");
+    await done(owner.api("DELETE", `${invitations()}/${canceled}`));
+
+    const log = JSON.stringify(await rows("select * from cabricode_audit_logs"));
+    const ids = (await rows("select id from invitation")).map(({ id }) => id as string);
+    expect(ids).toEqual(expect.arrayContaining([viaAdmin, viaPlugin, canceled]));
+    expect(ids.filter((id) => log.includes(id))).toEqual([]);
+    // One invitation can still be followed through the log.
+    const [created] = await audit(owner, "action=invitation.canceled");
+    expect(created!.targetId).toMatch(/^sha256:[0-9a-f]{16}$/u);
+    const all = await audit(owner, "action=invitation.created");
+    expect(all.map(({ targetId }) => targetId)).toContain(created!.targetId);
+  });
+
+  it("H2: opens an owner's machine on an owner's word only, and nobody's to oneself", async () => {
+    const { machine } = await cloud.onlineMachine(owner);
+    const guest = await newMember("Gwen");
+    const give = async (by: CloudUser, on: Machine, input: object) =>
+      (await by.api("POST", grantsPath(on), input)).status;
+    const toRole = (subjectId: string) => ({
+      subjectType: "role",
+      subjectId,
+      accessLevel: "connect",
+    });
+    for (const input of [toUser(admin), toUser(guest), toRole("admin"), toRole("viewer")]) {
+      expect(await give(admin, machine, input), JSON.stringify(input)).toBe(403);
+    }
+    const refused = await (
+      await cloud.dpopClient(admin)
+    )(`/v1/environments/${machine.environmentId}/connect`);
+    expect(refused.status).toBe(403);
+
+    const lender = await newMember("Leo");
+    const lent = makeMachine();
+    await cloud.link(lender, lent);
+    // Neither by name nor through their own role, an owner included.
+    expect(await give(admin, lent, toUser(admin))).toBe(403);
+    expect(await give(admin, lent, toRole("admin"))).toBe(403);
+    expect(await give(owner, lent, toUser(owner))).toBe(403);
+    expect(await give(owner, lent, toRole("owner"))).toBe(403);
+    expect(
+      await rows(`select id from cabricode_environment_grants where environment_id in
+      ('${machine.environmentId}', '${lent.environmentId}')`),
+    ).toEqual([]);
+    // Both still decide about others.
+    expect(await give(admin, lent, toUser(guest))).toBe(200);
+    expect(await give(owner, machine, toUser(guest))).toBe(200);
+    expect(await give(root, machine, toRole("admin"))).toBe(200);
+  });
+
+  it("H2: lets whoever linked a machine see and revoke its grants, and no one else's", async () => {
+    const lender = await newMember("Lars");
+    const guest = await newMember("Gina");
+    const [lent, other] = [makeMachine(), makeMachine()];
+    await cloud.link(lender, lent);
+    await cloud.link(owner, other);
+    const { id } = (await done(admin.api("POST", grantsPath(lent), toUser(guest)))).json;
+    const foreign = (await done(owner.api("POST", grantsPath(other), toUser(guest)))).json.id;
+    expect(await listed(guest)).toEqual(
+      expect.arrayContaining([lent.environmentId, other.environmentId]),
+    );
+
+    expect((await done(lender.api("GET", grantsPath(lent)))).json.grants).toMatchObject([{ id }]);
+    expect((await lender.api("POST", grantsPath(lent), toUser(viewer))).status).toBe(403);
+    // Linking the id of someone else's machine makes nobody its owner.
+    await cloud.link(guest, makeMachine(other.environmentId));
+    for (const who of [lender, guest]) {
+      expect((await who.api("GET", grantsPath(other))).status, who.email).toBe(403);
+      expect((await who.api("DELETE", `${grantsPath(other)}/${foreign}`)).status).toBe(403);
+    }
+    expect((await lender.api("DELETE", `${grantsPath(lent)}/${foreign}`)).status).toBe(404);
+
+    expect((await lender.api("DELETE", `${grantsPath(lent)}/${id}`)).status).toBe(204);
+    expect(await listed(guest)).not.toContain(lent.environmentId);
+    expect(await listed(guest)).toContain(other.environmentId);
+  });
+
+  describe("H3: grants end with the link they were given on", () => {
+    const lend = async (name: string) => {
+      const lender = await newMember(`${name}-lender`);
+      const guest = await newMember(`${name}-guest`);
+      const machine = makeMachine();
+      await cloud.link(lender, machine);
+      await done(owner.api("POST", grantsPath(machine), toUser(guest)));
+      expect(await listed(guest)).toContain(machine.environmentId);
+      return { lender, guest, machine };
+    };
+    const active = (machine: Machine) =>
+      rows(`select id from cabricode_environment_grants
+            where environment_id = '${machine.environmentId}' and revoked_at is null`);
+
+    it("when it is unlinked, even with another machine waiting under the same id", async () => {
+      const { lender, guest, machine } = await lend("unlink");
+      const mallory = await newMember("Mallory");
+      await cloud.link(mallory, makeMachine(machine.environmentId));
+      await unlink(lender, machine);
+      expect(await active(machine)).toEqual([]);
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+      await cloud.link(lender, machine);
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+      // Nor can a new grant, which names the id alone, open Mallory's by mistake.
+      expect((await owner.api("POST", grantsPath(machine), toUser(guest))).status).toBe(409);
+      await unlink(mallory, machine);
+      await done(owner.api("POST", grantsPath(machine), toUser(guest)));
+      expect(await listed(guest)).toContain(machine.environmentId);
+    });
+
+    it("when an administrator unlinks it", async () => {
+      const { lender, guest, machine } = await lend("force");
+      await done(admin.api("DELETE", `/v1/admin/environments/${machine.environmentId}`));
+      expect(await active(machine)).toEqual([]);
+      await cloud.link(lender, machine);
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+    });
+
+    it("when another account takes the machine over", async () => {
+      const { guest, machine } = await lend("takeover");
+      await cloud.link(await newMember("Tess"), machine);
+      expect(await active(machine)).toEqual([]);
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+    });
+
+    it("when its owner moves it to another org, also once it is back", async () => {
+      const { lender, guest, machine } = await lend("move");
+      await activate(lender, lender.orgId);
+      await cloud.link(lender, machine);
+      expect(await active(machine)).toEqual([]);
+      await activate(lender, owner.orgId);
+      await cloud.link(lender, machine);
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+    });
+
+    it("when its owner is removed from the org", async () => {
+      const { lender, guest, machine } = await lend("removal");
+      expect(await remove(admin, owner.orgId, lender)).toBe(204);
+      expect(await active(machine)).toEqual([]);
+      expect((await owner.api("POST", grantsPath(machine), toUser(guest))).status).toBe(404);
+      await cloud.link(await newMember("Nils"), makeMachine(machine.environmentId));
+      expect(await listed(guest)).not.toContain(machine.environmentId);
+    });
+  });
+
+  it("M1: answers 404 for the raw endpoints that /v1/admin replaces, and keeps the others", async () => {
+    const someone = await newMember("Sam");
+    const target = await memberId(owner.orgId, someone);
+    const organizationId = owner.orgId;
+    const bodies: Record<string, object> = {
+      "update-member-role": { memberId: target, role: "admin", organizationId },
+      "remove-member": { memberIdOrEmail: target, organizationId },
+      delete: { organizationId },
+      leave: { organizationId },
+    };
+    const members = `select * from member where organization_id = '${organizationId}' order by id`;
+    const before = await rows(members);
+    for (const [name, body] of Object.entries(bodies)) {
+      for (const path of [
+        `/api/auth/organization/${name}`,
+        `/api/auth/organization/${name}/`,
+        `/api/auth/organization/${name}?x=1`,
+        `/api/auth//organization/${name}`,
+        `/api/auth/organization//${name}`,
+        `/api/auth/x/../organization/${name}`,
+        `/api/auth/organization/%${name.charCodeAt(0).toString(16)}${name.slice(1)}`,
+        `/api/auth/organization%2F${name}`,
+        `/api/auth/ORGANIZATION/${name}`,
+      ]) {
+        for (const by of [owner, someone]) {
+          expect((await by.auth("POST", path, body)).status, path).toBe(404);
+        }
+      }
+    }
+    expect(await rows(members)).toEqual(before);
+
+    // What the web and mobile apps call.
+    const query = `organizationId=${organizationId}`;
+    for (const path of ["list", `get-full-organization?${query}`, `list-members?${query}`]) {
+      expect((await someone.auth("GET", `/api/auth/organization/${path}`)).status, path).toBe(200);
+    }
+    await activate(someone, someone.orgId);
+    await activate(someone, organizationId);
+  });
+
+  describe("M2: an invitation ends with its sender's authority", () => {
+    const instanceRole = async (who: CloudUser, role: string) =>
+      (await root.api("PATCH", `/v1/admin/users/${who.id}/role`, { role })).status;
+
+    it("when a superadmin is banned or demoted", async () => {
+      for (const [name, end, restore] of [
+        ["Dora", (who: CloudUser) => onUser("ban", who), (who: CloudUser) => onUser("unban", who)],
+        ["Dino", (who: CloudUser) => instanceRole(who, "user"), undefined],
+      ] as const) {
+        const deputy = await cloud.signUp(name);
+        expect(await instanceRole(deputy, "superadmin")).toBe(204);
+        const invitee = await cloud.signUp(`${name}-invitee`);
+        const id = await invite(deputy, invitee.email, "owner");
+        expect(await preview(id)).toBe(200);
+        expect(await end(deputy)).toBe(204);
+        expect(await statusOf(id)).toBe("canceled");
+        expect(await preview(id)).toBe(404);
+        expect(await accept(invitee, id)).toBe(400);
+        // It does not come back with them.
+        if (restore) expect(await restore(deputy)).toBe(204);
+        expect(await accept(invitee, id)).toBe(400);
+      }
+    });
+    it("when an org's admin is demoted or removed", async () => {
+      const invitee = await cloud.signUp("Ingrid");
+      for (const [name, end] of [
+        ["Ada", (who: CloudUser) => setRole(owner, owner.orgId, who, "member")],
+        ["Abe", (who: CloudUser) => remove(owner, owner.orgId, who)],
+      ] as const) {
+        const inviter = await newMember(name, "admin");
+        const id = await invite(inviter, invitee.email);
+        expect(await end(inviter)).toBe(204);
+        expect(await statusOf(id)).toBe("canceled");
+        expect(await accept(invitee, id)).toBe(400);
+      }
+    });
+
+    it("for owners alone, when an owner becomes an admin", async () => {
+      const inviter = await newMember("Otto", "owner");
+      const toOwner = await invite(inviter, "next-owner@example.com", "owner");
+      const toMember = await invite(inviter, "next-member@example.com");
+      expect(await setRole(owner, owner.orgId, inviter, "admin")).toBe(204);
+      expect([await statusOf(toOwner), await statusOf(toMember)]).toEqual(["canceled", "pending"]);
+    });
+
+    it("even if nothing canceled it", async () => {
+      const inviter = await newMember("Amos", "admin");
+      const invitee = await cloud.signUp("Isak");
+      const id = await invite(inviter, invitee.email);
+      const membership = `where user_id = '${inviter.id}' and organization_id = '${owner.orgId}'`;
+      for (const [change, undo] of [
+        [
+          `update member set role = 'member' ${membership}`,
+          `update member set role = 'admin' ${membership}`,
+        ],
+        [
+          `update "user" set banned = true where id = '${inviter.id}'`,
+          `update "user" set banned = false where id = '${inviter.id}'`,
+        ],
+      ] as const) {
+        await cloud.db.execute(change);
+        expect(await preview(id)).toBe(404);
+        expect(await accept(invitee, id)).toBe(400);
+        await cloud.db.execute(undo);
+      }
+      expect(await accept(invitee, id)).toBe(200);
+    });
+  });
+
+  it("M3: revoking sessions ends CLI tokens and API keys too, for good", async () => {
+    const form = (fields: Record<string, string>) => new URLSearchParams(fields).toString();
+    const cli = cloud.client({ "content-type": "application/x-www-form-urlencoded" });
+    const client_id = "cabricode-cli";
+    const startDevice = async (who: CloudUser) => {
+      const started = await done(
+        cli("POST", "/api/auth/device/code", form({ client_id, scope: "openid offline_access" })),
+      );
+      const { device_code, user_code: userCode } = started.json;
+      await done(who.auth("GET", `/api/auth/device?user_code=${userCode}`));
+      await done(who.auth("POST", "/api/auth/device/approve", { userCode }));
+      return device_code as string;
+    };
+    const redeem = (device_code: string) =>
+      cli(
+        "POST",
+        "/api/auth/oauth2/token",
+        form({
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          device_code,
+          client_id,
+        }),
+      );
+    const refresh = (refresh_token: string) =>
+      cli(
+        "POST",
+        "/api/auth/oauth2/token",
+        form({ grant_type: "refresh_token", refresh_token, client_id }),
+      );
+    const withToken = async (token: string) =>
+      (
+        await cloud.client({ authorization: `Bearer ${token}` })(
+          "POST",
+          "/v1/client/environment-link-challenges",
+          {
+            notificationsEnabled: false,
+            liveActivitiesEnabled: false,
+            managedTunnelsEnabled: true,
+          },
+        )
+      ).status;
+    const withKey = async (key: string) =>
+      (await cloud.client({ authorization: `Bearer ${key}` })("GET", "/v1/orgs")).status;
+
+    for (const action of ["revoke-sessions", "ban"] as const) {
+      const target = await cloud.signUp(`Cleo-${action}`);
+      const bystander = await cloud.signUp(`Bea-${action}`);
+      const created = { name: "ci" };
+      const { key } = (await done(target.auth("POST", "/api/auth/api-key/create", created))).json;
+      const { key: otherKey } = (
+        await done(bystander.auth("POST", "/api/auth/api-key/create", created))
+      ).json;
+      const tokens = (await done(redeem(await startDevice(target)))).json;
+      const approved = await startDevice(target);
+      expect(await withToken(tokens.access_token)).toBe(200);
+      expect(await withKey(key)).toBe(200);
+
+      expect(await onUser(action, target)).toBe(204);
+      if (action === "ban") expect(await onUser("unban", target)).toBe(204);
+      expect((await target.api("GET", "/v1/orgs")).status).toBe(401);
+      expect(await withToken(tokens.access_token)).toBe(401);
+      expect(await withKey(key)).toBe(401);
+      expect((await refresh(tokens.refresh_token)).status).toBe(400);
+      expect((await redeem(approved)).status).toBe(400);
+      expect(await withKey(otherKey)).toBe(200);
+      expect((await signIn(target.email)).status).toBe(200);
+    }
+  });
+
+  it("L2: counts no banned owner as the one who stays", async () => {
+    const nia = await cloud.signUp("Nia");
+    const ned = await cloud.signUp("Ned");
+    await cloud.join(nia, ned, "owner");
+    expect(await onUser("ban", ned)).toBe(204);
+    for (const by of [nia, root]) {
+      expect(await setRole(by, nia.orgId, nia, "admin")).toBe(409);
+      expect(await remove(by, nia.orgId, nia)).toBe(409);
+    }
+    expect(await onUser("unban", ned)).toBe(204);
+    expect(await setRole(nia, nia.orgId, nia, "admin")).toBe(204);
+  });
+
+  it("L4: links a removed member's machine to an org of their own", async () => {
+    const mover = await newMember("Moe");
+    const machine = makeMachine();
+    await cloud.link(mover, machine);
+    expect(await remove(owner, owner.orgId, mover)).toBe(204);
+    const linkedIn = async () =>
+      (
+        await rows(`select org_id from cabricode_environment_links
+                    where owner_user_id = '${mover.id}' and revoked_at is null`)
+      ).map(({ org_id: orgId }) => orgId as string);
+    expect(await linkedIn()).toEqual([owner.orgId]);
+    const logged = (await audit(owner, `actorUserId=${mover.id}`)).length;
+    await cloud.link(mover, machine);
+    const [orgId, ...others] = await linkedIn();
+    expect(others).toEqual([]);
+    expect(orgId).not.toBe(owner.orgId);
+    expect(
+      await rows(`select role from member
+      where organization_id = '${orgId}' and user_id = '${mover.id}'`),
+    ).toEqual([{ role: "owner" }]);
+    expect(await audit(owner, `actorUserId=${mover.id}`)).toHaveLength(logged);
+  });
+
+  it("L5: lists no expired invitation as pending", async () => {
+    const id = await invite(owner, "late@example.com");
+    expect(await listInvitations(owner)).toContain(id);
+    await cloud.db.execute(
+      `update invitation set expires_at = now() - interval '1 second' where id = '${id}'`,
+    );
+    expect(await listInvitations(owner)).not.toContain(id);
+  });
+
+  it("L8: ends a banned user's open issue stream at once, and nobody else's", AT_ONCE, async () => {
+    const listen = async (who: CloudUser) => {
+      const { request, response } = cloud.open("GET", `/v1/orgs/${owner.orgId}/issues/stream`, {
+        headers: { authorization: `Bearer ${who.jwt}` },
+      });
+      request.end();
+      const events = await response;
+      expect(events.statusCode).toBe(200);
+      let ended = false;
+      const end = new Promise<void>((resolve) => {
+        events.on("end", () => {
+          ended = true;
+          resolve();
+        });
+      });
+      // The first event says that it listens for changes.
+      await new Promise((resolve) => events.once("data", resolve));
+      return { end, hasEnded: () => ended, stop: () => request.destroy() };
+    };
+    const target = await newMember("Stig");
+    const [theirs, ours] = [await listen(target), await listen(owner)];
+    expect(await onUser("ban", target)).toBe(204);
+    await theirs.end;
+    expect(ours.hasEnded()).toBe(false);
+    ours.stop();
   });
 });
