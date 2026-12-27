@@ -184,15 +184,8 @@ export function pullRequestChecksSummary(
   if (pending) {
     const running = pr.checks.some(isRunningCheck);
     return {
-      label: resolve(
-        msg`${plural(
-          { count: pending },
-          {
-            one: part`${{ count: pending }} pending`,
-            other: part`${{ count: pending }} pending`,
-          },
-        )}`,
-      ),
+      // The row's own text says whether they run or wait, so a screen reader reads that.
+      label: undefined,
       title: running ? resolve(msg("Checks running")) : resolve(msg("Checks waiting")),
       count: resolve(
         msg`${plural(
