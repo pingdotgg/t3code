@@ -14559,6 +14559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A person's answer keeps their client so it counts like a typed reply.
           creationSource:
             command.createdBy === "user" ? (command.creationSource ?? "server") : "server",
+          ...(command.sentFrom === undefined ? {} : { sentFrom: command.sentFrom }),
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
@@ -20041,6 +20042,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...command,
                 text: guestSend.text,
                 context: { version: 1 as const, records: [], guest: guestSend.guest },
+                // The words are the guest's, not the client's that sent them on.
+                sentFrom: undefined,
               };
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));

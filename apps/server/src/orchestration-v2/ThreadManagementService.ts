@@ -166,6 +166,7 @@ export function withCreationProvenance(
     case "queued-run.edit":
       return { ...command, sentFrom };
     case "runtime-request.respond":
+      return { ...command, ...provenance, sentFrom };
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

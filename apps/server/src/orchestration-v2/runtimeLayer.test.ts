@@ -32,6 +32,7 @@ import { vi } from "vite-plus/test";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import {
   CheckpointId,
+  AuthSessionId,
   CheckpointRef,
   CommandId,
   EnvironmentId,
@@ -2711,11 +2712,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         attachments: [],
         dispatchMode: { type: "start_immediately" },
       });
+      const sentFrom = { label: "Laptop", sessionId: AuthSessionId.make("session:laptop") };
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make("runtime-async-question-suggestion-answer"),
         createdBy: "user",
         creationSource: "web",
+        sentFrom,
         threadId,
         requestId,
         answers: { color: "Blue", sizes: [], note: "" },
@@ -2725,6 +2728,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         (message) => message.id === `async-answer:${requestId}`,
       );
       assert.isDefined(answer);
+      assert.deepEqual(answer.sentFrom, sentFrom);
       assert.isTrue(canSuggestPrompt({ appThread: answered.thread, message: answer }));
       const answerRun = answered.runs.find((run) => run.userMessageId === answer.id);
       assert.equal(answerRun?.status, "queued");

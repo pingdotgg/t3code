@@ -1207,7 +1207,7 @@ function UserTimelineRow({
         <p
           aria-hidden
           className="me-1 max-w-[80%] truncate text-2xs text-muted-foreground/70"
-          dir={textDirection(clientLabel)}
+          dir="auto"
           data-user-message-client=""
         >
           {clientLabel}

@@ -13,6 +13,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -200,6 +201,11 @@ it("stamps authoritative provenance on commands that create threads or messages"
       creationSource: "mcp",
     },
     { ...forged, type: "queued-run.edit", runId: RunId.make("run:thread-management:queued") },
+    {
+      ...forged,
+      type: "runtime-request.respond",
+      requestId: RuntimeRequestId.make("request:thread-management:question"),
+    },
   ] satisfies ReadonlyArray<OrchestrationV2Command>) {
     expect(
       ThreadManagementService.withCreationProvenance(message, provenance, sentFrom),

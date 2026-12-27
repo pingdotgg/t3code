@@ -4185,6 +4185,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),
+    /** Only the server sets this; a message-mode answer becomes a message from this client. */
+    sentFrom: Schema.optional(OrchestrationV2MessageSentFrom),
     answeredBy: Schema.optional(OrchestrationV2ThreadReference),
   }),
   Schema.Struct({
