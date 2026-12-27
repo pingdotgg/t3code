@@ -73,10 +73,21 @@ describe("turnFoldReplies", () => {
       "update",
       "decided",
     ]);
-    // A progress note neither takes the answer's place nor outlives a steer.
+    // A short progress note neither takes the answer's place nor outlives a steer.
     const note = { ...progress, phase: "commentary" } as const;
     expect(retained(answer, note, wake, final)).toEqual(["answer"]);
-    expect(retained(progress, { kind: "work" }, steer, { kind: "work" }, wake, final)).toEqual([]);
+    const work = { kind: "work" } as const;
+    expect(retained(progress, work, steer, work, wake, final)).toEqual([]);
+    expect(retained(progress, work, qa, work, wake, final)).toEqual([]);
+    // Long replies stay either way.
+    const longNote: TurnFoldReplyEntry = {
+      kind: "assistant",
+      id: "long-note",
+      text: "x".repeat(400),
+      phase: "commentary",
+    };
+    expect(retained(answer, longNote, wake, final)).toEqual(["answer", "long-note"]);
+    expect(retained(report, work, steer, work, wake, final)).toEqual(["report"]);
     // The prompt's run said nothing, so the first update is its answer.
     expect(retained({ kind: "work" }, wake, update, wake, final)).toEqual(["update"]);
   });

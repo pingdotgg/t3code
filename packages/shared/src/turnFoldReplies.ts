@@ -252,16 +252,26 @@ export function selectSupersededTurnFoldUpdateIds(
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
   onUnread?: TurnFoldUnreadHandler,
-  superseded: ReadonlySet<string> = new Set(),
+  superseded?: ReadonlySet<string>,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
   let runReplyIndex = -1;
+  let runNoteId: string | null = null;
+  let userReplied = false;
   for (const [index, entry] of entries.entries()) {
     if (isAsyncAssistantReply(entry)) {
       retained.add(entry.id);
       continue;
     }
-    if (entry.kind === "assistant" && entry.phase !== "commentary") runReplyIndex = index;
+    if (entry.kind === "assistant") {
+      // A run can end on a progress note. A short one never takes the answer's place.
+      if (entry.phase !== "commentary") {
+        runReplyIndex = index;
+        userReplied = false;
+      }
+      runNoteId = entry.phase === "commentary" && !isBriefUpdate(entry) ? entry.id : null;
+    }
+    if (entry.kind === "steer" || entry.kind === "question-answer") userReplied = true;
     if (entry.kind === "question-answer") {
       const reply = replyBefore(
         entries,
@@ -272,7 +282,6 @@ export function selectRetainedTurnFoldAssistantIds(
       if (reply !== null && reply.phase !== "commentary") retained.add(reply.id);
     }
     if (entry.kind === "steer") {
-      runReplyIndex = -1;
       let crossedPause = false;
       const reply = replyBefore(entries, index, (skipped) => {
         if (isAsyncAssistantReply(skipped)) return true;
@@ -300,9 +309,17 @@ export function selectRetainedTurnFoldAssistantIds(
     if (entry.kind === "background-wake") {
       const reply = entries[runReplyIndex];
       const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
-      if (answer !== null && !superseded.has(answer.id)) retained.add(answer.id);
-      if (reply?.kind === "assistant" && !superseded.has(reply.id)) retained.add(reply.id);
+      if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
+      if (
+        reply?.kind === "assistant" &&
+        !superseded?.has(reply.id) &&
+        !(userReplied && isBriefUpdate(reply))
+      ) {
+        retained.add(reply.id);
+      }
+      if (runNoteId !== null) retained.add(runNoteId);
       runReplyIndex = -1;
+      runNoteId = null;
     }
   }
 
@@ -311,7 +328,7 @@ export function selectRetainedTurnFoldAssistantIds(
     findTerminalTurnFoldAssistantIndex(entries),
     onUnread,
   );
-  if (answer !== null && !superseded.has(answer.id)) retained.add(answer.id);
+  if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
   return retained;
 }
 
