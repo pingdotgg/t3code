@@ -1,4 +1,4 @@
-import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
@@ -27,7 +27,7 @@ import { NativeWorkspaceTabActivityContext } from "../native/v5-workspace-contex
 import { appAtomRegistry } from "./atom-registry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentSession, readEnvironmentScope } from "./session";
 
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
@@ -90,7 +90,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
-                canAnswer: isConnected && sessionHasScope(sessionResult, AuthProvidersManageScope),
+                canAnswer: access.canAnswer,
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),

@@ -1,4 +1,8 @@
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  AuthDiagnosticsReadScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+} from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -6,6 +10,26 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
+  it("keeps cached usage readable but only lets a connected manager answer requests", () => {
+    const manager = {
+      authenticated: true,
+      permissions: [AuthDiagnosticsReadScope, AuthProvidersManageScope],
+    } as const;
+    for (const connectionPhase of ["offline", "reconnecting"] as const) {
+      expect(
+        resolveUsageAccess({ connectionPhase, session: manager, hasSessionError: false }),
+      ).toMatchObject({ canReadDiagnostics: true, canAnswer: false });
+    }
+    const connected = { connectionPhase: "connected", hasSessionError: false } as const;
+    expect(resolveUsageAccess({ ...connected, session: manager }).canAnswer).toBe(true);
+    expect(
+      resolveUsageAccess({
+        ...connected,
+        session: { authenticated: true, permissions: [AuthDiagnosticsReadScope] },
+      }).canAnswer,
+    ).toBe(false);
+  });
+
   it.each(["offline"] as const)(
     "reports %s connections without a session instead of keeping totals pending",
     (connectionPhase) => {
@@ -13,6 +37,7 @@ describe("resolveUsageAccess", () => {
         resolveUsageAccess({ connectionPhase, session: null, hasSessionError: false }),
       ).toEqual({
         canReadDiagnostics: false,
+        canAnswer: false,
         isPending: false,
         error: "This environment is not connected.",
       });
@@ -22,6 +47,7 @@ describe("resolveUsageAccess", () => {
   it.each(["connected"] as const)("waits for a session check while %s", (connectionPhase) => {
     expect(resolveUsageAccess({ connectionPhase, session: null, hasSessionError: false })).toEqual({
       canReadDiagnostics: false,
+      canAnswer: false,
       isPending: true,
       error: null,
     });
@@ -45,11 +71,13 @@ describe("resolveUsageAccess", () => {
 
     expect(denied).toEqual({
       canReadDiagnostics: false,
+      canAnswer: false,
       isPending: false,
       error: "This connection does not have access to diagnostics and usage.",
     });
     expect(failed).toEqual({
       canReadDiagnostics: false,
+      canAnswer: false,
       isPending: false,
       error: "Could not check this connection's access to diagnostics and usage.",
     });
