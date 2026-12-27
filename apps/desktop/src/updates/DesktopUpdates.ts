@@ -384,20 +384,35 @@ function shouldBroadcastDownloadProgress(
 
 // Distribution packages can unpack a .deb with its package-type marker intact.
 // Ask dpkg about the running binary before enabling update checks or downloads.
-const dpkgOwnsExecutable = Effect.gen(function* () {
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // --search treats its arguments as patterns, even without a shell.
-  const executable = (yield* HostProcess.ExecutablePath).replace(/[\\*?[]/g, "\\$&");
-  const code = yield* spawner.exitCode(
-    ChildProcess.make("dpkg", ["--search", executable], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "ignore",
-      forceKillAfter: "1 second",
-    }),
-  );
-  return code === 0;
-}).pipe(
+const dpkgOwnsExecutable = Effect.fn("desktop.updates.dpkgOwnsExecutable")(
+  function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const executable = yield* HostProcess.ExecutablePath;
+
+    // Startup waits for this, and --search scans the files of every installed package.
+    const packageFiles = yield* fileSystem
+      .readFileString("/var/lib/dpkg/info/t3code.list")
+      .pipe(Effect.orElseSucceed(() => ""));
+    const executableName = executable.slice(executable.lastIndexOf("/"));
+    for (const file of packageFiles.split("\n")) {
+      if (!file.endsWith(executableName)) continue;
+      // dpkg records the path before symlinks such as a relocated /opt; execPath is resolved.
+      const resolved = yield* fileSystem.realPath(file).pipe(Effect.orElseSucceed(() => file));
+      if (resolved === executable) return true;
+    }
+
+    const code = yield* spawner.exitCode(
+      // --search treats its arguments as patterns, even without a shell.
+      ChildProcess.make("dpkg", ["--search", executable.replace(/[\\*?[]/g, "\\$&")], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        forceKillAfter: "1 second",
+      }),
+    );
+    return code === 0;
+  },
   Effect.timeout("2 seconds"),
   Effect.orElseSucceed(() => false),
 );
@@ -535,7 +550,7 @@ export const make = Effect.gen(function* () {
       : false;
 
   const canInstallLinuxPackage = hasDebMarker
-    ? yield* dpkgOwnsExecutable
+    ? yield* dpkgOwnsExecutable()
     : Option.isSome(config.appImagePath);
 
   const officialFeed = Option.exists(
