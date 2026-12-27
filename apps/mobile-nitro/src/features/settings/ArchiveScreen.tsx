@@ -37,6 +37,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   environmentPresentations,
   environmentShell,
@@ -430,6 +431,7 @@ export function ArchiveScreen() {
     }
   }, [openedWith]);
 
+  const symbolOf = useEnvironmentSymbol();
   const menu = filterMenu([
     filterGroup(
       m(msg({ context: "filter menu heading" })`Environment`),
@@ -438,6 +440,7 @@ export function ArchiveScreen() {
         ...environments.map((entry) => ({
           value: entry.environmentId,
           label: entry.displayLabel,
+          systemImage: symbolOf(entry.environmentId),
         })),
       ],
       activeEnvironmentId ?? "all",

@@ -42,6 +42,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`agent activity`,
   ],
   SettingsAppearance: [
+    msg({
+      context: "settings row for the typeface of code, diffs, and the terminal",
+    })`Monospace font`,
     msg("Color scheme"),
     msg("Themes"),
     msg({ context: "settings search keyword" })`show usage consumed`,
@@ -109,6 +112,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`hardware keyboard`,
   ],
   SettingsVoice: [
+    msg("Model memory"),
+    msg("Unload now"),
     msg("Raw audio"),
     msg({ context: "settings search keyword" })`microphone`,
     msg({ context: "settings search keyword" })`dictation`,
@@ -139,6 +144,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Speech API key"),
   ],
   SettingsTools: [
+    msg("Found in your agents"),
     "mcp",
     msg({ context: "settings search keyword" })`MCP servers`,
     msg({ context: "settings search keyword" })`sign in`,
@@ -161,6 +167,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`delete project`,
     msg({ context: "settings search keyword" })`pin`,
     msg({ context: "settings search keyword" })`pinned projects`,
+    msg("Archive project"),
   ],
   SettingsOrganization: [
     msg({ context: "settings search keyword" })`language`,
@@ -177,6 +184,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`last project`,
   ],
   SettingsThreads: [
+    msg("Auto-settle"),
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`side chat model`,
     "/side",
@@ -186,6 +194,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`access`,
     msg({ context: "settings search keyword" })`response streaming`,
     msg({ context: "settings search keyword" })`preview browser`,
+    msg("Agent browser access"),
     msg({ context: "settings search keyword" })`browser access`,
     msg({ context: "settings search keyword" })`suggest next prompt`,
     msg({ context: "settings search keyword" })`tab complete`,
@@ -226,6 +235,16 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`unarchive`,
   ],
   SettingsProviderAccounts: [
+    msg("Show in Usage"),
+    msg("Native sessions"),
+    msg("Automatic updates"),
+    msg("Status checks"),
+    msg("Compact idle threads"),
+    msg({ context: "settings field, the program a provider runs" })`Command`,
+    msg("Display name"),
+    msg("Config folder"),
+    msg("Account folder"),
+    msg("Name"),
     msg({ context: "settings search keyword" })`provider accounts`,
     "codex",
     "claude",
@@ -261,6 +280,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`shared sessions`,
   ],
   SettingsWorktrees: [
+    msg("Worktree branch naming"),
+    msg("Branch naming instructions"),
     msg({ context: "settings search keyword" })`worktree`,
     msg({ context: "settings search keyword" })`branch naming`,
     msg({ context: "settings search keyword" })`branch prefix`,
@@ -275,6 +296,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`background compaction`,
+    msg("Fold background updates"),
     msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [

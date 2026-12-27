@@ -3,6 +3,8 @@ import * as NodeURL from "node:url";
 import { defineConfig, normalizePath } from "vite-plus";
 import "vite-plus/test/config";
 
+import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.ts";
+
 const reactTests = [
   "src/features/sandboxes/SandboxesRouteScreen.test.tsx",
   "src/features/connection/useRetryEnvironment.test.tsx",
@@ -93,6 +95,7 @@ export default defineConfig({
     alias: [{ find: /^gt-react-native$/, replacement: "gt-react-native/testing" }],
   },
   test: {
+    ...testWorkerLimit(),
     hookTimeout: 60_000,
     testTimeout: 60_000,
     projects: [

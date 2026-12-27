@@ -60,6 +60,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -1671,6 +1675,76 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           "the steer carried the skill mention as plain text",
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-cited-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const cite = (comment: string) =>
+        expandAssistantCitationsForProvider(
+          serializeAssistantCitation({
+            version: 1,
+            environmentId: EnvironmentId.make("environment-1"),
+            threadId: ThreadId.make("thread-1"),
+            messageId: MessageId.make("message-1"),
+            text: "My attempt to invoke $zebra-probe was blocked.",
+            start: 0,
+            end: 46,
+            prefix: "Use $zebra-probe now. ",
+            suffix: " Then $zebra-probe again.",
+            comment,
+          }),
+        );
+      const steered = yield* turn.steer(cite("Why was it blocked?")).pipe(Effect.result);
+      const commented = yield* turn.steer(cite("$zebra-probe again")).pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isFalse(yield* needsOwnTurn(cite("Why was it blocked?")));
+      assert.isTrue(yield* needsOwnTurn(cite("$zebra-probe again")));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      assert.equal(steered._tag, "Success");
+      assert.equal(
+        commented._tag === "Failure" ? commented.failure._tag : commented._tag,
+        "ProviderAdapterSteerDeclinedError",
+      );
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "turn/steer"),
+        1,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -6986,6 +7060,137 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.equal(interruptedChild.providerTurn.status, "interrupted");
         assert.isFalse(yield* parentStillWorks);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["idle", "working on a later turn"] as const)(
+    "Stop ends native subagents that outlived their parent turn while the root is %s",
+    (root) =>
+      Effect.gen(function* () {
+        let rootTurns = 0;
+        const { harness, thread, controller, continuationRequests, hasPendingBackgroundWork } =
+          yield* openCodexHarness({
+            scenario: `codex-stop-settled-parent-${root.replaceAll(" ", "-")}`,
+            client: {
+              onTurnStart: ({ threadId, turnId, controller }) =>
+                Effect.gen(function* () {
+                  rootTurns += 1;
+                  if (rootTurns > 1) return;
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: threadId,
+                    parentTurnId: turnId,
+                    childThreadId,
+                    childTurnId: "worker-turn",
+                  });
+                  yield* controller.emitCommand({
+                    threadId: childThreadId,
+                    turnId: "worker-turn",
+                    id: "worker-command",
+                    command: "sleep 300",
+                    processId: "4242",
+                    status: "inProgress",
+                  });
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: threadId,
+                    parentTurnId: turnId,
+                    childThreadId: "native-lead-thread",
+                    childTurnId: "lead-turn",
+                    agentPath: "/root/lead",
+                  });
+                  yield* controller.emitSubagentStarted({
+                    parentThreadId: "native-lead-thread",
+                    parentTurnId: "lead-turn",
+                    childThreadId: "native-nested-thread",
+                    childTurnId: "nested-turn",
+                    agentPath: "/root/lead/nested",
+                  });
+                  yield* controller.completeTurn({
+                    threadId: "native-lead-thread",
+                    turnId: "lead-turn",
+                  });
+                  yield* controller.completeTurn({ threadId, turnId });
+                }),
+              onTurnInterrupt: ({ threadId, turnId, controller }) =>
+                controller.completeTurn({
+                  threadId,
+                  turnId,
+                  // A child that fails while being stopped must not wake the parent either.
+                  status: turnId === "worker-turn" ? "failed" : "interrupted",
+                }),
+            },
+          });
+        const { terminal } = yield* thread.turn("Spawn.");
+        assert.isTrue(yield* hasPendingBackgroundWork);
+        let providerTurnId = terminal.providerTurnId;
+        if (root !== "idle") {
+          const later = yield* thread.startTurn("Keep going.");
+          yield* later.awaitStarted();
+          providerTurnId = yield* deriveCodexTurnId("fake-codex-turn-2");
+        }
+
+        yield* harness.session.interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId,
+          requestRuntimeRestart: true,
+        });
+
+        const requested = (method: string, key: string) =>
+          controller
+            .requests()
+            .filter((request) => request.method === method)
+            .map((request) => (request.params as Record<string, unknown>)[key]);
+        assert.sameMembers(requested("turn/interrupt", "turnId"), [
+          "worker-turn",
+          "nested-turn",
+          ...(root === "idle" ? [] : ["fake-codex-turn-2"]),
+        ]);
+        assert.deepEqual(requested("thread/backgroundTerminals/terminate", "processId"), ["4242"]);
+        assert.isFalse(yield* hasPendingBackgroundWork);
+        assert.isEmpty(continuationRequests);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps an outliving subagent open until Codex confirms Stop", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller, continuationRequests, hasPendingBackgroundWork } =
+        yield* openCodexHarness({
+          scenario: "codex-stop-settled-parent-unconfirmed",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitSubagentStarted({
+                  parentThreadId: threadId,
+                  parentTurnId: turnId,
+                  childThreadId,
+                  childTurnId: "worker-turn",
+                });
+                yield* controller.completeTurn({ threadId, turnId });
+              }),
+          },
+        });
+      const { terminal } = yield* thread.turn("Spawn.");
+      const stopping = yield* harness.session
+        .interruptTurn({
+          providerThread: thread.currentProviderThread(),
+          providerTurnId: terminal.providerTurnId,
+          requestRuntimeRestart: true,
+        })
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* TestClock.adjust("10 seconds");
+      const stopped = yield* Fiber.join(stopping);
+      assert.equal(
+        stopped._tag === "Failure" ? stopped.failure._tag : "confirmed",
+        "ProviderAdapterInterruptTimeoutError",
+      );
+      assert.equal(harness.subagents().at(-1)?.status, "running");
+
+      yield* controller.completeTurn({ threadId: childThreadId, turnId: "worker-turn" });
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (event) => event.subagent.status === "interrupted",
+      );
+      assert.isFalse(yield* hasPendingBackgroundWork);
+      assert.isEmpty(continuationRequests);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("unarchives an unloaded Codex thread before rolling it back or forking it", () =>

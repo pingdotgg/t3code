@@ -49,6 +49,7 @@ import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
+import { lazyPanel } from "~/lib/lazyPanel";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -58,7 +59,9 @@ import { previewFailureText } from "./previewFailureMessages";
 import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
-import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { LargeTextPreview } from "./LargeTextPreview";
+import { FontFilePreview } from "./FontFilePreview";
+import { OfficeFilePreview } from "./OfficeFilePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
@@ -69,21 +72,14 @@ import {
 } from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
-const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
-
-const OfficeFilePreview = lazy(() =>
-  import("./OfficeFilePreview").then((module) => ({ default: module.OfficeFilePreview })),
-);
-
-const FontFilePreview = lazy(() =>
-  import("./FontFilePreview").then((module) => ({ default: module.FontFilePreview })),
-);
-
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
 );
 
-const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
+export const ReadOnlySourcePreview = lazyPanel(
+  () => import("./ReadOnlySourcePreview"),
+  <FileSurfaceLoading className="p-4" />,
+);
 
 const STALE_URL_MS = 5 * 60_000;
 
@@ -94,14 +90,6 @@ function blobKey(blob: Blob) {
   const key = blobKeys.get(blob) ?? `blob:${nextBlobKey++}`;
   blobKeys.set(blob, key);
   return key;
-}
-
-export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
-  return (
-    <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
-      <SourcePreview {...props} />
-    </Suspense>
-  );
 }
 
 function renderedToggleLabel(
@@ -152,6 +140,7 @@ export function AttachmentFilePreview(props: {
    * renders its actions into this element. `null` while the host's slot is mounting.
    */
   actionsTarget?: HTMLElement | null | undefined;
+  hideSave?: boolean | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
@@ -461,30 +450,29 @@ export function AttachmentFilePreview(props: {
       }}
     />
   ) : streamsText && url ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <LargeTextViewer
-        key={`${url}:${rendered}:${revision}`}
-        name={props.name}
-        src={url}
-        sizeBytes={props.sizeBytes}
-        isLocalFile={isLocalFile}
-        onRetry={() => setRevision((value) => value + 1)}
-        onLoad={handleViewerLoad}
-        onDownloadError={() => {
-          if (retriedDownload.current) return;
-          retriedDownload.current = true;
-          setRevision((value) => value + 1);
-        }}
-        delimiter={rendered ? delimiter : null}
-        copyContents={copyContents}
-        wordWrap={wordWrap}
-      />
-    </Suspense>
+    <LargeTextPreview
+      key={`${url}:${rendered}:${revision}`}
+      name={props.name}
+      src={url}
+      sizeBytes={props.sizeBytes}
+      isLocalFile={isLocalFile}
+      onRetry={() => setRevision((value) => value + 1)}
+      onLoad={handleViewerLoad}
+      onDownloadError={() => {
+        if (retriedDownload.current) return;
+        retriedDownload.current = true;
+        setRevision((value) => value + 1);
+      }}
+      delimiter={rendered ? delimiter : null}
+      copyContents={copyContents}
+      wordWrap={wordWrap}
+    />
   ) : !url || (needsText && !content && !unsupported) ? (
     <FileSurfaceLoading />
   ) : needsText && content ? (
     delimiter && rendered ? (
-      <DelimitedTablePreview
+      <LargeTextPreview
+        key={props.name}
         name={props.name}
         text={content.text}
         truncated={content.truncated}
@@ -524,20 +512,16 @@ export function AttachmentFilePreview(props: {
       onLoad={handleViewerLoad}
     />
   ) : kind === "font" ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <FontFilePreview src={url} name={props.name} onLoad={handleViewerLoad} />
-    </Suspense>
+    <FontFilePreview src={url} name={props.name} onLoad={handleViewerLoad} />
   ) : officeKind ? (
-    <Suspense fallback={<FileSurfaceLoading />}>
-      <OfficeFilePreview
-        src={url}
-        name={props.name}
-        kind={officeKind}
-        sizeBytes={props.sizeBytes}
-        isLocalFile={isLocalFile}
-        onLoad={handleViewerLoad}
-      />
-    </Suspense>
+    <OfficeFilePreview
+      src={url}
+      name={props.name}
+      kind={officeKind}
+      sizeBytes={props.sizeBytes}
+      isLocalFile={isLocalFile}
+      onLoad={handleViewerLoad}
+    />
   ) : kind === "pdf" || (kind === "html" && rendered) ? (
     <BrowserDocumentFrame
       src={url}
@@ -695,7 +679,7 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {url && !props.hideSave ? (
         <FileSurfaceAction
           label={saving ? gt`Preparing file…` : gt`Save file`}
           disabled={saving}

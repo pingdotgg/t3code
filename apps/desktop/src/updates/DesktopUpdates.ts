@@ -113,6 +113,11 @@ const DesktopUpdateInstallRecord = Schema.fromJsonString(
 const decodeInstallRecord = Schema.decodeUnknownEffect(DesktopUpdateInstallRecord);
 const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 
+// Squirrel.Mac's staged install request. Its other fields must survive the rewrite.
+const SquirrelInstallState = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSquirrelInstallState = Schema.decodeUnknownEffect(SquirrelInstallState);
+const encodeSquirrelInstallState = Schema.encodeEffect(SquirrelInstallState);
+
 // A null retry time means both attempts were used. Only an explicit retry can try again.
 const DownloadAttempts = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ version: Schema.String, retryAt: Schema.NullOr(Schema.Number) })),
@@ -639,8 +644,8 @@ export const make = Effect.gen(function* () {
     const allowsPrerelease = channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    // An older build can lack migrations this one ran. Only checks for a track switch may offer
+    // one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(allowsPrerelease);
     yield* logUpdaterInfo("using update channel", {
@@ -695,7 +700,11 @@ export const make = Effect.gen(function* () {
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      // The release a guarded switch cleared stays on offer until this build leaves its track.
+      const switchPending =
+        state.channel !== desktopUpdateChannelOf(environment.appVersion) &&
+        Option.isSome(yield* Ref.get(releaseFloorRef));
+      return yield* runUpdaterCheck(allowDowngrade || switchPending).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
@@ -948,6 +957,31 @@ export const make = Effect.gen(function* () {
       logUpdaterWarning("Could not write the update-in-progress marker.", { errorTag: error._tag }),
     ),
   );
+  // Squirrel.Mac renames the .app to match the update's executable, which differs per channel and
+  // label, then relaunches from the old path and fails. Its installer rereads this file after quit.
+  const keepMacAppName = Effect.gen(function* () {
+    const statePath = environment.path.join(
+      environment.homeDirectory,
+      "Library/Caches",
+      `${environment.appUserModelId}.ShipIt`,
+      "ShipItState.plist",
+    );
+    const tempPath = `${statePath}.t3.tmp`;
+    const state = yield* fileSystem
+      .readFileString(statePath)
+      .pipe(Effect.flatMap(decodeSquirrelInstallState));
+    const contents = yield* encodeSquirrelInstallState({ ...state, useUpdateBundleName: false });
+    yield* fileSystem
+      .writeFileString(tempPath, contents)
+      .pipe(
+        Effect.andThen(fileSystem.rename(tempPath, statePath)),
+        Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+      );
+  }).pipe(
+    Effect.catch((error) =>
+      logUpdaterWarning("Could not keep the installed macOS app name.", { errorTag: error._tag }),
+    ),
+  );
   const removeUpdateInProgressMarker = fileSystem
     .remove(updateInProgressMarkerPath, { force: true })
     .pipe(Effect.ignore);
@@ -1158,6 +1192,7 @@ export const make = Effect.gen(function* () {
             yield* handleUpdaterError(preparation.error.value);
             return { accepted: true, completed: false, failed: true };
           }
+          if (environment.platform === "darwin") yield* keepMacAppName;
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,

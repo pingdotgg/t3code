@@ -75,7 +75,6 @@ type Rows = {
   filters: { readonly node: ReactNode };
   issue: {
     readonly entry: EnvironmentIssueEntry;
-    readonly nowMs: number;
     readonly selected: boolean;
   };
   skeleton: { readonly index: number };
@@ -121,7 +120,6 @@ function IssueRow(props: Rows["issue"]) {
       scope={keyNamesScope ? entry.displayKey : entry.scope}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
       updatedAt={entry.updatedAt}
-      nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
       selected={props.selected}
@@ -175,9 +173,7 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => item.data.node,
-  issue: ({ item }) => (
-    <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
-  ),
+  issue: ({ item }) => <IssueRow entry={item.data.entry} selected={item.data.selected} />,
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -592,8 +588,7 @@ export function IssuesScreen() {
             left.data.entry.state.name === right.data.entry.state.name &&
             left.data.entry.title === right.data.entry.title &&
             left.data.entry.commentCount === right.data.entry.commentCount &&
-            left.data.entry.labels.length === right.data.entry.labels.length &&
-            Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
+            left.data.entry.labels.length === right.data.entry.labels.length,
         },
       }),
   );
@@ -614,7 +609,6 @@ export function IssuesScreen() {
 
   // The native List owns its rows outside React.
   useEffect(() => {
-    const nowMs = Date.now();
     rows.replaceData([
       { type: "filters" as const, key: "filters", data: { node: filtersNode } },
       ...model.notices.map((message) => ({
@@ -628,7 +622,6 @@ export function IssuesScreen() {
             key: rowKey(entry),
             data: {
               entry,
-              nowMs,
               selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
             },
           }))

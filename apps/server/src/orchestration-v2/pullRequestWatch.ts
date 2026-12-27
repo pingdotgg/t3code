@@ -90,12 +90,14 @@ const botLogin = (remark: PullRequestComment) =>
 
 /** Identifies the failed pre-merge checks in a CodeRabbit summary; null when it lists none. */
 function preMergeFailuresDigest(body: string): string | null {
-  const start = body.indexOf("Failed checks");
+  const start = body.indexOf("<!-- pre_merge_checks_walkthrough_start -->");
   if (start === -1) return null;
   const end = body.indexOf("<!-- pre_merge_checks_walkthrough_end -->", start);
-  return NodeCrypto.createHash("sha256")
-    .update(body.slice(start, end === -1 ? undefined : end))
-    .digest("base64url");
+  const section = body.slice(start, end === -1 ? undefined : end);
+  // The heading carries a count; a passed check's explanation can quote the bare words.
+  const failures = section.search(/Failed checks(?:: | \()\d/);
+  if (failures === -1) return null;
+  return NodeCrypto.createHash("sha256").update(section.slice(failures)).digest("base64url");
 }
 
 function isReviewAcknowledgement(
@@ -179,7 +181,7 @@ export function evaluatePullRequestWatch(
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
   const newlyAwaiting: PullRequestCheck[] = [];
-  // What passed before a hold is not news on the first read, or when an older version told of it.
+  // What passed before a hold is not news on the first read, or when an older version saw it.
   let passedEarlier = watch.headSha === null && held.length > 0;
   const failedBefore = failedChecks;
   const newlyFailed = failed.filter((check) => !failedBefore.includes(check.name));
@@ -204,8 +206,9 @@ export function evaluatePullRequestWatch(
       const key = approvalKey(check);
       if (awaitingNow.has(key)) continue;
       awaitingNow.add(key);
+      // v0.1.17 saved a bare run URL even when it silently recorded the initial hold.
       if (awaitingApproval.includes(workflowRunOf(key) ?? "")) passedEarlier = true;
-      else if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
+      if (!awaitingApproval.includes(key)) newlyAwaiting.push(check);
     }
 
     // Reads can omit a hold. Keep a run's until its jobs show up, and a check's until it has a

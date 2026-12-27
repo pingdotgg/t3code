@@ -1,6 +1,7 @@
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1574,7 +1575,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const { laptop, box, outDir, root } = yield* repos;
         yield* sh(laptop, ["checkout", "--quiet", "-b", "fix/staged"]);
         yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "staged content\n");
-        yield* sh(laptop, ["add", "app.ts"]);
+        yield* sh(laptop, ["add", "--chmod=+x", "app.ts"]);
         yield* fileSystem.writeFileString(path.join(laptop, "app.ts"), "unstaged content\n");
 
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "staged", outDir });
@@ -1594,6 +1595,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "unstaged content\n",
         );
         assert.equal(yield* sh(worktree, ["show", ":app.ts"]), "staged content");
+        assert.match(yield* sh(worktree, ["ls-tree", packed.snapshot, "app.ts"]), /^100755 /);
       }),
     ),
   );
@@ -1873,6 +1875,38 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         ]);
       }),
     ),
+  );
+
+  // `> NUL` in a POSIX shell on Windows creates a real file that Git cannot open.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "leaves files named NUL behind and carries the rest, from a subdirectory too",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { laptop, outDir } = yield* repos;
+          const packages = path.join(laptop, "packages");
+          yield* fileSystem.makeDirectory(packages);
+          yield* fileSystem.writeFileString(path.join(laptop, "new.ts"), "export {};\n");
+          yield* fileSystem.writeFileString(path.join(packages, "lib.ts"), "export {};\n");
+          for (const stray of [path.join(laptop, "NUL"), path.join(packages, "nul")]) {
+            // Only the extended path reaches a file with a device's name.
+            yield* Effect.acquireRelease(
+              fileSystem.writeFileString(`\\\\?\\${stray}`, "stray output\n"),
+              () => fileSystem.remove(`\\\\?\\${stray}`).pipe(Effect.orDie),
+            );
+          }
+
+          const packed = yield* handoff.pack({ cwd: packages, handoffId: "stray", outDir });
+
+          assert.equal(
+            yield* sh(laptop, ["ls-tree", "-r", "--name-only", packed.snapshot]),
+            "app.ts\nnew.ts\nold.ts\npackages/lib.ts",
+          );
+        }),
+      ),
   );
 
   it.effect("runs no repository hooks, and its undo keeps a branch someone moved since", () =>

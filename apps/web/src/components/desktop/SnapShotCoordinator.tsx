@@ -26,6 +26,11 @@ import {
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import type { ThreadRouteTarget } from "../../threadRoutes";
@@ -174,6 +179,21 @@ export async function deliverSnapShot(
   item: DesktopPendingSnapShot,
   resolveTarget: () => CaptureTarget,
 ): Promise<void> {
+  // The window is captured: what joins the draft while it is read and compressed goes behind it.
+  const addition = beginAttachmentAddition();
+  try {
+    await deliverSnapShotAddition(bridge, item, resolveTarget, addition);
+  } finally {
+    endAttachmentAddition(addition);
+  }
+}
+
+async function deliverSnapShotAddition(
+  bridge: DesktopBridge,
+  item: DesktopPendingSnapShot,
+  resolveTarget: () => CaptureTarget,
+  addition: AttachmentAddition,
+): Promise<void> {
   const m = await getMessages();
   const store = useComposerDraftStore.getState();
   updateSnapShotAnimationSource(item.id, item.source);
@@ -214,9 +234,9 @@ export async function deliverSnapShot(
     // Only question drafts may bypass addImage's thread-session gate.
     const added =
       questionAttachmentCount === null
-        ? store.addImage(target, image)
+        ? store.addImage(target, image, addition)
         : questionAttachmentCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-          store.addImages(target, [image]).includes(capture.id);
+          store.addImages(target, [image], { addition }).includes(capture.id);
     if (!added) throw new Error(m(msg("Remove an attachment, then try this capture again.")));
   }
   const persisted: PersistedComposerImageAttachment = {

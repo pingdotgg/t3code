@@ -85,7 +85,7 @@ const toolOk = (callId: string, type: string, args: Record<string, unknown>, val
     result: { status: "success", value },
   } as ToolCallPayload);
 
-const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: string) =>
+const toolErr = (callId: string, type: string, args: Record<string, unknown>, error: unknown) =>
   toolDelta("tool-call-completed", callId, {
     type,
     args,
@@ -415,6 +415,37 @@ describe("CursorAdapter", () => {
       });
       const { terminal } = yield* thread.turn("hi");
       assert.isTrue(cancelled, "the run repeated its answer until the SDK gave up");
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("[#65694] lets a run continue past consecutive server-side tool steps", () =>
+    Effect.gen(function* () {
+      let cancelled = false;
+      const { thread } = yield* openCursorHarness({
+        onSend: ({ emitDelta, agentId, runId }) =>
+          Effect.succeed({
+            agentId,
+            runId,
+            // Cursor runs web search and fetch on its side: it lists the requests but sends no
+            // tool-call updates for them.
+            wait: Effect.gen(function* () {
+              for (const [stepId, callCount] of [8, 8, 0].entries()) {
+                yield* emitDelta({ type: "step-started", stepId });
+                yield* emitDelta({ type: "text-delta", text: "Checking sources." });
+                yield* emitDelta({ type: "tool-requests-listed", callCount });
+                yield* emitDelta({ type: "step-completed", stepId, stepDurationMs: 1 });
+              }
+              yield* emitDelta({ type: "turn-ended" });
+              return cursorRunResult(cancelled ? "cancelled" : "finished", { id: runId });
+            }),
+            cancel: Effect.sync(() => {
+              cancelled = true;
+            }),
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.isFalse(cancelled, "the run was cancelled while it was still using web tools");
       assert.equal(terminal.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -1113,7 +1144,25 @@ describe("CursorAdapter", () => {
                 fileDiagnostics: [{ path: "src/clean.ts", diagnosticsCount: 0, diagnostics: [] }],
               },
             ),
-            toolErr("lints-failed", "readLints", { paths: ["src/a.ts"] }, "lint failed"),
+            toolErr(
+              "lints-failed",
+              "readLints",
+              { paths: ["src/a.ts"] },
+              { errorMessage: "lint failed" },
+            ),
+            toolErr("lints-odd", "readLints", { paths: ["b.ts"] }, { message: "failed", code: 7 }),
+            toolErr(
+              "shell-denied",
+              "shell",
+              { command: "git log" },
+              { command: "git log", error: "Not allowed in readonly mode.", isReadonly: true },
+            ),
+            toolErr(
+              "shell-timeout",
+              "shell",
+              { command: "sleep 9" },
+              { message: "Command timed out", command: "sleep 9", workingDirectory: "/repo" },
+            ),
             toolDelta("tool-call-started", "slow-shell", {
               type: "shell",
               args: { command: "slow-shell" },
@@ -1250,7 +1299,25 @@ describe("CursorAdapter", () => {
             status: "failed",
             results: [{ fileName: "src/a.ts", preview: "lint failed" }],
           },
+          {
+            pattern: "b.ts",
+            status: "failed",
+            results: [
+              {
+                fileName: "b.ts",
+                preview: JSON.stringify({ message: "failed", code: 7 }, null, 2),
+              },
+            ],
+          },
         ],
+      );
+      assert.deepEqual(
+        harness
+          .turnItems()
+          .flatMap((item) =>
+            item.type === "command_execution" && item.status === "failed" ? [item.output] : [],
+          ),
+        ["Not allowed in readonly mode.", "Command timed out"],
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -1555,7 +1622,7 @@ describe("CursorAdapter", () => {
               type: "edit",
               args: {},
             } as ToolCallPayload),
-            toolErr("edit-failed", "edit", {}, "path: Invalid input"),
+            toolErr("edit-failed", "edit", {}, { message: "path: Invalid input", path: "" }),
             toolErr("read-failed", "read", {}, "path: Invalid input"),
             toolOk("image-blank", "generateImage", { filePath: " " }, {}),
             toolOk("edit-none", "edit", {}, edited),
@@ -1601,6 +1668,10 @@ describe("CursorAdapter", () => {
           ["edit-real", "src/a.ts", "completed"],
         ],
       );
+      const failedEdit = harness
+        .turnItems()
+        .find((item) => item.type === "file_change" && item.status === "failed");
+      assert.propertyVal(failedEdit, "diffStr", "path: Invalid input");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
