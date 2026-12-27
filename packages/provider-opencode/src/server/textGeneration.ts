@@ -14,6 +14,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import { httpFailureDetail } from "./requestFailure.ts";
 
 const GENERATION_TIMEOUT = "3 minutes";
 
@@ -77,6 +78,7 @@ export class OpenCodeTextGenerationPromptResponseError extends Schema.TaggedErro
     ...openCodePromptErrorContext,
     providerErrorName: Schema.optional(Schema.String),
     statusCode: Schema.optional(Schema.Int),
+    responseBody: Schema.optional(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
@@ -88,26 +90,18 @@ export class OpenCodeTextGenerationPromptResponseError extends Schema.TaggedErro
 }
 
 function openCodePromptResponseErrorDetail(error: OpenCodeTextGenerationPromptResponseError) {
-  if (
-    error.providerErrorName === "ProviderAuthError" ||
-    error.statusCode === 401 ||
-    error.statusCode === 403
-  ) {
-    return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
+  switch (error.providerErrorName) {
+    case "ProviderAuthError":
+      return httpFailureDetail(401, undefined);
+    case "ContextOverflowError":
+      return "The prompt is too long for the selected model's context window.";
+    case "MessageAbortedError":
+      return "OpenCode stopped the generation.";
+    default:
+      return error.statusCode === undefined
+        ? "OpenCode could not generate the text."
+        : httpFailureDetail(error.statusCode, error.responseBody);
   }
-  if (error.statusCode === 429) {
-    return "The model provider's usage or rate limit was reached. Try again later.";
-  }
-  if (error.providerErrorName === "ContextOverflowError") {
-    return "The prompt is too long for the selected model's context window.";
-  }
-  if (error.providerErrorName === "MessageAbortedError") {
-    return "OpenCode stopped the generation.";
-  }
-  if (error.statusCode !== undefined) {
-    return `The model provider failed the request (HTTP ${error.statusCode}).`;
-  }
-  return "OpenCode could not generate the text.";
 }
 
 export class OpenCodeTextGenerationEmptyOutputError extends Schema.TaggedError<OpenCodeTextGenerationEmptyOutputError>()(
@@ -126,6 +120,7 @@ export class OpenCodeTextGenerationEmptyOutputError extends Schema.TaggedError<O
 interface OpenCodePromptFailure {
   readonly name?: string;
   readonly statusCode?: number;
+  readonly responseBody?: string;
 }
 
 interface OpenCodeTextPart {
@@ -147,6 +142,8 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
     "statusCode" in data && typeof data.statusCode === "number" && Number.isInteger(data.statusCode)
       ? data.statusCode
       : undefined;
+  const responseBody =
+    "responseBody" in data && typeof data.responseBody === "string" ? data.responseBody : undefined;
   const hasMessage =
     "message" in data && typeof data.message === "string" && data.message.trim().length > 0;
   if (!name && statusCode === undefined && !hasMessage) {
@@ -156,6 +153,7 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
   return {
     ...(name ? { name } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(responseBody !== undefined ? { responseBody } : {}),
   };
 }
 
@@ -312,6 +310,9 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             ...(promptFailure.name ? { providerErrorName: promptFailure.name } : {}),
             ...(promptFailure.statusCode !== undefined
               ? { statusCode: promptFailure.statusCode }
+              : {}),
+            ...(promptFailure.responseBody !== undefined
+              ? { responseBody: promptFailure.responseBody }
               : {}),
             cause: promptError,
           });
