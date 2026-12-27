@@ -31,7 +31,7 @@ import { environmentProjects } from "~/state/projects";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { environmentThreadShells } from "~/state/threads";
 import { act, fakeTimers, render } from "../../../test/render";
-import { sidebarProviderEntriesAtom } from "../sidebar/sidebarProviderEntries";
+import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { RecentThreadSwitcher } from "./RecentThreadSwitcher";
 import { readThreadVisits } from "./recentThreadVisitsStore";
 

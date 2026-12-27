@@ -96,7 +96,6 @@ import {
   captainCountsText,
   captainRowLine,
   captainRowStatus,
-  type CaptainWork,
   captainWork,
   type CaptainWorker,
   withCaptainRequests,
@@ -112,7 +111,6 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
 import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { sidebarProviderEntriesAtom } from "./sidebarProviderEntries";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -334,42 +332,6 @@ export function SidebarProviderStack(props: {
         );
       })}
       {current}
-    </span>
-  );
-}
-
-const CAPTAIN_PROVIDER_LIMIT = 3;
-
-/** The agents that run a captain's threads now, some of them on other machines. */
-function CaptainWorkProviders(props: {
-  providers: CaptainWork["providers"];
-  /** Shown while none of them is known, such as before their machine sent its list. */
-  children: ReactNode;
-}) {
-  const entriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const known = props.providers.flatMap(({ environmentId, providerInstanceId }) => {
-    const entries = entriesByEnvironment.get(environmentId);
-    const entry = entries?.get(providerInstanceId);
-    return entries === undefined || entry === undefined
-      ? []
-      : [{ key: `${environmentId}:${providerInstanceId}`, entries, entry }];
-  });
-  if (known.length === 0) return props.children;
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1">
-      {known.slice(0, CAPTAIN_PROVIDER_LIMIT).map(({ key, entries, entry }) => (
-        <ProviderInstanceIcon
-          key={key}
-          driverKind={entry.driverKind}
-          displayName={entry.displayName}
-          accentColor={entry.accentColor}
-          acpRegistryAgentId={entry.acpRegistryAgentId}
-          acpRegistryIconUrl={entry.acpRegistryIconUrl}
-          showBadge={shouldShowInstanceBadge(entry, entries.values())}
-          size="compact"
-          iconClassName="opacity-60"
-        />
-      ))}
     </span>
   );
 }
@@ -1096,7 +1058,6 @@ const CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
     rowToken("spacer"),
     rowToken("subagents"),
     rowToken("pullRequest"),
-    rowToken("agents"),
     rowToken("time"),
   ],
   hidden: [],
@@ -1739,18 +1700,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const branchName = checkoutThread.branch ? (
     <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
   ) : null;
-  const ownProviderIcon = (
+  const providerIcon = (
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
-  const providerIcon =
-    work.providers.length > 0 ? (
-      <CaptainWorkProviders providers={work.providers}>{ownProviderIcon}</CaptainWorkProviders>
-    ) : (
-      ownProviderIcon
-    );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
   const runningSubagents = thread.runningSubagentCount ?? 0;
   const subagentsLabel = gt`${plural(

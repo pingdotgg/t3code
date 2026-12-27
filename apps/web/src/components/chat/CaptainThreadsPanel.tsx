@@ -11,7 +11,10 @@ import {
   type CaptainRequest,
   type CaptainThreadGroup,
 } from "@t3tools/client-runtime/state/captain";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  formatSubagentDisplayTitle,
+  resolveSubagentMetadata,
+} from "@t3tools/client-runtime/state/subagent-display";
 import { promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
@@ -54,6 +57,7 @@ import {
   useQuietThreadProjection,
   useReopenedRemoteTasks,
 } from "~/state/entities";
+import { useEnvironmentProvidersIgnoringCheckedAt } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { useEnvironmentScope } from "~/state/session";
 import {
@@ -77,6 +81,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { AgentElapsed } from "./AgentElapsed";
 import { focusCaptainRequest } from "./CaptainRequests";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { THREAD_DETAILS_PANEL_ROW_CLASS } from "./threadDetailsPanelStyles";
 import { toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
 
@@ -132,6 +137,44 @@ function RowState({ group, row }: { group: CaptainThreadGroup; row: ThreadSubage
   }
 }
 
+/** The model a thread runs on, by the name its picker has. */
+function RowModel({
+  row,
+  environmentId,
+}: {
+  row: ThreadSubagentOverviewRow;
+  environmentId: ScopedThreadRef["environmentId"];
+}) {
+  const m = useMessages();
+  const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const { childShell, subagent } = row;
+  const selection = childShell?.modelSelection ?? subagent?.modelSelection;
+  const instanceId = selection?.instanceId ?? subagent?.providerInstanceId;
+  const remote = (row.rawSubagent ?? subagent)?.remoteChild?.environmentId;
+  const provider = providersByEnvironment
+    .get(remote ?? environmentId)
+    ?.find((candidate) => candidate.instanceId === instanceId);
+  const { modelLabel, modelSlug } = resolveSubagentMetadata(
+    { model: selection?.model ?? subagent?.model ?? null, provider },
+    m,
+  );
+  if (modelSlug === null) return null;
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+      {provider === undefined ? null : (
+        <ProviderInstanceIcon
+          driverKind={provider.driver}
+          displayName={provider.displayName ?? provider.driver}
+          acpRegistryIconUrl={provider.iconUrl}
+          showBadge={false}
+          iconClassName="size-3 opacity-60"
+        />
+      )}
+      <span className="truncate">{modelLabel}</span>
+    </span>
+  );
+}
+
 /** The pull request a thread works on. Opens beside the captain, so review needs no other thread. */
 function RowPullRequest({
   row,
@@ -166,7 +209,6 @@ function CaptainThreadButton(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly title: string;
   readonly captainRef: ScopedThreadRef;
-  readonly tall: boolean;
   readonly onShowRequest: (() => void) | undefined;
   readonly onOpen: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly onRemove: (() => void) | undefined;
@@ -204,7 +246,7 @@ function CaptainThreadButton(props: {
       className={cn(
         "flex cursor-pointer items-center outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default",
         THREAD_DETAILS_PANEL_ROW_CLASS,
-        props.tall && "h-auto items-start py-1.5",
+        "h-auto items-start py-1.5",
       )}
     >
       {props.children}
@@ -454,7 +496,6 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                         row={row}
                         title={title}
                         captainRef={threadRef}
-                        tall={Boolean(detail)}
                         onShowRequest={request && (() => showRequest(request))}
                         onOpen={open}
                         onRemove={removal(row)}
@@ -472,6 +513,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                           >
                             {title}
                           </span>
+                          <RowModel row={row} environmentId={environmentId} />
                           {detail ? (
                             <span
                               dir={textDirection(detail)}
