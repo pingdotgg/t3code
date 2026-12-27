@@ -218,6 +218,15 @@ export const steerError =
       cause,
     });
 
+export const rollbackError =
+  (cause: string) =>
+  (call: RollbackThreadCallView): ProviderAdapter.ProviderAdapterRollbackThreadError =>
+    new ProviderAdapter.ProviderAdapterRollbackThreadError({
+      driver: call.driver,
+      providerThreadId: call.providerThreadId,
+      cause,
+    });
+
 export const steerDeclined =
   () =>
   (call: SteerTurnCallView): ProviderAdapter.ProviderAdapterSteerDeclinedError =>
