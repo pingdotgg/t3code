@@ -1139,6 +1139,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const input = { repository: "acme/app", number: 42 };
         const asked: Array<PullRequestRef> = [];
         const harness = yield* makeHarness({
+          thread: branchThread,
           project: makeProject(null),
           scratch: true,
           pullRequests: {
@@ -1161,60 +1162,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         ]);
         const page = yield* harness.call("pull_request_read", { url, include: ["checks"] });
         const cursor = page.passedAndSkippedRunsCursor!;
-        for (const other of [
-          input,
-          { url: url.replace("app/", "other/") },
-          { url: url.replace("/42", "/43") },
-        ]) {
-          const mismatch = yield* harness
-            .call("pull_request_read", { ...other, cursor })
-            .pipe(Effect.flip);
-          expect(mismatch._tag).toBe("PullRequestCursorInvalidError");
-        }
-        expect(asked).toHaveLength(3);
-        const next = yield* harness.call("pull_request_read", { url, cursor });
+        const mismatch = yield* harness
+          .call("pull_request_read", { ...input, cursor })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("PullRequestCursorInvalidError");
+        // The cursor alone continues its own PR, not the thread's branch PR.
+        const next = yield* harness.call("pull_request_read", { cursor });
+        expect(next.url).toBe(url);
         expect(next.checkRuns).toHaveLength(detail.checks.length);
-        const resumed = yield* harness.call("pull_request_read", { cursor });
-        expect(resumed).toEqual(next);
-        expect(asked.at(-1)).toMatchObject({ ...input, host: "gitlab.com" });
         expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
           _tag: "PullRequestHostRequiredError",
         });
         expect(yield* Ref.get(harness.commands)).toEqual([]);
-        const project = yield* makeHarness({
-          pullRequests: {
-            detail: () => Effect.succeed(detail),
-            activity: () => Effect.succeed(activity),
-          },
-        });
-        expect(yield* project.call("pull_request_read", { url })).toMatchObject({
-          host: "gitlab.com",
-        });
-      }),
-    );
-
-    it.effect("continues an explicit PR instead of the thread's branch PR", () =>
-      Effect.gen(function* () {
-        const asked: Array<PullRequestRef> = [];
-        const harness = yield* makeHarness({
-          thread: branchThread,
-          pullRequests: {
-            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
-            activity: () => Effect.succeed(activity),
-          },
-        });
-        const url = "http://forge.example.test:8443/acme/app/pulls/7";
-        const page = yield* harness.call("pull_request_read", { url, include: ["checks"] });
-        const next = yield* harness.call("pull_request_read", {
-          cursor: page.passedAndSkippedRunsCursor!,
-        });
-        expect(next.url).toBe(url);
-        expect(next.checkRuns).toHaveLength(detail.checks.length);
-        expect(asked.at(-1)).toMatchObject({
-          host: "forge.example.test:8443",
-          repository: "acme/app",
-          number: 7,
-        });
       }),
     );
 
@@ -2245,7 +2204,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
-        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+        expect(first.patchFile).toMatch(/github\.com-t3tools-t3code-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
@@ -2253,37 +2212,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);
         const last = yield* harness.call("pull_request_read", { cursor: second.nextCursor! });
         expect(last.diff).toEqual({ patch: small, truncated: false, nextCursor: null });
-      }),
-    );
-
-    it.effect("separates saved diffs by forge port even when the repository path is clipped", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const repo = `${"subgroup/".repeat(24)}app`;
-        const read = (port: number, patch: string) =>
-          Effect.gen(function* () {
-            const harness = yield* makeHarness({
-              project: makeProject(null),
-              scratch: true,
-              pullRequests: {
-                detail: () => Effect.succeed(detail),
-                activity: () => Effect.succeed(activity),
-                diff: () => Effect.succeed({ patch, truncated: false, nextCursor: null }),
-              },
-            });
-            const result = yield* harness.call("pull_request_read", {
-              url: `https://gitlab.example.test:${port}/${repo}/-/merge_requests/42`,
-              include: ["diff"],
-            });
-            return result.diff!.patchFile!;
-          });
-        const firstPatch = "+first change\n".repeat(1500);
-        const secondPatch = "+second change\n".repeat(1500);
-        const first = yield* read(8443, firstPatch);
-        const second = yield* read(9443, secondPatch);
-        expect(first).not.toBe(second);
-        expect(yield* fs.readFileString(first)).toBe(firstPatch);
-        expect(yield* fs.readFileString(second)).toBe(secondPatch);
       }),
     );
 

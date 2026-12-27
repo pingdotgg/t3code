@@ -1,4 +1,3 @@
-import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import type { PullRequestOmittedFileStat } from "@t3tools/contracts/pullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { parseDiffFilePaths } from "@t3tools/source-control-core/server/diffFileRevisions";
@@ -47,26 +46,23 @@ export function patchFiles(
   return lines.join("\n");
 }
 
+/** The head commit is in the name, so a patch saved before a push cannot pass for the current one. */
 export const patchFileName = (input: {
   readonly target: ResolvedTarget;
   readonly headSha: string | null;
   readonly cursor: string | undefined;
-}) => {
-  const { host, url, repository, number } = input.target;
-  // Some providers omit the web port from host. Keep the key outside the clipped label.
-  const origin = URL.parse(url)?.origin;
-  const key = canonicalJsonDigest([host, origin, repository, number, input.headSha, input.cursor]);
-  const maxLabelLength = 200 - key.length - 1;
-  const label = [
-    repository,
-    number,
+}) =>
+  `${[
+    // A GitLab target's `host` has no port, and another port is another server.
+    URL.parse(input.target.url)?.host ?? input.target.host,
+    input.target.repository,
+    input.target.number,
     input.headSha?.slice(0, 12) ?? "unknown-head",
     ...(input.cursor === undefined ? [] : ["from", input.cursor]),
   ]
     .join("-")
-    .replace(/[^\w.-]+/g, "-");
-  return `${key}-${label.slice(-maxLabelLength)}.patch`;
-};
+    .replace(/[^\w.-]+/g, "-")
+    .slice(-200)}.patch`;
 
 const removeOldPatches = Effect.fn("PullRequestsToolkit.removeOldPatches")(function* (dir: string) {
   const fs = yield* FileSystem.FileSystem;

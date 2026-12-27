@@ -606,12 +606,11 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
-export const ThreadPullRequestInput = Schema.Struct({
+const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   number: BranchDefaultNumber,
   repository: Schema.optional(TrimmedNonEmptyString),
 });
-export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
 
 const ThreadPullRequestReadInput = Schema.Struct({
   ...ThreadPullRequestInput.fields,

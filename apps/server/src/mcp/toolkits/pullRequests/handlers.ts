@@ -127,7 +127,6 @@ const ReadCursor = Schema.Union([
 ]);
 type ReadCursor = typeof ReadCursor.Type;
 
-type ReadRef = PullRequestRef & ThreadPullRequestKey;
 const ReadCursorJson = Schema.fromJsonString(
   Schema.Struct({
     target: Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
@@ -868,7 +867,7 @@ const make = Effect.gen(function* () {
         access === "read" ? managedFolders.isScratchProject(project.id) : Effect.succeed(false),
       );
     }
-    const ref: ReadRef = {
+    const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
       repository: target.repository,
@@ -1422,7 +1421,7 @@ const make = Effect.gen(function* () {
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
         const requested = continuation && !namesPullRequest(input) ? continuation.target : input;
         const { thread, project, target, ref } = yield* locate(requested, "read");
-        if (continuation && !threadPullRequestKeysEqual(continuation.target, ref)) {
+        if (continuation && !threadPullRequestKeysEqual(continuation.target, target)) {
           return yield* new PullRequestCursorInvalidError({});
         }
         const cursor = continuation?.page;
