@@ -95,35 +95,13 @@ export const pendingThreadCreationOutcomesAtom = Atom.make<
   Readonly<Record<string, PendingThreadCreationOutcome>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:outcomes"));
 
-const dispatchedCreationMessageIds = new Set<MessageId>();
-
 /** How many local deletions hold each creation; delivery waits while any does. */
 export const cancellingCreationMessageIdsAtom = Atom.make<
   Readonly<Partial<Record<MessageId, number>>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:pending-thread-creation:cancelling"));
 
-/** Tracks creation messages whose `startTurn` command has been dispatched to the server. */
-export function markPendingThreadCreationDispatched(messageId: MessageId): void {
-  dispatchedCreationMessageIds.add(messageId);
-}
-
-export function clearPendingThreadCreationDispatched(messageId: MessageId): void {
-  dispatchedCreationMessageIds.delete(messageId);
-}
-
-export function prunePendingThreadCreationDispatched(
-  queuedMessageIds: ReadonlySet<MessageId>,
-): void {
-  for (const messageId of dispatchedCreationMessageIds) {
-    if (!queuedMessageIds.has(messageId)) {
-      dispatchedCreationMessageIds.delete(messageId);
-    }
-  }
-}
-
-export function isPendingThreadCreationDispatched(messageId: MessageId): boolean {
-  return dispatchedCreationMessageIds.has(messageId);
-}
+/** Creations whose `startTurn` is on the wire, so only the server can say what became of them. */
+export const startingCreationMessageIds = new Set<MessageId>();
 
 export function markPendingThreadCreationCancelling(messageId: MessageId): void {
   const current = appAtomRegistry.get(cancellingCreationMessageIdsAtom);

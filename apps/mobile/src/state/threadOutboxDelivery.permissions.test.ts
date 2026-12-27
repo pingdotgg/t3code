@@ -188,7 +188,6 @@ import {
   cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationCancelling,
   isPendingThreadCreationCancelling,
-  isPendingThreadCreationDispatched,
   markPendingThreadCreationCancelling,
   pendingThreadCreationOutcomesAtom,
 } from "./pending-thread-creation";
@@ -571,8 +570,6 @@ describe("queued task launches", () => {
     });
     await runDrain();
     expect(remaining()).toHaveLength(1);
-    // The server may have the thread, so deleting it must go there.
-    expect(isPendingThreadCreationDispatched(queued.messageId)).toBe(true);
     appAtomRegistry.set(state.threadShells, [state.thread, { ...state.thread, id: "new-thread" }]);
   }
 

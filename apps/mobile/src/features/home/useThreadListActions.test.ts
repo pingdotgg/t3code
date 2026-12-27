@@ -45,6 +45,7 @@ const state = vi.hoisted(() => ({
   removedOutboxMessages: [] as string[],
   onOutboxRemoved: undefined as (() => void) | undefined,
   outboxRemoveError: null as Error | null,
+  serverThreadIds: [] as string[],
 }));
 
 vi.mock("gt-react-native", async (importOriginal) => {
@@ -127,7 +128,7 @@ vi.mock("../../state/atom-registry", async () => {
   };
   // Real atoms such as composerDraftsAtom go to a real registry; strings are stubbed state.
   return {
-    appAtomRegistry: {
+    appAtomRegistry: Object.assign(Object.create(registry) as typeof registry, {
       get: (atom: unknown) =>
         typeof atom === "string"
           ? stub.get(atom)
@@ -136,15 +137,24 @@ vi.mock("../../state/atom-registry", async () => {
         typeof atom === "string"
           ? stub.set(atom, value as boolean)
           : registry.set(atom as Parameters<typeof registry.set>[0], value),
-      subscribe: (atom: unknown, listener: (value: unknown) => void) =>
-        registry.subscribe(atom as Parameters<typeof registry.subscribe>[0], listener),
-    },
+    }),
   };
 });
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
+vi.mock("../../state/orchestration", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    orchestrationEnvironment: {
+      threadLinkMetadata: () =>
+        Atom.make(() =>
+          AsyncResult.success(Object.fromEntries(state.serverThreadIds.map((id) => [id, {}]))),
+        ),
+    },
+  };
+});
 vi.mock("../../state/thread-outbox-removal", () => ({
   removeThreadOutboxMessage: async (message: {
     readonly environmentId: string;
@@ -235,10 +245,9 @@ vi.mock("../../state/threads", () => ({
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
-  clearPendingThreadCreationDispatched,
   isPendingThreadCreationCancelling,
-  markPendingThreadCreationDispatched,
   pendingThreadCreationOutcomesAtom,
+  startingCreationMessageIds,
 } from "../../state/pending-thread-creation";
 import { threadOutboxManager, type QueuedThreadMessage } from "../../state/thread-outbox";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
@@ -296,6 +305,7 @@ beforeEach(() => {
   state.removedOutboxMessages = [];
   state.onOutboxRemoved = undefined;
   state.outboxRemoveError = null;
+  state.serverThreadIds = [];
   appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, {});
   appAtomRegistry.set(pendingThreadCreationOutcomesAtom, {});
 });
@@ -918,7 +928,7 @@ describe("local launching thread deletion", () => {
     };
   }
 
-  it("removes an undispatched local launching thread from the outbox without calling server delete", async () => {
+  it("removes a launching thread the server does not have without calling server delete", async () => {
     const threadId = ThreadId.make("stuck-launch");
     const creation = makeQueuedCreation({
       environmentId: otherEnvironmentId,
@@ -980,7 +990,7 @@ describe("local launching thread deletion", () => {
     expect(appAtomRegistry.get(composerDraftsAtom)[key]).toBeUndefined();
   });
 
-  it("falls through to server delete if the thread lands on the server or dispatches before confirm", async () => {
+  it("deletes on the server when the launch is sent before confirm", async () => {
     const threadId = ThreadId.make("raced-launch");
     const creation = makeQueuedCreation({
       threadId,
@@ -995,7 +1005,7 @@ describe("local launching thread deletion", () => {
     expect(dialog?.onConfirm).toBeTypeOf("function");
 
     // Simulate startTurn dispatching before the user taps Delete.
-    markPendingThreadCreationDispatched(creation.messageId);
+    startingCreationMessageIds.add(creation.messageId);
     try {
       const deleted = new Promise<void>((resolve) => (state.onArchivedRefresh = resolve));
       dialog!.onConfirm();
@@ -1006,9 +1016,48 @@ describe("local launching thread deletion", () => {
         expect.objectContaining({ action: "delete", input: { threadId } }),
       ]);
     } finally {
-      clearPendingThreadCreationDispatched(creation.messageId);
+      startingCreationMessageIds.delete(creation.messageId);
     }
   });
+
+  it.each([
+    ["deletes", false, []],
+    ["keeps the launch when it cannot delete", true, ["restored-creation"]],
+  ])(
+    "%s an archived server thread that a restored launch already created",
+    async (_label, refused, stillQueued) => {
+      const threadId = ThreadId.make("restored-launch");
+      const creation = makeQueuedCreation({
+        threadId,
+        messageId: MessageId.make("restored-creation"),
+      });
+      const key = `${primaryEnvironmentId}:${threadId}`;
+      appAtomRegistry.set(threadOutboxManager.queuedMessagesByThreadKeyAtom, { [key]: [creation] });
+      // The thread list leaves archived threads out, so only the lookup finds it.
+      state.serverThreadIds = [threadId];
+      if (refused) state.failedAction = "delete";
+
+      const settled = Promise.withResolvers<ReadonlySet<string>>();
+      useThreadListActions().confirmDeleteThreads(
+        [makeThread({ id: threadId, title: "Restored" })],
+        undefined,
+        settled.resolve,
+      );
+      state.dialogs.at(-1)!.onConfirm();
+      const deletedKeys = await settled.promise;
+
+      expect(state.requests).toEqual([
+        expect.objectContaining({ action: "delete", input: { threadId } }),
+      ]);
+      expect([...deletedKeys]).toEqual(refused ? [] : [key]);
+      expect(
+        (appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)[key] ?? []).map(
+          (message) => message.messageId,
+        ),
+      ).toEqual(stillQueued);
+      expect(isPendingThreadCreationCancelling(creation.messageId)).toBe(false);
+    },
+  );
 
   it("handles bulk delete mixing a local launching thread and a server thread", async () => {
     const actions = useThreadListActions();

@@ -56,10 +56,9 @@ import {
   cancellingCreationMessageIdsAtom,
   clearPendingThreadCreationOutcome,
   isPendingThreadCreationCancelling,
-  markPendingThreadCreationDispatched,
   pendingThreadCreationOutcomesAtom,
-  prunePendingThreadCreationDispatched,
   recordPendingThreadCreationOutcome,
+  startingCreationMessageIds,
 } from "./pending-thread-creation";
 import { orchestrationEnvironment } from "./orchestration";
 import { environmentProjects } from "./projects";
@@ -1269,7 +1268,7 @@ export function createThreadOutboxDelivery(): {
     }
     if (isPendingThreadCreationCancelling(persistedMessage.messageId)) return;
     launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
-    markPendingThreadCreationDispatched(persistedMessage.messageId);
+    startingCreationMessageIds.add(persistedMessage.messageId);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput(
@@ -1314,7 +1313,11 @@ export function createThreadOutboxDelivery(): {
         },
         m,
       ),
-    });
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => startingCreationMessageIds.delete(persistedMessage.messageId)),
+      ),
+    );
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn", m);
     if (failure?.action === "retry") {
@@ -1650,7 +1653,6 @@ export function createThreadOutboxDelivery(): {
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
     }
-    prunePendingThreadCreationDispatched(queuedMessageIds);
     for (const [messageId, release] of familyMounts) {
       if (!queuedMessageIds.has(messageId)) {
         release();
