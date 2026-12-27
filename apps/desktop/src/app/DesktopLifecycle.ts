@@ -344,15 +344,16 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
       // A failed start or an update already decided to exit.
       const exiting = yield* Ref.get(state.quitting);
       const work = exiting ? DesktopState.NO_AGENT_WORK : yield* readAgentWork;
+      // A signal or the end of the session took over during the lookup.
+      if (quit.phase !== "counting") return;
       const onOpen = () => {
         if (quit.phase !== "counting" || Ref.getUnsafe(state.quitting)) return false;
         quit.phase = "asking";
         return true;
       };
-      const answer =
-        work.working > 0 || work.unknown
-          ? yield* quitUi.ask(work.unknown ? 0 : work.working, onOpen)
-          : "stop";
+      const answer = DesktopState.agentsMayWork(work)
+        ? yield* quitUi.ask(work.unknown ? 0 : work.working, onOpen)
+        : "stop";
       // Another quit request, a signal or an update took over meanwhile.
       if (quit.phase !== "counting" && quit.phase !== "asking") return;
       if (answer === "stop") {

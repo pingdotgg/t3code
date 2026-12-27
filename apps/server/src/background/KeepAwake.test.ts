@@ -339,6 +339,13 @@ it.effect("an agent with an open request works until everything in it is quiet",
       "sign-in-and-command": [
         { tasks: [signIn, { kind: "command", taskId: "tests", awaited: true }] },
       ],
+      "background-command-beside-an-approval": [
+        {
+          run: "running",
+          asks: "here",
+          tasks: [{ kind: "command", taskId: "tests", awaited: true }],
+        },
+      ],
       "busy-beside-a-subagent-that-asks": [
         { changed: recent, run: "running", asks: "subagent", subagent: "with-thread" },
         {},

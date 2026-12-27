@@ -31,6 +31,9 @@ export const NO_AGENT_WORK: AgentWork = {
   unknown: false,
 };
 
+/** Whether quitting now could cut off an agent, so the app must ask first. */
+export const agentsMayWork = ({ working, unknown }: AgentWork) => working > 0 || unknown;
+
 export class DesktopState extends Context.Service<
   DesktopState,
   {

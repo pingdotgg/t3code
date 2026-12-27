@@ -549,10 +549,9 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
-  /** Whether quitting now could cut off an agent, so the quit dialog will open. */
   const agentsMayWork = Ref.get(desktopState.agentWork).pipe(
     Effect.flatten,
-    Effect.map(({ working, unknown }) => working > 0 || unknown),
+    Effect.map(DesktopState.agentsMayWork),
   );
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();

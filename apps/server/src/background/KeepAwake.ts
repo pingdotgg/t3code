@@ -237,6 +237,7 @@ export const hasActiveWork = Effect.gen(function* () {
 /**
  * How many agents work without a person, and how many wait on one. Providers do not record which
  * part of an agent a request holds up, so one with an open request works until all of it is quiet.
+ * A background command it waits for already runs, so no request holds that up.
  */
 export const agentWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -253,9 +254,10 @@ export const agentWork = Effect.gen(function* () {
         AND owner.archived_at IS NULL
     ),
     -- Each active thread with every thread above it. A subagent writes, and can ask, in its own.
-    active(thread_id, owner_id, waits) AS (
-      SELECT thread_id, thread_id, waits FROM (
-        SELECT run.thread_id, run.status = 'waiting' AS waits
+    -- held: -1 no request can hold it up, 0 one might, 1 it waits on a person.
+    active(thread_id, owner_id, held) AS (
+      SELECT thread_id, thread_id, held FROM (
+        SELECT run.thread_id, run.status = 'waiting' AS held
         FROM orchestration_v2_projection_runs AS run
           INDEXED BY orchestration_v2_projection_runs_recovery_idx
         JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
@@ -277,7 +279,10 @@ export const agentWork = Effect.gen(function* () {
         UNION
         SELECT child_thread_id, 0 FROM subagent WHERE child_thread_id IS NOT NULL
         UNION
-        SELECT provider_thread.thread_id, json_extract(task.value, '$.needsUserAction') IS 1
+        SELECT provider_thread.thread_id, CASE
+          WHEN json_extract(task.value, '$.needsUserAction') = 1 THEN 1
+          WHEN json_extract(task.value, '$.kind') = 'command' THEN -1
+          ELSE 0 END
         FROM orchestration_v2_projection_provider_threads AS provider_thread
           INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx,
           json_each(provider_thread.payload_json, '$.pendingBackgroundTasks') AS task
@@ -288,31 +293,33 @@ export const agentWork = Effect.gen(function* () {
             OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
       )
       UNION
-      SELECT active.thread_id, parent.thread_id, active.waits
+      SELECT active.thread_id, parent.thread_id, active.held
       FROM active JOIN orchestration_v2_projection_subagents AS parent
         ON parent.child_thread_id = active.owner_id AND parent.origin = 'provider_native'
     )
     SELECT COUNT(*) FILTER (WHERE works) AS working,
       COUNT(*) FILTER (WHERE NOT works) AS "needsInput"
     FROM (
-      SELECT NOT MIN(active.waits) AND (MAX(part.updated_at) > ${quietSince} OR NOT MAX(
-        EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runtime_requests
-          WHERE thread_id = part.thread_id AND status = 'pending'
-            AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
-            -- An agent goes on after a question that is answered with a message.
-            AND CASE WHEN json_valid(payload_json)
-                THEN json_extract(payload_json, '$.responseCapability.type') END IS NOT 'message'
-        ) OR EXISTS (
-          -- A run that ended can leave its secret request open.
-          SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
-            INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-          JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
-          WHERE secret.thread_id = part.thread_id
-            -- The first IN term must match the partial index.
-            AND secret.status IN ('pending', 'running', 'waiting')
-            AND secret.type = 'secret_request' AND secret.status = 'waiting'
-            AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+      SELECT MIN(active.held) < 0 OR (MIN(active.held) = 0 AND (
+        MAX(part.updated_at) > ${quietSince} OR NOT MAX(
+          EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests
+            WHERE thread_id = part.thread_id AND status = 'pending'
+              AND kind NOT IN ('dynamic_tool_call', 'auth_refresh')
+              -- An agent goes on after a question that is answered with a message.
+              AND CASE WHEN json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.responseCapability.type') END IS NOT 'message'
+          ) OR EXISTS (
+            -- A run that ended can leave its secret request open.
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS secret
+              INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
+            JOIN orchestration_v2_projection_runs AS run ON run.run_id = secret.run_id
+            WHERE secret.thread_id = part.thread_id
+              -- The first IN term must match the partial index.
+              AND secret.status IN ('pending', 'running', 'waiting')
+              AND secret.type = 'secret_request' AND secret.status = 'waiting'
+              AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+          )
         )
       )) AS works
       FROM active

@@ -427,10 +427,13 @@ export const layer = Layer.effect(
     );
     yield* Ref.set(
       agentWork,
-      // Closing the window and the quit it leads to both ask, and a hung backend must hold up only one.
+      // Closing the window and the quit it leads to both ask, and a hung backend must hold up only
+      // one. An idle answer is never reused, because an agent can start right after it.
       yield* readAgentWork(list, configuration.currentBootstrapToken.pipe(Effect.orDie)).pipe(
         Effect.provideService(HttpClient.HttpClient, yield* HttpClient.HttpClient),
-        Effect.cachedWithTTL("1 second"),
+        Effect.cachedWithTTL((exit) =>
+          Exit.isSuccess(exit) && exit.value.unknown ? "1 second" : 0,
+        ),
       ),
     );
 
