@@ -1,4 +1,4 @@
-import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
@@ -6,6 +6,29 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveUsageAccess, unansweredUsageAccessRequests } from "./usageAccess.ts";
 
 describe("resolveUsageAccess", () => {
+  it("ignores a cached diagnostics grant until the environment reconnects", () => {
+    const cached = {
+      session: { authenticated: true, scopes: [AuthDiagnosticsReadScope] },
+      hasSessionError: false,
+    } as const;
+
+    expect(resolveUsageAccess({ ...cached, connectionPhase: "offline" })).toEqual({
+      canReadDiagnostics: false,
+      isPending: false,
+      error: "This environment is not connected.",
+    });
+    expect(resolveUsageAccess({ ...cached, connectionPhase: "reconnecting" })).toEqual({
+      canReadDiagnostics: false,
+      isPending: true,
+      error: null,
+    });
+    expect(resolveUsageAccess({ ...cached, connectionPhase: "connected" })).toEqual({
+      canReadDiagnostics: true,
+      isPending: false,
+      error: null,
+    });
+  });
+
   it.each(["offline"] as const)(
     "reports %s connections without a session instead of keeping totals pending",
     (connectionPhase) => {
