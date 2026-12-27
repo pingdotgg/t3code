@@ -220,6 +220,25 @@ const msgList = (data: ReadonlyArray<unknown>, q: Record<string, unknown> = {}) 
     { sessionID: SESSION, order: "desc", limit: "1", ...q },
     { data, cursor: {} },
   );
+const noteHistoryStart = out("message.list", {
+  sessionID: SESSION,
+  type: "compaction",
+  order: "desc",
+  limit: "1",
+});
+/** What the first turn with app notes reads after a session is loaded. */
+const noteHistorySeq = (
+  compactions: ReadonlyArray<unknown> = [],
+  users: ReadonlyArray<unknown> = [],
+) => [
+  noteHistoryStart,
+  reply("message.list", { data: compactions, cursor: {} }),
+  ...req(
+    "message.list",
+    { sessionID: SESSION, type: "user", order: "desc", limit: "200" },
+    { data: users, cursor: {} },
+  ),
+];
 const promptSeq = (text = "<any>", id?: string, sid = SESSION) =>
   reqData(
     "session.prompt",
@@ -394,14 +413,15 @@ const withInstructions = (
       typeof e.frame === "object" &&
       e.frame !== null &&
       "type" in e.frame &&
-      [
-        "session.prompt",
-        "session.command",
-        "session.compact",
-        "command.list",
-        "skill.list",
-        "rpc.call",
-      ].includes(String(e.frame.type)),
+      (e === noteHistoryStart ||
+        [
+          "session.prompt",
+          "session.command",
+          "session.compact",
+          "command.list",
+          "skill.list",
+          "rpc.call",
+        ].includes(String(e.frame.type))),
   );
   const after = entries.findLastIndex(
     (e, i) =>
@@ -2083,6 +2103,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const prompts: Array<unknown> = [];
       const { thread } = yield* openResumed(
         [
+          ...noteHistorySeq(),
           ...promptSeq(),
           execStart(),
           ...steerSeq(STEER_ID, "follow up"),
@@ -2131,18 +2152,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #67355
-  it.effect("does not repeat an MCP app note after the idle thread is unloaded", () =>
+  it.effect.each([
+    { history: "still holds it", compactedAt: undefined, repeated: false },
+    { history: "was compacted meanwhile", compactedAt: 3, repeated: true },
+    { history: "was compacted before it", compactedAt: 1, repeated: false },
+  ])("repeats an MCP app note after an idle unload only if needed: $history", (input) =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
       const run = [...promptSeq(), execStart(), execOk()];
       const { harness, thread, session } = yield* openResumed(
         [
+          ...noteHistorySeq(),
           ...run,
           ...run,
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
           ...openRequests(),
           ...activeSeq(),
           ...instructionsPut(SESSION),
+          ...noteHistorySeq(
+            input.compactedAt === undefined
+              ? []
+              : [
+                  {
+                    id: "msg_compaction",
+                    type: "compaction",
+                    status: "completed",
+                    reason: "manual",
+                    summary: "",
+                    recent: "",
+                    time: { created: input.compactedAt },
+                  },
+                ],
+            [
+              {
+                id: PROMPT_ID,
+                type: "user",
+                text: "<external_mcp_app_item-1>The user picked BLUE</external_mcp_app_item-1>\n\none",
+                time: { created: 2 },
+              },
+            ],
+          ),
           ...run,
         ],
         { onPrompt: (input) => prompts.push(input) },
@@ -2159,7 +2208,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
       assert.deepEqual(
         prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
-        [true, false, false],
+        [true, false, input.repeated],
       );
     }),
   );

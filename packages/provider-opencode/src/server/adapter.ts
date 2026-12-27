@@ -98,11 +98,10 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  appNotesInHistory,
   appNotesText,
   recordAppNotes,
-  storedAppNotes,
   unseenAppNotes,
-  withDeliveredAppNotes,
   type AppNotes,
   type DeliveredAppNotes,
 } from "./appNotes.ts";
@@ -600,6 +599,8 @@ interface OpenCodeThreadState {
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
   inheritedPermission: PermissionRuleset;
   readonly deliveredAppNotes: DeliveredAppNotes;
+  /** Whether `deliveredAppNotes` covers the history from before this session was opened. */
+  appNotesRead: boolean;
 }
 
 interface OpenCodeRequestOwner {
@@ -1594,23 +1595,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             patch: Partial<OrchestrationV2ProviderThread>,
           ) {
             const updatedAt = yield* DateTime.now;
-            state.providerThread = withDeliveredAppNotes(
-              state.nativeSessionId,
-              { ...state.providerThread, ...patch, updatedAt },
-              state.deliveredAppNotes,
-            );
+            state.providerThread = { ...state.providerThread, ...patch, updatedAt };
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: OPENCODE_PROVIDER,
               providerThread: state.providerThread,
             });
           });
-
-        const forgetAppNotes = Effect.fnUntraced(function* (state: OpenCodeThreadState) {
-          if (state.deliveredAppNotes.size === 0) return;
-          state.deliveredAppNotes.clear();
-          yield* updateProviderThread(state, {});
-        });
 
         const itemOrdinal = (turn: ActiveOpenCodeTurn, nativeItemId: string): number => {
           const existing = turn.itemOrdinals.get(nativeItemId);
@@ -2100,6 +2091,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               permission: childPermission,
               inheritedPermission: parentRules,
               deliveredAppNotes: new Map(),
+              appNotesRead: false,
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3594,7 +3586,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (hasConnected) {
                 for (const state of threads.values()) {
                   // The gap may have hidden a compaction.
-                  yield* forgetAppNotes(state);
+                  state.deliveredAppNotes.clear();
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3606,7 +3598,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
-              if (state !== undefined) yield* forgetAppNotes(state);
+              state?.deliveredAppNotes.clear();
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -3932,11 +3924,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         ): OpenCodeThreadState => {
           const existing = threads.get(nativeSession.id);
           if (existing !== undefined) {
-            existing.providerThread = withDeliveredAppNotes(
-              nativeSession.id,
-              providerThread,
-              existing.deliveredAppNotes,
-            );
+            existing.providerThread = providerThread;
             if (appThread !== null) existing.appThread = appThread;
             if (nativeSession.permission !== undefined)
               existing.permission = nativeSession.permission;
@@ -3959,7 +3947,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
-            deliveredAppNotes: storedAppNotes(nativeSession.id, providerThread),
+            deliveredAppNotes: new Map(),
+            // The next prompt drops the messages a pending revert still lists, so their notes are resent.
+            appNotesRead: nativeSession.revert !== undefined,
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -3993,6 +3983,32 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (child.parentSubagent?.parentState === target) pending.push(child);
             }
           }
+        });
+
+        // OpenCode's history is the only record that outlives the process and shows compactions made elsewhere.
+        const readAppNotes = Effect.fn("OpencodeAdapter.readAppNotes")(function* (
+          state: OpenCodeThreadState,
+          notes: AppNotes | undefined,
+        ) {
+          if (state.appNotesRead || notes === undefined || notes.length === 0) return;
+          const params = { sessionID: state.nativeSessionId, limit: 100 };
+          yield* sdkCall("session.messages", params, (signal) =>
+            client.session.messages(params, { signal }),
+          ).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.map((response) => {
+              const messages = unwrapData("session.messages", response);
+              const texts = messages
+                .slice(messages.findLastIndex(isOpenCodeCompaction) + 1)
+                .filter(({ info }) => info.role === "user")
+                .flatMap(({ parts }) =>
+                  parts.flatMap((part) => (part.type === "text" ? part.text : [])),
+                );
+              recordAppNotes(state.deliveredAppNotes, appNotesInHistory(notes, texts.toReversed()));
+            }),
+            Effect.ignore({ log: true }),
+          );
+          state.appNotesRead = true;
         });
 
         const resolvePromptParts = Effect.fnUntraced(function* (
@@ -4165,6 +4181,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             : undefined;
           if (!command) {
             yield* onPromptOffer;
+            yield* readAppNotes(state, appContext);
             const appNotes = unseenAppNotes(appContext, state.deliveredAppNotes);
             const prompt =
               appNotes.length === 0
@@ -4185,11 +4202,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 return client.session.promptAsync(prompt, { signal });
               }),
             );
-            if (sent && appNotes.length > 0) {
-              recordAppNotes(state.deliveredAppNotes, appNotes);
-              // Stored with the thread, since an idle session's process closes.
-              yield* updateProviderThread(state, {});
-            }
+            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
             return;
           }
           if (bareCommand === undefined) {
@@ -4918,7 +4931,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       status: created.status,
                       updatedAt: created.updatedAt,
                     };
-              registerThread(nativeSession, providerThread, null).permission = permission;
+              const state = registerThread(nativeSession, providerThread, null);
+              state.permission = permission;
+              state.appNotesRead = true;
               return providerThread;
             },
             (effect, threadInput) =>
@@ -4967,7 +4982,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (threadInput.runtimePolicy !== undefined) {
                 yield* applyPermissionRules(state, threadInput.runtimePolicy);
               }
-              return state.providerThread;
+              return providerThread;
             },
             (effect, threadInput) =>
               effect.pipe(
