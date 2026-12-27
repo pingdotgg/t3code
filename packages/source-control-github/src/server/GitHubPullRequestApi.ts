@@ -2645,7 +2645,9 @@ export const make = Effect.gen(function* () {
       return {
         ...summary,
         checksState: detail.checksState,
-        ...(checksOnlyWait(detail.checks) ? { checksWaiting: true as const } : {}),
+        ...(detail.checksState === "pending" && checksOnlyWait(detail.checks)
+          ? { checksWaiting: true as const }
+          : {}),
       };
     },
     (effect, input) =>
