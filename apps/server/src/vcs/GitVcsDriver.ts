@@ -3146,6 +3146,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       { concurrency: 32 },
     )).flat();
     const since = capturedAt === undefined ? Infinity : DateTime.toEpochMillis(capturedAt);
+    // Inside an older link too: the full restore goes through that one to undo the turn's edits.
     for (const { folder, birthtime } of links) {
       if (Option.exists(birthtime, (madeAt) => madeAt.getTime() >= since)) {
         // Forced: a link inside one already removed is no longer there.
@@ -3606,36 +3607,46 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         !(yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)))
       ) {
         const cleanDirs = prepared.cleanDryRunDirs;
+        const diffTree = (...format: ReadonlyArray<string>) => [
+          "-c",
+          "core.quotePath=true",
+          "-c",
+          "diff.relative=false",
+          "diff-tree",
+          "-r",
+          "--raw",
+          "--no-renames",
+          ...format,
+          currentTree,
+          prepared.targetTreeOid,
+          "--",
+          ...scope,
+        ];
         const diff =
           currentTree === prepared.targetTreeOid
             ? undefined
             : yield* execute({
                 operation,
                 cwd: input.cwd,
-                args: [
-                  "-c",
-                  "diff.relative=false",
-                  "diff-tree",
-                  "-r",
-                  "-z",
-                  "--raw",
-                  "--no-renames",
-                  currentTree,
-                  prepared.targetTreeOid,
-                  "--",
-                  ...scope,
-                ],
+                args: diffTree("-z"),
                 maxOutputBytes: TARGETED_RESTORE_MAX_OUTPUT_BYTES,
                 outputMode: "truncate",
               });
-        const changedFolders = prepared.rewritePaths.map((entryPath) => path.dirname(entryPath));
-        const fields = (diff?.stdout ?? "").split("\0");
-        // A list cut short can end inside a path; a whole one has another field after it.
-        for (let index = 0; index + 2 < fields.length; index += 2) {
-          const entryPath = fields[index + 1]!;
-          // Git sees no file at a link to another repository, or to a folder of ignored files.
-          const mayBeLink = /^:(?:000000|160000) /.test(fields[index]!);
-          changedFolders.push(mayBeLink ? entryPath : path.dirname(entryPath));
+        const changedFolders = new Set(prepared.rewritePaths.map((entry) => path.dirname(entry)));
+        // Git sees no file at a link to another repository, or to a folder of ignored files.
+        const noteChange = (header: string, entry: string) =>
+          changedFolders.add(/^:(?:000000|160000) /.test(header) ? entry : path.dirname(entry));
+        if (diff?.stdoutTruncated) {
+          // Too long to plan with, but the full restore must not go through a link either.
+          yield* streamLines(operation, input.cwd, diffTree(), (line) => {
+            const tab = line.indexOf("\t");
+            if (tab !== -1) noteChange(line, unquoteGitPatchPath(line.slice(tab + 1)));
+          });
+        } else {
+          const fields = (diff?.stdout ?? "").split("\0");
+          for (let index = 0; index + 1 < fields.length; index += 2) {
+            noteChange(fields[index]!, fields[index + 1]!);
+          }
         }
         const linked = yield* removeNewLinks(input, prepared.topLevel, changedFolders).pipe(
           Effect.mapError(
