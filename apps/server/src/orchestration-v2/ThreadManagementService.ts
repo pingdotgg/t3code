@@ -1359,6 +1359,8 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         monitorNotificationsOnly: true,
         runtimeRequestStatuses: ["pending"],
+        omitSettledSubagents: true,
+        providerThreadsWithPendingBackgroundTasksOnly: true,
       },
     );
   // Remote follow-ups can wait on different runs of one thread, and an update rechecks them all.
