@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import { readDeviceDetail, readIosKeyboardLayout, runDeviceAction } from "./DeviceActions.ts";
 import type { DeviceHostReady } from "./DeviceHost.ts";
 
 type Call = { command: string; args: ReadonlyArray<string>; stdin?: string };
@@ -122,6 +122,79 @@ describe("readDeviceDetail", () => {
         liquidGlass: "tinted",
         colorFilter: "grayscale",
       });
+    }),
+  );
+
+  const list = (...items: Array<string>) =>
+    `(\n${items.map((item) => `    "${item}",\n`).join("")})\n`;
+  const inputModes: Record<string, unknown> = {
+    en: {
+      UIKeyboardDefaultLanguageInputModes: { en: ["en_US"], en_GB: ["en_GB"] },
+      UIKeyboardSupportedInputModes: {
+        en_US: { HWLayouts: ["US"] },
+        en_GB: { HWLayouts: ["British"] },
+      },
+    },
+    fr: {
+      UIKeyboardDefaultLanguageInputModes: { fr: ["fr_FR"] },
+      UIKeyboardSupportedInputModes: { fr_FR: { Hardware: { Layout: "French" } } },
+    },
+  };
+
+  it.effect.each([
+    { name: "a French language with no keyboard list", languages: list("fr-FR"), layout: "French" },
+    { name: "an English language in France", languages: list("en-FR", "fr-FR"), layout: "US" },
+    { name: "a British English language", languages: list("en-GB"), layout: "British" },
+    {
+      name: "a keyboard list that iOS ignores",
+      languages: list("en-FR"),
+      keyboards: list("fr_FR@sw=AZERTY;hw=Automatic"),
+      layout: "US",
+    },
+    {
+      name: "a French keyboard first in the list",
+      languages: list("en-FR"),
+      expanded: true,
+      keyboards: list("fr_FR@sw=AZERTY;hw=Automatic", "en_US@sw=QWERTY;hw=Automatic"),
+      layout: "French",
+    },
+    {
+      name: "a French keyboard with a US hardware layout",
+      languages: list("fr-FR"),
+      expanded: true,
+      keyboards: list("fr_FR@sw=AZERTY;hw=US"),
+      layout: "US",
+    },
+    {
+      name: "a current keyboard before the first keyboard in the list",
+      languages: list("ru-RU"),
+      expanded: true,
+      keyboards: list("ru_RU@sw=Russian;hw=Russian"),
+      current: list("en_US@sw=QWERTY;hw=Automatic", "ru_RU@sw=Russian;hw=Russian"),
+      layout: "US",
+    },
+    { name: "a language whose keyboards cannot be read", languages: list("de-DE"), layout: null },
+  ])("reads the iOS hardware keyboard layout for $name", (simulator) =>
+    Effect.gen(function* () {
+      const { ready } = makeReady((call) => {
+        const key = call.args.join(" ");
+        if (key.endsWith("-g AppleKeyboardsExpanded") && simulator.expanded)
+          return { stdout: "1\n" };
+        if (key.endsWith("-g AppleKeyboards") && simulator.keyboards) {
+          return { stdout: simulator.keyboards };
+        }
+        if (key.endsWith("KeyboardsCurrentAndNext") && simulator.current) {
+          return { stdout: simulator.current };
+        }
+        if (key.endsWith("-g AppleLanguages")) return { stdout: simulator.languages };
+        if (key === "simctl getenv SIM-1 SIMULATOR_ROOT") return { stdout: "/runtime\n" };
+        const language =
+          call.command === "plutil" ? call.args.at(-1)?.match(/InputMode_(\w+)/)?.[1] : undefined;
+        if (language && inputModes[language])
+          return { stdout: JSON.stringify(inputModes[language]) };
+        return { code: 1 };
+      });
+      expect(yield* readIosKeyboardLayout(ready.run, udid)).toBe(simulator.layout);
     }),
   );
 

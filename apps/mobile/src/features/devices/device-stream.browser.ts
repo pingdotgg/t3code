@@ -186,8 +186,10 @@ export function start(configuration: DeviceStreamConfiguration) {
   frame.addEventListener("lostpointercapture", endTouch);
   frame.addEventListener("keydown", (event) => {
     if (!inputConnected) return;
-    event.preventDefault();
-    client.sendKey(event, "down");
+    if (client.sendKey(event, "down")) event.preventDefault();
+  });
+  frame.addEventListener("keypress", (event) => {
+    if (client.sendKey(event, "press")) event.preventDefault();
   });
   frame.addEventListener("keyup", (event) => client.sendKey(event, "up"));
   window.addEventListener("pagehide", stop, { once: true });

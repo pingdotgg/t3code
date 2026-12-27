@@ -1,0 +1,143 @@
+import type { KeyboardLayout, LayoutKey } from "./keyboardLayout.ts";
+
+const CONTROL = 0xe0;
+const SHIFT = 0xe1;
+const OPTION = 0xe2;
+const COMMAND = 0xe3;
+const RIGHT_SIDE = 4;
+
+export const isModifierUsage = (usage: number | null): usage is number =>
+  usage !== null && usage >= CONTROL;
+
+const isAltGraph = (event: KeyboardEvent) => event.getModifierState("AltGraph");
+
+/** Whether the modifiers make a shortcut. AltGr, which can report Ctrl, and Option type text. */
+export const isKeyChord = (event: KeyboardEvent) =>
+  !isAltGraph(event) &&
+  (event.ctrlKey || event.metaKey || (event.altKey && /^[a-z0-9]$/i.test(event.key)));
+
+const heldModifierFlags = (event: KeyboardEvent) =>
+  [
+    [CONTROL, event.ctrlKey && !isAltGraph(event)],
+    [SHIFT, event.shiftKey],
+    [OPTION, event.altKey || isAltGraph(event)],
+    [COMMAND, event.metaKey],
+  ] as const;
+
+/** The keys for the event's character, or an empty list when its own position is the best match. */
+const characterKeys = (
+  event: KeyboardEvent,
+  character: string,
+  layout: KeyboardLayout,
+): ReadonlyArray<LayoutKey> => {
+  // The keypad types the same digits everywhere, but its decimal key is a comma on some layouts.
+  if (event.code.startsWith("Numpad") && character !== ",") return [];
+  if (!isKeyChord(event)) return layout.keysFor(character);
+  // Shortcuts name digits by position: AZERTY reports Ctrl+1 as Ctrl+"&".
+  if (event.code.startsWith("Digit")) return [];
+  const isLetter = /^[a-z]$/i.test(character);
+  const keys = layout.keysFor(isLetter ? character.toLowerCase() : character);
+  return keys.filter((key) => isLetter || (!key.option && key.shift === event.shiftKey));
+};
+
+/** Turns browser key events into the HID key presses of the simulator's hardware keyboard. */
+export function createIosKeyboard(
+  send: (type: "down" | "up", usage: number) => void,
+  isOpen: () => boolean,
+) {
+  const held = new Set<number>();
+  const pressed = new Map<string, number>();
+  // Differs from what the user holds while a character needs other modifiers on the simulator's
+  // layout, or while input is closed.
+  const down = new Set<number>();
+
+  const press = (usage: number) => {
+    down.add(usage);
+    send("down", usage);
+  };
+  const release = (usage: number) => {
+    down.delete(usage);
+    send("up", usage);
+  };
+  const setModifiers = (wanted: ReadonlySet<number>) => {
+    if (!isOpen()) return;
+    for (const usage of down) if (isModifierUsage(usage) && !wanted.has(usage)) release(usage);
+    for (const usage of wanted) if (!down.has(usage)) press(usage);
+  };
+  const releaseUnpressed = () => {
+    if (!isOpen()) return;
+    const wanted = new Set(pressed.values());
+    for (const usage of down) if (!isModifierUsage(usage) && !wanted.has(usage)) release(usage);
+  };
+  // A modifier's own events can be missing, for example when it went down before the panel had
+  // focus, so every key press brings the held modifiers in line with its flags.
+  const syncHeld = (event: KeyboardEvent) => {
+    for (const [left, isHeld] of heldModifierFlags(event)) {
+      const right = left + RIGHT_SIDE;
+      if (!isHeld) {
+        held.delete(left);
+        held.delete(right);
+      } else if (!held.has(left) && !held.has(right)) held.add(left);
+    }
+  };
+  const modifiersFor = (key: LayoutKey) => {
+    const sides = (left: number) => {
+      const current = [left, left + RIGHT_SIDE].filter((usage) => held.has(usage));
+      return current.length > 0 ? current : [left];
+    };
+    return new Set([...(key.shift ? sides(SHIFT) : []), ...(key.option ? sides(OPTION) : [])]);
+  };
+
+  return {
+    /** `layout` is null when keys must go by position. */
+    keyDown: (
+      event: KeyboardEvent,
+      usage: number | null,
+      character: string,
+      layout: KeyboardLayout | null,
+    ) => {
+      if (isModifierUsage(usage)) {
+        held.add(usage);
+        setModifiers(held);
+        return;
+      }
+      if (!isOpen()) return;
+      syncHeld(event);
+      const keys = layout === null ? [] : characterKeys(event, character, layout);
+      const chord = isKeyChord(event);
+      const strokes =
+        keys.length > 0
+          ? keys.map((key) => ({ usage: key.usage, modifiers: chord ? held : modifiersFor(key) }))
+          : usage === null
+            ? []
+            : [{ usage, modifiers: held }];
+      // macOS browsers fire no keyup for a key pressed while Cmd is held.
+      const isHeldDown = strokes.length === 1 && !event.metaKey;
+      for (const stroke of strokes) {
+        if (isHeldDown) pressed.set(event.code, stroke.usage);
+        releaseUnpressed();
+        setModifiers(stroke.modifiers);
+        press(stroke.usage);
+        if (!isHeldDown) release(stroke.usage);
+      }
+      if (!isHeldDown) setModifiers(held);
+    },
+    keyUp: (event: KeyboardEvent, usage: number | null) => {
+      if (isModifierUsage(usage)) {
+        held.delete(usage);
+        const left = usage >= CONTROL + RIGHT_SIDE ? usage - RIGHT_SIDE : usage;
+        const other = usage === left ? left + RIGHT_SIDE : left;
+        const flags = new Map<number, boolean>(heldModifierFlags(event));
+        if (!flags.get(left)) held.delete(other);
+      } else pressed.delete(event.code);
+      releaseUnpressed();
+      setModifiers(held);
+    },
+    /** Releases what went up while input was closed. */
+    reopen: () => {
+      pressed.clear();
+      for (const usage of down) release(usage);
+      setModifiers(held);
+    },
+  };
+}

@@ -39,6 +39,13 @@ const NO_AX_ATOM = Atom.make(AsyncResult.initial<ReadonlyArray<DeviceAxElement>,
 );
 const CONTROLS_RAIL_WIDTH = 56;
 
+// Firefox on Linux reports a dead key's accent only as text typed into an editable element.
+const NEEDS_TEXT_FIELD = /Linux.*Firefox\//.test(navigator.userAgent);
+
+/** Whether a key event is for the device rather than for a control drawn over it. */
+const isDeviceKeyEvent = (event: React.SyntheticEvent<HTMLElement>) =>
+  event.target === event.currentTarget || event.target instanceof HTMLTextAreaElement;
+
 function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
   if (!screen) return platform === "ios" ? 9 / 19.5 : 9 / 20;
   const landscape =
@@ -187,6 +194,9 @@ export function DeviceStreamView(props: {
     return observeResize(element, update);
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
+  const textFieldRef = useRef<HTMLTextAreaElement>(null);
+  const screenLabel =
+    props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`;
 
   const rotation = screenRotation(props.platform, screen);
 
@@ -334,15 +344,18 @@ export function DeviceStreamView(props: {
           "relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-[inherit] outline-none",
           // Overlay so the ring paints above the stream canvas.
           "after:pointer-events-none after:absolute after:inset-0 after:z-10 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",
+          "has-[>textarea:focus-visible]:after:ring-2 has-[>textarea:focus-visible]:after:ring-inset has-[>textarea:focus-visible]:after:ring-ring",
           controlsInset && "pr-14",
         )}
-        tabIndex={0}
+        tabIndex={NEEDS_TEXT_FIELD ? -1 : 0}
         role="application"
-        aria-label={
-          props.platform === "ios" ? gt`iOS Simulator screen` : gt`Android Emulator screen`
-        }
+        aria-label={screenLabel}
+        onFocus={(event) => {
+          if (event.target === event.currentTarget)
+            textFieldRef.current?.focus({ focusVisible: false });
+        }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget || !client || !inputState.connected) return;
+          if (!isDeviceKeyEvent(event) || !client || !inputState.connected) return;
           if (event.metaKey && !["r", "R"].includes(event.key)) return;
           // Let browser paste chords fire the paste event.
           if (
@@ -351,19 +364,36 @@ export function DeviceStreamView(props: {
           ) {
             return;
           }
-          event.preventDefault();
-          client.sendKey(event.nativeEvent, "down");
+          if (client.sendKey(event.nativeEvent, "down")) event.preventDefault();
+        }}
+        onKeyPress={(event) => {
+          if (!isDeviceKeyEvent(event)) return;
+          if (client?.sendKey(event.nativeEvent, "press")) event.preventDefault();
         }}
         onPaste={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (!isDeviceKeyEvent(event)) return;
           event.preventDefault();
           client?.sendText(event.clipboardData.getData("text/plain"));
         }}
         onKeyUp={(event) => {
-          if (event.target !== event.currentTarget) return;
+          if (!isDeviceKeyEvent(event)) return;
           client?.sendKey(event.nativeEvent, "up");
         }}
       >
+        {NEEDS_TEXT_FIELD ? (
+          <textarea
+            ref={textFieldRef}
+            aria-label={screenLabel}
+            inputMode="none"
+            className="pointer-events-none absolute size-px resize-none opacity-0 [ime-mode:disabled]"
+            onInput={(event) => {
+              const { isComposing, inputType, data } = event.nativeEvent as InputEvent;
+              if (isComposing) return;
+              if (inputType === "insertText" && data) client?.sendAccentedText(data);
+              event.currentTarget.value = "";
+            }}
+          />
+        ) : null}
         <div
           className={cn("relative select-none", showPhone && "invisible pointer-events-none")}
           style={{ width: frame.width, height: frame.height }}

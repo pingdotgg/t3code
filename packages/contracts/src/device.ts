@@ -410,6 +410,28 @@ export const DeviceSettings = Schema.Struct({
 });
 export type DeviceSettings = typeof DeviceSettings.Type;
 
+/** What the keys of a hardware keyboard layout type. */
+export const DeviceKeyboardKeys = Schema.Struct({
+  /**
+   * One string each for no modifier, Shift, Option, and Option+Shift. Each has one character per
+   * key, in HID usage order: letters, digits, punctuation, then the extra ISO key. A space is a
+   * key that types nothing or is a dead key.
+   */
+  levels: Schema.Array(Schema.String),
+  /** By index into the joined levels: each base character, followed by its accented character. */
+  deadKeys: Schema.Record(Schema.String, Schema.String),
+});
+export type DeviceKeyboardKeys = typeof DeviceKeyboardKeys.Type;
+
+/** An iOS simulator's hardware keyboard layout. */
+export const DeviceKeyboardLayout = Schema.Struct({
+  /** Null when the host cannot tell. */
+  layout: Schema.NullOr(Schema.String),
+  /** Null when the layout's keys are not known. */
+  keys: Schema.NullOr(DeviceKeyboardKeys),
+});
+export type DeviceKeyboardLayout = typeof DeviceKeyboardLayout.Type;
+
 export const DeviceForegroundApp = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),

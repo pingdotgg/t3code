@@ -95,7 +95,14 @@ const makeTestDeviceHost = (input: {
           return VALID_PNG;
         }),
     },
-    run: () => unexpected,
+    run: (_command, args) =>
+      Effect.succeed(
+        args.includes("AppleKeyboardsExpanded")
+          ? { stdout: "1\n", stderr: "", code: 0 }
+          : args.includes("AppleKeyboards")
+            ? { stdout: '(\n    "fr_FR@sw=AZERTY;hw=French"\n)\n', stderr: "", code: 0 }
+            : { stdout: "", stderr: "", code: 1 },
+      ),
     helpers: { serveSimAxSettings: null, serveSimCli: null },
     ...(input.upstream ? { upstream: input.upstream } : {}),
   };
@@ -448,6 +455,33 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
       );
       expect(requests).toEqual([]);
       expect(screenshots).toEqual([{ hostId: "pool", deviceId: "udid-1" }]);
+    }),
+  );
+
+  it.effect("answers a simulator's keyboard layout itself", () =>
+    Effect.gen(function* () {
+      const { handler, issueBearer, requests } = yield* makeProxyFixture();
+      const session = yield* issueBearer([AuthOrchestrationReadScope]);
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://t3.test/api/device-hub/keyboard-layout?device=udid-1&hostId=pool", {
+            headers: { authorization: `Bearer ${session.token}` },
+          }),
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(yield* Effect.promise(() => response.json())).toMatchObject({
+        layout: "French",
+        keys: {
+          levels: [
+            expect.stringMatching(/^qbcdefghijkl,nop/),
+            expect.any(String),
+            expect.any(String),
+            expect.any(String),
+          ],
+        },
+      });
+      expect(requests).toEqual([]);
     }),
   );
 
