@@ -1128,12 +1128,14 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
           ...activeSeq({}),
           ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "reconnected"),
+          ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
+          ...shellOut("tick\n", 14, 14, { id: shellID, cursor: "9" }),
           ...req(
             "shell.get",
             { id: shellID },
             dirResp(shellInfo(shellID, { status: "exited", exit: 0 })),
           ),
-          ...shellOut("final\n", 15, 15, { id: shellID, cursor: "9" }),
+          ...shellOut("final\n", 20, 20, { id: shellID, cursor: "14" }),
         ],
         { version: "2.2.1", replayGate: gate },
       );
@@ -1144,6 +1146,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const seen = new Set(harness.events());
       gate.release("reconnected");
       yield* TestClock.adjust("2 seconds");
+      yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "tick\n");
+      assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
+      yield* TestClock.adjust("2 seconds");
       yield* harness.awaitEventOf(
         "provider_thread.updated",
         (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
@@ -1151,7 +1156,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
       assert.deepInclude(
         harness.turnItems().findLast((item) => item.type === "command_execution"),
-        { status: "completed", exitCode: 0, output: "retained\nfinal\n" },
+        { status: "completed", exitCode: 0, output: "retained\ntick\nfinal\n" },
       );
     }),
   );
@@ -1622,7 +1627,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     ),
                     ...ids.map((id) => out("shell.get", { id })),
                     ...ids.map((id) => reply("shell.get", dirResp(shellInfo(id)))),
-                    ...ids.flatMap(zOut),
+                    ...ids.map((id) => out("shell.output", { id })),
+                    ...ids.map(() =>
+                      reply(
+                        "shell.output",
+                        dirResp({ output: "", cursor: 0, size: 0, truncated: false }),
+                      ),
+                    ),
                     ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "polled"),
                   ]
                 : ids.flatMap((id) => [

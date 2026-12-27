@@ -2481,6 +2481,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       id: string,
       shell: TrackedShell,
       info: Shell.Info | undefined,
+      delta: string,
+      fromStart: boolean,
     ) {
       if (info === undefined) {
         shellInfo.delete(id);
@@ -2490,8 +2492,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       shell.startedAt = DateTime.makeUnsafe(info.time.started);
-      const fromStart = shell.cursor === 0;
-      const delta = yield* readShellDelta(id, info.status !== "running");
       shell.running = info.status === "running";
       if (!shell.running) {
         if (shellInfo.has(id)) shellInfo.set(id, { ...info, directory: shell.directory });
@@ -2594,7 +2594,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         for (const [id, shell] of shells) {
           if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
           yield* Effect.gen(function* () {
-            yield* applyShellStatus(id, shell, yield* findShell(id, shell));
+            const info = yield* findShell(id, shell);
+            const fromStart = shell.cursor === 0;
+            const delta =
+              info === undefined ? "" : yield* readShellDelta(id, info.status !== "running");
+            yield* applyShellStatus(id, shell, info, delta, fromStart);
           }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
@@ -5255,41 +5259,55 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Effect.forEach(
         snapshots,
         (snapshot) =>
-          snapshot.shell.statusUnconfirmed === true
-            ? findShell(snapshot.id, snapshot.shell).pipe(
-                Effect.flatMap((info) =>
-                  lock.withPermit(
-                    Effect.gen(function* () {
-                      const { id, shell } = snapshot;
-                      if (shells.get(id) !== shell || !shell.running || shell.stopping === true)
-                        return;
-                      yield* applyShellStatus(id, shell, info);
-                      yield* syncRosterAncestors(shell.state);
-                    }),
-                  ),
-                ),
-                Effect.ignore({ log: true }),
-              )
-            : fetchShellOutput(snapshot.id, snapshot).pipe(
-                Effect.flatMap((next) =>
-                  lock.withPermit(
-                    Effect.gen(function* () {
-                      const shell = shells.get(snapshot.id);
-                      // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
-                      if (
-                        shell !== snapshot.shell ||
-                        !shell.running ||
-                        shell.cursor !== snapshot.cursor
-                      )
-                        return;
-                      const delta = commitShellOutput(shell, next);
-                      if (needsOutputRow(shell)) yield* emitShell(snapshot.id, "running");
-                      yield* emitShellOutputDelta(snapshot.id, delta, snapshot.cursor === 0);
-                    }),
-                  ),
-                ),
-                Effect.ignore({ log: true }),
-              ),
+          Effect.gen(function* () {
+            const { id, shell } = snapshot;
+            // Stop waits for the lock, so every request finishes before taking it.
+            const checked =
+              shell.statusUnconfirmed === true
+                ? yield* findShell(id, shell).pipe(
+                    Effect.tapCause((cause) =>
+                      Effect.logDebug("Could not read OpenCode shell status.", cause),
+                    ),
+                    Effect.option,
+                  )
+                : Option.none();
+            const info = Option.getOrUndefined(checked);
+            const next =
+              Option.isSome(checked) && info === undefined
+                ? Option.none()
+                : yield* fetchShellOutput(
+                    id,
+                    snapshot,
+                    info !== undefined && info.status !== "running",
+                  ).pipe(
+                    Effect.tapCause((cause) =>
+                      Effect.logDebug("Could not read OpenCode shell output.", cause),
+                    ),
+                    Effect.option,
+                  );
+            if (Option.isNone(checked) && Option.isNone(next)) return;
+            yield* lock.withPermit(
+              Effect.gen(function* () {
+                // An exit, Stop, or recovery may have consumed this cursor while the request was in flight.
+                if (
+                  shells.get(id) !== shell ||
+                  !shell.running ||
+                  shell.stopping === true ||
+                  shell.cursor !== snapshot.cursor
+                )
+                  return;
+                const fromStart = snapshot.cursor === 0;
+                const delta = Option.isSome(next) ? commitShellOutput(shell, next.value) : "";
+                if (Option.isSome(checked)) {
+                  yield* applyShellStatus(id, shell, info, delta, fromStart);
+                  yield* syncRosterAncestors(shell.state);
+                  return;
+                }
+                if (needsOutputRow(shell)) yield* emitShell(id, "running");
+                yield* emitShellOutputDelta(id, delta, fromStart);
+              }),
+            );
+          }).pipe(Effect.ignore({ log: true })),
         { concurrency: 4, discard: true },
       );
     }).pipe(Effect.repeat(Schedule.spaced("2 seconds")), Effect.forkScoped);
