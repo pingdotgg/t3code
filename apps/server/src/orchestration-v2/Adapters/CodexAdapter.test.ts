@@ -5725,6 +5725,129 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  const openAwaitedCommandHarness = Effect.fn("CodexAdapter.test.openAwaitedCommandHarness")(
+    function* (scenario: string, processId: string | null) {
+      const released = yield* Deferred.make<void>();
+      const opened = yield* openCodexHarness({
+        scenario,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitCommand({
+                threadId,
+                turnId,
+                id: "bg-cmd",
+                command: BG_COMMAND,
+                processId,
+                status: "inProgress",
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              yield* controller.schedule(
+                Deferred.await(released).pipe(
+                  Effect.andThen(
+                    controller.emitCommand({
+                      threadId,
+                      turnId,
+                      id: "bg-cmd",
+                      command: BG_COMMAND,
+                      processId,
+                      status: "completed",
+                      aggregatedOutput: "CODEX_BG_WAKE_DONE\n",
+                    }),
+                  ),
+                ),
+              );
+            }),
+          // Codex lists each terminal's session id with the item that started it.
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/backgroundTerminals/list"
+              ? Effect.succeed({
+                  data: [{ processId: "4242", itemId: "bg-cmd", command: BG_COMMAND }],
+                  nextCursor: null,
+                })
+              : fallback(),
+        },
+      });
+      const { harness } = opened;
+      const seen = new Set(harness.eventsOf("provider_thread.updated"));
+      const nextRoster = Effect.fn("CodexAdapter.test.nextRoster")(function* () {
+        const next = yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => !seen.has(event) && event.providerThread.pendingBackgroundTasks !== undefined,
+        );
+        seen.add(next);
+        return next.providerThread.pendingBackgroundTasks ?? [];
+      });
+      const mark = (taskIds: ReadonlyArray<string>, awaited = true, needsUserAction?: boolean) =>
+        harness.session.awaitBackgroundTasks!({
+          providerThread: opened.thread.currentProviderThread(),
+          taskIds,
+          awaited,
+          ...(needsUserAction === undefined ? {} : { needsUserAction }),
+        });
+      return { ...opened, released, nextRoster, mark };
+    },
+  );
+
+  it.effect("lists a command the agent marks awaited until it ends", () =>
+    Effect.gen(function* () {
+      const { thread, released, nextRoster, mark, harness } = yield* openAwaitedCommandHarness(
+        "codex-bg-awaited-roster",
+        "4242",
+      );
+      const { turn } = yield* thread.turn("Start bg.");
+
+      // The agent names the terminal by the session id Codex showed it.
+      assert.deepEqual(yield* mark(["4242", "9999"], true, true), { matched: ["4242"] });
+      assert.deepEqual(yield* nextRoster(), [
+        {
+          taskId: "bg-cmd",
+          kind: "command",
+          command: BG_COMMAND,
+          description: BG_COMMAND,
+          runId: turn.runId,
+          awaited: true,
+          needsUserAction: true,
+        },
+      ]);
+      assert.deepEqual(yield* mark(["bg-cmd"]), { matched: ["bg-cmd"] });
+      assert.deepEqual(
+        (yield* nextRoster()).map((task) => [task.taskId, task.needsUserAction]),
+        [["bg-cmd", undefined]],
+      );
+      assert.deepEqual(yield* mark(["4242"], false), { matched: ["4242"] });
+      assert.deepEqual(yield* nextRoster(), []);
+      assert.deepEqual(yield* mark(["bg-cmd"]), { matched: ["bg-cmd"] });
+      assert.lengthOf(yield* nextRoster(), 1);
+
+      yield* Deferred.succeed(released, undefined);
+      assert.deepEqual(yield* nextRoster(), []);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      assert.deepEqual(yield* mark(["4242"]), { matched: [] });
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("resolves the session id of a command Codex started without one", () =>
+    Effect.gen(function* () {
+      // A command that waited on approval starts with no processId.
+      const { thread, released, nextRoster, mark } = yield* openAwaitedCommandHarness(
+        "codex-bg-awaited-approved",
+        null,
+      );
+      yield* thread.turn("Start bg.");
+      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
+      assert.deepEqual(
+        (yield* nextRoster()).map((task) => task.taskId),
+        ["bg-cmd"],
+      );
+      yield* Deferred.succeed(released, undefined);
+      assert.deepEqual(yield* nextRoster(), []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("settles a command Codex never completed once its terminal is gone", () =>
     Effect.gen(function* () {
       const {
