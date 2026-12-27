@@ -523,13 +523,17 @@ export const make = Effect.gen(function* () {
           return opened;
         });
         const { prepared, session } = yield* Effect.gen(function* () {
+          // Counts as not opened until it does, so an interruption at any point is remembered.
+          if (address !== null && headerDpopToken !== undefined) {
+            ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+          }
           const opened = yield* open(first).pipe(Scope.provide(firstScope));
           return yield* opened.session.ready.pipe(
-            Effect.onExit(
-              Effect.fnUntraced(function* () {
-                if (headerDpopToken === undefined || address === null) return;
-                if (yield* opened.session.socketOpened) return;
-                ticketAddresses.set(address, yield* Clock.monotonicTimeNanos);
+            Effect.onExit(() =>
+              Effect.map(opened.session.socketOpened, (didOpen) => {
+                if (didOpen && address !== null && headerDpopToken !== undefined) {
+                  ticketAddresses.delete(address);
+                }
               }),
             ),
             Effect.as(opened),
