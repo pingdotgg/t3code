@@ -1,5 +1,9 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { repositoryLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import {
+  hasServerNativeName,
+  repositoryLabel,
+  type ScopedProjectRef,
+} from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import type { ServerConfig } from "@t3tools/contracts/server";
@@ -10,7 +14,7 @@ import { scopeProject } from "./models.ts";
 import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
-import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
+import { repliedServerPathsAtom, startsLikeServerPath } from "./repositoryServerPaths.ts";
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
@@ -126,15 +130,28 @@ export function createEnvironmentProjectAtoms(input: {
     return Atom.make((get) => {
       const serverPaths = new Map(get(repliedServerPathsAtom(environmentId)));
       for (const { repositoryIdentity: identity } of get(environmentProjectsAtom(environmentId))) {
-        if (identity?.serverPath) {
-          serverPaths.set(identity.canonicalKey.split("/")[0]!, identity.serverPath);
+        if (!identity?.serverPath) continue;
+        const host = identity.canonicalKey.split("/")[0]!;
+        serverPaths.set(host, identity.serverPath);
+        // An SSH checkout in a group called like the path: its name is not a web name.
+        const name = identity.displayName;
+        if (
+          name &&
+          hasServerNativeName(identity) &&
+          startsLikeServerPath(name, identity.serverPath)
+        ) {
+          serverPaths.set(`${host}/${name.toLowerCase()}`, identity.serverPath);
         }
       }
       const next = [...serverPaths].flat();
       if (!arrayElementsEqual(previousServerPaths, next)) {
         previousServerPaths = next;
-        previousLabel = (host, repository) =>
-          repositoryLabel(repository, serverPaths.get(host?.toLowerCase() ?? ""));
+        previousLabel = (host, repository) => {
+          const key = host?.toLowerCase() ?? "";
+          return serverPaths.has(`${key}/${repository.toLowerCase()}`)
+            ? repository
+            : repositoryLabel(repository, serverPaths.get(key));
+        };
       }
       return previousLabel;
     }).pipe(Atom.withLabel(`environment-repository-label:${environmentId}`));

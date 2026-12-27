@@ -364,21 +364,15 @@ type TimelineItem =
   | { kind: "event"; at: number; event: IssueEvent };
 
 function LinkedPullRequestRow({
-  environmentId,
   link,
-  host,
   scope,
   onSelect,
 }: {
-  environmentId: EnvironmentId;
   link: IssueLinkedPullRequest;
-  host: string;
   /** The issue's own repository, left off a pull request that lives in it. */
   scope: string;
   onSelect: (() => void) | null;
 }) {
-  const repositoryLabel = useRepositoryLabel(environmentId);
-  const repository = repositoryLabel(host, link.repository);
   const body = (
     <>
       <PullRequestStateGlyph state={link.state} isDraft={link.isDraft} />
@@ -392,10 +386,8 @@ function LinkedPullRequestRow({
           </span>
         ) : null}
         <span className="tabular-nums">
-          {repository.toLowerCase() === repositoryLabel(host, scope).toLowerCase()
-            ? ""
-            : repository}
-          #{link.number}
+          {link.repository.toLowerCase() === scope.toLowerCase() ? "" : link.repository}#
+          {link.number}
         </span>
       </PullRequestMetaLine>
     </>
@@ -991,9 +983,7 @@ export function IssueDetailPanel({
               {detail.linkedPullRequests.map((link) => (
                 <LinkedPullRequestRow
                   key={`${link.repository}#${link.number}`}
-                  environmentId={environmentId}
                   link={link}
-                  host={detail.host}
                   scope={detail.scope}
                   onSelect={
                     onSelectPullRequest

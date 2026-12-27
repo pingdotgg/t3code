@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/operations/projects";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { repositoryLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
+import { repositoryIdentityLabel, type ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
@@ -104,9 +104,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
   const gt = useGT();
   const id = useId();
   const project = useProject(request.projectRef);
-  const identity = project?.repositoryIdentity;
   const repositoryName =
-    identity?.displayName && repositoryLabel(identity.displayName, identity.serverPath);
+    project?.repositoryIdentity && repositoryIdentityLabel(project.repositoryIdentity);
   const handleNewThread = useNewThreadHandler();
   const { draftId: routeDraftId } = useParams({ strict: false });
   const { environments } = useEnvironments();

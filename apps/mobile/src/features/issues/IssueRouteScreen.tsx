@@ -243,7 +243,6 @@ function LinkedPullRequests(props: {
   const m = useMessages();
   const gt = useGT();
   const navigation = useNavigation();
-  const repositoryLabel = useRepositoryLabel(EnvironmentId.make(props.params.environmentId));
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(props.params.tracker) !== undefined;
   return (
@@ -279,7 +278,7 @@ function LinkedPullRequests(props: {
                 {link.title}
               </Text>
               <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
-                {repositoryLabel(props.params.host, link.repository)}#{link.number}
+                {link.repository}#{link.number}
                 {link.closesIssue
                   ? ` · ${gt({ context: "the pull request closes this issue" })`closes`}`
                   : ""}

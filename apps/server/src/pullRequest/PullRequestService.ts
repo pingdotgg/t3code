@@ -19,7 +19,6 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { repositoryLabel } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   PullRequestOperationError,
@@ -574,13 +573,9 @@ function serverPathOf({ project }: Pick<SupportedProject, "project">) {
 }
 
 function repositoryReadError(
-  project: Pick<SupportedProject, "project" | "repository">,
+  repository: string,
   error: PullRequestProviderError | null | undefined,
 ): string {
-  const repository = repositoryLabel(
-    project.repository,
-    project.project.repositoryIdentity?.serverPath,
-  );
   if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
     return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
   }
@@ -1961,7 +1956,7 @@ const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message: repositoryReadError(project, error),
+                    message: repositoryReadError(project.repository, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
@@ -2161,10 +2156,10 @@ const make = Effect.gen(function* () {
         const error = configured
           ? null
           : (forHost.find((result) => result.error !== null)?.error ?? null);
-        const onHost = projects.filter((project) => project.host === host);
-        const capabilities = onHost[0]?.api.capabilities;
-        const mounted = onHost.find(
-          ({ project }) => project.repositoryIdentity?.serverPath !== undefined,
+        const capabilities = projects.find((project) => project.host === host)?.api.capabilities;
+        const mounted = projects.find(
+          ({ host: projectHost, project }) =>
+            projectHost === host && project.repositoryIdentity?.serverPath !== undefined,
         );
         return {
           host,
@@ -2196,7 +2191,7 @@ const make = Effect.gen(function* () {
       .map((project) => ({
         projectId: project.project.id,
         projectTitle: project.project.title,
-        message: repositoryReadError(project, viewerErrorFor(project)),
+        message: repositoryReadError(project.repository, viewerErrorFor(project)),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {

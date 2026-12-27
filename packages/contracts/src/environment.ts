@@ -333,7 +333,8 @@ export const RepositoryIdentity = Schema.Struct({
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The path the server is mounted below, `gitlab` for `https://host/gitlab/team/app`. Repository
-   * names from web addresses start with it; the server's own name for the repository does not.
+   * names from web addresses start with it; the server's own name for the repository, which an SSH
+   * remote has, does not.
    */
   serverPath: Schema.optionalKey(TrimmedNonEmptyString),
   provider: Schema.optionalKey(SourceControlProviderKind),
@@ -348,8 +349,8 @@ export function repositoryGroupingKeyOf(identity: RepositoryIdentity): string {
 }
 
 /**
- * `repository` as its server names it and people read it: without the path that starts its web
- * address. Keys and links keep it whole.
+ * A `repository` named as its web address does, as its server names it and people read it: without
+ * the path that starts the address. Keys and links keep it whole.
  */
 export function repositoryLabel(repository: string, serverPath: string | undefined): string {
   if (!serverPath || !repository.toLowerCase().startsWith(`${serverPath.toLowerCase()}/`)) {
@@ -360,16 +361,31 @@ export function repositoryLabel(repository: string, serverPath: string | undefin
   return name.includes("/") ? name : repository;
 }
 
+const WEB_REMOTE = /^https?:/iu;
+
+/** Whether `identity` is named by its SSH remote: the server's own name, which has no path. */
+export function hasServerNativeName(identity: RepositoryIdentity): boolean {
+  return !WEB_REMOTE.test(identity.locator.remoteUrl);
+}
+
+/** The repository's own name for people. */
+export function repositoryIdentityLabel(identity: RepositoryIdentity): string | undefined {
+  const { displayName, serverPath } = identity;
+  return displayName && !hasServerNativeName(identity)
+    ? repositoryLabel(displayName, serverPath)
+    : displayName;
+}
+
 export function repositoryGroupingDisplayNameOf(identity: RepositoryIdentity): string | undefined {
   const { origin } = identity;
-  const name = origin ? (origin.displayName ?? origin.canonicalKey) : identity.displayName;
+  if (origin === undefined) return repositoryIdentityLabel(identity);
+  const name = origin.displayName ?? origin.canonicalKey;
   // Only a web address on the same server contains the path. Elsewhere, and in an SSH remote, a
   // first part called like it is a group.
   const containsPath =
-    origin === undefined ||
-    (/^https?:/iu.test(origin.remoteUrl ?? "") &&
-      origin.canonicalKey.split("/")[0] === identity.canonicalKey.split("/")[0]);
-  return name && containsPath ? repositoryLabel(name, identity.serverPath) : name;
+    WEB_REMOTE.test(origin.remoteUrl ?? "") &&
+    origin.canonicalKey.split("/")[0] === identity.canonicalKey.split("/")[0];
+  return containsPath ? repositoryLabel(name, identity.serverPath) : name;
 }
 
 export const ScopedProjectRef = Schema.Struct({

@@ -1,13 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Option from "effect/Option";
+import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
-import { repliedServerPathsAtom } from "./repositoryServerPaths.ts";
+import { recordServerPath } from "./repositoryServerPaths.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -58,9 +60,10 @@ function makeHarness(withConfig = true) {
 }
 
 // regression: #20226
-it("names a repository without the path its own server is mounted below", () => {
-  const { registry, projects, snapshotAtom } = makeHarness(false);
-  try {
+effectIt.effect("names a repository without the path its own server is mounted below", () =>
+  Effect.gen(function* () {
+    const { registry, projects, snapshotAtom } = makeHarness(false);
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
     const snapshot = registry.get(snapshotAtom(environmentId));
     registry.set(snapshotAtom(environmentId), {
       ...snapshot,
@@ -68,12 +71,28 @@ it("names a repository without the path its own server is mounted below", () => 
         {
           ...v2Project,
           repositoryIdentity: {
-            canonicalKey: "code.example.test/gitlab/team/app",
+            // An SSH checkout names the path too: links pasted into its threads start with it.
+            canonicalKey: "code.example.test/team/app",
             locator: {
               source: "git-remote",
               remoteName: "origin",
-              remoteUrl: "https://code.example.test/gitlab/team/app.git",
+              remoteUrl: "git@code.example.test:team/app.git",
             },
+            displayName: "team/app",
+            serverPath: "gitlab",
+          },
+        },
+        {
+          ...v2Project,
+          id: ProjectId.make("ssh"),
+          repositoryIdentity: {
+            canonicalKey: "code.example.test/gitlab/native/app",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@code.example.test:gitlab/native/app.git",
+            },
+            displayName: "gitlab/native/app",
             serverPath: "gitlab",
           },
         },
@@ -85,24 +104,34 @@ it("names a repository without the path its own server is mounted below", () => 
     // `gitlab/app` is a group called like the path: no web address there is that short.
     expect(label("code.example.test", "gitlab/app")).toBe("gitlab/app");
     expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
+    // An SSH checkout in a group called like the path is named by the server, not a web address.
+    expect(label("code.example.test", "gitlab/native/app")).toBe("gitlab/native/app");
 
     // A repository tracked in another folder is on a host that no project's identity names.
-    registry.set(
-      repliedServerPathsAtom(environmentId),
-      new Map([["folder.example.test", "gitlab"]]),
-    );
+    const reply = (repository: string, webName: string) =>
+      recordServerPath(
+        { environmentId, input: { host: "folder.example.test" } },
+        {
+          repository,
+          url: `https://folder.example.test/${webName}/-/merge_requests/7`,
+          serverPath: "gitlab",
+        },
+        registry,
+      );
+    yield* reply("gitlab/team/app", "gitlab/team/app");
+    // The address of an SSH folder's pull request has the path before the folder's own name.
+    yield* reply("gitlab/native/app", "gitlab/gitlab/native/app");
     const labelWithReplies = registry.get(projects.repositoryLabelAtom(environmentId));
     expect(labelWithReplies("folder.example.test", "gitlab/team/app")).toBe("team/app");
+    expect(labelWithReplies("folder.example.test", "gitlab/native/app")).toBe("gitlab/native/app");
     expect(labelWithReplies("code.example.test", "gitlab/team/app")).toBe("team/app");
 
     // Another network's server can have the same hostname and a group called like the path.
     const remoteLabel = registry.get(projects.repositoryLabelAtom(remoteEnvironmentId));
     expect(remoteLabel("code.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
     expect(remoteLabel("folder.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
-  } finally {
-    registry.dispose();
-  }
-});
+  }),
+);
 
 describe("project scratch identity", () => {
   it("updates a loaded project when config arrives, preserving unrelated projects and snapshots", () => {

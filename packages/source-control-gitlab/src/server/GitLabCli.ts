@@ -633,7 +633,7 @@ export const make = Effect.gen(function* () {
 
   // Most servers have no path, and glab's settings file tells so without starting glab. Only glab
   // knows which of its settings apply to a host, so it is asked in every other case.
-  const mayHavePath = Effect.gen(function* () {
+  const readMayHavePath = Effect.gen(function* () {
     const { GITLAB_SUBFOLDER, GITLAB_API_HOST, GLAB_CONFIG_DIR, XDG_CONFIG_HOME } = environment;
     if (GITLAB_SUBFOLDER || GITLAB_API_HOST || GLAB_CONFIG_DIR) return true;
     const read = (directory: string) =>
@@ -651,6 +651,7 @@ export const make = Effect.gen(function* () {
     );
     return !settings.includes("none") || settings.includes("path");
   });
+  const mayHavePath = yield* Effect.cachedWithTTL(readMayHavePath, Duration.minutes(15));
 
   // glab needs the path for its own requests, so its settings have it and no request to the server
   // is needed. A failed read counts as no path until the entry expires, so it is not retried on

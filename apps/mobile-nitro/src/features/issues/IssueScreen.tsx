@@ -429,7 +429,6 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = useIssueContext();
-  const repositoryLabel = useRepositoryLabel(params.environmentId);
   // Only a git host's tracker shares its host with the change request it links.
   const sameHost = sourceControlClients.find(params.tracker) !== undefined;
   return (
@@ -443,7 +442,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
             icon={status.icon}
             iconColor={toneColor(theme, status.tone)}
             title={link.title}
-            subtitle={`${repositoryLabel(params.host, link.repository)}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
+            subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
             onPress={() =>
               sameHost
                 ? navigation.push("PullRequest", {
