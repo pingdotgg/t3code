@@ -11146,7 +11146,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect.each([false])(
+    it.effect.each([false, true])(
       "preserves partial staging and split-index files (split: %s)",
       (split) =>
         Effect.gen(function* () {
