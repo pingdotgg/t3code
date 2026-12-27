@@ -261,6 +261,22 @@ describe("readDeviceDetail", () => {
     }),
   );
 
+  it.effect("fails when the host cannot run a command that reads the keyboard layout", () =>
+    Effect.gen(function* () {
+      const { ready } = makeReady((call) => {
+        const key = call.args.join(" ");
+        if (key.endsWith("-g AppleLanguages")) return { stdout: list("fr-FR") };
+        if (key.endsWith("SIMULATOR_ROOT")) return { stdout: "/runtime\n" };
+        if (key.includes("InputMode_fr")) return { stdout: JSON.stringify(inputModes.fr) };
+        if (key.startsWith("-extract")) return { stdout: "Layout-ISO.uchr\n" };
+        // ssh's own exit code, for a lost connection.
+        return { code: call.command === "base64" ? 255 : 1 };
+      });
+      const error = yield* Effect.flip(readIosKeyboardLayout(ready.run, udid));
+      expect(error).toMatchObject({ _tag: "DeviceOperationError", exitCode: 255 });
+    }),
+  );
+
   it.effect("degrades unreadable values to unknown instead of failing", () =>
     Effect.gen(function* () {
       const { ready } = makeReady(() => ({ code: 1, stderr: "boom" }));

@@ -481,6 +481,19 @@ export const readDeviceDetail = Effect.fn("DeviceActions.readDetail")(function* 
 const quiet = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.orElseSucceed((): A | undefined => undefined));
 
+const isOperationError = Schema.is(DeviceOperationError);
+/** The command timed out, did not start, or lost its SSH connection. */
+const NOT_RUN_EXIT_CODES = new Set<number | undefined>([124, 127, 255]);
+
+/** Like `quiet`, but still fails when the host did not run the command. */
+const quietIfRun = <A, E>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(
+    Effect.catchIf(
+      (error) => !isOperationError(error) || !NOT_RUN_EXIT_CODES.has(error.exitCode),
+      () => Effect.undefined,
+    ),
+  );
+
 const readIos = Effect.fn("DeviceActions.readIos")(function* (
   ready: DeviceHostReady,
   udid: string,
@@ -598,7 +611,7 @@ const readLayoutKeys = Effect.fn("DeviceActions.readLayoutKeys")(function* (
   });
 });
 
-/** What an iOS simulator's hardware keyboard types, or null when that cannot be read. */
+/** What an iOS simulator's hardware keyboard types, or null when its settings do not tell. */
 // Measured on iOS 27: iOS reads AppleKeyboards only when AppleKeyboardsExpanded is 1. The keyboard
 // in use is the one KeyboardsCurrentAndNext names first, which can still name a removed keyboard,
 // else the first one. Without a list it is the default keyboard of the first language.
@@ -607,7 +620,7 @@ export const readIosKeyboardLayout = Effect.fn("DeviceActions.readIosKeyboardLay
   run: Runner,
   udid: string,
 ) {
-  const read = (...args: Array<string>) => quiet(simctl(run, udid, args, "readKeyboard"));
+  const read = (...args: Array<string>) => quietIfRun(simctl(run, udid, args, "readKeyboard"));
   const defaults = (domain: string, key: string) => read("spawn", "defaults", "read", domain, key);
   const items = (list: string | undefined) =>
     [...(list ?? "").matchAll(/^\s+"?([^",\n]+)/gm)].map((match) => match[1] ?? "");
@@ -633,11 +646,11 @@ export const readIosKeyboardLayout = Effect.fn("DeviceActions.readIosKeyboardLay
   const layout =
     listedLayout && listedLayout !== "Automatic"
       ? listedLayout
-      : yield* quiet(
+      : yield* quietIfRun(
           readDefaultLayoutName(run, root, { listedMode, language: items(languages)[0] }),
         );
   if (!layout) return null;
-  return (yield* quiet(readLayoutKeys(run, root, layout))) ?? null;
+  return (yield* quietIfRun(readLayoutKeys(run, root, layout))) ?? null;
 });
 
 const isColorFilter = (value: unknown): value is DeviceSettings["colorFilter"] & string =>
