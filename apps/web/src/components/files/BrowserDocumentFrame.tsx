@@ -7,6 +7,7 @@ import {
 } from "~/lib/selectionActions";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DesktopCommandShortcut } from "@t3tools/contracts/ipc";
 import {
   type KeybindingCommand,
   type KeybindingShortcut,
@@ -431,6 +432,22 @@ export function HtmlRenderDocument(props: {
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
     (config) => config?.keybindings,
   );
+  const onCommandShortcut = useEffectEvent((shortcut: DesktopCommandShortcut) => {
+    if (
+      pendingCite.current?.chord.code === shortcut.code &&
+      resolveShortcutCommand(shortcut, keybindings) === "chat.citeSelection"
+    ) {
+      pendingCite.current = null;
+      citeButtonRef.current?.click();
+    }
+  });
+  const canCite = !!props.onCite && selection !== null;
+  // macOS sends the toolbar no key-up for the letter while Command is held; the desktop app reports the real keys.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the desktop app's key reports while Cite is offered
+  useEffect(
+    () => (canCite ? window.desktopBridge?.onCommandShortcut?.(onCommandShortcut) : undefined),
+    [canCite],
+  );
   // Replay only Cmd/Ctrl chords exclusive to allowed commands regardless of when; live resolution could
   // otherwise type in the composer.
   const mac = isMacPlatform(navigator.platform);
@@ -644,29 +661,16 @@ export function HtmlRenderDocument(props: {
             menu.style.top = `${(position.y - box.top) / zoom}px`;
           }}
           citeButtonRef={citeButtonRef}
-          onKeyDownCapture={(event) => {
-            const chord = pendingCite.current?.chord;
-            if (!mac || !chord?.metaKey || event.code === chord.code) return;
-            const modifier = normalizeModifierKey(event.key);
-            // The other key's key-up may never arrive either, so its key-down cancels.
-            if (!modifier || !chord[modifier]) pendingCite.current = null;
-          }}
           onKeyUp={(event) => {
             const pending = pendingCite.current;
             if (!pending || !event.isTrusted || event.target !== event.currentTarget) return;
             // Both physical keys can release the same modifier before the trigger key.
             const modifier = normalizeModifierKey(event.key);
             if (modifier && pending.chord[modifier]) {
-              const held = { ...pending.held, [modifier]: event[modifier] };
-              // macOS sends no key-up for a key released while Command is held, so Command's ends the chord.
-              // Only the page vouches for the letter here; the worst it can do is add a visible, unsent quote.
-              if (!mac || modifier !== "metaKey" || event.metaKey) {
-                pendingCite.current = { ...pending, held };
-                return;
-              }
-              pendingCite.current = null;
-              if (matchesKeybindingShortcutModifiers(event, held, navigator.platform))
-                citeButtonRef.current?.click();
+              pendingCite.current = {
+                ...pending,
+                held: { ...pending.held, [modifier]: event[modifier] },
+              };
               return;
             }
             pendingCite.current = null;

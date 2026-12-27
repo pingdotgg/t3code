@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopCommandShortcut,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -140,6 +141,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
+  },
+  onCommandShortcut: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, shortcut: DesktopCommandShortcut) =>
+      listener(shortcut);
+    ipcRenderer.on(IpcChannels.COMMAND_SHORTCUT_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.COMMAND_SHORTCUT_CHANNEL, handler);
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
