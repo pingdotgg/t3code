@@ -9963,21 +9963,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     // A delegated result would fail on the same limit and replace the run that Resume at reset
-    // targets. A delegated child that will not resume by itself still takes it, or its own
-    // parent would wait on it until a person steps in.
-    const recovery = projection.thread.limitRecovery;
+    // targets. `settleHeldDeliveries` ends the hold of a delegated thread that will not resume.
     const limitResetAt =
       delegatedCompletion !== undefined &&
       pendingMergeBackTransfers.length === 0 && // cannot be queued
       latestRun?.status === "failed" &&
-      latestRun.providerInstanceId === modelSelection.instanceId &&
-      (projection.thread.lineage.relationshipToParent !== "subagent" ||
-        (recovery?.runId === latestRun.id
-          ? recovery.autoResume
-          : // Not armed yet; the recovery sweep decides the same way.
-            (recovery?.autoResume === true &&
-              recovery.runId === latestRun.usageLimitContinuationOfRunId) ||
-            (yield* serverSettings.getSettings.pipe(Effect.orDie)).autoResumeLimitedThreads))
+      latestRun.providerInstanceId === modelSelection.instanceId
         ? usageLimitRecoveryResetAt(latestRun, projection.runs, projection.turnItems)
         : null;
     const limitedRun =
@@ -19005,6 +18996,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     });
 
+  /** Whether usage-limit recovery is armed for the thread's limited run, or its next sweep arms it. */
+  const resumesAfterUsageLimit = Effect.fn("Orchestrator.resumesAfterUsageLimit")(function* (
+    threadId: ThreadId,
+    limitedRunId: RunId,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    const now = yield* DateTime.now;
+    const [candidate] = yield* projectionStore.getLimitRecoveryCandidates({
+      threadId,
+      now,
+      autoResume: settings.autoResumeLimitedThreads,
+      snooze: settings.snoozeLimitedThreads,
+      includePendingResumes: true,
+    });
+    if (candidate === undefined) return false;
+    const { limitRecovery } = candidate;
+    if (
+      limitRecovery?.autoResume &&
+      limitRecovery.runId === candidate.latestRunId &&
+      limitRecovery.resetAt === candidate.usageLimitResetAt
+    )
+      return true;
+    const arm = limitRecoveryCommand(
+      candidate,
+      settings.autoResumeLimitedThreads,
+      DateTime.toEpochMillis(now),
+      settings.snoozeLimitedThreads,
+    );
+    return (
+      arm?.type === "thread.metadata.update" &&
+      arm.limitRecovery?.autoResume === true &&
+      !(yield* projectionStore.hasRunInterruptRequest(threadId, limitedRunId))
+    );
+  });
+
+  /**
+   * Only a later completed run releases a held result. A delegated thread that stopped short of
+   * one and will not resume by itself reports that to its parent instead of waiting for a person;
+   * the result stays queued for its next turn.
+   */
+  const settleHeldDeliveries = Effect.fn("Orchestrator.settleHeldDeliveries")(function* (
+    threadId: ThreadId,
+  ) {
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued"],
+      includeLatestExecutedRun: true,
+    });
+    const latest = latestExecutedRun(runs);
+    if (
+      latest === null ||
+      latest.status === "completed" ||
+      delegatedTaskTerminalStatus(latest.status) === null ||
+      (yield* resumesAfterUsageLimit(threadId, latest.id))
+    )
+      return;
+    for (const run of runs) {
+      if (run.status === "queued" && run.queueHeld === true) {
+        yield* finalizeDelegatedCompletionDelivery(threadId, run.id);
+      }
+    }
+  });
+
   const finalizeAppOwnedSubagent = Effect.fn("Orchestrator.finalizeAppOwnedSubagent")(function* (
     childThreadId: ThreadId,
     options?: { readonly settledContinuationOf?: RunId; readonly syncRunId?: RunId },
@@ -19034,7 +19087,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.childThreadId === childThreadId &&
         !(task.result !== null && resultSent),
     );
-    const { controls: childControls, progress } = yield* readDelegatedChildControls(
+    const readControls = readDelegatedChildControls(
       childThreadId,
       openTasks.map((task) => task.id),
       {
@@ -19043,6 +19096,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       },
     );
+    let childRead = yield* readControls;
+    const heldRunIds = new Set(
+      childRead.controls.runs.flatMap((run) =>
+        run.status === "queued" && run.queueHeld === true ? [run.id] : [],
+      ),
+    );
+    if (
+      childRead.controls.messages.some(
+        (message) =>
+          message.delegatedCompletion !== undefined &&
+          message.runId !== null &&
+          heldRunIds.has(message.runId),
+      )
+    ) {
+      yield* threadDispatch.withLock(childThreadId, settleHeldDeliveries(childThreadId));
+      childRead = yield* readControls;
+    }
+    const { controls: childControls, progress } = childRead;
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
     for (const task of openTasks) {
       // A cancelled task does not wait for the work its cancel is stopping.
@@ -19700,35 +19771,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
           if (latestRootProviderFailure(latest, turnItems)?.class === "usage_limit") {
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
-            const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-            const now = yield* DateTime.now;
-            const recoveries = yield* projectionStore
-              .getLimitRecoveryCandidates({
-                threadId: thread.id,
-                now,
-                autoResume: settings.autoResumeLimitedThreads,
-                snooze: settings.snoozeLimitedThreads,
-                includePendingResumes: true,
-              })
-              .pipe(mapDispatchError(command));
-            const recovery = recoveries[0];
-            const arm =
-              recovery &&
-              limitRecoveryCommand(
-                recovery,
-                settings.autoResumeLimitedThreads,
-                DateTime.toEpochMillis(now),
-                settings.snoozeLimitedThreads,
-              );
-            const armed =
-              recovery?.limitRecovery?.autoResume &&
-              recovery.limitRecovery.runId === recovery.latestRunId &&
-              recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
             if (
-              armed ||
-              (arm?.type === "thread.metadata.update" &&
-                arm.limitRecovery?.autoResume &&
-                !(yield* stopReachedRun(command, thread.id, arm.limitRecovery.runId)))
+              yield* resumesAfterUsageLimit(thread.id, latest.id).pipe(mapDispatchError(command))
             ) {
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
@@ -20669,6 +20713,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
         );
       }
+    }
+    // Neither ends a run, yet either can leave a delegated thread holding a result it will not
+    // resume for.
+    if (
+      (command.type === "thread.metadata.update" &&
+        command.limitRecovery !== undefined &&
+        command.limitRecovery?.autoResume !== true) ||
+      (command.type === "message.dispatch" &&
+        command.delegatedCompletion !== undefined &&
+        committed.storedEvents.some(
+          ({ event }) => event.type === "run.created" && event.payload.queueHeld === true,
+        ))
+    ) {
+      yield* threadReactions.run(
+        command.threadId,
+        parentUpdates.run(command.threadId, updateDelegatedParentTask(command.threadId)),
+      );
     }
     if (
       command.type === "queue.resume" ||

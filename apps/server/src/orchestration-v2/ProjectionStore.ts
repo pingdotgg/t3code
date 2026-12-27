@@ -14288,17 +14288,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           terminalFailureItem.failure.class === "usage_limit"
             ? terminalFailureItem.failure
             : null;
-        const recovery = thread.limitRecovery?.runId === latestRunId ? thread.limitRecovery : null;
         // The Orchestrator holds these results until the limited thread runs again, so the
         // thread no longer waits on the delegates that sent them.
         const limitHoldsDeliveries =
           limit !== null &&
-          (thread.lineage.relationshipToParent === "subagent"
-            ? recovery?.autoResume === true
-            : recovery !== null ||
-              (limit.resetAt != null &&
-                latestRunCompletedAt !== null &&
-                Date.parse(limit.resetAt) > DateTime.toEpochMillis(latestRunCompletedAt)));
+          (thread.limitRecovery?.runId === latestRunId ||
+            (limit.resetAt != null &&
+              latestRunCompletedAt !== null &&
+              Date.parse(limit.resetAt) > DateTime.toEpochMillis(latestRunCompletedAt)));
         const pendingBackgroundTasks = [
           ...derivePendingBackgroundWork({
             latestRun: latestRunForBackground,

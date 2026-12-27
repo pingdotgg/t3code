@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -593,6 +593,23 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     resetInMs: 60 * 60_000,
   };
 
+  // The recovery worker's own command: it arms the resume, then sends it after the reset.
+  const recover = (thread: ThreadId, autoResume: boolean) =>
+    Story.when({
+      _tag: "CommandBuilder",
+      label: autoResume ? "arm resume at reset" : "resume at reset",
+      threadId: thread,
+      build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
+        const shell = ProjectionStore.threadShellFromProjection(
+          yield* projectionOf(ctx.orchestrator, threadId),
+        );
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const command = limitRecoveryCommand(shell, autoResume, now);
+        assert.isNotNull(command);
+        return command;
+      }),
+    });
+
   it.effect.each([
     { limited: "parent", release: "resume at reset" },
     { limited: "parent", release: "a user message" },
@@ -604,22 +621,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       const parent = Thread.ref("limited-parent");
       const first = Thread.ref("limited-parent-first");
       const second = Thread.ref("limited-parent-second");
-      // The recovery worker's own command: it arms the resume, then sends it after the reset.
-      const recover = (autoResume: boolean) =>
-        Story.when({
-          _tag: "CommandBuilder",
-          label: autoResume ? "arm resume at reset" : "resume at reset",
-          threadId: parent,
-          build: Effect.fn("Story.limitRecovery")(function* (ctx, threadId) {
-            const shell = ProjectionStore.threadShellFromProjection(
-              yield* projectionOf(ctx.orchestrator, threadId),
-            );
-            const now = DateTime.toEpochMillis(yield* DateTime.now);
-            const command = limitRecoveryCommand(shell, autoResume, now);
-            assert.isNotNull(command);
-            return command;
-          }),
-        });
       return noContinueStory(
         ...(limited === "parent"
           ? [Story.runningTurn(parent, "Delegate the work")]
@@ -641,7 +642,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(first),
         Story.turnStarts(second),
         Story.emit(Provider.turnFailed(parent, usageLimit)),
-        ...(release === "resume at reset" ? [recover(true)] : []),
+        ...(release === "resume at reset" ? [recover(parent, true)] : []),
 
         Story.emit(Provider.assistantMessage(first, "FIRST_DONE")),
         Story.emit(Provider.turnCompleted(first)),
@@ -651,7 +652,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         Story.advance("61 minutes"),
         ...(release === "resume at reset"
-          ? [recover(false), ...Story.turnStarts(parent, /Continue where you left off/)]
+          ? [recover(parent, false), ...Story.turnStarts(parent, /Continue where you left off/)]
           : [Story.when(Thread.send(parent, "carry on")), ...Story.turnStarts(parent, "carry on")]),
         Story.emit(Provider.turnCompleted(parent)),
         // One turn delivers both results.
@@ -665,6 +666,61 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           );
         }),
         ...(limited === "parent" ? [] : [Story.turnStarts(outer)]),
+      );
+    },
+  );
+
+  it.effect.each(["its auto-resume is cancelled", "its resumed turn fails"] as const)(
+    "[#41583] a limited delegated parent holding a result reports to its own parent once %s",
+    (ending) => {
+      const outer = Thread.ref("held-ending-outer");
+      const parent = Thread.ref("held-ending-parent");
+      const child = Thread.ref("held-ending-child");
+      return noContinueStory(
+        Story.runningTurn(outer, "Delegate the parent"),
+        Story.when(
+          Thread.delegate(outer, "Delegate the work", { as: parent, completionWake: "always" }),
+        ),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(outer)),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, usageLimit)),
+        recover(parent, true),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.runs(parent, ["failed", "queued:held"]),
+        Story.runs(outer, ["completed"]),
+        ...(ending === "its auto-resume is cancelled"
+          ? [
+              Story.when({
+                _tag: "CommandBuilder",
+                label: "cancel auto-resume",
+                threadId: parent,
+                build: Effect.fn("Story.cancelAutoResume")(function* (ctx, threadId) {
+                  const { thread } = yield* projectionOf(ctx.orchestrator, threadId);
+                  assert.isDefined(thread.limitRecovery);
+                  assert.isNotNull(thread.limitRecovery);
+                  const { runId, resetAt } = thread.limitRecovery;
+                  return {
+                    type: "thread.metadata.update",
+                    commandId: ctx.nextCommandId("cancel-auto-resume"),
+                    threadId,
+                    limitRecovery: { runId, resetAt, autoResume: false },
+                  };
+                }),
+              }),
+              Story.turnStarts(outer, /Usage limit reached/),
+              Story.runs(parent, ["failed", "queued:held"]),
+            ]
+          : [
+              Story.advance("61 minutes"),
+              recover(parent, false),
+              Story.turnStarts(parent, /Continue where you left off/),
+              Story.emit(
+                Provider.turnFailed(parent, { message: "Server error", class: "provider_error" }),
+              ),
+              Story.turnStarts(outer, /Server error/),
+            ]),
       );
     },
   );
