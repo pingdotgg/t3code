@@ -4856,10 +4856,10 @@ index 65de1bb71e32d6a07c4f1f3aaf7f7428b1a58573..6f30b5fdd8e527f665c0e5d4efcacac1
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..38da6084f114a2ea3d679170231e6ac5d68132a6
+index 0000000000000000000000000000000000000000..509b347339d5f1c990c1bd862c2b81be93cd6e2b
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,230 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.Animator
@@ -4940,6 +4940,10 @@ index 0000000000000000000000000000000000000000..38da6084f114a2ea3d679170231e6ac5
 +  // keeps the header's and the page's own colors.
 +  private val uncovered = Rect()
 +  private val edgeColumn = Rect()
++  // The strip the sliding snapshot has left. Its last column fades there with the rest of it, or
++  // the new screen would show at full strength along that edge.
++  private val vacated = Rect()
++  private val lastColumn = Rect()
 +  private val visible = Rect()
 +  private val startedAt = SystemClock.uptimeMillis()
 +  private var animator: ValueAnimator? = null
@@ -4984,6 +4988,7 @@ index 0000000000000000000000000000000000000000..38da6084f114a2ea3d679170231e6ac5
 +      override fun draw(canvas: Canvas) {
 +        if (!uncovered.isEmpty) canvas.drawBitmap(bitmap, edgeColumn, uncovered, null)
 +        super.draw(canvas)
++        if (!vacated.isEmpty) canvas.drawBitmap(bitmap, lastColumn, vacated, paint)
 +      }
 +    }.apply { bounds = coverBounds }.also { coverHost.overlay.add(it) }
 +  }
@@ -5045,6 +5050,10 @@ index 0000000000000000000000000000000000000000..38da6084f114a2ea3d679170231e6ac5
 +      drawable.alpha = ((1f - fade) * 255).toInt()
 +      val dx = (-slide * moved).toInt()
 +      drawable.setBounds(coverBounds.left + dx, coverBounds.top, coverBounds.right + dx, coverBounds.bottom)
++      vacated.set(coverBounds)
++      if (forward) vacated.left = coverBounds.right + dx else vacated.right = coverBounds.left + dx
++      val last = if (forward) bitmap.width - 1 else 0
++      lastColumn.set(last, 0, last + 1, bitmap.height)
 +    }
 +    apply((initialPlayTimeMs.toFloat() / SLIDE_MS).coerceIn(0f, 1f))
 +    animator = ValueAnimator.ofFloat(0f, 1f).apply {
