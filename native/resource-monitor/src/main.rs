@@ -20,6 +20,8 @@ const MAX_HISTORY_RETAINED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_PROCESS_NAME_BYTES: usize = 1_024;
 const MAX_PROCESS_STATUS_BYTES: usize = 256;
 const HISTORY_CHUNK_SNAPSHOTS: usize = 32;
+#[cfg(target_os = "windows")]
+const THROTTLING_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const TWO_STAGE_PROCESS_REFRESH: bool = cfg!(any(
     target_os = "linux",
     target_os = "macos",
@@ -852,7 +854,10 @@ mod windows_processes {
         TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, ProcessPowerThrottling,
+        SetProcessInformation,
     };
 
     pub struct ListedProcess {
@@ -902,6 +907,51 @@ mod windows_processes {
         let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
         (ticks / 10_000_000).checked_sub(11_644_473_600)
     }
+
+    pub fn disable_throttling(pid: u32) {
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }) else {
+            return;
+        };
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        let _ = unsafe {
+            SetProcessInformation(
+                handle,
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                size_of_val(&state) as u32,
+            )
+        };
+        let _ = unsafe { CloseHandle(handle) };
+    }
+}
+
+// Windows runs background processes on efficiency cores, and children do not inherit the
+// opt-out. Poll: a job object could report new processes, but it nests with libuv's
+// kill-on-close job, so detached processes would die with the server.
+#[cfg(target_os = "windows")]
+fn spawn_throttling_opt_out(root_pid: u32) {
+    thread::spawn(move || {
+        let config = CollectorConfig {
+            root_pid,
+            sample_interval: None,
+            external_processes: HashMap::new(),
+        };
+        let mut collector = Collector::new();
+        let mut seen = HashSet::new();
+        loop {
+            let (rows, _) = collector.discovery_rows(&config);
+            let tracked = select_tracked_pids(&rows, &HashSet::from([root_pid]));
+            for pid in tracked.difference(&seen) {
+                windows_processes::disable_throttling(*pid);
+            }
+            seen = tracked;
+            thread::sleep(THROTTLING_POLL_INTERVAL);
+        }
+    });
 }
 
 // Keep CPU baselines separate. Even a metadata refresh resets Linux process times.
@@ -1300,6 +1350,10 @@ fn main() -> io::Result<()> {
                         external_processes,
                         ..
                     } => {
+                        #[cfg(target_os = "windows")]
+                        if config.is_none() {
+                            spawn_throttling_opt_out(root_pid);
+                        }
                         let sample_interval = clamp_sample_interval(sample_interval_ms);
                         config = Some(CollectorConfig {
                             root_pid,
