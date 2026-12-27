@@ -1,3 +1,4 @@
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   projectComposerContextForProvider,
   toComposerContextId,
@@ -5,8 +6,8 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  hasClaudeSkillMention,
   planClaudeSkillDispatch,
+  requestNamesClaudeSkill,
   type ClaudeSkillTarget,
 } from "./ClaudeSkillDispatch.ts";
 
@@ -36,13 +37,52 @@ describe("planClaudeSkillDispatch", () => {
         },
       ],
     });
-    expect(hasClaudeSkillMention(`Explain ${log}`)).toBe(false);
-    expect(hasClaudeSkillMention(`$unknown ${log}`)).toBe(true);
+    const chip = "[log $review here](t3-context://v1/terminal/log)";
+    expect(requestNamesClaudeSkill(`Explain ${chip}`)).toBe(false);
+    expect(requestNamesClaudeSkill(`$unknown ${chip}`)).toBe(true);
     expect(planClaudeSkillDispatch(`Explain ${log}`, SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch(`Please $review ${log}`, SKILLS)).toEqual({
       leadingText: `Please /review ${log}`,
       commandText: `/review ${log}`,
     });
+  });
+
+  it("runs a skill the user names in a comment, but not one quoted from a pull request", () => {
+    const base = { version: 1, contextId: toComposerContextId("note"), label: "a.ts L1" } as const;
+    const plan = (record: ComposerContextRecord) =>
+      planClaudeSkillDispatch(
+        projectComposerContextForProvider({
+          text: "[a.ts L1](t3-context://v1/review-comment/note)",
+          records: [record],
+        }),
+        SKILLS,
+      )?.commandText;
+    const comment: ComposerContextRecord = {
+      ...base,
+      kind: "review-comment",
+      sectionId: "file:a.ts",
+      sectionTitle: "File comment",
+      filePath: "a.ts",
+      startIndex: 0,
+      endIndex: 0,
+      rangeLabel: "L1",
+      text: "$review this",
+      diff: "+ $implement now",
+    };
+    expect(plan(comment)).toMatch(/^\/review this\ndiff:\n {2}\+ \$implement now\n/);
+    expect(plan({ ...comment, sectionId: "pull-request:1", diff: "" })).toBeUndefined();
+    expect(
+      plan({
+        ...base,
+        kind: "preview-annotation",
+        annotationId: "note",
+        pageTitle: "Run $implement now",
+        pageUrl: "http://localhost/",
+        comment: "First line\n$review this",
+        targetSummary: "the $implement button",
+        styleChanges: [],
+      }),
+    ).toMatch(/^\/review this\ntargets: the \$implement button\n/);
   });
 
   // regression: #9128 skills picked from the composer did not run

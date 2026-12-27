@@ -1,6 +1,9 @@
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
-import { projectedComposerContextRanges } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  projectedComposerContextRanges,
+} from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
 /**
@@ -9,21 +12,24 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
  * https://github.com/anthropics/claude-code/issues/87113
  */
 
-function* claudeSkillMentions(text: string) {
-  let context: ReturnType<typeof projectedComposerContextRanges> | undefined;
-  let range = 0;
-  for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
-    context ??= projectedComposerContextRanges(text);
-    const start = match.index + (match[1]?.length ?? 0);
-    while (range < context.length && start >= context[range]!.end) range++;
-    if (range < context.length && start >= context[range]!.start) continue;
-    yield { name: match[2] ?? "", start, end: match.index + match[0].length };
-  }
+export function hasClaudeSkillMention(text: string): boolean {
+  return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
-/** Check the projected prompt even when no installed-skill map is available yet. */
-export function hasClaudeSkillMention(text: string): boolean {
-  return !claudeSkillMentions(text).next().done;
+const mentionStart = (match: RegExpExecArray) => match.index + (match[1]?.length ?? 0);
+
+const isWithin = (ranges: ReadonlyArray<{ start: number; end: number }>, offset: number) =>
+  ranges.some(({ start, end }) => start <= offset && offset < end);
+
+/** For a message as stored, before projection: a skill named only in a chip's label is data. */
+export function requestNamesClaudeSkill(text: string): boolean {
+  let references: ReturnType<typeof collectComposerContextReferences> | undefined;
+  return text
+    .matchAll(SKILL_MENTION_PATTERN)
+    .some(
+      (match) =>
+        !isWithin((references ??= collectComposerContextReferences(text)), mentionStart(match)),
+    );
 }
 
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
@@ -54,9 +60,16 @@ export function planClaudeSkillDispatch(
   /** The adapter may append filenames and captured window text after the request. */
   mentionsUntil = prompt.length,
 ): ClaudeSkillDispatch | undefined {
-  const mentions = [...claudeSkillMentions(prompt.slice(0, mentionsUntil))].flatMap((mention) => {
-    const skill = skills.get(mention.name);
-    return skill && mention.start >= mentionsFrom ? [{ ...mention, skill }] : [];
+  const request = prompt.slice(0, mentionsUntil);
+  let attached: ReturnType<typeof projectedComposerContextRanges> | undefined;
+  const mentions = [...request.matchAll(SKILL_MENTION_PATTERN)].flatMap((match) => {
+    const name = match[2] ?? "";
+    const skill = skills.get(name);
+    const start = mentionStart(match);
+    if (!skill || start < mentionsFrom) return [];
+    attached ??= projectedComposerContextRanges(request);
+    if (isWithin(attached, start)) return [];
+    return [{ name, skill, start, end: match.index + match[0].length }];
   });
   const last = mentions.at(-1);
   if (!last) {

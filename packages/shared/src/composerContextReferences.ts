@@ -594,7 +594,19 @@ const ESCAPED_ENVELOPE_TAG = new RegExp(
 );
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
-/** Attached data in a projected prompt, in offset order. Steers can join several projections. */
+// What the user typed inside a record. Pull request chips also fill `comment:`, with other
+// people's words, but only a comment on selected lines has a diff after it.
+const USER_COMMENT: Partial<Record<string, RegExp>> = {
+  "review-comment":
+    />\nfile: .*\nrange: .*\nsection: .*\ncomment:\n((?: {2}[^\n]*\n)+)(?=[^<\s])/dy,
+  "preview-annotation":
+    />\npage: .*\nurl: .*\ncomment: ([\s\S]*?)\n(?=targets: |requested visual changes:\n|screenshot: ref=|element \d+:\n|<\/context>)/dy,
+};
+
+/**
+ * Attached data in a projected prompt, in offset order, without the comments the user typed.
+ * Steers can join several projections.
+ */
 export function projectedComposerContextRanges(text: string) {
   const ranges: Array<{ start: number; end: number; ref?: string }> = [];
   const referenced = new Map<string, number>();
@@ -613,15 +625,23 @@ export function projectedComposerContextRanges(text: string) {
       if (!referenced.has(ref)) referenced.set(ref, -1);
     }
     let linked = false;
-    for (const entry of text
-      .slice(start, close)
-      .matchAll(/<context kind="[a-z0-9-]+" id="([\w-]+)"/g)) {
-      if (!referenced.has(entry[1]!)) continue;
-      referenced.set(entry[1]!, start);
+    const data = [{ start, end: close + ENVELOPE_CLOSE.length }];
+    const envelope = text.slice(start, close);
+    for (const entry of envelope.matchAll(/<context kind="([a-z0-9-]+)" id="([\w-]+)"/g)) {
+      if (!referenced.has(entry[2]!)) continue;
+      referenced.set(entry[2]!, start);
       linked = true;
+      const pattern = USER_COMMENT[entry[1]!];
+      if (!pattern) continue;
+      pattern.lastIndex = entry.index + entry[0].length;
+      const comment = pattern.exec(envelope)?.indices?.[1];
+      if (!comment) continue;
+      const last = data.at(-1)!;
+      data.push({ start: start + comment[1], end: last.end });
+      last.end = start + comment[0];
     }
     cursor = close + ENVELOPE_CLOSE.length;
-    if (linked) ranges.push({ start, end: cursor });
+    if (linked) ranges.push(...data);
   }
   // Leave typed examples alone unless a later envelope contains the referenced record.
   return ranges.filter(({ ref, start }) => ref === undefined || start < referenced.get(ref)!);

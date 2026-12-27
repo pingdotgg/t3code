@@ -10,13 +10,12 @@ import {
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
-import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 
-import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
+import { requestNamesClaudeSkill } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -86,20 +85,15 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         !modelSelectionsEqual(
           (message.followsThreadSelection === true ? thread : queued).modelSelection,
           run.modelSelection,
-        )
+        ) ||
+        // Claude expands one skill per message, so a steer naming one keeps its own turn.
+        (session.driver === "claudeAgent" && requestNamesClaudeSkill(message.text))
       )
         break;
       const text = promptPartText(
         withMessageReferences(message, session, false),
         previous.createdBy,
       );
-      // Claude expands one skill per message, so a steer naming one keeps its own turn.
-      // Attached data is only identifiable after projection, which also expands quoted replies.
-      if (
-        session.driver === "claudeAgent" &&
-        hasClaudeSkillMention(userTextOfExpandedCitations(text))
-      )
-        break;
       const joined = [promptText, text].filter((part) => part !== "").join("\n\n");
       const files = [...attachments, ...message.attachments];
       if (
