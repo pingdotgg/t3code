@@ -72,6 +72,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+j", command: "terminal.togglePopout", when: "isDesktop" },
   { key: "mod+alt+b", command: "rightPanel.toggle" },
   { key: "mod+alt+shift+b", command: "rightPanel.togglePopout", when: "isDesktop" },
+  { key: "alt+9", command: "git.toggleWindow", when: "isDesktop" },
   { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
   { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
@@ -591,9 +592,7 @@ export function extractKeybindingOverrides(
     }
   }
   const overrides = resolved.filter((binding) => overriddenCommands.has(binding.command));
-  if (overrides.length >= resolved.length) {
-    return resolved;
-  }
+  if (overrides.length >= resolved.length) return resolved;
   const merged = mergeWithDefaultKeybindings(overrides);
   if (
     merged.length === resolved.length &&

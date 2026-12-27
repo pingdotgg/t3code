@@ -26,6 +26,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   "quickReplies.list": AuthOrchestrationReadScope,
   "quickReplies.change": AuthOrchestrationOperateScope,
   [GIT_HISTORY_METHODS.fetch]: AuthSourceControlWriteScope,
+  [GIT_HISTORY_METHODS.mutate]: AuthSourceControlWriteScope,
+  [GIT_HISTORY_METHODS.generateCommitMessage]: AuthOrchestrationOperateScope,
   [LOCAL_USAGE_METHODS.daily]: AuthTerminalOperateScope,
   [LOCAL_USAGE_METHODS.scan]: AuthFilesystemReadScope,
   [LOCAL_USAGE_METHODS.prices]: AuthFilesystemReadScope,
@@ -148,6 +150,9 @@ export function clientRpcRequiredScopes(
   if (method === WS_METHODS.peerLinksPairLink && input !== undefined) {
     const held = mcpClientScopes(decodeLinkPairing(input).access);
     return [AuthAccessWriteScope, ...held];
+  }
+  if (method === GIT_HISTORY_METHODS.generateCommitMessage) {
+    return [AuthFilesystemReadScope, AuthOrchestrationOperateScope];
   }
   if (
     method === WS_METHODS.serverTranslateChatText ||

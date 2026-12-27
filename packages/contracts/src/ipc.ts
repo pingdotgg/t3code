@@ -19,7 +19,7 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
-import type { DesktopPopoutWindowsBridge } from "./desktopPopout.ts";
+import type { DesktopChildWindowRevealInput, DesktopPopoutWindowsBridge } from "./desktopPopout.ts";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -1122,17 +1122,11 @@ export interface DesktopBridge {
   onSystemResume: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
-  /**
-   * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
-   * only the main process can spend a notification click's activation token.
-   */
+  /** Main-process window reveal (renderer focus cannot raise or spend Wayland activation tokens). */
   revealWindow: () => Promise<void>;
-  /**
-   * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
-   * the packaged app ships only the `en-US` Chromium locale pak, so
-   * `navigator.language` and the default `Intl` locale are pinned to `en-US`
-   * regardless of OS settings.
-   */
+  /** Restores, raises to top, and focuses a tracked child tool window by frameName. */
+  revealChildWindow?: (input: DesktopChildWindowRevealInput) => Promise<boolean>;
+  /** OS locale BCP-47 tag (packaged Chromium ships only en-US locale paks). */
   getSystemLocale: () => string | null;
   /** The OS's preferred languages, most preferred first; `navigator.languages` is pinned like the locale. */
   getPreferredSystemLanguages: () => readonly string[];

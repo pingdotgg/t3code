@@ -561,6 +561,7 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "threadPanel.toggle": msg("Thread Panel: Toggle"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
   "rightPanel.close": msg("Right Panel: Close"),
+  "git.toggleWindow": msg("Git: Open Window"),
   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),
   "diff.toggle": msg("Diff: Toggle"),
   "preview.toggle": msg("Preview: Toggle"),
@@ -691,9 +692,7 @@ export function keybindingFromKeyboardEvent(
   event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> &
     Partial<Pick<KeyboardEvent, "getModifierState">>,
   platform: string,
-  options?: {
-    readonly layoutCharacter?: boolean;
-  },
+  options?: { readonly layoutCharacter?: boolean },
 ): string | null {
   // AltGr text can look like a plain letter or Ctrl+Alt chord that will never match this press.
   if (createKeybindingShortcutMatcher(event, platform).keys.size === 0) return null;

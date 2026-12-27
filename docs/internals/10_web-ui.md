@@ -110,10 +110,21 @@ flowchart LR
   while `PopoutBrowserMirror` streams changed guest frames to `PopoutBrowserCanvas` and forwards
   pointer, wheel, keyboard, and clipboard inputs—preserving guest page state across pop-out and
   dock-back without reloading.
-- **Bounds & display fallback**: `DesktopAppSettings` persists bounds, maximized state, and open
-  intent across app quits and updater restarts (`×` close resets to inline). On startup, if a saved
-  external display is disconnected, `PopoutWindows` falls back to inline mode instead of spawning
-  off-screen.
-- **Git history specifics**: Each environment and checkout can have one history window and one
-  review window. History reads disable Git's lazy fetching; explicit Fetch uses a remote-tracking
-  refspec so custom repository fetch mappings cannot move local branches.
+- **Bounds, display fallback & native foreground reveal**: `DesktopAppSettings` persists bounds and
+  maximized state for pop-outs (`rightPanel`, `terminalDrawer`) and Git tool windows (`gitWindow`,
+  `gitDiffWindow`), validating saved rectangles against `Electron.screen.getAllDisplays()` so
+  disconnected external monitors fall back safely to visible bounds (inline mode for pop-outs on
+  startup; default centered window bounds for Git tool windows). Re-opening an already-open Git or
+  DiffReview window invokes `window.desktopBridge.revealChildWindow({ frameName })` so the main
+  process restores minimized state and raises the `BrowserWindow` to the OS foreground without
+  remounting or losing active tab, filters, selection, or scroll state.
+- **Git tool window specifics**: Opened via the `Git` button, `Alt+9` (`git.toggleWindow`, Desktop
+  only), or Command Palette, each `[environmentId, cwd]` has at most one Git tool window
+  (`git-history-*`, 3 tabs: `Local Changes`, `Log` 4-pane layout, `Console`) and one standalone
+  `DiffReview` window (`git-history-diff-*`). Both inline preview and standalone `DiffReview` render
+  full-file diffs (`expandUnchanged: true` by default via `git.history.fileContents`, capping blob
+  hydration at 2 MB per side) and auto-scroll to the first changed hunk. Reads require
+  `AuthFilesystemReadScope` and disable Git's lazy fetching; explicit `Fetch` uses a remote-tracking
+  refspec so custom repository fetch mappings cannot move local branches, while mutations require
+  `AuthSourceControlWriteScope`, serialize per checkout via `withGitCheckoutLease`, and redact
+  credentials from `Console` entries.

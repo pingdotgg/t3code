@@ -17,26 +17,16 @@ import {
   type DesktopPopoutWindowState,
   type DesktopPopoutWindowStatePatch,
 } from "../settings/DesktopPopoutWindowSettings.ts";
-import { isGitHistoryWindow } from "./GitHistoryWindow.ts";
+import {
+  fitsWithinDisplay as windowFitsWithinDisplay,
+  isGitHistoryWindow,
+  makeGitHistoryWindowsController,
+} from "./GitHistoryWindow.ts";
 
+export { windowFitsWithinDisplay };
 export type DisplayBounds = Pick<Electron.Rectangle, "x" | "y" | "width" | "height">;
 
-// A window snapped to a display edge can be reported 1px past that edge.
-const SAVED_BOUNDS_EDGE_TOLERANCE_PX = 1;
 const POPOUT_BOUNDS_PERSIST_DEBOUNCE_MS = 350;
-
-export function windowFitsWithinDisplay(
-  windowBounds: DisplayBounds,
-  displayBounds: DisplayBounds,
-): boolean {
-  const tolerance = SAVED_BOUNDS_EDGE_TOLERANCE_PX;
-  return (
-    windowBounds.x >= displayBounds.x - tolerance &&
-    windowBounds.y >= displayBounds.y - tolerance &&
-    windowBounds.x + windowBounds.width <= displayBounds.x + displayBounds.width + tolerance &&
-    windowBounds.y + windowBounds.height <= displayBounds.y + displayBounds.height + tolerance
-  );
-}
 
 function overlapArea(left: DisplayBounds, right: DisplayBounds): number {
   const width = Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x);
@@ -227,6 +217,10 @@ export interface PopoutWindowsController {
     reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>,
     getMain: Effect.Effect<Electron.BrowserWindow | null>,
   ) => Effect.Effect<boolean>;
+  readonly revealChildWindow: (
+    frameName: string,
+    reveal: (window: Electron.BrowserWindow) => Effect.Effect<void>,
+  ) => Effect.Effect<boolean>;
   readonly flushAllBounds: Effect.Effect<void>;
 }
 
@@ -241,6 +235,7 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
     ) => Effect.Effect<void>;
   }): Effect.fn.Return<PopoutWindowsController> {
     const runFork = Effect.runForkWith(yield* Effect.context<never>());
+    const gitHistoryController = yield* makeGitHistoryWindowsController(input);
     const liveWindows = new Map<DesktopPopoutWindowKind, Electron.BrowserWindow>();
     const pendingFlushes = new Map<DesktopPopoutWindowKind, () => Effect.Effect<void>>();
     const closingExplicitly = new WeakSet<Electron.BrowserWindow>();
@@ -363,6 +358,7 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
         normalBoundsOnDisplay,
       }) => {
         startupConsumed = false;
+        gitHistoryController.resetForOwner();
         owner.webContents.setWindowOpenHandler(({ url, frameName }) => {
           const matched = matchChildToolWindow({
             url,
@@ -384,17 +380,12 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
             return {
               action: "allow",
               outlivesOpener: false,
-              overrideBrowserWindowOptions: {
-                width: 1280,
-                height: 820,
-                minWidth: 900,
-                minHeight: 580,
-                autoHideMenuBar: true,
+              overrideBrowserWindowOptions: gitHistoryController.browserWindowOptionsFor({
+                frameName,
+                iconOption,
                 backgroundColor: getBackgroundColor(),
-                ...iconOption,
-                title: "Git",
                 webPreferences: sharedWebPreferences,
-              },
+              }),
             };
           }
           const settings = input.getCachedSettings();
@@ -430,6 +421,14 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
           if (!matched) return;
           lockChildContents(child, details.url);
           installContextMenu(child, child.webContents);
+          if (matched.type === "git-history") {
+            gitHistoryController.trackCreatedWindow({
+              frameName: details.frameName,
+              child,
+              normalBoundsOnDisplay,
+            });
+            return;
+          }
           if (matched.type === "popout") {
             const settings = input.getCachedSettings();
             const saved =
@@ -488,10 +487,13 @@ export const makePopoutWindowsController = Effect.fn("desktop.window.makePopoutW
         return true;
       }),
 
+      revealChildWindow: gitHistoryController.revealChildWindow,
+
       flushAllBounds: Effect.gen(function* () {
         for (const flush of pendingFlushes.values()) {
           yield* flush();
         }
+        yield* gitHistoryController.flushAllBounds;
       }),
     };
   },

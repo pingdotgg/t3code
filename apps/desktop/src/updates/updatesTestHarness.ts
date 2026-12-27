@@ -244,6 +244,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     load: Effect.sync(() => testSettings),
     setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),
     setPopoutWindowState: () => Effect.die("unexpected popout window state update"),
+    setToolWindowState: () => Effect.die("unexpected tool window state update"),
     setServerExposureMode: () => Effect.die("unexpected server exposure update"),
     setTailscaleServe: () => Effect.die("unexpected Tailscale Serve update"),
     setUpdateMirrorUrl: (mirrorUrl) =>

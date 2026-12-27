@@ -40,7 +40,10 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { updatePopoutWindowState } from "../settings/DesktopPopoutWindowSettings.ts";
+import {
+  patchPopoutWindowSettings,
+  patchToolWindowSettings,
+} from "../settings/DesktopPopoutWindowSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -280,14 +283,15 @@ function layerTest(input: {
   readonly previewPasskeyBridgeEnabled?: boolean;
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
+  const updateSettings = (
+    fn: (s: DesktopAppSettings.DesktopSettings) => DesktopAppSettings.DesktopSettings,
+  ) => Effect.sync(() => ({ settings: (desktopSettings = fn(desktopSettings)), changed: true }));
   const layerDesktopAppSettings = Layer.mock(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
-        if (input.beforeMainWindowBoundsUpdate) {
-          yield* input.beforeMainWindowBoundsUpdate(bounds);
-        }
+        if (input.beforeMainWindowBoundsUpdate) yield* input.beforeMainWindowBoundsUpdate(bounds);
         const changed =
           desktopSettings.mainWindowBounds === null ||
           !desktopWindowBoundsEquivalence(desktopSettings.mainWindowBounds, bounds) ||
@@ -303,20 +307,13 @@ function layerTest(input: {
         }
         return { settings: desktopSettings, changed };
       }),
-    setPopoutWindowState: (kind, patch) =>
-      Effect.sync(() => {
-        const field = kind === "right-panel" ? "rightPanelWindow" : "terminalDrawerWindow";
-        const next = updatePopoutWindowState(desktopSettings[field], patch);
-        desktopSettings = { ...desktopSettings, [field]: next };
-        return { settings: desktopSettings, changed: true };
-      }),
+    setPopoutWindowState: (k, p) => updateSettings((s) => patchPopoutWindowSettings(s, k, p)),
+    setToolWindowState: (k, p) => updateSettings((s) => patchToolWindowSettings(s, k, p)),
   });
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: (options) =>
-      Effect.sync(() => {
-        input.createdWindowOptions?.push(options);
-      }).pipe(
+      Effect.sync(() => void input.createdWindowOptions?.push(options)).pipe(
         Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
         Effect.andThen(input.onWindowCreate ?? Effect.void),
         Effect.as(input.window),

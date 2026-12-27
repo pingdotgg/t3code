@@ -172,6 +172,7 @@ export class DesktopWindow extends Context.Service<
       open: boolean,
     ) => Effect.Effect<void>;
     readonly focusPopoutOrMainWindow: (target: DesktopPopoutFocusTarget) => Effect.Effect<boolean>;
+    readonly revealChildWindow: (frameName: string) => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
 
@@ -552,9 +553,8 @@ export const make = Effect.gen(function* () {
           (fallbackWindowBounds !== null &&
             windowBoundsEqual(state.bounds, fallbackWindowBounds) &&
             state.isMaximized === fallbackWindowMaximized))
-      ) {
+      )
         return;
-      }
       boundsPersistenceEnabled = true;
       if (boundsPersistFiber !== undefined) {
         const fiber = boundsPersistFiber;
@@ -573,9 +573,7 @@ export const make = Effect.gen(function* () {
       );
     };
     const clearBoundsPersist = () => {
-      if (boundsPersistFiber === undefined) {
-        return;
-      }
+      if (boundsPersistFiber === undefined) return;
       const fiber = boundsPersistFiber;
       boundsPersistFiber = undefined;
       runFork(Fiber.interrupt(fiber));
@@ -926,23 +924,16 @@ export const make = Effect.gen(function* () {
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
     let rendererRecoveryTimestamps: number[] = [];
     const clearDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber === undefined) {
-        return;
-      }
+      if (developmentLoadRetryFiber === undefined) return;
       const retryFiber = developmentLoadRetryFiber;
       developmentLoadRetryFiber = undefined;
       runFork(Fiber.interrupt(retryFiber));
     };
     const loadApplication = () => {
-      if (window.isDestroyed()) {
-        return;
-      }
-      void window.loadURL(applicationUrl).catch(() => undefined);
+      if (!window.isDestroyed()) void window.loadURL(applicationUrl).catch(() => undefined);
     };
     const scheduleDevelopmentLoadRetry = () => {
-      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) {
-        return undefined;
-      }
+      if (developmentLoadRetryFiber !== undefined || window.isDestroyed()) return undefined;
 
       const retryIndex = Math.min(
         developmentLoadRetryIndex,
@@ -1317,6 +1308,11 @@ export const make = Effect.gen(function* () {
         Effect.map(electronWindow.main, Option.getOrNull),
       ),
     ),
+    revealChildWindow: Effect.fn("DesktopWindow.revealChildWindow")(function* (frameName) {
+      const revealed = yield* popoutController.revealChildWindow(frameName, electronWindow.reveal);
+      cachedDesktopSettings = yield* desktopSettings.get;
+      return revealed;
+    }),
     dispatchMenuAction: Effect.fn("desktop.window.dispatchMenuAction")(function* (action, options) {
       yield* Effect.annotateCurrentSpan({ action });
       yield* dispatchRendererEvent(MENU_ACTION_CHANNEL, action, options);
@@ -1333,9 +1329,7 @@ export const make = Effect.gen(function* () {
     zoomMain: Effect.fn("desktop.window.zoomMain")(function* (direction) {
       yield* Effect.annotateCurrentSpan({ direction });
       const window = yield* electronWindow.main;
-      if (Option.isNone(window) || window.value.isDestroyed()) {
-        return;
-      }
+      if (Option.isNone(window) || window.value.isDestroyed()) return;
       yield* zoomWindow(window.value, direction);
     }),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {

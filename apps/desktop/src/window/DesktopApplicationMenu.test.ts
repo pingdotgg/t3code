@@ -115,6 +115,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
     consumePopoutStartupState: Effect.succeed({ rightPanel: "none", terminalDrawer: "none" }),
     setPopoutWindowOpen: () => Effect.void,
     focusPopoutOrMainWindow: () => Effect.succeed(false),
+    revealChildWindow: () => Effect.succeed(false),
   } satisfies DesktopWindow.DesktopWindow["Service"]);
 
 const layerElectronMenu = (

@@ -296,20 +296,17 @@ export const make = Effect.gen(function* () {
             window.restore();
           }
 
-          if (captureReveal) {
-            Electron.app.focus();
+          if (captureReveal || platform === "linux") {
+            Electron.app?.focus?.();
           }
 
-          if (captureReveal || !window.isVisible()) {
-            window.show();
-          }
-
-          if (captureReveal) {
+          window.show();
+          if (typeof window.moveTop === "function") {
             window.moveTop();
           }
 
           if (platform === "darwin") {
-            Electron.app.focus({ steal: true });
+            Electron.app?.focus?.({ steal: true });
           }
 
           window.focus();
@@ -333,6 +330,8 @@ export const make = Effect.gen(function* () {
                 await activateWindowsForeground(window.getNativeWindowHandle());
               }
             }
+          } else if (platform === "win32" && typeof window.getNativeWindowHandle === "function") {
+            await activateWindowsForeground(window.getNativeWindowHandle()).catch(() => undefined);
           }
         },
         catch: (cause) =>

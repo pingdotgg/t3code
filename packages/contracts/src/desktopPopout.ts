@@ -5,6 +5,16 @@ const PopoutPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed()).check(S
 export const DesktopPopoutWindowKindSchema = Schema.Literals(["right-panel", "terminal-drawer"]);
 export type DesktopPopoutWindowKind = typeof DesktopPopoutWindowKindSchema.Type;
 
+export const DesktopChildWindowRevealInputSchema = Schema.Struct({
+  frameName: Schema.String.check(
+    Schema.isTrimmed(),
+    Schema.isNonEmpty(),
+    Schema.isMaxLength(512),
+    Schema.isPattern(/^git-history-/),
+  ),
+});
+export type DesktopChildWindowRevealInput = typeof DesktopChildWindowRevealInputSchema.Type;
+
 export const DesktopPopoutFocusTargetSchema = Schema.Literals([
   "main",
   "right-panel",

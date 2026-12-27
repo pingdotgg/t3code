@@ -22,10 +22,13 @@ describe("history graph", () => {
       commit("right", ["root"]),
       commit("root", ["unloaded"]),
     ]);
+    expect(graph[0]?.isMerge).toBe(true);
+    expect(graph[1]?.isMerge).toBe(false);
     expect(graph[0]?.edges).toEqual([
       { from: 0, to: 0, missing: false },
       { from: 0, to: 1, missing: false },
     ]);
+    expect(graph[0]?.edgeColors[0]).not.toBe(graph[0]?.edgeColors[1]);
     expect(graph[1]?.edges).toContainEqual({ from: 1, to: 1, missing: false });
     expect(graph[2]?.edges).toContainEqual({ from: 1, to: 0, missing: false });
     expect(graph[3]?.edges).toEqual([{ from: 0, to: 0, missing: true }]);

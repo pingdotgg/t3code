@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { GitHistoryDiffInput, GitHistoryLogInput } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { redactGitConsoleText } from "./gitHistoryParsing.ts";
 import * as GitHistory from "./GitHistory.ts";
 
 const decodeLogInput = Schema.decodeSync(GitHistoryLogInput);
@@ -229,3 +230,181 @@ it("rejects revision expressions, escaping paths and unbounded pagination", () =
     decodeLogInput({ cwd: "/repo", tips: [sha], offset: 0, since: 20, until: 10 }),
   );
 });
+
+it.live(
+  "hydrates full-file diff blobs across root commits, renames, and working tree while guarding binary and >2MB files",
+  () =>
+    Effect.gen(function* () {
+      const { cwd, fs, run, commit, history } = yield* fixture;
+      const originalText = "line1\nline2\nline3\nline4\nline5\n";
+      const editedText = "line1\nline2-edited\nline3\nline4\nline5\n";
+      const rootSha = yield* commit("alpha.txt", originalText, "Root");
+      const rootContents = yield* history.fileContents({
+        cwd,
+        revision: rootSha,
+        path: "alpha.txt",
+      });
+      assert.deepEqual(rootContents, {
+        oldContents: "",
+        newContents: originalText,
+        isBinary: false,
+        truncated: false,
+      });
+
+      yield* run(["mv", "alpha.txt", "beta.txt"]);
+      yield* fs.writeFileString(`${cwd}/beta.txt`, editedText);
+      yield* run(["add", "beta.txt"]);
+      yield* run(["commit", "-m", "Rename and edit"]);
+      const renameSha = (yield* run(["rev-parse", "HEAD"])).stdout.trim();
+      const renameDetail = yield* history.detail({ cwd, revision: renameSha });
+      assert.equal(renameDetail.files[0]?.oldPath, "alpha.txt");
+      const renameContents = yield* history.fileContents({
+        cwd,
+        revision: renameSha,
+        path: "beta.txt",
+      });
+      assert.equal(renameContents.oldContents, originalText);
+      assert.equal(renameContents.newContents, editedText);
+
+      yield* fs.writeFileString(`${cwd}/untracked.txt`, "brand new\n");
+      yield* fs.writeFile(`${cwd}/bin.dat`, new Uint8Array([0x89, 0x50, 0x00, 0x0a]));
+      yield* fs.writeFileString(`${cwd}/huge.txt`, "x".repeat(2 * 1024 * 1024 + 32));
+
+      const untrackedDiff = yield* history.diff({
+        cwd,
+        workingTree: true,
+        path: "untracked.txt",
+      });
+      assert.include(untrackedDiff.patch, "+brand new");
+
+      const binaryContents = yield* history.fileContents({
+        cwd,
+        workingTree: true,
+        path: "bin.dat",
+        status: "?",
+      });
+      assert.isTrue(binaryContents.isBinary);
+      assert.equal(binaryContents.newContents, "");
+
+      const hugeContents = yield* history.fileContents({
+        cwd,
+        workingTree: true,
+        path: "huge.txt",
+        status: "?",
+      });
+      assert.isTrue(hugeContents.truncated);
+      assert.equal(hugeContents.newContents, "");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live(
+  "executes branch warnings, partial commits, amend, stash, rollback, conflict resolution, and redacts console secrets",
+  () =>
+    Effect.gen(function* () {
+      const { cwd, fs, commit, history } = yield* fixture;
+      const base = yield* commit("shared.txt", "base\n", "Base");
+
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: { kind: "createBranch", name: "feature/work", startPoint: base },
+        })).status,
+        "ok",
+      );
+      yield* fs.writeFileString(`${cwd}/shared.txt`, "feature-change\n");
+      yield* fs.writeFileString(`${cwd}/other.txt`, "keep-uncommitted\n");
+      const partialCommit = yield* history.mutate({
+        cwd,
+        action: { kind: "commit", message: "feat: partial", paths: ["shared.txt"] },
+      });
+      assert.equal(partialCommit.status, "ok");
+
+      const wtAfterPartial = yield* history.workingTree({ cwd });
+      assert.deepEqual(
+        wtAfterPartial.unversioned.map((item) => item.path),
+        ["other.txt"],
+      );
+
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: { kind: "commit", message: "feat: amended subject", paths: [], amend: true },
+        })).status,
+        "ok",
+      );
+      assert.equal((yield* history.workingTree({ cwd })).headMessage, "feat: amended subject");
+
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: { kind: "stashSave", message: "wip untracked", includeUntracked: true },
+        })).status,
+        "ok",
+      );
+      const wtStashed = yield* history.workingTree({ cwd });
+      assert.lengthOf(wtStashed.stashes, 1);
+      assert.include(
+        (yield* history.stashFiles({ cwd, stashRef: "stash@{0}" })).patch,
+        "keep-uncommitted",
+      );
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: { kind: "stashAction", operation: "pop", stashRef: "stash@{0}" },
+        })).status,
+        "ok",
+      );
+      assert.equal(
+        (yield* history.mutate({ cwd, action: { kind: "rollback", paths: ["other.txt"] } })).status,
+        "ok",
+      );
+      assert.isFalse(yield* fs.exists(`${cwd}/other.txt`));
+
+      assert.equal(
+        (yield* history.mutate({ cwd, action: { kind: "checkout", ref: "main" } })).status,
+        "ok",
+      );
+      const deleteWarn = yield* history.mutate({
+        cwd,
+        action: { kind: "deleteRef", refKind: "local", name: "feature/work" },
+      });
+      assert.equal(deleteWarn.status, "unmerged_branch_warning");
+      assert.equal(deleteWarn.unmergedCount, 1);
+
+      yield* commit("shared.txt", "main-change\n", "Main diverge");
+      const mergeConflict = yield* history.mutate({
+        cwd,
+        action: { kind: "merge", ref: "feature/work" },
+      });
+      assert.equal(mergeConflict.status, "failed");
+      const conflictWt = yield* history.workingTree({ cwd });
+      assert.deepEqual(conflictWt.conflict, { operation: "merge", files: ["shared.txt"] });
+
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: {
+            kind: "conflictResolve",
+            operation: "accept-theirs",
+            path: "shared.txt",
+          },
+        })).status,
+        "ok",
+      );
+      assert.equal(
+        (yield* history.mutate({
+          cwd,
+          action: { kind: "conflictResolve", operation: "continue" },
+        })).status,
+        "ok",
+      );
+      assert.isNull((yield* history.workingTree({ cwd })).conflict);
+
+      const redacted = redactGitConsoleText(
+        "fatal: https://alice:ghp_1234567890abcdefghijklmnop@github.com/org/repo.git Authorization: Bearer supersecret12345",
+      );
+      assert.notInclude(redacted, "ghp_");
+      assert.notInclude(redacted, "alice:");
+      assert.notInclude(redacted, "supersecret12345");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);

@@ -1,106 +1,150 @@
 import "../../index.css";
 import {
   EnvironmentId,
+  ThreadId,
+  type GitConsoleEntry,
   type GitHistoryDiffInput,
+  type GitHistoryFileContentsInput,
   type GitHistoryLogInput,
+  type GitHistoryMutationAction,
 } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { GTProvider, getTranslationsSnapshot } from "gt-react";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { createPortal } from "react-dom";
-import { page, userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
+import { initializeI18n } from "~/i18n/initializeI18n";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 
-const fixture = vi.hoisted(() => {
-  const sha = "a".repeat(40);
-  const commit = {
-    sha,
-    parents: ["b".repeat(40), "c".repeat(40)],
-    author: "Ada",
-    authorEmail: "ada@example.test",
-    authoredAt: "2026-01-01T12:00:00Z",
-    committer: "Ada",
-    committerEmail: "ada@example.test",
-    committedAt: new Date(2026, 0, 1, 12).toISOString(),
-    subject: "Add greeting",
-  };
-  return {
-    commit,
-    repository: {
-      root: "/repo",
-      head: sha,
-      branch: "main",
-      shallow: false,
-      refs: [{ name: "refs/heads/main", sha, kind: "local" }],
-      remotes: ["origin", "upstream"],
-      truncated: false,
-    },
-    detail: {
-      commit,
-      message: "Add greeting\n\n" + "A complete explanation.\n".repeat(30),
-      parent: commit.parents[1]!,
-      comparisonUnavailable: false,
-      files: [
-        { path: "hello.txt", oldPath: null, status: "A" },
-        { path: "bye.txt", oldPath: "goodbye.txt", status: "R" },
-      ],
-      truncated: false,
-    },
-    patch:
-      "diff --git a/hello.txt b/hello.txt\nnew file mode 100644\nindex 0000000..ce01362\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1 @@\n+hello\n",
-  };
-});
+import { historyBrowserFixture as fixture } from "../../../test/gitHistoryFixture";
 
 vi.mock("~/state/gitHistory", async () => {
+  const { historyBrowserFixture: mockFixture } = await import("../../../test/gitHistoryFixture");
+  const fixture = mockFixture;
   const { Atom, AsyncResult } = await import("effect/reactivity");
+  const Effect = await import("effect/Effect");
   const revision = Atom.make(0);
   const repository = Atom.make(AsyncResult.success(fixture.repository));
   const log = Atom.make(AsyncResult.success({ commits: [fixture.commit], nextOffset: null }));
   const empty = Atom.make(AsyncResult.success({ commits: [], nextOffset: null }));
-  const pending = Atom.make(AsyncResult.initial(true));
   const detail = Atom.make(AsyncResult.success(fixture.detail));
-  const diff = Atom.make(AsyncResult.success({ patch: fixture.patch, truncated: false }));
-  const otherDiff = Atom.make(
+  const helloDiff = Atom.make(AsyncResult.success({ patch: fixture.patch, truncated: false }));
+  const byeDiff = Atom.make(
     AsyncResult.success({
-      patch: fixture.patch.replaceAll("hello", "bye"),
+      patch: fixture.patch.replaceAll("src/hello.txt", "bye.txt").replaceAll("hello world", "bye"),
       truncated: false,
     }),
   );
-  const permission = Atom.make(false);
+  const fullContents = Atom.make(
+    AsyncResult.success({
+      oldContents: fixture.oldContents,
+      newContents: fixture.newContents,
+      isBinary: false,
+      truncated: false,
+    }),
+  );
+  const makeMockCommand = <I, O>(label: string, handler: (input: I) => O) => ({
+    label,
+    run: (_registry: unknown, arg: { input: I }) => Effect.succeed(handler(arg.input)),
+    permissionAtom: () => Atom.make(fixture.canWrite),
+  });
+
   return {
     gitHistory: {
       revision: () => revision,
       repository: () => repository,
       log: ({ input }: { input: GitHistoryLogInput }) => {
-        if (input.query && !fixture.commit.subject.includes(input.query)) return empty;
-        if (input.author && input.author !== fixture.commit.author) return empty;
+        if (
+          input.query &&
+          !fixture.commit.subject.toLowerCase().includes(input.query.toLowerCase())
+        ) {
+          return empty;
+        }
+        if (
+          input.author &&
+          input.author !== fixture.commit.author &&
+          input.author !== fixture.commit.authorEmail
+        ) {
+          return empty;
+        }
         if (input.path && input.path !== fixture.detail.files[0]?.path) return empty;
         const time = Date.parse(fixture.commit.committedAt) / 1000;
         return time < (input.since ?? 0) || time > (input.until ?? Infinity) ? empty : log;
       },
-      detail: ({ input }: { input: { cwd: string } }) =>
-        input.cwd === "/loading" ? pending : detail,
-      diff: ({ input }: { input: GitHistoryDiffInput }) => {
-        if (input.revision !== fixture.commit.sha || input.parent !== fixture.detail.parent) {
-          throw new Error("Unexpected commit comparison");
-        }
-        return input.path === "bye.txt" ? otherDiff : diff;
-      },
-      fetch: { label: "test-fetch", permissionAtom: () => permission },
+      detail: () => detail,
+      diff: ({ input }: { input: GitHistoryDiffInput }) =>
+        input.path === "bye.txt" ? byeDiff : helloDiff,
+      fileContents: (_arg: { input: GitHistoryFileContentsInput }) => fullContents,
+      workingTree: () =>
+        Atom.make(
+          AsyncResult.success({
+            ...fixture.workingTreeClean,
+            conflict: fixture.hasConflict
+              ? { operation: "merge" as const, files: ["src/hello.txt"] }
+              : null,
+          }),
+        ),
+      stashFiles: () =>
+        Atom.make(
+          AsyncResult.success({
+            files: [{ path: "src/hello.txt", oldPath: null, status: "M" }],
+            patch: fixture.patch,
+            truncated: false,
+          }),
+        ),
+      fetch: makeMockCommand("test-fetch", () => [{ remote: "origin", error: null }]),
+      mutate: makeMockCommand(
+        "test-mutate",
+        (input: { cwd: string; action: GitHistoryMutationAction }) => {
+          fixture.mutations.push(input.action);
+          const entry: GitConsoleEntry = {
+            timestamp: new Date(2026, 0, 1, 15, 0, 0).toISOString(),
+            command: ["git", input.action.kind],
+            cwd: input.cwd,
+            durationMs: 18,
+            exitCode: 0,
+            stdout: `Executed ${input.action.kind}`,
+            stderr: "",
+          };
+          return {
+            status: "ok" as const,
+            message: "Done",
+            commitSha: fixture.sha,
+            consoleEntries: [entry],
+          };
+        },
+      ),
+      generateCommitMessage: makeMockCommand("test-ai-msg", () => ({
+        subject: "feat(git): refine greeting output",
+        body: "Keep full-file context visible.",
+        message: "feat(git): refine greeting output\n\nKeep full-file context visible.",
+      })),
     },
   };
 });
+
 vi.mock("~/state/environments", () => ({
   useEnvironment: () => ({ label: "Remote development", connection: { phase: "connected" } }),
 }));
 
-import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
-
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { clearGitConsoleEntries } from "./gitConsoleStore";
 import { HistoryWindowsHost } from "./HistoryWindowsHost";
 import { HistoryWorkspace } from "./HistoryWorkspace";
+import {
+  activeGitComposerTargetAtom,
+  historyWindowsAtom,
+  openGitHistoryWindow,
+  setRememberedGitTab,
+} from "./windows";
 
 const target = { environmentId: EnvironmentId.make("remote"), cwd: "/repo", name: "Example" };
+
+function setWriteAccess(allowed: boolean) {
+  fixture.canWrite = allowed;
+}
 
 async function desktopViewport() {
   const { innerWidth, innerHeight } = window;
@@ -116,159 +160,127 @@ function otherDocument() {
   const child = frame.contentDocument!;
   child.documentElement.className = document.documentElement.className;
   child.documentElement.style.cssText = document.documentElement.style.cssText;
-  for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]'))
+  for (const style of document.head.querySelectorAll('style, link[rel="stylesheet"]')) {
     child.head.append(style.cloneNode(true));
+  }
   return { child, element: frame, [Symbol.dispose]: () => frame.remove() };
 }
 
-it.each(["light", "dark"] as const)(
-  "renders %s commit details and a usable diff in another document",
-  async (appearance) => {
-    const previousMode = getThemeSnapshot().appearanceMode;
-    using _theme = {
-      [Symbol.dispose]: () => {
-        setAppearanceMode(previousMode);
-      },
-    };
-    setAppearanceMode(appearance);
-    await using _viewport = await desktopViewport();
-    using frame = otherDocument();
-    await using screen = await render(
-      createPortal(
-        <HistoryWorkspace target={target} container={frame.child.body} />,
-        frame.child.body,
-      ),
-    );
-    await vi.waitFor(() => expect(frame.child.body.textContent).toContain("Add greeting"));
-    expect(frame.child.querySelector("form")!.getBoundingClientRect().height).toBeLessThan(48);
-    expect(frame.child.querySelector('input[name="since"]')).toBeNull();
-    const picker = frame.child.querySelector<HTMLButtonElement>('[aria-label="Fetch remote"]')!;
-    await act(() => picker.click());
-    await vi.waitFor(() => expect(frame.child.querySelector('[role="listbox"]')).not.toBeNull());
-    expect(document.querySelector('[role="listbox"]')).toBeNull();
-    const origin = Array.from(frame.child.querySelectorAll<HTMLElement>('[role="option"]')).find(
-      (item) => item.textContent === "origin",
-    )!;
-    await act(() => origin.click());
-    const row = Array.from(frame.child.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Add greeting"),
-    );
-    await act(() => row!.click());
-    await vi.waitFor(() =>
-      expect(frame.child.body.textContent).toContain("A complete explanation."),
-    );
-    const metadata = frame.child.querySelector("details")!;
-    expect(metadata.open).toBe(false);
-    await act(() => metadata.querySelector("summary")!.click());
-    expect(metadata.open).toBe(true);
-    const file = Array.from(frame.child.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("hello.txt"),
-    );
-    file!.scrollIntoView({ block: "center" });
-    const bounds = file!.getBoundingClientRect();
-    await userEvent.click(frame.element, {
-      position: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
-    });
-    await vi.waitFor(() => expectRenderedDiff(frame.child, appearance), { timeout: 10_000 });
-    const heading = frame.child.querySelector("aside h2")!;
-    expect(heading.textContent).toBe("Add greeting");
-    expect(heading.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      frame.child.querySelector("aside")!.getBoundingClientRect().top,
-    );
-    await screen.unmount();
-    expect(frame.child.body.childElementCount).toBe(0);
-  },
-);
-
-function expectRenderedDiff(owner: Document, appearance: "light" | "dark") {
+function expectRenderedFullFileDiff(owner: Document, appearance: "light" | "dark") {
   const diff = owner.querySelector(".diff-render-surface");
   expect(diff).not.toBeNull();
-  expect(diff!.getBoundingClientRect().height).toBeGreaterThanOrEqual(256);
-  const shadow = diff!.querySelector("diffs-container")!.shadowRoot!;
-  expect(shadow.textContent).toContain("hello");
-  expect(
-    owner.defaultView!.getComputedStyle(diff!.querySelector("diffs-container")!).colorScheme,
-  ).toBe(appearance);
+  const container = diff!.querySelector("diffs-container")!;
+  const shadow = container.shadowRoot!;
+  expect(shadow.textContent).toContain("line 1 from start");
+  expect(shadow.textContent).toContain("hello world");
+  expect(shadow.textContent).toContain("line 6 to eof");
+  expect(owner.defaultView!.getComputedStyle(container).colorScheme).toBe(appearance);
   expect(
     owner.defaultView!.getComputedStyle(shadow.querySelector("[data-diffs-header]")!).display,
   ).toBe("flex");
 }
 
-it("clears stale details on a branch or search change and locates a SHA outside the page", async () => {
-  await using _viewport = await desktopViewport();
-  await using screen = await render(<HistoryWorkspace target={target} container={document.body} />);
-  const row = screen.getByRole("button", { name: /Add greeting/ });
-  const title = screen.getByRole("heading", { name: "Add greeting" });
-  await row.click();
-  await screen.getByRole("navigation").getByRole("button", { name: /main/ }).click();
-  await expect.element(title).not.toBeInTheDocument();
-  await row.click();
-  const search = screen.getByRole("searchbox");
-  await search.fill("absent");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByText("No commits match these filters.")).toBeVisible();
-  await expect.element(title).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Go to commit SHA" }).click();
-  const sha = screen.getByRole("textbox", { name: "Commit SHA" });
-  await sha.fill("AAAAAAA");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(title).toBeVisible();
-  await expect
-    .element(screen.getByText("This commit is outside the current results page."))
-    .toBeVisible();
-  await screen.getByRole("button", { name: "Clear all conditions" }).click();
-  await expect.element(search).toHaveValue("");
-  await expect.element(title).not.toBeInTheDocument();
-  await act(() => (row.element() as HTMLButtonElement).focus());
-  await userEvent.keyboard("{Enter}");
-  await expect.element(screen.getByRole("complementary", { name: "Commit details" })).toHaveFocus();
-  await userEvent.keyboard("{Tab}{Enter}");
-  await expect.element(row).toHaveFocus();
-});
+it.each(["light", "dark"] as const)(
+  "renders %s 4-pane Log with always-visible timestamps, isolated portals, and full-file diffs",
+  async (appearance) => {
+    setWriteAccess(false);
+    setRememberedGitTab(target, "log");
+    const previousMode = getThemeSnapshot().appearanceMode;
+    using _theme = { [Symbol.dispose]: () => setAppearanceMode(previousMode) };
+    setAppearanceMode(appearance);
+    await using _viewport = await desktopViewport();
+    using frame = otherDocument();
+    await using screen = await render(
+      createPortal(
+        <AppAtomRegistryProvider>
+          <HistoryWorkspace target={target} container={frame.child.body} />
+        </AppAtomRegistryProvider>,
+        frame.child.body,
+      ),
+    );
 
-it("validates date ranges, restores applied filters and removes them individually", async () => {
+    await vi.waitFor(() => expect(frame.child.body.textContent).toContain("Add greeting"));
+    expect(frame.child.querySelector("form")!.getBoundingClientRect().height).toBeLessThan(48);
+
+    const commitRow = Array.from(frame.child.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Add greeting"),
+    )!;
+    const timeEl = commitRow.querySelector("time")!;
+    expect(timeEl.textContent).toContain("2026-01-01");
+    expect(frame.child.defaultView!.getComputedStyle(timeEl).display).not.toBe("none");
+
+    expect(frame.child.querySelector('[aria-label="Pull / Update"]')).toBeNull();
+    expect(frame.child.querySelector('[aria-label="Push"]')).toBeNull();
+
+    const settingsBtn = frame.child.querySelector<HTMLButtonElement>(
+      '[aria-label="Presentation Settings"]',
+    )!;
+    await act(() => settingsBtn.click());
+    await vi.waitFor(() => expect(frame.child.querySelector('[role="menu"]')).not.toBeNull());
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    await act(() => settingsBtn.click());
+
+    await vi.waitFor(() =>
+      expect(frame.child.body.textContent).toContain("A complete explanation."),
+    );
+    await vi.waitFor(() => expectRenderedFullFileDiff(frame.child, appearance));
+    await screen.unmount();
+  },
+);
+
+it("validates date ranges, filters by User/Paths, and switches Author vs Commit timestamps", async () => {
+  setWriteAccess(false);
+  setRememberedGitTab(target, "log");
   await using _viewport = await desktopViewport();
-  await using screen = await render(<HistoryWorkspace target={target} container={document.body} />);
-  const open = screen.getByRole("button", { name: "Filters", exact: true });
-  const apply = screen.getByRole("button", { name: "Apply filters" });
-  const row = screen.getByRole("button", { name: /Add greeting/ });
-  await open.click();
-  await screen.getByLabelText("Author", { exact: true }).fill("Ada");
-  await screen.getByLabelText("File or directory").fill("hello.txt");
-  await screen.getByLabelText("From", { exact: true }).fill("2026-01-02");
-  await screen.getByLabelText("Through").fill("2026-01-01");
-  await apply.click();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HistoryWorkspace target={target} container={document.body} />
+    </AppAtomRegistryProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Date", exact: true }).click();
+  await screen.getByLabelText("From", { exact: true }).fill("2026-01-03");
+  await screen.getByLabelText("Through", { exact: true }).fill("2026-01-01");
+  await screen.getByRole("button", { name: "Apply", exact: true }).click();
   await expect.element(screen.getByRole("alert")).toBeVisible();
+
   await screen.getByLabelText("From", { exact: true }).fill("2026-01-01");
-  await apply.click();
-  await expect.element(row).toBeVisible();
-  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
-  await open.click();
-  await expect.element(screen.getByLabelText("Through")).toHaveValue("2026-01-01");
-  await screen.getByLabelText("Author", { exact: true }).fill("Nobody");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(screen.getByRole("button", { name: "Remove Author: Ada" })).toBeVisible();
-  await open.click();
-  await screen.getByLabelText("File or directory").fill("missing");
-  await apply.click();
-  await expect.element(row).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "Remove File or directory: missing" }).click();
-  await expect.element(row).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Remove Author: Ada" })).toBeVisible();
+  await screen.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: /Add greeting/ })).toBeVisible();
+
+  await screen.getByRole("button", { name: "User", exact: true }).click();
+  await screen.getByRole("button", { name: /Me \(ada@example\.test\)/ }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Remove Author: ada@example.test" }))
+    .toBeVisible();
+
+  await screen.getByRole("button", { name: "Clear all conditions" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "Remove Author: ada@example.test" }))
+    .not.toBeInTheDocument();
+
+  await screen.getByRole("button", { name: "Presentation Settings" }).click();
+  await screen.getByRole("menuitemradio", { name: "Author Time" }).click();
+  const rowTime = document.querySelector('section[aria-label="Commits"] time')!;
+  expect(rowTime.getAttribute("datetime")).toBe(fixture.commit.authoredAt);
 });
 
-it("keeps the Chinese search toolbar on one row in the minimum window", async () => {
+it("keeps the Chinese Log toolbar on one row in the 900px minimum window", async () => {
+  setWriteAccess(true);
+  setRememberedGitTab(target, "log");
   using frame = otherDocument();
   using _locale = { [Symbol.dispose]: () => initializeI18n(() => {}) };
   await using _screen = await render(
     createPortal(
-      <GTProvider locale="zh" translations={await getTranslationsSnapshot("zh")}>
-        <HistoryWorkspace target={target} container={frame.child.body} />
-      </GTProvider>,
+      <AppAtomRegistryProvider>
+        <GTProvider locale="zh" translations={await getTranslationsSnapshot("zh")}>
+          <HistoryWorkspace target={target} container={frame.child.body} />
+        </GTProvider>
+      </AppAtomRegistryProvider>,
       frame.child.body,
     ),
   );
-  await vi.waitFor(() => expect(frame.child.body.textContent).toContain("筛选"));
+  await vi.waitFor(() => expect(frame.child.querySelector("form input")).not.toBeNull());
   const form = frame.child.querySelector("form")!;
   const input = form.querySelector("input")!.getBoundingClientRect();
   for (const button of form.querySelectorAll("button")) {
@@ -279,73 +291,145 @@ it("keeps the Chinese search toolbar on one row in the minimum window", async ()
   }
 });
 
-it("returns focus to the selected row while commit details are loading", async () => {
+it("raises existing Git and DiffReview child windows via desktopBridge.revealChildWindow without remounting", async () => {
+  setWriteAccess(false);
+  setRememberedGitTab(target, "log");
+  appAtomRegistry.set(historyWindowsAtom, []);
   await using _viewport = await desktopViewport();
-  await using screen = await render(
-    <HistoryWorkspace target={{ ...target, cwd: "/loading" }} container={document.body} />,
-  );
-  const row = screen.getByRole("button", { name: /Add greeting/ });
-  await row.click();
-  await expect.element(screen.getByText("Loading commit…")).toBeVisible();
-  await screen.getByRole("button", { name: "Back to commits" }).click();
-  await expect.element(row).toHaveFocus();
-});
+  using gitFrame = otherDocument();
+  using diffFrame = otherDocument();
+  const gitChild = gitFrame.child.defaultView!;
+  const diffChild = diffFrame.child.defaultView!;
+  gitFrame.child.body.appendChild(gitFrame.child.createElement("div")).id = "git-history-root";
+  diffFrame.child.body.appendChild(diffFrame.child.createElement("div")).id = "git-history-root";
 
-it("retains the selected comparison in a reusable review window after closing history", async () => {
-  await using _viewport = await desktopViewport();
-  using frame = otherDocument();
-  const child = frame.child.defaultView!;
-  frame.child.body.appendChild(frame.child.createElement("div")).id = "git-history-root";
-  using open = vi.spyOn(window, "open").mockReturnValue(child);
-  using _close = vi.spyOn(child, "close").mockImplementation(() => {});
+  const revealChildWindow = vi.fn().mockResolvedValue(true);
+  const previousBridge = window.desktopBridge;
+  Object.assign(window, {
+    desktopBridge: { ...previousBridge, revealChildWindow },
+  });
+  using _restoreBridge = {
+    [Symbol.dispose]: () => {
+      Object.assign(window, { desktopBridge: previousBridge });
+      appAtomRegistry.set(historyWindowsAtom, []);
+    },
+  };
+
+  using openSpy = vi
+    .spyOn(window, "open")
+    .mockImplementation((_url, name) =>
+      String(name).startsWith("git-history-diff-") ? diffChild : gitChild,
+    );
+  using _gitClose = vi.spyOn(gitChild, "close").mockImplementation(() => {});
+  using _diffClose = vi.spyOn(diffChild, "close").mockImplementation(() => {});
+
   await using host = await render(
     <AppAtomRegistryProvider>
       <HistoryWindowsHost />
     </AppAtomRegistryProvider>,
   );
-  await using history = await render(
-    <HistoryWorkspace target={target} container={document.body} />,
+
+  expect(openGitHistoryWindow(target)).toBe(true);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  await act(() => {
+    gitChild.dispatchEvent(new Event("load"));
+  });
+  await vi.waitFor(() => expect(gitFrame.child.body.textContent).toContain("Add greeting"));
+
+  const localTab = Array.from(
+    gitFrame.child.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+  ).find((tab) => tab.textContent?.includes("Local Changes"))!;
+  await act(() => localTab.click());
+  expect(localTab.getAttribute("aria-selected")).toBe("true");
+
+  expect(openGitHistoryWindow(target)).toBe(true);
+  expect(openSpy).toHaveBeenCalledTimes(1);
+  expect(revealChildWindow).toHaveBeenCalledWith({
+    frameName: expect.stringMatching(/^git-history-(?!diff-)/),
+  });
+  expect(localTab.getAttribute("aria-selected")).toBe("true");
+
+  expect(openGitHistoryWindow(target, { detail: fixture.detail, path: "src/hello.txt" })).toBe(
+    true,
   );
-  const button = (label: RegExp) => history.getByRole("button", { name: label });
-  await button(/Add greeting/).click();
-  await button(/hello.txt/).click();
-  await button(/Expand diff/).click();
-  await button(/bye.txt/).click();
-  await button(/Expand diff/).click();
+  expect(openSpy).toHaveBeenCalledTimes(2);
   await act(() => {
-    child.dispatchEvent(new Event("load"));
+    diffChild.dispatchEvent(new Event("load"));
   });
-  const reviewHeading = () => frame.child.querySelector("main h1")?.textContent;
-  await vi.waitFor(() => expect(reviewHeading()).toBe("bye.txt"));
-  const renderedPatch = () => frame.child.querySelector("diffs-container")?.shadowRoot?.textContent;
-  await vi.waitFor(() => expect(renderedPatch()).toContain("bye.txt"));
-  expect(open).toHaveBeenCalledTimes(1);
-  await button(/hello.txt/).click();
-  expect(reviewHeading()).toBe("bye.txt");
-  await history.unmount();
-  await checkReviewNavigation(frame.child);
+  await vi.waitFor(() =>
+    expect(diffFrame.child.querySelector("main h1")?.textContent).toBe("src/hello.txt"),
+  );
+
+  revealChildWindow.mockClear();
+  expect(openGitHistoryWindow(target, { detail: fixture.detail, path: "bye.txt" })).toBe(true);
+  expect(openSpy).toHaveBeenCalledTimes(2);
+  expect(revealChildWindow).toHaveBeenCalledWith({
+    frameName: expect.stringMatching(/^git-history-diff-/),
+  });
+  await vi.waitFor(() =>
+    expect(diffFrame.child.querySelector("main h1")?.textContent).toBe("bye.txt"),
+  );
+
   await act(() => {
-    child.dispatchEvent(new Event("pagehide"));
+    gitChild.dispatchEvent(new Event("pagehide"));
+    diffChild.dispatchEvent(new Event("pagehide"));
   });
-  expect(frame.child.querySelector("main")).toBeNull();
   await host.unmount();
 });
 
-async function checkReviewNavigation(doc: Document) {
-  const reviewButton = (label: string) =>
-    doc.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
-  expect(reviewButton("Next file").disabled).toBe(true);
-  await act(() => reviewButton("Previous file").click());
-  expect(doc.querySelector("h1")?.textContent).toBe("hello.txt");
-  await vi.waitFor(() =>
-    expect(doc.querySelector("diffs-container")?.shadowRoot?.textContent).toContain("hello.txt"),
+it("commits selected files, generates AI commit messages, resolves conflicts with Ask AI, and logs to Console", async () => {
+  setWriteAccess(true);
+  fixture.mutations.length = 0;
+  fixture.hasConflict = true;
+  clearGitConsoleEntries(target);
+  setRememberedGitTab(target, "local-changes");
+  const activeThread = scopeThreadRef(target.environmentId, ThreadId.make("thread-conflict-1"));
+  appAtomRegistry.set(activeGitComposerTargetAtom, activeThread);
+  useComposerDraftStore.getState().setPrompt(activeThread, "");
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      fixture.hasConflict = false;
+      appAtomRegistry.set(activeGitComposerTargetAtom, null);
+      clearGitConsoleEntries(target);
+      setRememberedGitTab(target, "log");
+    },
+  };
+
+  await using _viewport = await desktopViewport();
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HistoryWorkspace target={target} container={document.body} />
+    </AppAtomRegistryProvider>,
   );
-  expect(reviewButton("Previous file").disabled).toBe(true);
-  const renamed = Array.from(doc.querySelectorAll<HTMLButtonElement>("nav button")).find((item) =>
-    item.textContent.includes("goodbye.txt → bye.txt"),
+
+  await expect.element(screen.getByText("Merge in progress")).toBeVisible();
+  await screen.getByRole("button", { name: "Ask AI in Active Thread" }).click();
+  expect(useComposerDraftStore.getState().getComposerDraft(activeThread)?.prompt).toContain(
+    "@src/hello.txt",
   );
-  await act(() => renamed!.click());
-  expect(doc.querySelector("h1")?.textContent).toBe("bye.txt");
-  await act(() => doc.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!.click());
-  expect(doc.querySelector("nav")).toBeNull();
-}
+
+  await screen.getByRole("button", { name: "Accept Yours" }).click();
+  expect(fixture.mutations).toContainEqual({
+    kind: "conflictResolve",
+    operation: "accept-ours",
+    path: "src/hello.txt",
+  });
+
+  await screen.getByRole("button", { name: "Generate Commit Message" }).click();
+  const composer = screen.getByRole("textbox", { name: "Commit Message" });
+  await expect
+    .element(composer)
+    .toHaveValue("feat(git): refine greeting output\n\nKeep full-file context visible.");
+
+  await screen.getByRole("button", { name: "Commit", exact: true }).click();
+  expect(fixture.mutations).toContainEqual({
+    kind: "commit",
+    message: "feat(git): refine greeting output\n\nKeep full-file context visible.",
+    paths: ["src/hello.txt"],
+  });
+
+  await screen.getByRole("tab", { name: "Console" }).click();
+  await expect.element(screen.getByText("$ git conflictResolve")).toBeVisible();
+  await expect.element(screen.getByText("$ git commit")).toBeVisible();
+  await expect.element(screen.getByText("exit 0").first()).toBeVisible();
+});

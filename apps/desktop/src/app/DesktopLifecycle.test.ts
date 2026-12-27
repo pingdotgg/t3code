@@ -112,6 +112,7 @@ function layerDesktopWindow(
     } as const),
     setPopoutWindowOpen: () => Effect.void,
     focusPopoutOrMainWindow: () => Effect.succeed(false),
+    revealChildWindow: () => Effect.succeed(false),
   });
 }
 

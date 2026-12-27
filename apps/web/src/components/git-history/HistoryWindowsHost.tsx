@@ -1,8 +1,8 @@
-import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import { lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { historyWindowsAtom } from "./windows";
 
 const Workspace = lazy(() =>
@@ -22,17 +22,21 @@ export function HistoryWindowsHost() {
           <RenderErrorBoundary
             fallback={
               <p className="p-4 text-sm text-muted-foreground">
-                {gt("Git history could not be displayed. Close this window and try again.")}
+                {gt("Git window could not be displayed. Close this window and try again.")}
               </p>
             }
           >
             <Suspense
               fallback={
-                <p className="p-4 text-sm text-muted-foreground">{gt("Loading Git history…")}</p>
+                <p className="p-4 text-sm text-muted-foreground">{gt("Loading Git window…")}</p>
               }
             >
               {entry.review ? (
-                <Review target={entry.target} review={entry.review} />
+                <Review
+                  target={entry.target}
+                  review={entry.review}
+                  container={entry.window.document.body}
+                />
               ) : (
                 <Workspace target={entry.target} container={entry.window.document.body} />
               )}

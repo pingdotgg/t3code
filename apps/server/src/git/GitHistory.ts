@@ -1,22 +1,48 @@
 import {
   GitHistoryError,
-  GitHistoryRepository,
   GitHistoryLog,
-  GitHistoryDetail,
-  type GitHistoryTarget,
-  type GitHistoryLogInput,
+  GitHistoryRepository,
+  type GitHistoryDetail,
   type GitHistoryDetailInput,
-  type GitHistoryDiffInput,
   type GitHistoryDiff,
+  type GitHistoryDiffInput,
   type GitHistoryFetchInput,
   type GitHistoryFetchResult,
+  type GitHistoryFileContents,
+  type GitHistoryFileContentsInput,
+  type GitHistoryGenerateCommitMessageInput,
+  type GitHistoryGenerateCommitMessageResult,
+  type GitHistoryLogInput,
+  type GitHistoryMutationInput,
+  type GitHistoryMutationResult,
+  type GitHistoryStashFiles,
+  type GitHistoryStashFilesInput,
+  type GitHistoryTarget,
+  type GitHistoryWorkingTree,
+  type GitHistoryWorkingTreeInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { HISTORY_FORMAT, parseHistoryCommits, parseHistoryFiles } from "./gitHistoryParsing.ts";
+import { generateHistoryCommitMessage, runHistoryMutation } from "./gitHistoryMutations.ts";
+import { HISTORY_FORMAT, parseHistoryCommits } from "./gitHistoryParsing.ts";
+import {
+  originalParents,
+  readGitHistory,
+  readHistoryDetail,
+  readHistoryDiff,
+  readHistoryFileContents,
+  readHistoryStashFiles,
+  readHistoryWorkingTree,
+  runGitHistory,
+} from "./gitHistoryReads.ts";
 
 export class GitHistory extends Context.Service<
   GitHistory,
@@ -29,9 +55,25 @@ export class GitHistory extends Context.Service<
       input: GitHistoryDetailInput,
     ) => Effect.Effect<GitHistoryDetail, GitHistoryError>;
     readonly diff: (input: GitHistoryDiffInput) => Effect.Effect<GitHistoryDiff, GitHistoryError>;
+    readonly fileContents: (
+      input: GitHistoryFileContentsInput,
+    ) => Effect.Effect<GitHistoryFileContents, GitHistoryError>;
+    readonly workingTree: (
+      input: GitHistoryWorkingTreeInput,
+    ) => Effect.Effect<GitHistoryWorkingTree, GitHistoryError>;
+    readonly stashFiles: (
+      input: GitHistoryStashFilesInput,
+    ) => Effect.Effect<GitHistoryStashFiles, GitHistoryError>;
     readonly fetch: (
       input: GitHistoryFetchInput,
     ) => Effect.Effect<GitHistoryFetchResult, GitHistoryError>;
+    readonly mutate: (
+      input: GitHistoryMutationInput,
+      guardBeforeExecute?: (root: string) => Effect.Effect<string | null>,
+    ) => Effect.Effect<GitHistoryMutationResult, GitHistoryError>;
+    readonly generateCommitMessage: (
+      input: GitHistoryGenerateCommitMessageInput,
+    ) => Effect.Effect<GitHistoryGenerateCommitMessageResult, GitHistoryError>;
   }
 >()("t3/git/GitHistory") {}
 
@@ -40,67 +82,37 @@ const parseCommits = (stdout: string) =>
   Effect.try({ try: () => parseHistoryCommits(stdout), catch: invalidOutput });
 const decodeRepository = Schema.decodeUnknownEffect(GitHistoryRepository);
 const decodeLog = Schema.decodeUnknownEffect(GitHistoryLog);
-const decodeDetail = Schema.decodeUnknownEffect(GitHistoryDetail);
-const PATCH_OPTIONS = [
-  "--no-ext-diff",
-  "--no-textconv",
-  "--no-color",
-  "--src-prefix=a/",
-  "--dst-prefix=b/",
-  "-M",
-];
 
-const run = Effect.fn("GitHistory.run")(
-  (cwd: string, args: readonly string[], allowNonZeroExit = false, stdin?: string) =>
-    Effect.flatMap(GitVcsDriver.GitVcsDriver, (git) =>
-      git
-        .execute({
-          operation: "GitHistory",
-          cwd,
-          args,
-          allowNonZeroExit,
-          ...(stdin === undefined ? {} : { stdin }),
-          timeoutMs: 30_000,
-          maxOutputBytes: 1024 * 1024,
-          appendTruncationMarker: false,
-          env: { GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" },
-        })
-        .pipe(Effect.mapError((cause) => GitHistoryError.fromCause("git", cause))),
-    ),
-);
-const read = Effect.fn("GitHistory.read")(function* (
-  cwd: string,
-  args: readonly string[],
-  stdin?: string,
-) {
-  const result = yield* run(cwd, args, false, stdin);
-  if (result.stdoutTruncated) return yield* new GitHistoryError({ reason: "outputLimit" });
-  return result.stdout;
+const remotes = Effect.fn("GitHistory.remotes")(function* (cwd: string) {
+  return (yield* readGitHistory(cwd, ["remote"])).split("\n").filter(Boolean);
 });
-const resolve = Effect.fn("GitHistory.resolve")(function* (cwd: string, revision: string) {
-  const result = yield* run(
+
+const readOptionalConfig = Effect.fn("GitHistory.readOptionalConfig")(function* (
+  cwd: string,
+  key: string,
+) {
+  const res = yield* runGitHistory(cwd, ["config", "--get", key], true);
+  if (res.exitCode !== 0) return null;
+  const trimmed = res.stdout.trim();
+  return trimmed.length > 0 ? trimmed : null;
+});
+
+const repository = Effect.fn("GitHistory.repository")(function* ({ cwd }: GitHistoryTarget) {
+  const root = (yield* readGitHistory(cwd, ["rev-parse", "--show-toplevel"])).trim();
+  const headResult = yield* runGitHistory(
     cwd,
-    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`],
+    ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
     true,
   );
-  if (result.exitCode !== 0) return yield* new GitHistoryError({ reason: "invalidRevision" });
-  return result.stdout.trim();
-});
-const remotes = Effect.fn("GitHistory.remotes")(function* (cwd: string) {
-  return (yield* read(cwd, ["remote"])).split("\n").filter(Boolean);
-});
-const repository = Effect.fn("GitHistory.repository")(function* ({ cwd }: GitHistoryTarget) {
-  const root = (yield* read(cwd, ["rev-parse", "--show-toplevel"])).trim();
-  const headResult = yield* run(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], true);
   if (headResult.exitCode !== 0 && headResult.exitCode !== 1)
     return yield* new GitHistoryError({ reason: "git" });
-  const branch = yield* run(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], true);
+  const branch = yield* runGitHistory(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"], true);
   if (branch.exitCode !== 0 && branch.exitCode !== 1)
     return yield* new GitHistoryError({ reason: "git" });
-  const lines = (yield* read(cwd, [
+  const lines = (yield* readGitHistory(cwd, [
     "for-each-ref",
     "--count=2001",
-    "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objectname)%00%(*objecttype)",
+    "--format=%(refname)%00%(objecttype)%00%(objectname)%00%(*objectname)%00%(*objecttype)%00%(upstream:short)",
     "refs/heads",
     "refs/remotes",
     "refs/tags",
@@ -109,7 +121,7 @@ const repository = Effect.fn("GitHistory.repository")(function* ({ cwd }: GitHis
     .split("\n")
     .filter(Boolean);
   const refs = lines.slice(0, 2000).flatMap((line) => {
-    const [name, type, sha, peeled, peeledType] = line.split("\0");
+    const [name, type, sha, peeled, peeledType, upstream] = line.split("\0");
     if (type !== "commit" && peeledType !== "commit") return [];
     return [
       {
@@ -120,19 +132,28 @@ const repository = Effect.fn("GitHistory.repository")(function* ({ cwd }: GitHis
           : name?.startsWith("refs/remotes/")
             ? "remote"
             : "tag",
+        upstream: upstream?.trim() ? upstream.trim() : null,
       },
     ];
   });
+  const [userName, userEmail] = yield* Effect.all([
+    readOptionalConfig(cwd, "user.name"),
+    readOptionalConfig(cwd, "user.email"),
+  ]);
   return yield* decodeRepository({
     root,
     head: headResult.exitCode === 0 ? headResult.stdout.trim() : null,
     branch: branch.exitCode === 0 ? branch.stdout.trim() : null,
-    shallow: (yield* read(cwd, ["rev-parse", "--is-shallow-repository"])).trim() === "true",
+    shallow:
+      (yield* readGitHistory(cwd, ["rev-parse", "--is-shallow-repository"])).trim() === "true",
     refs,
     remotes: yield* remotes(cwd),
     truncated: lines.length > 2000,
+    userName,
+    userEmail,
   }).pipe(Effect.mapError(invalidOutput));
 });
+
 const log = Effect.fn("GitHistory.log")(function* (input: GitHistoryLogInput) {
   if (input.tips.length === 0) return { commits: [], nextOffset: null };
   const args = [
@@ -156,10 +177,10 @@ const log = Effect.fn("GitHistory.log")(function* (input: GitHistoryLogInput) {
   args.push("--");
   if (input.path) args.push(`:(top,literal)${input.path}`);
   const parsed = yield* parseCommits(
-    yield* read(input.cwd, args, `${[...new Set(input.tips)].join("\n")}\n`),
+    yield* readGitHistory(input.cwd, args, `${[...new Set(input.tips)].join("\n")}\n`),
   );
   const shallow =
-    (yield* read(input.cwd, ["rev-parse", "--is-shallow-repository"])).trim() === "true";
+    (yield* readGitHistory(input.cwd, ["rev-parse", "--is-shallow-repository"])).trim() === "true";
   const commits = shallow
     ? yield* Effect.forEach(
         parsed,
@@ -177,92 +198,7 @@ const log = Effect.fn("GitHistory.log")(function* (input: GitHistoryLogInput) {
     nextOffset: commits.length > 100 ? input.offset + 100 : null,
   }).pipe(Effect.mapError(invalidOutput));
 });
-const originalParents = Effect.fn("GitHistory.originalParents")(function* (
-  cwd: string,
-  sha: string,
-) {
-  const raw = yield* read(cwd, ["cat-file", "commit", sha]);
-  const headers = raw.slice(0, raw.indexOf("\n\n"));
-  return headers
-    .split("\n")
-    .filter((line) => line.startsWith("parent "))
-    .map((line) => line.slice(7));
-});
-const comparison = Effect.fn("GitHistory.comparison")(function* (input: GitHistoryDetailInput) {
-  const sha = yield* resolve(input.cwd, input.revision);
-  const commits = yield* parseCommits(
-    yield* read(input.cwd, [
-      "show",
-      "--no-patch",
-      "--no-show-signature",
-      "--encoding=UTF-8",
-      "-z",
-      `--format=${HISTORY_FORMAT}`,
-      sha,
-      "--",
-    ]),
-  );
-  const commit = commits[0];
-  if (!commit) return yield* invalidOutput();
-  const parents = yield* originalParents(input.cwd, sha);
-  const original = { ...commit, parents };
-  if (input.parent && !parents.includes(input.parent))
-    return yield* new GitHistoryError({ reason: "invalidParent" });
-  return { commit: original, parent: input.parent ?? parents[0] ?? null };
-});
-const changes = Effect.fn("GitHistory.changes")(function* (
-  cwd: string,
-  sha: string,
-  parent: string | null,
-) {
-  const args = parent
-    ? ["diff", ...PATCH_OPTIONS, "--name-status", "-z", parent, sha, "--"]
-    : ["diff-tree", "--root", "--no-commit-id", "-r", "-M", "--name-status", "-z", sha, "--"];
-  const result = yield* run(cwd, args);
-  const files = yield* Effect.try({
-    try: () => parseHistoryFiles(result.stdout, result.stdoutTruncated),
-    catch: invalidOutput,
-  });
-  return { files: files.slice(0, 5000), truncated: result.stdoutTruncated || files.length > 5000 };
-});
-const detail = Effect.fn("GitHistory.detail")(function* (input: GitHistoryDetailInput) {
-  const { commit, parent } = yield* comparison(input);
-  const message = yield* read(input.cwd, [
-    "show",
-    "--no-patch",
-    "--no-show-signature",
-    "--encoding=UTF-8",
-    "--format=%B",
-    commit.sha,
-    "--",
-  ]);
-  const parentPresent =
-    parent === null ||
-    (yield* run(input.cwd, ["cat-file", "-e", `${parent}^{commit}`], true)).exitCode === 0;
-  const files = parentPresent
-    ? yield* changes(input.cwd, commit.sha, parent)
-    : { files: [], truncated: false };
-  return yield* decodeDetail({
-    commit,
-    parent,
-    message,
-    comparisonUnavailable: !parentPresent,
-    ...files,
-  }).pipe(Effect.mapError(invalidOutput));
-});
-const diff = Effect.fn("GitHistory.diff")(function* (input: GitHistoryDiffInput) {
-  const { commit, parent } = yield* comparison(input);
-  const { files } = yield* changes(input.cwd, commit.sha, parent);
-  const file = files.find((candidate) => candidate.path === input.path);
-  if (!file) return yield* new GitHistoryError({ reason: "invalidPath" });
-  const args = parent
-    ? ["diff", ...PATCH_OPTIONS, parent, commit.sha, "--"]
-    : ["diff-tree", "--root", "--no-commit-id", "-r", "-p", ...PATCH_OPTIONS, commit.sha, "--"];
-  args.push(`:(top,literal)${file.path}`);
-  if (file.oldPath) args.push(`:(top,literal)${file.oldPath}`);
-  const result = yield* run(input.cwd, args);
-  return { patch: result.stdout, truncated: result.stdoutTruncated };
-});
+
 const fetch = Effect.fn("GitHistory.fetch")(function* (input: GitHistoryFetchInput) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const available = yield* remotes(input.cwd);
@@ -309,15 +245,47 @@ const fetch = Effect.fn("GitHistory.fetch")(function* (input: GitHistoryFetchInp
 });
 
 const make = Effect.gen(function* () {
-  const context = yield* Effect.context<GitVcsDriver.GitVcsDriver>();
+  type BaseServices = GitVcsDriver.GitVcsDriver | FileSystem.FileSystem | Path.Path;
+  const baseContext = yield* Effect.context<BaseServices>();
+  const textGenOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+  const settingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const provide = <A, E>(effect: Effect.Effect<A, E, BaseServices>) => {
+    let provided = Effect.provide(effect, baseContext);
+    if (Option.isSome(textGenOpt)) {
+      provided = Effect.provideService(provided, TextGeneration.TextGeneration, textGenOpt.value);
+    }
+    if (Option.isSome(settingsOpt)) {
+      provided = Effect.provideService(
+        provided,
+        ServerSettings.ServerSettingsService,
+        settingsOpt.value,
+      );
+    }
+    return provided;
+  };
+
   return GitHistory.of({
-    repository: Effect.fn("GitHistory.repository")((input) =>
-      repository(input).pipe(Effect.provide(context)),
+    repository: Effect.fn("GitHistory.repository")((input) => provide(repository(input))),
+    log: Effect.fn("GitHistory.log")((input) => provide(log(input))),
+    detail: Effect.fn("GitHistory.detail")((input) => provide(readHistoryDetail(input))),
+    diff: Effect.fn("GitHistory.diff")((input) => provide(readHistoryDiff(input))),
+    fileContents: Effect.fn("GitHistory.fileContents")((input) =>
+      provide(readHistoryFileContents(input)),
     ),
-    log: Effect.fn("GitHistory.log")((input) => log(input).pipe(Effect.provide(context))),
-    detail: Effect.fn("GitHistory.detail")((input) => detail(input).pipe(Effect.provide(context))),
-    diff: Effect.fn("GitHistory.diff")((input) => diff(input).pipe(Effect.provide(context))),
-    fetch: Effect.fn("GitHistory.fetch")((input) => fetch(input).pipe(Effect.provide(context))),
+    workingTree: Effect.fn("GitHistory.workingTree")((input) =>
+      provide(readHistoryWorkingTree(input)),
+    ),
+    stashFiles: Effect.fn("GitHistory.stashFiles")((input) =>
+      provide(readHistoryStashFiles(input)),
+    ),
+    fetch: Effect.fn("GitHistory.fetch")((input) => provide(fetch(input))),
+    mutate: Effect.fn("GitHistory.mutate")((input, guardBeforeExecute) =>
+      provide(runHistoryMutation(input, guardBeforeExecute)),
+    ),
+    generateCommitMessage: Effect.fn("GitHistory.generateCommitMessage")((input) =>
+      provide(generateHistoryCommitMessage(input)),
+    ),
   });
 });
+
 export const layer = Layer.effect(GitHistory, make);

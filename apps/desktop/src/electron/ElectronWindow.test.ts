@@ -222,4 +222,23 @@ describe("ElectronWindow", () => {
       assert.isTrue(current._tag === "Some" && current.value === ordinary);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "restores, raises to top, and focuses obscured or minimized windows across platforms",
+    () =>
+      Effect.gen(function* () {
+        const window = makeWindowsRevealWindow();
+        window.isMinimized.mockReturnValue(true);
+        window.isVisible.mockReturnValue(true);
+        const electronWindow = yield* ElectronWindow.ElectronWindow;
+
+        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow);
+
+        assert.equal(window.restore.mock.calls.length, 1);
+        assert.equal(window.show.mock.calls.length, 1);
+        assert.equal(window.moveTop.mock.calls.length, 1);
+        assert.equal(window.focus.mock.calls.length, 1);
+        assert.deepEqual(appFocusMock.mock.calls, [[{ steal: true }]]);
+      }).pipe(Effect.provide(layerTestFor("darwin"))),
+  );
 });

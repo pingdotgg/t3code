@@ -39,6 +39,7 @@ import {
   installUpdate,
   setUpdateMirrorUrl,
 } from "./methods/updates.ts";
+import { revealChildWindow } from "./methods/revealChildWindow.ts";
 import {
   getAppBranding,
   getDatabaseMigrationProgress,
@@ -175,6 +176,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(revealWindow);
+  yield* ipc.handle(revealChildWindow);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

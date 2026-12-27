@@ -27,12 +27,18 @@ import {
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
 import {
   DEFAULT_POPOUT_WINDOW_STATE,
+  DEFAULT_TOOL_WINDOW_STATE,
   DesktopPopoutWindowStateDocument,
-  normalizePopoutWindowState,
-  toPopoutWindowStateDocument,
-  updatePopoutWindowState,
+  DesktopToolWindowStateDocument,
+  normalizeAuxiliaryWindowStates,
+  patchPopoutWindowSettings,
+  patchToolWindowSettings,
+  toAuxiliaryWindowStatesDocument,
   type DesktopPopoutWindowState,
   type DesktopPopoutWindowStatePatch,
+  type DesktopToolWindowKind,
+  type DesktopToolWindowState,
+  type DesktopToolWindowStatePatch,
 } from "./DesktopPopoutWindowSettings.ts";
 
 export interface DesktopSettings {
@@ -42,6 +48,8 @@ export interface DesktopSettings {
   readonly mainWindowMaximized: boolean;
   readonly rightPanelWindow: DesktopPopoutWindowState;
   readonly terminalDrawerWindow: DesktopPopoutWindowState;
+  readonly gitWindow: DesktopToolWindowState;
+  readonly gitDiffWindow: DesktopToolWindowState;
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
@@ -84,6 +92,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   mainWindowMaximized: false,
   rightPanelWindow: DEFAULT_POPOUT_WINDOW_STATE,
   terminalDrawerWindow: DEFAULT_POPOUT_WINDOW_STATE,
+  gitWindow: DEFAULT_TOOL_WINDOW_STATE,
+  gitDiffWindow: DEFAULT_TOOL_WINDOW_STATE,
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
@@ -112,6 +122,8 @@ const DesktopSettingsDocument = Schema.Struct({
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
   rightPanelWindow: optionalReadableKey(DesktopPopoutWindowStateDocument),
   terminalDrawerWindow: optionalReadableKey(DesktopPopoutWindowStateDocument),
+  gitWindow: optionalReadableKey(DesktopToolWindowStateDocument),
+  gitDiffWindow: optionalReadableKey(DesktopToolWindowStateDocument),
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
@@ -175,6 +187,10 @@ export class DesktopAppSettings extends Context.Service<
       kind: DesktopPopoutWindowKind,
       patch: DesktopPopoutWindowStatePatch,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setToolWindowState: (
+      kind: DesktopToolWindowKind,
+      patch: DesktopToolWindowStatePatch,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setServerExposureMode: (
       mode: DesktopServerExposureMode,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
@@ -232,8 +248,7 @@ function normalizeDesktopSettingsDocument(parsed: DesktopSettingsDocument): Desk
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
-    rightPanelWindow: normalizePopoutWindowState(parsed.rightPanelWindow),
-    terminalDrawerWindow: normalizePopoutWindowState(parsed.terminalDrawerWindow),
+    ...normalizeAuxiliaryWindowStates(parsed),
     serverExposureMode:
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
@@ -249,7 +264,9 @@ function toDesktopSettingsDocument(
   settings: DesktopSettings,
   defaults: DesktopSettings,
 ): DesktopSettingsDocument {
-  const document: Mutable<DesktopSettingsDocument> = {};
+  const document: Mutable<DesktopSettingsDocument> = {
+    ...toAuxiliaryWindowStatesDocument(settings),
+  };
 
   if (settings.localEnvironmentEnabled !== defaults.localEnvironmentEnabled)
     document.localEnvironmentEnabled = settings.localEnvironmentEnabled;
@@ -257,10 +274,6 @@ function toDesktopSettingsDocument(
     document.linuxPasswordStore = settings.linuxPasswordStore;
   if (settings.mainWindowBounds !== null) document.mainWindowBounds = settings.mainWindowBounds;
   if (settings.mainWindowMaximized) document.mainWindowMaximized = true;
-  const rightPanelDoc = toPopoutWindowStateDocument(settings.rightPanelWindow);
-  if (rightPanelDoc) document.rightPanelWindow = rightPanelDoc;
-  const terminalDrawerDoc = toPopoutWindowStateDocument(settings.terminalDrawerWindow);
-  if (terminalDrawerDoc) document.terminalDrawerWindow = terminalDrawerDoc;
   if (settings.serverExposureMode !== defaults.serverExposureMode)
     document.serverExposureMode = settings.serverExposureMode;
   if (settings.tailscaleServeEnabled !== defaults.tailscaleServeEnabled)
@@ -285,15 +298,8 @@ function setServerExposureMode(
     : { ...settings, serverExposureMode: requestedMode };
 }
 
-function setPopoutWindowState(
-  settings: DesktopSettings,
-  kind: DesktopPopoutWindowKind,
-  patch: DesktopPopoutWindowStatePatch,
-): DesktopSettings {
-  const field = kind === "right-panel" ? "rightPanelWindow" : "terminalDrawerWindow";
-  const next = updatePopoutWindowState(settings[field], patch);
-  return next === settings[field] ? settings : { ...settings, [field]: next };
-}
+const setPopoutWindowState = patchPopoutWindowSettings<DesktopSettings>;
+const setToolWindowState = patchToolWindowSettings<DesktopSettings>;
 
 function setMainWindowBounds(
   settings: DesktopSettings,
@@ -415,16 +421,14 @@ const writeSettings = Effect.fn("desktop.settings.writeSettings")(function* (inp
         }),
     ),
   );
-  yield* input.fileSystem.makeDirectory(directory, { recursive: true }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new DesktopSettingsWriteError({
-          operation: "create-directory",
-          path: directory,
-          cause,
-        }),
-    ),
-  );
+  yield* input.fileSystem
+    .makeDirectory(directory, { recursive: true })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new DesktopSettingsWriteError({ operation: "create-directory", path: directory, cause }),
+      ),
+    );
   yield* Effect.gen(function* () {
     yield* input.fileSystem.writeFileString(tempPath, `${encoded}\n`).pipe(
       Effect.mapError(
@@ -526,49 +530,44 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setMainWindowBounds(settings, bounds, isMaximized));
       },
     ),
-    setPopoutWindowState: Effect.fn("desktop.settings.setPopoutWindowState")(
-      function* (kind, patch) {
-        yield* Effect.annotateCurrentSpan({
-          kind,
-          ...(patch.open === undefined ? {} : { open: patch.open }),
-        });
-        return yield* persist((settings) => setPopoutWindowState(settings, kind, patch));
-      },
-    ),
+    setPopoutWindowState: Effect.fn("desktop.settings.setPopoutWindowState")(function* (k, patch) {
+      yield* Effect.annotateCurrentSpan({
+        kind: k,
+        ...(patch.open === undefined ? {} : { open: patch.open }),
+      });
+      return yield* persist((settings) => setPopoutWindowState(settings, k, patch));
+    }),
+    setToolWindowState: Effect.fn("desktop.settings.setToolWindowState")(function* (kind, patch) {
+      yield* Effect.annotateCurrentSpan({ kind });
+      return yield* persist((settings) => setToolWindowState(settings, kind, patch));
+    }),
     setServerExposureMode: Effect.fn("desktop.settings.setServerExposureMode")(function* (mode) {
       yield* Effect.annotateCurrentSpan({ mode });
-
       return yield* persist((settings) => setServerExposureMode(settings, mode));
     }),
     setTailscaleServe: Effect.fn("desktop.settings.setTailscaleServe")(function* (input) {
       yield* Effect.annotateCurrentSpan(input);
-
       return yield* persist((settings) => setTailscaleServe(settings, input));
     }),
     setUpdateMirrorUrl: Effect.fn("desktop.settings.setUpdateMirrorUrl")(function* (mirrorUrl) {
       yield* Effect.annotateCurrentSpan({ hasMirrorUrl: mirrorUrl !== null });
-
       return yield* persist((settings) => setUpdateMirrorUrl(settings, mirrorUrl));
     }),
     setWslBackendEnabled: Effect.fn("desktop.settings.setWslBackendEnabled")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
-
       return yield* persist((settings) => setWslBackendEnabled(settings, enabled));
     }),
     setWslDistro: Effect.fn("desktop.settings.setWslDistro")(function* (distro) {
       yield* Effect.annotateCurrentSpan({ distro: distro ?? null });
-
       return yield* persist((settings) => setWslDistro(settings, distro));
     }),
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
-
       return yield* persist((settings) => setWslOnly(settings, enabled));
     }),
     setLocalEnvironmentEnabled: Effect.fn("desktop.settings.setLocalEnvironmentEnabled")(
       function* (enabled) {
         yield* Effect.annotateCurrentSpan({ enabled });
-
         return yield* persist((settings) => setLocalEnvironmentEnabled(settings, enabled));
       },
     ),
@@ -597,44 +596,35 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
       return DesktopAppSettings.of({
         get: SynchronizedRef.get(settingsRef),
         load: SynchronizedRef.get(settingsRef),
-        setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
-          function (bounds, isMaximized) {
-            return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
-          },
+        setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")((b, max) =>
+          update((settings) => setMainWindowBounds(settings, b, max)),
         ),
-        setPopoutWindowState: Effect.fn("DesktopAppSettings.setPopoutWindowState")(
-          function (kind, patch) {
-            return update((settings) => setPopoutWindowState(settings, kind, patch));
-          },
+        setPopoutWindowState: Effect.fn("DesktopAppSettings.setPopoutWindowState")((kind, patch) =>
+          update((settings) => setPopoutWindowState(settings, kind, patch)),
         ),
-        setServerExposureMode: Effect.fn("DesktopAppSettings.setServerExposureMode")(
-          function (mode) {
-            return update((settings) => setServerExposureMode(settings, mode));
-          },
+        setToolWindowState: Effect.fn("DesktopAppSettings.setToolWindowState")((kind, patch) =>
+          update((settings) => setToolWindowState(settings, kind, patch)),
         ),
-        setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")(function (input) {
-          return update((settings) => setTailscaleServe(settings, input));
-        }),
-        setUpdateMirrorUrl: Effect.fn("DesktopAppSettings.setUpdateMirrorUrl")(
-          function (mirrorUrl) {
-            return update((settings) => setUpdateMirrorUrl(settings, mirrorUrl));
-          },
+        setServerExposureMode: Effect.fn("DesktopAppSettings.setServerExposureMode")((mode) =>
+          update((settings) => setServerExposureMode(settings, mode)),
         ),
-        setWslBackendEnabled: Effect.fn("DesktopAppSettings.setWslBackendEnabled")(
-          function (enabled) {
-            return update((settings) => setWslBackendEnabled(settings, enabled));
-          },
+        setTailscaleServe: Effect.fn("DesktopAppSettings.setTailscaleServe")((input) =>
+          update((settings) => setTailscaleServe(settings, input)),
         ),
-        setWslDistro: Effect.fn("DesktopAppSettings.setWslDistro")(function (distro) {
-          return update((settings) => setWslDistro(settings, distro));
-        }),
-        setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
-          return update((settings) => setWslOnly(settings, enabled));
-        }),
+        setUpdateMirrorUrl: Effect.fn("DesktopAppSettings.setUpdateMirrorUrl")((mirrorUrl) =>
+          update((settings) => setUpdateMirrorUrl(settings, mirrorUrl)),
+        ),
+        setWslBackendEnabled: Effect.fn("DesktopAppSettings.setWslBackendEnabled")((enabled) =>
+          update((settings) => setWslBackendEnabled(settings, enabled)),
+        ),
+        setWslDistro: Effect.fn("DesktopAppSettings.setWslDistro")((distro) =>
+          update((settings) => setWslDistro(settings, distro)),
+        ),
+        setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")((enabled) =>
+          update((settings) => setWslOnly(settings, enabled)),
+        ),
         setLocalEnvironmentEnabled: Effect.fn("DesktopAppSettings.setLocalEnvironmentEnabled")(
-          function (enabled) {
-            return update((settings) => setLocalEnvironmentEnabled(settings, enabled));
-          },
+          (enabled) => update((settings) => setLocalEnvironmentEnabled(settings, enabled)),
         ),
         applyWslWindowsFallback: update(applyWslWindowsFallback),
         applyWslWindowsFallbackInMemory: update(applyWslWindowsFallback),
