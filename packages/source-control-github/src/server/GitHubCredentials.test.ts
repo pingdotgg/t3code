@@ -44,6 +44,7 @@ function harness(
   activeLogin: string | null = "personal",
   tokenFailure?: "timeout" | "--hostname" | "--user",
   loginAtDefaultLookup = activeLogin,
+  files: Readonly<Record<string, string>> = {},
 ) {
   const calls: Array<ReadonlyArray<string>> = [];
   const answer: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) =>
@@ -130,7 +131,14 @@ function harness(
       }),
     ),
     Layer.provide(NodeCrypto.layer),
-    Layer.provide(FileSystem.layerNoop({})),
+    Layer.provide(
+      FileSystem.layerNoop({
+        readFileString: (filePath) =>
+          filePath in files
+            ? Effect.succeed(files[filePath]!)
+            : Effect.fail({ _tag: "SystemError", reason: "NotFound" } as never),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
@@ -395,6 +403,44 @@ describe("GitHubCredentials", () => {
         expect(GitHubCredentials.environmentToken(host, { GH_TOKEN: "env-token" })).toBeNull();
         expect((yield* Effect.flip(credentials.get(host)))._tag).toBe("GitHubNotSignedInError");
       }
+      expect(calls).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reads plaintext oauth_token from gh hosts.yml without spawning gh", () => {
+    vi.stubEnv("GH_CONFIG_DIR", "/mock-gh-config");
+    const hostsYaml = [
+      "github.com:",
+      "    users:",
+      "        personal:",
+      "            oauth_token: gho_personal_yaml_token",
+      "        work:",
+      "            oauth_token: gho_work_yaml_token",
+      "    git_protocol: https",
+      "    user: personal",
+      "    oauth_token: gho_personal_yaml_token",
+      "",
+    ].join("\n");
+    const { layer, calls } = harness(
+      { "github.com": { owners: { acme: "work" } } },
+      [],
+      {},
+      "personal",
+      undefined,
+      "personal",
+      { "/mock-gh-config/hosts.yml": hostsYaml },
+    );
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const active = yield* credentials.get("github.com");
+      expect(Redacted.value(active.token)).toBe("gho_personal_yaml_token");
+      expect(active.account).toBe("personal");
+      expect(active.source).toBe("gh");
+
+      const work = yield* credentials.get("github.com", "acme/app");
+      expect(Redacted.value(work.token)).toBe("gho_work_yaml_token");
+      expect(work.account).toBe("work");
+      expect(work.ruled).toBe(true);
       expect(calls).toEqual([]);
     }).pipe(Effect.provide(layer));
   });

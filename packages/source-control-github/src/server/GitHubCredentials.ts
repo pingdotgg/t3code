@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,103 @@ import { makeGhProcess } from "./gitHubCliProcess.ts";
  * otherwise starts enough at once to trip GitHub's secondary rate limit.
  */
 export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
+// Keep local credential lookups off the shared network gh lane so slow API/status sweeps
+// cannot starve `gh auth token` into a 10s timeout.
+const GH_AUTH_PROCESS_CONCURRENCY = { key: "gh-auth", limit: 4 } as const;
+
+interface GhHostsYamlEntry {
+  readonly user?: string;
+  readonly oauthToken?: string;
+  readonly users: Readonly<Record<string, string>>;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Minimal parser for `gh`'s `hosts.yml` (`<host>:` → `user:`, `oauth_token:`, `users: <login>: oauth_token:`).
+ * Only extracts exact scalar values; anything complex or absent falls through to `gh auth token`.
+ */
+export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlEntry> {
+  const result = new Map<
+    string,
+    { user?: string; oauthToken?: string; users: Record<string, string> }
+  >();
+  let currentHost: string | null = null;
+  let inUsers = false;
+  let usersIndent = 0;
+  let currentUser: string | null = null;
+  let currentUserIndent = 0;
+
+  for (const rawLine of text.split(/\r?\n/u)) {
+    if (!rawLine.trim() || rawLine.trimStart().startsWith("#")) continue;
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const trimmed = rawLine.trim();
+
+    if (indent === 0) {
+      inUsers = false;
+      currentUser = null;
+      if (trimmed.endsWith(":")) {
+        const host = unquoteYamlScalar(trimmed.slice(0, -1)).toLowerCase();
+        currentHost = host || null;
+        if (currentHost && !result.has(currentHost)) {
+          result.set(currentHost, { users: {} });
+        }
+      } else {
+        currentHost = null;
+      }
+      continue;
+    }
+
+    if (!currentHost) continue;
+    const entry = result.get(currentHost)!;
+
+    if (inUsers && indent <= usersIndent) {
+      inUsers = false;
+      currentUser = null;
+    }
+
+    if (inUsers) {
+      if (currentUser !== null && indent <= currentUserIndent) {
+        currentUser = null;
+      }
+      if (currentUser === null) {
+        if (trimmed.endsWith(":")) {
+          const login = unquoteYamlScalar(trimmed.slice(0, -1));
+          currentUser = login || null;
+          currentUserIndent = indent;
+        }
+      } else if (trimmed.startsWith("oauth_token:")) {
+        const token = unquoteYamlScalar(trimmed.slice("oauth_token:".length));
+        if (token) entry.users[currentUser] = token;
+      }
+      continue;
+    }
+
+    if (trimmed === "users:") {
+      inUsers = true;
+      usersIndent = indent;
+      currentUser = null;
+    } else if (trimmed.startsWith("user:")) {
+      const user = unquoteYamlScalar(trimmed.slice("user:".length));
+      if (user) entry.user = user;
+    } else if (trimmed.startsWith("oauth_token:")) {
+      const token = unquoteYamlScalar(trimmed.slice("oauth_token:".length));
+      if (token) entry.oauthToken = token;
+    }
+  }
+
+  return result;
+}
 
 const TOKEN_TTL = Duration.minutes(5);
 const MISSING_TTL = Duration.seconds(10);
@@ -234,8 +332,56 @@ export const make = Effect.gen(function* () {
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = yield* makeGhProcess;
   const crypto = yield* Digest.Digest;
+  const fileSystem = yield* FileSystem.FileSystem;
   const environment = yield* HostProcess.Environment;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
+
+  const joinPath = (...parts: ReadonlyArray<string>) => {
+    const sep = platform === "win32" ? "\\" : "/";
+    return parts
+      .map((part, index) =>
+        index === 0 ? part.replace(/[\\/]+$/u, "") : part.replace(/^[\\/]+|[\\/]+$/gu, ""),
+      )
+      .filter((part) => part.length > 0)
+      .join(sep);
+  };
+
+  const ghHostsFilePath = () => {
+    const ghConfigDir = environment.GH_CONFIG_DIR?.trim();
+    if (ghConfigDir) return joinPath(ghConfigDir, "hosts.yml");
+    if (platform === "win32") {
+      const appData = environment.APPDATA?.trim();
+      if (appData) return joinPath(appData, "GitHub CLI", "hosts.yml");
+    }
+    const xdgConfigHome = environment.XDG_CONFIG_HOME?.trim();
+    if (xdgConfigHome) return joinPath(xdgConfigHome, "gh", "hosts.yml");
+    return joinPath(homeDirectory, ".config", "gh", "hosts.yml");
+  };
+
+  const readHostsYamlEntry = (host: string) =>
+    fileSystem.readFileString(ghHostsFilePath()).pipe(
+      Effect.map((content) => parseGhHostsYaml(content).get(host) ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const tokenFromHostsYaml = (
+    entry: GhHostsYamlEntry | null,
+    account: string | undefined,
+  ): { readonly token: string; readonly account: string | undefined } | null => {
+    if (!entry) return null;
+    if (account !== undefined) {
+      const direct = entry.users[account];
+      if (direct) return { token: direct, account };
+      if (entry.user === account && entry.oauthToken) return { token: entry.oauthToken, account };
+      return null;
+    }
+    const activeUser = entry.user && LOGIN.test(entry.user) ? entry.user : undefined;
+    const token = (activeUser ? entry.users[activeUser] : undefined) ?? entry.oauthToken;
+    if (!token) return null;
+    return { token, account: activeUser && activeUser !== token ? activeUser : undefined };
+  };
 
   const fingerprintOf = (host: string, token: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(token)).pipe(
@@ -265,7 +411,7 @@ export const make = Effect.gen(function* () {
           GITHUB_ENTERPRISE_TOKEN: "",
         },
         timeoutMs: 10_000,
-        concurrency: GH_PROCESS_CONCURRENCY,
+        concurrency: GH_AUTH_PROCESS_CONCURRENCY,
         allowNonZeroExit: true,
       })
       .pipe(
@@ -304,20 +450,27 @@ export const make = Effect.gen(function* () {
         cwd: workingDirectory,
         env: { GH_DEBUG: "", GH_PROMPT_DISABLED: "1" },
         timeoutMs: 3_000,
-        concurrency: GH_PROCESS_CONCURRENCY,
+        concurrency: GH_AUTH_PROCESS_CONCURRENCY,
       })
       .pipe(
         Effect.map((output) => output.stdout.trim()),
         Effect.orElseSucceed(() => ""),
       );
 
-  // A named lookup can stall on a locked keyring. Let gh check its config first and
-  // drop the account label if the active login changes during the lookup.
+  // A named lookup can stall on a locked keyring. Check hosts.yml first so plaintext gh tokens
+  // resolve in <1ms without spawning gh or touching D-Bus; otherwise let gh check its config first
+  // and drop the account label if the active login changes during the lookup.
   const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (host: string) {
-    const login = yield* activeAccount(host);
+    const hostsEntry = yield* readHostsYamlEntry(host);
+    const direct = tokenFromHostsYaml(hostsEntry, undefined);
+    if (direct !== null) return direct;
+    const yamlUser = hostsEntry?.user && LOGIN.test(hostsEntry.user) ? hostsEntry.user : undefined;
+    const login = yamlUser ?? (yield* activeAccount(host));
     const token = yield* fromGh(host, undefined);
     const account =
-      LOGIN.test(login) && login !== token && (yield* activeAccount(host)) === login
+      LOGIN.test(login) &&
+      login !== token &&
+      (yamlUser !== undefined || (yield* activeAccount(host)) === login)
         ? login
         : undefined;
     return { token, account };
@@ -356,8 +509,14 @@ export const make = Effect.gen(function* () {
     const fromEnv = environmentToken(host, environment);
     let selected: { readonly token: string; readonly account: string | undefined } | null =
       fromEnv === null ? null : { token: fromEnv, account: undefined };
+    const hostsEntry = fromEnv === null ? yield* readHostsYamlEntry(host) : null;
     for (const choice of accounts) {
       if (selected !== null) break;
+      const direct = tokenFromHostsYaml(hostsEntry, choice);
+      if (direct !== null) {
+        selected = direct;
+        break;
+      }
       selected = yield* fromGh(host, choice).pipe(
         Effect.map((token) => ({ token, account: choice as string | undefined })),
         Effect.catchTags({
