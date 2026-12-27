@@ -940,6 +940,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           ...project("/plain"),
           trackedFolders: [
             { path: "/repo", name: "repo" },
+            { path: "/repo ", name: "trailing space" },
             { path: "/other", name: "opted-out via symlink" },
             { path: "/parent/docs", name: "docs" },
             { path: "/plain/stale", name: "stale", discovered: true },
@@ -956,13 +957,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
       Effect.provide(dependencies),
     );
     yield* pass;
-    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/plain", "/repo"]);
-    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo"]);
+    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/plain", "/repo", "/repo "]);
+    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo", "/repo "]);
 
     fetched.length = 0;
     pulled.length = 0;
     yield* pass;
-    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/repo"]);
-    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo"]);
+    assert.deepStrictEqual(fetched.sort(), ["/dirty", "/inherited", "/repo", "/repo "]);
+    assert.deepStrictEqual(pulled.sort(), ["/inherited", "/repo", "/repo "]);
   }),
 );

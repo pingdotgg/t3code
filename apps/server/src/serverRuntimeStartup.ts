@@ -11,7 +11,6 @@ import {
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts/settings";
 import { replaceHiddenModel } from "@t3tools/shared/listedModels";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -67,7 +66,7 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
-import { projectFolders } from "./workspace/WorkspaceFolders.ts";
+import { projectFolders, resolvedFolderKey } from "./workspace/WorkspaceFolders.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -265,7 +264,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const canonicalPath = (cwd: string) =>
     fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
   const rootKey = (cwd: string) =>
-    canonicalPath(cwd).pipe(Effect.map((real) => normalizeProjectPathForComparison(real ?? cwd)));
+    canonicalPath(cwd).pipe(Effect.map((real) => resolvedFolderKey(real ?? cwd)));
 
   // A tracked folder that is itself a project follows that project's setting, even via a symlink.
   const roots = yield* Effect.forEach(
@@ -292,7 +291,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   for (const folder of folders.flat()) {
     const cwd = yield* canonicalPath(folder.path);
     if (cwd === null) continue;
-    const key = normalizeProjectPathForComparison(cwd);
+    const key = resolvedFolderKey(cwd);
     if (!projectKeys.has(key) && !candidates.has(key)) candidates.set(key, cwd);
   }
 

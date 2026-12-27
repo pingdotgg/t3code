@@ -527,6 +527,10 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
 });
 
+/** Identifies a resolved folder path. Trimming would merge distinct folder names. */
+export const resolvedFolderKey = (path: string) =>
+  isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+
 /**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
  * found ones give way when both do not fit.
@@ -535,9 +539,7 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  // Both lists already use resolved paths. Trimming would merge distinct folder names.
-  const key = ({ path }: ProjectTrackedFolder) =>
-    isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+  const key = (folder: ProjectTrackedFolder) => resolvedFolderKey(folder.path);
   const added = new Map<string, ProjectTrackedFolder>();
   for (const folder of trackedFolders) {
     if (added.size === PROJECT_TRACKED_FOLDERS_MAX) break;
