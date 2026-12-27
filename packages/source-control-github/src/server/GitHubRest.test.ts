@@ -453,7 +453,8 @@ describe("GitHubRest", () => {
         expect(directRequests).toEqual([mediaUrl]);
       }).pipe(
         Effect.provide(layer.pipe(Layer.provideMerge(FeatureFlags.layerTest()))),
-        Effect.provideService(HostProcess.Environment, {}),
+        // The socket and CLI are fixtures. Keep the developer's gh credentials out of requests.
+        Effect.provideService(HostProcess.Environment, { GH_CONFIG_DIR: directory }),
       );
     }),
   );

@@ -30,18 +30,17 @@ import * as GitHubClient from "../shared/definition.ts";
 import { makeGhProcess } from "./gitHubCliProcess.ts";
 
 /**
- * Every gh run on the server shares this. A burst of them (a status poll across many checkouts)
+ * Network gh runs on the server share this. A burst of them (a status poll across many checkouts)
  * otherwise starts enough at once to trip GitHub's secondary rate limit.
  */
 export const GH_PROCESS_CONCURRENCY = { key: "gh", limit: 4 } as const;
-// Keep local credential lookups off the shared network gh lane so slow API/status sweeps
-// cannot starve `gh auth token` into a 10s timeout.
+// Local credential lookups should not queue behind network requests.
 const GH_AUTH_PROCESS_CONCURRENCY = { key: "gh-auth", limit: 4 } as const;
 
 interface GhHostsYamlEntry {
   readonly user?: string;
   readonly oauthToken?: string;
-  readonly users: Readonly<Record<string, string>>;
+  readonly users: ReadonlyMap<string, string | null>;
 }
 
 function parseStrictYamlScalar(raw: string): string | null {
@@ -93,7 +92,7 @@ function parseStrictYamlFieldLine(
 export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlEntry> {
   const result = new Map<
     string,
-    { user?: string; oauthToken?: string; users: Record<string, string> }
+    { user?: string; oauthToken?: string; users: Map<string, string | null> }
   >();
   let currentHost: string | null = null;
   let hostFieldIndent: number | null = null;
@@ -101,7 +100,6 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
   let inUsers = false;
   let usersIndent = 0;
   let userKeyIndent: number | null = null;
-  let seenUserLogins = new Set<string>();
   let currentUser: string | null = null;
   let userFieldIndent: number | null = null;
   let seenUserFields = new Set<string>();
@@ -119,14 +117,13 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       userFieldIndent = null;
       hostFieldIndent = null;
       seenHostFields = new Set();
-      seenUserLogins = new Set();
       seenUserFields = new Set();
       const hostKey = parseStrictYamlKey(trimmed);
       if (hostKey === null) return new Map();
       const host = hostKey.toLowerCase();
       if (result.has(host)) return new Map();
       currentHost = host;
-      result.set(host, { users: {} });
+      result.set(host, { users: new Map() });
       continue;
     }
 
@@ -147,10 +144,12 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
         userKeyIndent = indent;
       }
       if (indent === userKeyIndent) {
-        const login = parseStrictYamlKey(trimmed);
-        if (login === null || seenUserLogins.has(login)) return new Map();
-        seenUserLogins.add(login);
-        currentUser = login;
+        // gh writes an empty mapping for a keyring login, even alongside file-backed logins.
+        const empty = trimmed.endsWith(": {}");
+        const login = parseStrictYamlKey(empty ? trimmed.slice(0, -3) : trimmed);
+        if (login === null || entry.users.has(login)) return new Map();
+        entry.users.set(login, null);
+        currentUser = empty ? null : login;
         userFieldIndent = null;
         seenUserFields = new Set();
         continue;
@@ -170,7 +169,7 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
       }
       seenUserFields.add(parsed.field);
       if (parsed.field === "oauth_token") {
-        entry.users[currentUser] = parsed.value;
+        entry.users.set(currentUser, parsed.value);
       }
       continue;
     }
@@ -448,13 +447,12 @@ export const make = Effect.gen(function* () {
   ): { readonly token: string; readonly account: string | undefined } | null => {
     if (!entry) return null;
     if (account !== undefined) {
-      const direct = entry.users[account];
-      if (direct) return { token: direct, account };
-      if (entry.user === account && entry.oauthToken) return { token: entry.oauthToken, account };
-      return null;
+      const direct = entry.users.get(account);
+      return direct ? { token: direct, account } : null;
     }
     const activeUser = entry.user && LOGIN.test(entry.user) ? entry.user : undefined;
-    const token = (activeUser ? entry.users[activeUser] : undefined) ?? entry.oauthToken;
+    // Unqualified `gh auth token` reads the host token first. --user only reads that login.
+    const token = entry.oauthToken ?? (activeUser ? entry.users.get(activeUser) : undefined);
     if (!token) return null;
     return { token, account: activeUser && activeUser !== token ? activeUser : undefined };
   };
@@ -533,9 +531,7 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ""),
       );
 
-  // A named lookup can stall on a locked keyring. Check hosts.yml first so plaintext gh tokens
-  // resolve in <1ms without spawning gh or touching D-Bus; otherwise let gh check its config first
-  // and drop the account label if the active login changes during the lookup.
+  // Only ask gh to consult the keyring when its config has no usable token.
   const fromActive = Effect.fn("GitHubCredentials.fromActive")(function* (
     host: string,
     preloadedEntry?: GhHostsYamlEntry | null,

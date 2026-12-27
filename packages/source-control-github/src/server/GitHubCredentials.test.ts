@@ -407,22 +407,23 @@ describe("GitHubCredentials", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("reads plaintext oauth_token from gh hosts.yml without spawning gh", () => {
+  it.effect("reads local tokens even when another gh login uses a keyring", () => {
     vi.stubEnv("GH_CONFIG_DIR", "/mock-gh-config");
     const hostsYaml = [
       "github.com:",
       "    users:",
       "        personal:",
       "            oauth_token: gho_personal_yaml_token",
+      "        keyring: {}",
       "        work:",
       "            oauth_token: gho_work_yaml_token",
       "    git_protocol: https",
       "    user: personal",
-      "    oauth_token: gho_personal_yaml_token",
+      "    oauth_token: gho_active_yaml_token",
       "",
     ].join("\n");
     const { layer, calls } = harness(
-      { "github.com": { owners: { acme: "work" } } },
+      { "github.com": { owners: { acme: "work", private: "keyring", home: "personal" } } },
       [],
       {},
       "personal",
@@ -433,7 +434,7 @@ describe("GitHubCredentials", () => {
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const active = yield* credentials.get("github.com");
-      expect(Redacted.value(active.token)).toBe("gho_personal_yaml_token");
+      expect(Redacted.value(active.token)).toBe("gho_active_yaml_token");
       expect(active.account).toBe("personal");
       expect(active.source).toBe("gh");
 
@@ -441,7 +442,12 @@ describe("GitHubCredentials", () => {
       expect(Redacted.value(work.token)).toBe("gho_work_yaml_token");
       expect(work.account).toBe("work");
       expect(work.ruled).toBe(true);
+      const personal = yield* credentials.get("github.com", "home/app");
+      expect(Redacted.value(personal.token)).toBe("gho_personal_yaml_token");
       expect(calls).toEqual([]);
+      const keyring = yield* credentials.get("github.com", "private/app");
+      expect(Redacted.value(keyring.token)).toBe("token-for-keyring");
+      expect(calls).toEqual([["auth", "token", "--hostname", "github.com", "--user", "keyring"]]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -459,6 +465,11 @@ describe("GitHubCredentials", () => {
       "/mock-gh-config/hosts.yml": ambiguous,
     });
     expect(GitHubCredentials.parseGhHostsYaml(ambiguous).size).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        "github.com:\n  users:\n    work: {}\n      oauth_token: nested_after_empty\n",
+      ).size,
+    ).toBe(0);
     expect(
       GitHubCredentials.parseGhHostsYaml(
         "github.com:\n    user: personal\n    oauth_token: gho_tok # trailing\n",
