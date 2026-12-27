@@ -266,6 +266,21 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const rootKey = (cwd: string) =>
     canonicalPath(cwd).pipe(Effect.map((real) => (real === null ? null : resolvedFolderKey(real))));
 
+  // Refresh discovery on each pass so changes to ignoreRepositories take effect immediately.
+  const folders = yield* Effect.forEach(
+    enabled,
+    (project) =>
+      projectFolders({
+        workspaceRoot: project.workspaceRoot,
+        trackedFolders: project.trackedFolders ?? [],
+      }),
+    { concurrency: 4 },
+  );
+  // Resolved before the project roots, so a folder that appears mid-pass still matches its project.
+  const trackedPaths = yield* Effect.forEach(folders.flat(), (folder) =>
+    canonicalPath(folder.path),
+  );
+
   // A tracked folder that is itself a project follows that project's setting, even via a symlink.
   const roots = yield* Effect.forEach(
     projects,
@@ -277,19 +292,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   for (const [project, key] of roots) {
     if (key !== null && enabled.has(project)) candidates.set(key, project.workspaceRoot);
   }
-
-  // Refresh discovery on each pass so changes to ignoreRepositories take effect immediately.
-  const folders = yield* Effect.forEach(
-    enabled,
-    (project) =>
-      projectFolders({
-        workspaceRoot: project.workspaceRoot,
-        trackedFolders: project.trackedFolders ?? [],
-      }),
-    { concurrency: 4 },
-  );
-  for (const folder of folders.flat()) {
-    const cwd = yield* canonicalPath(folder.path);
+  for (const cwd of trackedPaths) {
     if (cwd === null) continue;
     const key = resolvedFolderKey(cwd);
     if (!projectKeys.has(key) && !candidates.has(key)) candidates.set(key, cwd);
