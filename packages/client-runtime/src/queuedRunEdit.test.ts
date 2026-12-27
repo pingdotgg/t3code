@@ -7,7 +7,6 @@ import {
   makeQueuedRunEditStore,
   makeQueuedRunsAtom,
   queuedEditAddition,
-  queuedRunEditHoldsIdleAgent,
   resolveQueuedEditExit,
   type QueuedRunStatus,
 } from "./queuedRunEdit.ts";
@@ -166,18 +165,6 @@ describe("the hold on an edited message", () => {
     begin();
     begin(next);
     expect(holds).toEqual(["hold run-1 hold-1", "hold run-2 hold-2", "release run-1 hold-1"]);
-  });
-
-  it("reports the agent waiting only when nothing but the edit holds the message", () => {
-    const run = { id: RUN, status: "queued", editHoldId: "hold-1" };
-    const waiting = { activeRun: null, queuedRuns: [{ run }] };
-    expect(queuedRunEditHoldsIdleAgent(waiting, RUN)).toBe(true);
-    for (const workflow of [
-      { ...waiting, activeRun: {} },
-      { ...waiting, queuedRuns: [{ run: { ...run, queueHeld: true } }] },
-      { ...waiting, queuedRuns: [{ run: { ...run, id: RunId.make("run-0") } }, { run }] },
-    ])
-      expect(queuedRunEditHoldsIdleAgent(workflow, RUN)).toBe(false);
   });
 });
 

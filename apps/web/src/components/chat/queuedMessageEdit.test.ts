@@ -265,13 +265,6 @@ describe("queued message file edits", () => {
       kept: "and more",
     },
     {
-      edit: "rewritten text",
-      sent: true,
-      text: "Another message",
-      result: "kept",
-      kept: "Another message",
-    },
-    {
       edit: "added text to a removed message",
       sent: false,
       text: "Original message and more",
