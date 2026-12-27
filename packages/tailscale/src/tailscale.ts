@@ -697,7 +697,7 @@ export const readTailscaleServeRoutesTo = (target: {
 
 /** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
 export type TailscaleServeRootHolder =
-  | { readonly ours: true }
+  | { readonly ours: true; readonly host: string }
   | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
 
 /**
@@ -717,11 +717,13 @@ export const parseTailscaleServeRootHolders = (
   const web = Object.entries(config?.Web ?? {}).flatMap(
     ([hostPort, site]): ReadonlyArray<TailscaleServeRootHolder> => {
       const root = site.Handlers?.["/"];
-      if (Number(hostPort.slice(hostPort.lastIndexOf(":") + 1)) !== servePort || root === undefined)
-        return [];
+      const separator = hostPort.lastIndexOf(":");
+      if (Number(hostPort.slice(separator + 1)) !== servePort || root === undefined) return [];
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
-      if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
+      if (reachesTarget(url, target) !== undefined) {
+        return [{ ours: true, host: hostPort.slice(0, separator).toLowerCase() }];
+      }
       const dialed = dialedHostPort(url);
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
@@ -750,20 +752,29 @@ const readTailscaleServeRootHolders = (
   );
 
 /**
- * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
- * unclean exit leaves one), or another live server or app, whose route must be left alone.
+ * Who holds the root of `servePort`: nobody, the server at `target`, only dead routes (an unclean
+ * exit leaves one on a loopback port, a machine rename one under the old name), or another live
+ * server or app, whose route must be left alone.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
   function* (servePort: number, target: { readonly host: string; readonly port: number }) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
     if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
+    const ours = holders.flatMap((holder) => (holder.ours ? [holder.host] : []));
+    if (ours.length > 0) {
+      const currentName = yield* readTailscaleStatus.pipe(
+        Effect.map((status) => status.magicDnsName?.toLowerCase() ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+      if (currentName === null || ours.includes(currentName)) return "ours" as const;
+    }
+    const live = yield* Effect.forEach(holders, (holder) => {
+      if (holder.ours) return Effect.succeed(false);
+      return holder.loopback === undefined
         ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
-    );
+        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host);
+    });
     return live.includes(true) ? ("other" as const) : ("dead" as const);
   },
 );

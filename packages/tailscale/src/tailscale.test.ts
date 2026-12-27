@@ -263,7 +263,7 @@ describe("tailscale", () => {
       },
     });
     assert.deepEqual(parseTailscaleServeRootHolders(status, 443, target), [
-      { ours: true },
+      { ours: true, host: "box.tailnet.ts.net" },
       { ours: false, loopback: { host: "::1", port: 4000 } },
     ]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10000, target), [
@@ -412,13 +412,23 @@ describe("tailscale", () => {
     readonly serveStatusDelay?: Duration.Input;
     readonly stallOnShutdown?: "status" | "off";
   }) => {
-    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const state = {
+      machineName: "desktop.tail.ts.net",
+      routeName: "desktop.tail.ts.net",
+      currentRoot: null as string | null,
+      serveStatusCalls: 0,
+      serveBgCalls: 0,
+    };
     const layer = Layer.mergeAll(
       layerSpawner(
         ChildProcessSpawner.make((command) => {
           const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
           if (args[0] === "status") {
-            return Effect.succeed(mockHandle({ stdout: tailscaleStatusJson }));
+            return Effect.succeed(
+              mockHandle({
+                stdout: JSON.stringify({ Self: { DNSName: `${state.machineName}.` } }),
+              }),
+            );
           }
           if (args[1] === "status") {
             state.serveStatusCalls += 1;
@@ -431,7 +441,7 @@ describe("tailscale", () => {
                       : JSON.stringify({
                           TCP: { "8443": { HTTPS: true } },
                           Web: {
-                            "desktop.tail.ts.net:8443": {
+                            [`${state.routeName}:8443`]: {
                               Handlers: { "/": { Proxy: state.currentRoot } },
                             },
                           },
@@ -448,6 +458,7 @@ describe("tailscale", () => {
             if (input.failServeBg?.(state.serveBgCalls)) {
               return Effect.succeed(mockHandle({ code: 1, stderr: "connection refused" }));
             }
+            state.routeName = state.machineName;
             state.currentRoot = "http://127.0.0.1:3773";
           }
           if (args[args.length - 1] === "off") {
@@ -529,6 +540,24 @@ describe("tailscale", () => {
 
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+
+  it.effect("manageTailscaleServe publishes under the new name after a machine rename", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({});
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      state.machineName = "renamed.tail.ts.net";
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.routeName, "renamed.tail.ts.net");
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      assert.equal(state.serveBgCalls, 2, "a route under the current name is left alone");
       yield* Scope.close(scope, Exit.void);
     }),
   );
