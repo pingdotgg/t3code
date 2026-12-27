@@ -179,6 +179,32 @@ class GoogleVoiceTranscriberTest {
   }
 
   @Test
+  fun preparesTheKeyboardLanguageBeforeTheDeviceLanguage() = runBlocking {
+    val basic = SpeechRecognizerOptions.Mode.MODE_BASIC
+    val models = setOf("en-US", "pt-BR", "es-ES")
+
+    fun client(locale: Locale, mode: Int): GoogleSpeechClient =
+      if (mode == basic && locale.toLanguageTag() in models) {
+        Client(FeatureStatus.DOWNLOADABLE)
+      } else {
+        Client(FeatureStatus.UNAVAILABLE)
+      }
+
+    for ((keyboard, expected) in listOf(
+      "pt-BR" to "pt-BR",
+      "es-MX" to "es-ES",
+      "ka-GE" to "en-US"
+    )) {
+      val locales = listOf(Locale.forLanguageTag(keyboard), Locale.US)
+      val model = prepareGoogleVoiceTranscription(locales, ::client)
+      assertEquals(keyboard, Locale.forLanguageTag(expected) to basic, model)
+    }
+    val unsupported = listOf("ka-GE", "hy-AM").map(Locale::forLanguageTag)
+    val result = runCatching { prepareGoogleVoiceTranscription(unsupported, ::client) }
+    assertEquals("unavailable", (result.exceptionOrNull() as VoiceTranscriptionException).code)
+  }
+
+  @Test
   fun preparesAdvancedBeforeConsideringBasic() = runBlocking {
     for (status in listOf(
       FeatureStatus.AVAILABLE,

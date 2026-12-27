@@ -13,6 +13,7 @@ import {
 
 interface AppleSpeechModule {
   isAppleSpeechAvailable?: () => boolean;
+  keyboardLanguage?: () => Promise<string | null>;
   prepareAppleSpeech: (locale: string) => Promise<string | null>;
   transcribeWithAppleSpeech: (uri: string, locale: string) => Promise<string>;
 }
@@ -95,8 +96,11 @@ async function prepareLocales(
   signal: AbortSignal,
 ): Promise<string> {
   throwIfVoiceTranscriptionAborted(signal);
+  // Read on every dictation, because the user can switch keyboards between two of them.
+  const keyboard = await native.keyboardLanguage?.().catch(() => null);
+  throwIfVoiceTranscriptionAborted(signal);
   let unsupported: VoiceTranscriptionError | undefined;
-  for (const locale of locales) {
+  for (const locale of new Set([...(keyboard ? [keyboard] : []), ...locales])) {
     try {
       return await prepareLocale(native, locale, signal);
     } catch (error) {

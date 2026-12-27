@@ -5,6 +5,7 @@ import { resetVoiceInputGlobalsForTests } from "../../../../packages/client-runt
 
 const mocks = vi.hoisted(() => ({
   isAvailable: vi.fn<() => boolean>(),
+  keyboardLanguage: vi.fn<() => Promise<string | null>>(),
   prepare: vi.fn<(locale: string) => Promise<string | null>>(),
   transcribe: vi.fn<(uri: string, locale: string) => Promise<string>>(),
   preferredLanguages: [] as ReadonlyArray<string>,
@@ -18,6 +19,7 @@ vi.mock("gt-react-native", async (importOriginal) => ({
 vi.mock("expo", () => ({
   requireOptionalNativeModule: () => ({
     isAppleSpeechAvailable: mocks.isAvailable,
+    keyboardLanguage: mocks.keyboardLanguage,
     prepareAppleSpeech: mocks.prepare,
     transcribeWithAppleSpeech: mocks.transcribe,
   }),
@@ -85,6 +87,7 @@ beforeEach(() => {
   resetVoiceInputGlobalsForTests();
   useLanguages([], "sv-SE");
   mocks.isAvailable.mockReturnValue(true);
+  mocks.keyboardLanguage.mockResolvedValue(null);
   mocks.prepare.mockResolvedValue("sv-SE");
   mocks.transcribe.mockResolvedValue("Hej världen.");
 });
@@ -113,7 +116,22 @@ describe("getLocalVoiceTranscriber", () => {
       supported: ["de-CH", "en-US"],
       tried: ["gsw-CH", "de-CH"],
     },
-  ])("prepares $case", async ({ preferred, supported, tried }) => {
+    {
+      case: "the keyboard language ahead of an English phone",
+      keyboard: "pt-BR",
+      preferred: ["en-US"],
+      supported: ["pt-BR", "en-US"],
+      tried: ["pt-BR"],
+    },
+    {
+      case: "the phone language after an unsupported keyboard",
+      keyboard: "gsw-CH",
+      preferred: ["en-US"],
+      supported: ["en-US"],
+      tried: ["gsw-CH", "en-US"],
+    },
+  ])("prepares $case", async ({ keyboard, preferred, supported, tried }) => {
+    mocks.keyboardLanguage.mockResolvedValue(keyboard ?? null);
     useLanguages(preferred, "en-US");
     mocks.prepare.mockImplementation(async (candidate) => {
       if (!supported.includes(candidate)) return null;

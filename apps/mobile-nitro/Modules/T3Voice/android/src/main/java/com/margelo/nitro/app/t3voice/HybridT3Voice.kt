@@ -23,6 +23,7 @@ import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -322,6 +323,17 @@ class HybridT3Voice : HybridT3VoiceSpec() {
   override fun preferredLocales(): Array<String> {
     val locales = LocaleList.getDefault()
     return Array(locales.size()) { index -> locales[index].toLanguageTag() }
+  }
+
+  override fun keyboardLocale(): Promise<String?> = Promise.async {
+    val subtype = AndroidHost.context.getSystemService(InputMethodManager::class.java)
+      ?.currentInputMethodSubtype
+      ?.takeIf { it.mode == "keyboard" }
+      ?: return@async null
+    // Some keyboards set only the older locale field, such as pt_BR.
+    @Suppress("DEPRECATION")
+    val tag = subtype.languageTag.ifEmpty { subtype.locale.split('_').take(2).joinToString("-") }
+    Locale.forLanguageTag(tag).takeIf { it.language.isNotEmpty() }?.toLanguageTag()
   }
 
   override fun prepareAppleSpeech(locale: String): Promise<String?> = Promise.async {

@@ -8,6 +8,11 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   private var recorder: AVAudioRecorder?
   private var sessionConfigured = false
 
+  override init() throws {
+    try super.init()
+    DispatchQueue.main.async { KeyboardLanguage.startObserving() }
+  }
+
   func microphonePermission() throws -> String {
     switch AVAudioApplication.shared.recordPermission {
     case .granted: return "granted"
@@ -172,6 +177,10 @@ final class HybridT3Voice: HybridT3VoiceSpec {
 
   func preferredLocales() throws -> [String] {
     Locale.preferredLanguages
+  }
+
+  func keyboardLocale() throws -> any Promise<String?> {
+    return .async { await KeyboardLanguage.current() }
   }
 
   func prepareAppleSpeech(locale: String) throws -> any Promise<String?> {

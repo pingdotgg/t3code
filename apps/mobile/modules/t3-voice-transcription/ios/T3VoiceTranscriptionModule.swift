@@ -11,6 +11,14 @@ public class T3VoiceTranscriptionModule: Module {
       return false
     }
 
+    OnCreate {
+      DispatchQueue.main.async { KeyboardLanguage.startObserving() }
+    }
+
+    AsyncFunction("keyboardLanguage") { () -> String? in
+      MainActor.assumeIsolated { KeyboardLanguage.current() }
+    }.runOnQueue(.main)
+
     AsyncFunction("prepareAppleSpeech") { (locale: String) async throws -> String? in
       guard #available(iOS 26, *) else { throw CocoaError(.featureUnsupported) }
       do {

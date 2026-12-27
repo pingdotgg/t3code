@@ -56,10 +56,13 @@ function normalizeDecibels(decibels: number): number {
   return Math.sqrt((10 ** (decibels / 20) - floor) / (1 - floor));
 }
 
-/** The first of the user's languages Apple's on-device model supports. */
+/** The keyboard's language, then the device languages: the first the on-device model supports. */
 async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
+  const keyboard = await voice.keyboardLocale().catch(() => undefined);
+  throwIfVoiceTranscriptionAborted(signal);
+  const locales = new Set([...(keyboard ? [keyboard] : []), ...voice.preferredLocales()]);
+  for (const locale of locales) {
     let supported: string | undefined;
     try {
       supported = await voice.prepareAppleSpeech(locale);
@@ -72,6 +75,8 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
       });
     }
     throwIfVoiceTranscriptionAborted(signal);
+    // Android answers an unsupported language with any installed one; try the device languages first.
+    if (locale === keyboard && supported?.split(/[-_]/)[0] !== locale.split("-")[0]) continue;
     if (supported !== undefined) return supported;
   }
   throw new VoiceTranscriptionError({
