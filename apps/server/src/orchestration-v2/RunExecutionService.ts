@@ -2258,6 +2258,7 @@ export const layer: Layer.Layer<
                   modelCooldown: modelCooldown
                     ? { ...modelCooldown, model: input.run.modelSelection.model }
                     : undefined,
+                  ...("exhaustedWindows" in event && { exhaustedWindows: event.exhaustedWindows }),
                 });
               }
             }

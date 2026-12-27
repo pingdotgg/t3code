@@ -163,11 +163,10 @@ describe("claudeRateLimitEventToUpdate", () => {
     } as const;
     const update = claudeRateLimitEventToUpdate(event, { overageIncluded: "Fable" });
     expect(update?.windows).toEqual([
-      expect.objectContaining({ id: "five_hour", usedPercent: 40 }),
       expect.objectContaining({ id: "seven_day", usedPercent: 100 }),
       expect.objectContaining({ id: "seven_day_fable", usedPercent: 100, overageAllowed: true }),
     ]);
-    expect(update?.windows[1]?.overageAllowed).toBeUndefined();
+    expect(update?.windows[0]?.overageAllowed).toBeUndefined();
     expect(update?.usageOnlyWindowIds).toEqual(["seven_day"]);
   });
 

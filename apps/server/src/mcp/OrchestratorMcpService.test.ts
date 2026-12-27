@@ -3053,7 +3053,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           retryable: true,
         },
       } as const;
-      yield* launches.observe(instanceId, failed);
+      // The rejection names a session about to reset, but its bundle shows a full week too.
+      yield* launches.observe(
+        instanceId,
+        {
+          ...failed,
+          failure: {
+            ...failed.failure,
+            resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 3 })),
+          },
+        },
+        { timedRetries: new Map(), exhaustedWindows: [{ id: "seven_day", resetAt }] },
+      );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const error = yield* service
@@ -3093,7 +3104,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           seven_day: { utilization: 1, resetsAt: Date.parse(resetAt) / 1000 },
           seven_day_overage_included: { utilization: 1, resetsAt: Date.parse(modelReset) / 1000 },
         };
-        for (const id of ["seven_day", "seven_day_overage_included"] as const) {
+        for (const [id, readingsFirst] of [
+          ["seven_day", false],
+          ["seven_day", true],
+          ["seven_day_overage_included", false],
+          ["seven_day_overage_included", true],
+        ] as const) {
           const account = id === "seven_day";
           const permission = {
             status: "rejected",
@@ -3120,10 +3136,27 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           });
           yield* Effect.gen(function* () {
             const queue = yield* DelegateLaunches.DelegateLaunches;
-            yield* queue.observe(instanceId, failed, {
-              timedRetries: new Map(),
-              modelCooldown: { model, resetAt: modelReset, accountResetAt: resetAt },
-            });
+            if (readingsFirst)
+              yield* queue.observe(
+                instanceId,
+                {
+                  ...failed,
+                  updatedAt: DateTime.add(now, { seconds: 3 }),
+                  failure: { ...failed.failure, resetAt: sessionReset },
+                },
+                {
+                  timedRetries: new Map(),
+                  exhaustedWindows: [
+                    { id: "seven_day", resetAt },
+                    { id: "seven_day_fable", resetAt: modelReset },
+                  ],
+                },
+              );
+            else
+              yield* queue.observe(instanceId, failed, {
+                timedRetries: new Map(),
+                modelCooldown: { model, resetAt: modelReset, accountResetAt: resetAt },
+              });
             assert.deepEqual(yield* queue.quotaBlock(instanceId, "claude-sonnet-4-6"), {
               scope: "account",
               resetAt: account ? sessionReset : resetAt,

@@ -6523,6 +6523,8 @@ interface ActiveClaudeTurnContext {
   authenticationFailureMessage: string | undefined;
   readonly rejectedRateLimitTypes: Set<string>;
   readonly rateLimitResetTimes: Map<string, string | null>;
+  // Full windows by id, from the bundle a rejection carries beside the limit it names.
+  readonly exhaustedWindows: Map<string, string>;
   latestAssistantRateLimit: {
     readonly type: string | null;
     readonly resetAt: string | null;
@@ -12148,6 +12150,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly windowId?: string | undefined;
             readonly accountResetAt?: string | null | undefined;
           };
+          readonly exhaustedWindows?: readonly { readonly id: string; readonly resetAt: string }[];
           readonly promptDropped?: boolean;
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -12424,6 +12427,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   status: input.status,
                   failure: input.failure ?? makeProviderFailure({ class: "provider_error" }),
                   ...(input.modelCooldown && { modelCooldown: input.modelCooldown }),
+                  ...(input.exhaustedWindows && { exhaustedWindows: input.exhaustedWindows }),
                   ...(providerRetry === undefined
                     ? {}
                     : {
@@ -13708,6 +13712,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               !overageAllowed &&
               !isClaudeNonResettingRateLimit(rateLimitInfo);
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
+            for (const { id, usedPercent, resetsAt, overageAllowed: granted } of update?.windows ??
+              []) {
+              if (usedPercent < 100 || granted) context.exhaustedWindows.delete(id);
+              else if (blocked && resetsAt) context.exhaustedWindows.set(id, resetsAt);
+            }
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
               context.rateLimitResetTimes.set(
@@ -13721,6 +13730,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
+              context.exhaustedWindows.delete(limitType);
             }
             // Claude Code names the window or overage state of a plan limit. Without either, its next
             // message can be a credits error or a brief API limit, and neither pauses the turn.
@@ -15729,6 +15739,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ...(terminalFailure?.class === "usage_limit" &&
                 (modelResetAt || (accountResetAt && !resetAt)) && {
                   modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+                }),
+              ...(terminalFailure?.class === "usage_limit" &&
+                context.exhaustedWindows.size > 0 && {
+                  exhaustedWindows: Array.from(context.exhaustedWindows, ([id, resetAt]) => ({
+                    id,
+                    resetAt,
+                  })),
                 }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
@@ -17891,6 +17908,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               authenticationFailureMessage: undefined,
               rejectedRateLimitTypes: new Set(),
               rateLimitResetTimes: new Map(),
+              exhaustedWindows: new Map(),
               latestAssistantRateLimit: null,
               compactionFailure: null,
               nativeSessionTitle: null,

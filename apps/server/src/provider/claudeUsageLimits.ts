@@ -173,10 +173,12 @@ export function claudeRateLimitEventToUpdate(
   names: ClaudeScopedLimitNames,
 ): StreamUsageLimitsUpdate | undefined {
   // Every reply can carry the bundle. Publishing each changed reading would rewrite the
-  // provider snapshot mid-stream, so read it only once a limit has been reached.
+  // provider snapshot mid-stream, so read it only once a limit has been reached. Overage
+  // keeps replies streaming past that, so there only the full windows, which stay put, count.
   const limited =
     info.status === "rejected" || info.isUsingOverage === true || info.overageInUse === true;
   const unified = limited && "unifiedWindows" in info ? info.unifiedWindows : undefined;
+  const overage = claudeOverageAllowed(info);
   const windows: ServerProviderUsageWindow[] = [];
   const usageOnlyWindowIds: string[] = [];
   for (const id of [...Object.keys(WINDOWS), OVERAGE_INCLUDED_EVENT_TYPE]) {
@@ -196,7 +198,8 @@ export function claudeRateLimitEventToUpdate(
           ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
           : undefined;
     if (!window) continue;
-    if (primary && window.usedPercent === 100 && claudeOverageAllowed(primary)) {
+    if (overage && primary?.utilization === undefined && window.usedPercent < 100) continue;
+    if (primary && window.usedPercent === 100 && overage) {
       windows.push({ ...window, overageAllowed: true });
       continue;
     }

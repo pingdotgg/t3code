@@ -420,6 +420,9 @@ export class DelegateLaunches extends Context.Service<
               accountResetAt?: string | null | undefined;
             }
           | undefined;
+        readonly exhaustedWindows?:
+          | readonly { readonly id: string; readonly resetAt: string }[]
+          | undefined;
       },
     ) => Effect.Effect<void>;
     readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
@@ -931,7 +934,7 @@ const make = Effect.gen(function* () {
       if (!timing) return;
       const modelCooldown = context?.modelCooldown;
       const { at, until } = timing;
-      const reset = modelCooldown
+      let reset = modelCooldown
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
@@ -968,6 +971,17 @@ const make = Effect.gen(function* () {
         limit(account, now, until);
         return yield* signal;
       }
+      // The rejection's readings predate this failure, so reconciling skips them.
+      for (const { id, resetAt } of context?.exhaustedWindows ?? []) {
+        const end = Date.parse(resetAt);
+        const known = current
+          ?.flatMap((report) => report.usageLimits?.windows ?? [])
+          .findLast((window) => window.id === id);
+        if (known?.overageAllowed && Date.parse(known.resetsAt ?? "") === end) continue;
+        if (windowLimitsModel({ id }, null)) reset = Math.max(reset, end);
+        else if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+          account.modelResets.set(id, { model: { id }, reset: end, at, auth });
+      }
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
@@ -987,7 +1001,7 @@ const make = Effect.gen(function* () {
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
       }
       if (current) reconcileModels(account, current, now, at);
-      if (!checkQuota) return yield* signal;
+      if (!checkQuota && reset <= now) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
