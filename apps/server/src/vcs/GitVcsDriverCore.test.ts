@@ -5004,7 +5004,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             // non-zero submodule OID even though the patch carries a `-dirty` suffix.
             yield* git(cwd, ["add", sub]);
             yield* writeTextFile(subPath, "sub.txt", "dirty\n");
-            yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
 
             const driver = yield* GitVcsDriver.GitVcsDriver;
             const worktreePreview = yield* driver.getReviewDiffPreview({
@@ -5031,6 +5030,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isDefined(brSub);
             assert.isUndefined(brSub!.fingerprint);
 
+            yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
             const commitPreview = yield* driver.getReviewDiffPreview({
               cwd,
               commitSha: bumpCommitSha,
@@ -5051,6 +5051,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
             assert.match(conversionHash!, /^[0-9a-f]{16}$/);
             assert.equal(status, "M");
+
+            const hidden = yield* driver.getReviewDiffPreview({ cwd, baseRef: initialBranch });
+            const [uncommitted, branch] = hidden.sources;
+            assert.deepEqual(uncommitted!.files, []);
+            assert.include(branch!.diff, `-Subproject commit ${oldSubSha}\n`);
+            assert.include(branch!.diff, `+Subproject commit ${newSubSha}\n`);
           }),
         ),
     );
