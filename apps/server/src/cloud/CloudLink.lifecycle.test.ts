@@ -1281,6 +1281,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const { values, run } = makeReleaseHarness([
       ...linkSecrets,
       [CLOUD_CLI_DESIRED_LINK_SECRET, from],
+      [CLOUD_CLI_LINK_REQUESTED_SECRET, "true"],
     ]);
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -1293,6 +1294,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         directAccess,
       });
       expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(to);
+      expect(values.has(CLOUD_CLI_LINK_REQUESTED_SECRET)).toBe(false);
       expect(yield* link.resumeDirectAccess()).toBe(directAccess);
     }).pipe(run);
   });

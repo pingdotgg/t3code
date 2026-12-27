@@ -1358,14 +1358,17 @@ const RelayClientGroup = HttpApiGroup.make("client")
         headers: RelayBearerRequestHeaders,
         params: RelayEnvironmentUnlinkParams,
         payload: Schema.Struct({ to: EnvironmentId }),
-        success: Schema.Struct({ handover: Schema.NullOr(TrimmedNonEmptyString) }),
+        success: Schema.Struct({
+          ok: Schema.Boolean,
+          handover: Schema.optional(TrimmedNonEmptyString),
+        }),
         error: RelayAuthAndInternalErrors,
       },
     )
       .annotate(OpenApi.Summary, "Let another environment take over a managed tunnel")
       .annotate(
         OpenApi.Description,
-        "Returns a short-lived token and changes nothing yet. The other environment redeems it once its own tunnel is connected, so the client that asked can be gone by then. Null for a host that would become unreachable because it does not accept devices without a tunnel.",
+        "Returns a short-lived token and changes nothing yet. The other environment redeems it once its own tunnel is connected, so the client that asked can be gone by then. Returns no token when there is no tunnel to take over, and ok: false for a host that would become unreachable because it does not accept devices without a tunnel.",
       ),
     HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
       headers: RelayBearerRequestHeaders,

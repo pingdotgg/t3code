@@ -1252,22 +1252,23 @@ export const layerClientApi = HttpApiBuilder.group(
             userId,
             environmentId: params.environmentId,
           });
-          if (!linked?.link.directAccess) return { handover: null };
+          if (!linked?.link.directAccess) return { ok: false };
+          const tunnelId = linked.allocation?.tunnelId;
+          if (!tunnelId) return { ok: true };
           const now = yield* DateTime.now;
           const expiresAt = DateTime.add(now, { minutes: 10 });
           const handover = yield* relayTokens
             .issueTunnelHandover({
               userId,
               from: params.environmentId,
-              // Without a tunnel there is nothing to take over, and no tunnel has this ID.
-              tunnelId: linked.allocation?.tunnelId ?? "none",
+              tunnelId,
               to: payload.to,
               jti: yield* random.uuidV4(),
               issuedAtEpochSeconds: Math.floor(now.epochMilliseconds / 1_000),
               expiresAtEpochSeconds: Math.floor(expiresAt.epochMilliseconds / 1_000),
             })
             .pipe(Effect.catch(() => relayInternalErrorResponse("internal_error")));
-          return { handover };
+          return { ok: true, handover };
         }, mapRelayCommonApiErrors("not_authorized")),
       )
       .handle(

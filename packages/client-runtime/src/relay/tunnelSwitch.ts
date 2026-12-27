@@ -125,16 +125,16 @@ export const switchConnectTunnel = Effect.fn("clientRuntime.relay.switchConnectT
     return yield* needsTunnel();
   }
   // The machine finishes the swap itself, so it survives this device locking or closing the app.
-  const handover =
+  const handedOver =
     insteadOf === undefined
-      ? undefined
+      ? { ok: true }
       : yield* handOverManagedRelayTunnel(registry, {
           accountId,
           environmentId: insteadOf,
           to: environmentId,
         });
-  if (handover === null) return yield* needsTunnel();
-  const { tunnelLimitReached } = yield* turnOnEnvironmentTunnel(environmentId, handover);
+  if (!handedOver.ok) return yield* needsTunnel();
+  const { tunnelLimitReached } = yield* turnOnEnvironmentTunnel(environmentId, handedOver.handover);
   if (tunnelLimitReached !== undefined) {
     if (insteadOf === undefined) return { _tag: "LimitReached", limit: tunnelLimitReached };
     // Over the limit already, as after a plan ends, so one machine's tunnel is not enough room.

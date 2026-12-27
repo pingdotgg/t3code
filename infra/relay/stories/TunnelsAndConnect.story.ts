@@ -537,7 +537,7 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.User.turnOffTunnel(alice, oldHost),
         Story.ok({ ok: false }),
         Story.User.handOverTunnel(alice, oldHost, first),
-        Story.ok({ handover: null }),
+        Story.ok({ ok: false }),
         Story.Host.registerRecovery(oldHost),
         Story.ok({ status: "ready" }),
 

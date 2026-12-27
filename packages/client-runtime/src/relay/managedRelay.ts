@@ -438,12 +438,15 @@ export class ManagedRelayClient extends Context.Service<
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
     }) => Effect.Effect<RelayOkResponse, ManagedRelayClientError>;
-    /** A token that lets `to` take over the tunnel, or null where turning it off is refused. */
+    /** A token that lets `to` take over the tunnel, if there is one. `ok` is as for turning it off. */
     readonly handOverEnvironmentTunnel: (input: {
       readonly clerkToken: string;
       readonly environmentId: RelayClientEnvironmentRecord["environmentId"];
       readonly to: RelayClientEnvironmentRecord["environmentId"];
-    }) => Effect.Effect<{ readonly handover: string | null }, ManagedRelayClientError>;
+    }) => Effect.Effect<
+      { readonly ok: boolean; readonly handover?: string | undefined },
+      ManagedRelayClientError
+    >;
     readonly getT3ChatLink: (input: {
       readonly clerkToken: string;
     }) => Effect.Effect<RelayT3ChatLinkResponse, ManagedRelayClientError>;

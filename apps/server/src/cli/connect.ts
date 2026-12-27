@@ -49,6 +49,7 @@ import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { formatReachabilityFailure, PUBLICATION_WAIT } from "../cloud/ConnectReachability.ts";
 import { filterRelayResponse } from "../cloud/relayResponse.ts";
 import {
+  CLOUD_ACCESS_WITHOUT_TUNNEL,
   CLOUD_DIRECT_ACCESS,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -363,19 +364,22 @@ const CLOUD_CLI_REACHABILITY_TIMEOUT = Duration.sum(Duration.seconds(30), PUBLIC
 const CLOUD_CLI_REACHABILITY_WAIT = Duration.seconds(60);
 const CLOUD_CLI_REACHABILITY_RETRY = Duration.seconds(5);
 
-/** Whether the running server is linked but has no tunnel for others to come in through. */
-const linkedWithoutTunnel = Effect.fn("cloud.cli.linked_without_tunnel")(function* () {
-  const config = yield* ServerConfig.ServerConfig;
-  const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-  if (Option.isNone(runtimeState)) return false;
-  return yield* RunningServer.serverClient(runtimeState.value.origin, [AuthRelayReadScope]).pipe(
-    Effect.flatMap((client) => client.connect.linkState({ headers: {} })),
-    Effect.map((state) => state.directAccess === true && state.managedTunnelActive === false),
-    Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-    Effect.scoped,
-    Effect.orElseSucceed(() => false),
+/** Whether the server has linked without a tunnel, rather than still waiting for the one it had. */
+const linkedWithoutTunnel = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const [cloudUserId, access, revoked, linkRequested] = yield* Effect.all([
+    secrets.get(CLOUD_LINKED_USER_ID),
+    secrets.get(CLOUD_DIRECT_ACCESS),
+    secrets.get(CLOUD_LINK_REVOKED),
+    secrets.get(CliState.CLOUD_CLI_LINK_REQUESTED_SECRET),
+  ]);
+  return (
+    Option.isSome(cloudUserId) &&
+    Option.isNone(revoked) &&
+    Option.isNone(linkRequested) &&
+    Option.getOrNull(Option.map(access, bytesToString)) === CLOUD_ACCESS_WITHOUT_TUNNEL
   );
-});
+}).pipe(Effect.orElseSucceed(() => false));
 
 /** Asks the running server to check T3 Connect now. `null` when no server answers. */
 const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(function* () {
@@ -414,9 +418,9 @@ export const waitForReachability = Effect.fn("cloud.cli.wait_for_reachability")(
     (yield* Clock.currentTimeMillis) + Duration.toMillis(CLOUD_CLI_REACHABILITY_WAIT);
   let last: EnvironmentConnectReachability | null = null;
   while (true) {
-    if (yield* linkedWithoutTunnel()) {
+    if (yield* linkedWithoutTunnel) {
       yield* Console.log(
-        "✓ T3 Connect is on. Your account has no tunnel left, so your devices reach this machine over LAN or Tailscale.\nTo free a tunnel, turn one off on your T3 Connect account page, then run `t3 connect tunnel on`.",
+        "✓ T3 Connect is on. This machine has no tunnel, so your devices reach it over LAN or Tailscale.\nTo reach it from anywhere, run `t3 connect tunnel on`.",
       );
       return;
     }

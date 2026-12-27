@@ -950,7 +950,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             stringToBytes(payload.endpointRuntime === null ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true"),
           )
         : secrets.remove(CLOUD_DIRECT_ACCESS);
-      // Otherwise startup restores the access an earlier link command asked for.
+      // This link replaces what an earlier link command asked for, or startup would restore it.
+      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (yield* readCliDesiredCloudLink.pipe(withSecrets)) {
         const access = payload.endpointRuntime === null ? "direct" : "managed";
         yield* setCliDesiredCloudLink(true, directAccess ? access : "publish_only").pipe(
@@ -1099,7 +1100,6 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // After the install, which forgets what the CLI asked for when it replaces another account's
       // link.
       yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
-      yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
         yield* Effect.logWarning(
           "Linked to T3 Connect without a tunnel because the account has none left. Devices can connect over LAN or Tailscale.",

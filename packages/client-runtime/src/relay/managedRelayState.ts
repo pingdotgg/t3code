@@ -254,10 +254,7 @@ export const turnOffManagedRelayTunnel = Effect.fn(
   })).ok;
 });
 
-/**
- * Lets `to` take over the machine's tunnel. Null when the machine would become unreachable, as in
- * turnOffManagedRelayTunnel.
- */
+/** Lets `to` take over the machine's tunnel, if it has one. `ok` is as in turnOffManagedRelayTunnel. */
 export const handOverManagedRelayTunnel = Effect.fn(
   "clientRuntime.managedRelaySession.handOverTunnel",
 )(function* (
@@ -270,11 +267,11 @@ export const handOverManagedRelayTunnel = Effect.fn(
 ) {
   const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "switch-tunnel");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  return (yield* relay.handOverEnvironmentTunnel({
+  return yield* relay.handOverEnvironmentTunnel({
     clerkToken,
     environmentId: input.environmentId,
     to: input.to,
-  })).handover;
+  });
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */
