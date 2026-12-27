@@ -935,20 +935,32 @@ mod windows_processes {
 #[cfg(target_os = "windows")]
 fn spawn_throttling_opt_out(root_pid: u32) {
     thread::spawn(move || {
-        let config = CollectorConfig {
+        let mut config = CollectorConfig {
             root_pid,
             sample_interval: None,
             external_processes: HashMap::new(),
         };
         let mut collector = Collector::new();
-        let mut seen = HashSet::new();
         loop {
             let (rows, _) = collector.discovery_rows(&config);
-            let tracked = select_tracked_pids(&rows, &HashSet::from([root_pid]));
-            for pid in tracked.difference(&seen) {
-                windows_processes::disable_throttling(*pid);
+            // Known processes stay roots, so their children are found after a launcher exits.
+            let is_known = |pid: u32, start_time_ms: u64| {
+                config.external_processes.get(&pid) == Some(&Some(start_time_ms))
+            };
+            let roots = rows
+                .iter()
+                .filter(|(pid, _, start)| *pid == root_pid || is_known(*pid, *start))
+                .map(|(pid, _, _)| *pid)
+                .collect();
+            let tracked = select_tracked_pids(&rows, &roots);
+            let mut known = HashMap::new();
+            for (pid, _, start) in rows.iter().filter(|(pid, _, _)| tracked.contains(pid)) {
+                if !is_known(*pid, *start) {
+                    windows_processes::disable_throttling(*pid);
+                }
+                known.insert(*pid, Some(*start));
             }
-            seen = tracked;
+            config.external_processes = known;
             thread::sleep(THROTTLING_POLL_INTERVAL);
         }
     });
