@@ -379,16 +379,9 @@ export function ViewedImagesTimelineRow({
   row: Extract<TimelineRow, { kind: "viewed-images" }>;
 }) {
   const { threadRef, workspaceRoot, onImageExpand } = use(TimelineRowCtx);
-  // Legend can measure a narrower loading frame between ResizeObserver deliveries.
-  // If the image returns to the last observed size, the observer won't fire again.
-  const syncLayout = useSyncLayout();
   if (!threadRef) return null;
   return (
-    <div
-      className="flex flex-wrap items-start gap-2 px-0.5"
-      data-image-gallery
-      onLoadCapture={syncLayout}
-    >
+    <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
       {row.images.map(({ path, pending, dimensions }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
