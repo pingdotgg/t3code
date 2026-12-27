@@ -483,6 +483,12 @@ export interface AcpApprovalPresentation {
   readonly prompt?: string;
 }
 
+interface AcpSubagentModel {
+  /** The model ID the agent reports, kept apart from the catalog `modelSelection`. */
+  readonly model: string;
+  readonly modelSelection?: ModelSelection | undefined;
+}
+
 export interface AcpAdapterFlavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -658,6 +664,7 @@ export interface AcpAdapterFlavor {
    * Subagents that outlive the prompt with no end update; asked when a prompt or reply ends. `atWork`
    * holds the turn open, `parked` are idle but alive and polled (`parkedChildrenOnly`) until they wake
    * or show in `ended`, which needs proof of a kill or stop. Known `parkedTaskIds` wake only by roster.
+   * `models` names the model an agent reports for a subagent, which can change while it is idle.
    */
   readonly subagentsOutlivingPrompt?: (input: {
     readonly sessionId: string;
@@ -670,6 +677,7 @@ export interface AcpAdapterFlavor {
     readonly parked: ReadonlyArray<string>;
     readonly ended: ReadonlyArray<string>;
     readonly workerIds?: ReadonlyMap<string, ReadonlyArray<string>>;
+    readonly models?: ReadonlyMap<string, AcpSubagentModel>;
   }>;
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
@@ -5381,6 +5389,31 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           return siblings;
         });
 
+        const setSubagentModel = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          { model, modelSelection }: AcpSubagentModel,
+          sessionScoped: boolean,
+        ) {
+          const previous = subagent.task.modelSelection;
+          const selectionChanged =
+            previous && modelSelection
+              ? !modelSelectionsEqual(previous, modelSelection)
+              : previous !== modelSelection;
+          if (model === subagent.task.model && !selectionChanged) return;
+          subagent.task = {
+            ...subagent.task,
+            model,
+            modelSelection,
+            updatedAt: yield* DateTime.now,
+          };
+          yield* emitProviderEvent({
+            type: "subagent.updated",
+            driver,
+            subagent: subagent.task,
+            ...(sessionScoped ? { sessionScoped: true } : {}),
+          });
+        });
+
         const drainSubagentTranscript = Effect.fnUntraced(function* (
           subagent: ActiveAcpSubagent,
           finalize: boolean,
@@ -5407,23 +5440,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 ),
               );
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
-              const previous = subagent.task.modelSelection;
-              const selectionChanged =
-                previous && modelSelection
-                  ? !modelSelectionsEqual(previous, modelSelection)
-                  : previous !== modelSelection;
-              if (model !== undefined && (model !== subagent.task.model || selectionChanged)) {
-                subagent.task = {
-                  ...subagent.task,
-                  model,
-                  modelSelection,
-                  updatedAt: yield* DateTime.now,
-                };
-                yield* emitProviderEvent({
-                  type: "subagent.updated",
-                  driver,
-                  subagent: subagent.task,
-                });
+              if (model !== undefined) {
+                yield* setSubagentModel(subagent, { model, modelSelection }, false);
               }
               const previousReply = subagent.assistantText;
               let changed = false;
@@ -6563,6 +6581,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             const workers = reported.workerIds?.get(taskId);
             if (workers !== undefined) subagent.workerIds = workers;
+            const reportedModel = reported.models?.get(taskId);
+            if (reportedModel !== undefined) {
+              yield* setSubagentModel(
+                subagent,
+                reportedModel,
+                subagent.task.runId !== context.input.runId,
+              );
+            }
             // A worker can finish and park again before the queued wake starts. No running
             // transcript follower will pick up its reply in that case.
             if (
