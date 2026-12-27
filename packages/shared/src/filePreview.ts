@@ -99,6 +99,9 @@ export function filePreviewKind(
   // PLS and ASX playlists are text that no browser plays; Chromium still labels them audio/* or video/*.
   if (mime === "audio/x-scpls" || mime === "audio/x-ms-asx" || isAsxPlaylistName(name))
     return "text";
+  // HLS streams (.m3u8) can carry the same MIME type as a text playlist.
+  if (extension === ".m3u" && (mime === "audio/x-mpegurl" || mime === "audio/mpegurl"))
+    return "text";
   if (isGoModuleFile(name, mime)) return "text";
   if (mime.startsWith("video/") && !generic) return "video";
   if (mime.startsWith("audio/")) return "audio";
