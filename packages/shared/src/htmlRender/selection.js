@@ -33,6 +33,13 @@ if (window.parent !== window || window.ReactNativeWebView) {
   // Neither leaving the frame nor scrolling a nested panel changes the selected range.
   window.addEventListener("blur", dismiss);
   document.addEventListener("scroll", dismiss, true);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key === "Escape" && !event.isComposing) dismiss();
+    },
+    true,
+  );
   document.addEventListener("selectionchange", () => {
     if (!pending) requestAnimationFrame(report);
     pending = true;

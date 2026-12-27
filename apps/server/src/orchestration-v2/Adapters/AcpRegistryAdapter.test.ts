@@ -2430,6 +2430,77 @@ describe("AcpRegistryAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #66169 a follow-up to an agent that stayed busy kept the turn running until Stop
+  it.effect("ends a turn whose agent keeps rejecting its prompt as busy", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({
+                        code: -32603,
+                        message:
+                          "Agent is already processing. Use steer() or followUp() to queue messages, or wait for completion.",
+                      }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      const ended = yield* t2.awaitTerminal().pipe(Effect.forkScoped);
+      yield* TestClock.adjust("1 hour");
+      assert.isDefined(
+        ended.pollUnsafe(),
+        `still running after ${promptCalls - 1} busy rejections`,
+      );
+      assert.equal((yield* Fiber.join(ended)).status, "failed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("delivers a follow-up to an agent that stays busy but keeps reporting output", () =>
+    Effect.gen(function* () {
+      let promptCalls = 0;
+      let busy = true;
+      const rejected = yield* Deferred.make<void>();
+      const reg = yield* openRegistryHarness({
+        settings: { source: "local", commandPath: "/opt/bin/omp", commandArgs: ["acp"] },
+        runtime: {
+          initializeResult: defaultAcpInitializeResult({ protocolVersion: 1 }),
+          onPrompt: () =>
+            ++promptCalls === 1 || !busy
+              ? Effect.succeed(END_TURN)
+              : Deferred.succeed(rejected, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      acpRequestError({ code: -32603, message: "Agent is already processing." }),
+                    ),
+                  ),
+                ),
+        },
+      });
+      assert.equal((yield* reg.thread.turn("turn 1")).terminal.status, "completed");
+      const t2 = yield* reg.thread.startTurn("turn 2");
+      yield* Deferred.await(rejected);
+      yield* TestClock.adjust("10 minutes");
+      yield* emit(reg.controller(), u.chunk("Still working."));
+      yield* TestClock.adjust("10 minutes");
+      busy = false;
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* t2.awaitTerminal()).status, "completed");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps the reset time when an ACP agent rejects a prompt for exceeding quota", () =>
     Effect.gen(function* () {
       const reg = yield* openRegistryHarness({
