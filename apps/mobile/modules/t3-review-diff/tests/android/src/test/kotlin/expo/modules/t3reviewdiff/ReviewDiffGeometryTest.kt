@@ -135,8 +135,9 @@ class ReviewDiffGeometryTest {
       val offsets = field(canvas, "rowOffsets")
       call(
         canvas,
-        "setTokensByRowId",
-        mapOf(rows[0].id to listOf(DiffToken(rows[0].content, 0xff008800.toInt(), 2)))
+        "setTokens",
+        mutableMapOf(rows[0].id to listOf(DiffToken(rows[0].content, 0xff008800.toInt(), 2))),
+        true
       )
       assertSame("ASCII syntax must only repaint", offsets, field(canvas, "rowOffsets"))
       val drawing = requireNotNull(field(canvas, "drawing"))
@@ -307,8 +308,10 @@ class ReviewDiffGeometryTest {
       call(canvas, "setRows", rows)
       val content = rows[0].content
       rows.reads = 0
-      call(canvas, "setTokensByRowId", mapOf("row:0" to listOf(DiffToken(content, Color.RED, 0))))
-      call(canvas, "setTokensByRowId", mapOf("row:0" to listOf(DiffToken(content, Color.BLUE, 4))))
+      val initial = mutableMapOf("row:0" to listOf(DiffToken(content, Color.RED, 0)))
+      val patch = mutableMapOf("row:0" to listOf(DiffToken(content, Color.BLUE, 4)))
+      call(canvas, "setTokens", initial, false)
+      call(canvas, "setTokens", patch, true)
       assertEquals(0, rows.reads)
     } finally {
       parent.cleanup()

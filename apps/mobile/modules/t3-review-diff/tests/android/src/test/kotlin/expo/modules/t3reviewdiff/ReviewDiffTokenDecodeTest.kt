@@ -277,10 +277,8 @@ class ReviewDiffTokenDecodeTest {
   private fun field(target: Any, name: String): Any = target.javaClass.getDeclaredField(name)
     .apply { isAccessible = true }.get(target)
 
-  private fun tokens(view: T3ReviewDiffView) = field(
-    view.getChildAt(0),
-    "tokensByRowId"
-  ) as Map<*, *>
+  private fun tokens(view: T3ReviewDiffView) =
+    (field(view.getChildAt(0), "drawing") as ReviewDiffCanvasDrawing).tokensByRowId
 
   private fun expected(ids: List<String>) = ids.associateWith {
     listOf(DiffToken("漢字 👨‍👩‍👧‍👦 é", Color.RED, 3), DiffToken("tail", null, 0))

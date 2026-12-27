@@ -90,7 +90,7 @@ class T3ReviewDiffView(context: Context) : FrameLayout(context) {
   fun setTokensResetKey(value: String) {
     if (tokensResetKey == value) return
     tokensResetKey = value
-    canvasView.tokensByRowId = emptyMap()
+    canvasView.setTokens(mutableMapOf())
   }
 
   fun setContentResetKey(value: String) {
@@ -104,7 +104,7 @@ class T3ReviewDiffView(context: Context) : FrameLayout(context) {
     visibleRows = emptyList()
     visibleRowIndices = IntArray(0)
     canvasView.rows = emptyList()
-    canvasView.tokensByRowId = emptyMap()
+    canvasView.setTokens(mutableMapOf())
     lastVisibleFileId = null
     pendingInitialScroll = initialRowIndex >= 0
     pendingScrollFileId = initialFileId
@@ -226,7 +226,7 @@ class T3ReviewDiffView(context: Context) : FrameLayout(context) {
       val decodedTokens = parseTokensObject(value)
       post {
         if (generation != tokensDecodeGeneration) return@post
-        canvasView.tokensByRowId = decodedTokens
+        canvasView.setTokens(decodedTokens)
       }
     }
   }
@@ -248,7 +248,7 @@ class T3ReviewDiffView(context: Context) : FrameLayout(context) {
             return@post
           }
           if (decodedTokens.isNotEmpty()) {
-            canvasView.tokensByRowId = canvasView.tokensByRowId + decodedTokens
+            canvasView.setTokens(decodedTokens, isPatch = true)
           }
           completion(true)
         }
@@ -832,20 +832,17 @@ private class DiffCanvasView(context: Context) : View(context) {
       rebuildOffsets(preserveAnchor = false)
     }
 
-  var tokensByRowId: Map<String, List<DiffToken>> = emptyMap()
-    set(value) {
-      val previous = field
-      field = value
+  fun setTokens(value: MutableMap<String, List<DiffToken>>, isPatch: Boolean = false) {
+    if (drawing.updateTokens(value, isPatch, style, codeWrap)) {
       if (style.wordWrap) {
-        if (codeWrap.needsTokenLayout(previous, value)) {
-          rebuildOffsets()
-        }
-      } else if (drawing.tokensChangeWidth(previous, value, style)) {
-        contentWidthPx = drawing.contentWidth(rows, value, style)
+        rebuildOffsets()
+      } else {
+        contentWidthPx = drawing.contentWidth(rows, drawing.tokensByRowId, style)
         setHorizontalOffset(horizontalOffset)
       }
-      invalidate()
     }
+    invalidate()
+  }
 
   var viewedFileIds: Set<String> = emptySet()
     set(value) {
@@ -893,7 +890,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   var onViewportSizeChanged: (() -> Unit)? = null
 
   fun prepareRows(isCancelled: () -> Boolean = { false }) =
-    drawing.prepareRows(tokensByRowId, style, width, isCancelled)
+    drawing.prepareRows(style, width, isCancelled)
 
   fun useCodeLayouts(layouts: CodeLayoutCache) {
     drawing.codeLayouts = layouts
@@ -1014,8 +1011,8 @@ private class DiffCanvasView(context: Context) : View(context) {
   private fun layoutRows(preserveAnchor: Boolean = true) {
     val anchorIndex = if (preserveAnchor && rows.isNotEmpty()) rowIndexAt(max(0, verticalOffset - paddingTop)) else null
     val intraRowOffset = anchorIndex?.let { max(0, verticalOffset - paddingTop) - rowOffsets[it] } ?: 0
-    contentWidthPx = drawing.contentWidth(rows, tokensByRowId, style)
-    codeWrap = drawing.codeWrapLayout(rows, tokensByRowId, style, width)
+    contentWidthPx = drawing.contentWidth(rows, drawing.tokensByRowId, style)
+    codeWrap = drawing.codeWrapLayout(rows, style, width)
     rowOffsets = IntArray(rows.size + 1)
     rows.forEachIndexed { index, row ->
       rowOffsets[index + 1] = rowOffsets[index] + rowHeight(row)
@@ -1357,7 +1354,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     drawScrollableCode(canvas, top, bottom) { codeX ->
       drawing.configureCodePaint(theme.text, 0, style)
       val baseline = lines.baseline(top, firstLineBottom, textPaint)
-      val tokens = tokensByRowId[row.id]
+      val tokens = drawing.tokensByRowId[row.id]
       drawing.drawWordDiffRanges(canvas, row, tokens, codeX, top, firstLineBottom, lines, style)
       drawing.drawCode(canvas, row, tokens, codeX, baseline, style, lines)
     }
@@ -1545,13 +1542,13 @@ private fun parseWordDiffRanges(value: JSONArray): List<DiffWordDiffRange> = bui
   }
 }
 
-private fun parseTokensObject(value: String): Map<String, List<DiffToken>> = try {
-  if (value.isBlank()) emptyMap() else parseTokensObject(JSONObject(value))
+private fun parseTokensObject(value: String): MutableMap<String, List<DiffToken>> = try {
+  if (value.isBlank()) mutableMapOf() else parseTokensObject(JSONObject(value))
 } catch (_: Exception) {
-  emptyMap()
+  mutableMapOf()
 }
 
-private fun parseTokensObject(value: JSONObject): Map<String, List<DiffToken>> {
+private fun parseTokensObject(value: JSONObject): MutableMap<String, List<DiffToken>> {
   val result = LinkedHashMap<String, List<DiffToken>>()
   val keys = value.keys()
   while (keys.hasNext()) {
