@@ -34,32 +34,31 @@ describe("sidebar list motion", () => {
     motion.dispose();
   });
 
-  it("skips animations for offscreen rows when a long list shifts", async () => {
+  it("animates only rows whose move passes the viewport", async () => {
     await using screen = await render(null);
     const viewport = document.createElement("div");
     viewport.dataset.slot = "scroll-area-viewport";
-    viewport.style.cssText = "display: flex; flex-direction: column; height: 300px; overflow: auto";
+    viewport.style.cssText = "height: 300px; overflow: auto; overflow-anchor: none";
     const list = document.createElement("ul");
-    list.style.cssText = "position: relative; flex: 1; margin: 0; padding: 0; list-style: none";
-    const rows: HTMLLIElement[] = [];
-    for (let index = 0; index < 200; index++) {
+    list.style.position = "relative";
+    const rows = Array.from({ length: 200 }, () => {
       const row = document.createElement("li");
       row.style.height = "40px";
-      rows.push(row);
-      list.append(row);
-    }
+      return row;
+    });
+    list.append(...rows);
     viewport.append(list);
     screen.container.append(viewport);
+    viewport.scrollTop = 4000;
     const motion = createSidebarListMotion(list);
     motion.update(false);
 
-    const inserted = document.createElement("li");
-    inserted.style.height = "40px";
-    list.prepend(inserted);
+    const last = rows.at(-1)!;
+    list.prepend(last);
     motion.update(true);
 
-    expect(rows[0]!.getAnimations().length).toBeGreaterThan(0);
-    expect(rows[150]!.getAnimations()).toHaveLength(0);
+    expect(rows[102]!.getAnimations()).toHaveLength(1);
+    expect(last.getAnimations()).toHaveLength(1);
     expect(list.getAnimations({ subtree: true }).length).toBeLessThan(20);
     motion.dispose();
   });
