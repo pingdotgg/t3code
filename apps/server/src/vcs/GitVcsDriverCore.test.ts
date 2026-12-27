@@ -948,6 +948,12 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       }
       if (name === ".early-adopted") yield* git(folder, ["switch", "-c", "mine"]);
       if (file) yield* writeTextFile(folder, file, "keep\n");
+      if (name === ".early-paused") {
+        yield* git(folder, ["rebase", "--autostash", "-i", "HEAD"], {
+          GIT_SEQUENCE_EDITOR: "echo break >",
+        });
+        assert.equal(yield* git(folder, ["status", "--porcelain"]), "");
+      }
       if (name === ".early-committed") {
         yield* git(folder, ["add", "."]);
         yield* git(folder, ["commit", "-m", "Keep"]);
@@ -958,8 +964,10 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
     });
     yield* TestClock.setTime(NodeFS.statSync(cwd).mtimeMs);
     const abandoned = yield* leftover(".early-abandoned", 2);
+    const paused = yield* leftover(".early-paused", 2, "README.md");
     yield* writeTextFile(cwd, ".git/info/exclude", "ignored.txt\n");
     const kept = [
+      paused,
       yield* leftover(".early-unreferenced", 2),
       yield* leftover(".early-busy", 2),
       yield* leftover(".early-manual", 2),
@@ -999,6 +1007,8 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
       kept.filter((folder) => !NodeFS.existsSync(folder)),
       [],
     );
+    yield* git(paused, ["rebase", "--abort"]);
+    assert.equal(NodeFS.readFileSync(NodePath.join(paused, "README.md"), "utf8"), "keep\n");
 
     const unused = yield* createAhead;
     yield* Fiber.interrupt(unused.fiber);

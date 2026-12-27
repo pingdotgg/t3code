@@ -76,7 +76,9 @@ const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
-const JS_TEST_SUPPORT = /(?:^test[-_]?fixtures?|\.testkit)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_SUPPORT = /(?:(?:^|[._-])test[-_]?fixtures?|\.testkit)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+// Without a separator the capital T matters: userTestFixtures.ts, but not contestFixtures.ts.
+const JS_CAMEL_TEST_FIXTURE = /TestFixtures?\.(?:[cm]?[jt]s|[jt]sx)$/;
 // Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
 const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
@@ -95,7 +97,7 @@ const MOCK_DIRS = new Set([
 
 // `API_SPEC.md` is a specification, `user_spec.rb` is a test.
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|^setupTests\.[cm]?[jt]sx?$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
 const CLASS_TEST_NAME =
@@ -181,6 +183,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
     JS_TEST_SUPPORT.test(name) ||
+    JS_CAMEL_TEST_FIXTURE.test(name) ||
     dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
