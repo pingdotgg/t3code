@@ -1,5 +1,9 @@
 import {
   HostStorageError,
+  type HostScanDevCachesInput,
+  type HostScanDevCachesResult,
+  type HostCleanDevCachesInput,
+  type HostCleanDevCachesResult,
   type HostScanBuildArtifactsInput,
   type HostScanBuildArtifactsResult,
   type HostCleanBuildArtifactsInput,
@@ -22,6 +26,7 @@ import * as Config from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as DevCaches from "./hostDevCaches.ts";
 import * as Artifacts from "./buildArtifacts.ts";
 import * as HostResources from "./HostResources.ts";
 import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFiles.ts";
@@ -29,6 +34,13 @@ import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFil
 export class HostStorage extends Context.Service<
   HostStorage,
   {
+    readonly scanHostDevCaches: (
+      input: HostScanDevCachesInput,
+    ) => Effect.Effect<HostScanDevCachesResult, HostStorageError>;
+    readonly cleanHostDevCaches: (
+      input: HostCleanDevCachesInput,
+      beforeChange?: Effect.Effect<void, HostStorageError>,
+    ) => Effect.Effect<HostCleanDevCachesResult, HostStorageError>;
     readonly scanBuildArtifacts: (
       input: HostScanBuildArtifactsInput,
     ) => Effect.Effect<HostScanBuildArtifactsResult, HostStorageError>;
@@ -245,7 +257,80 @@ const make = Effect.gen(function* () {
     const { volumes } = yield* storage();
     return yield* Artifacts.cleanBuildArtifacts(volumes, input, recycle, beforeChange);
   }, edits.withPermits(1));
-  return HostStorage.of({ analyze, manage, scanBuildArtifacts, cleanBuildArtifacts });
+  const run = (command: string, args: readonly string[], write = false) =>
+    runner
+      .run({
+        command,
+        args,
+        timeout: write ? "120 seconds" : "15 seconds",
+      })
+      .pipe(
+        Effect.mapError(failed("Could not run the host tool.")),
+        Effect.flatMap((result) =>
+          result.code === 0 && !result.stdoutTruncated && !result.stdoutInvalidUtf8
+            ? Effect.succeed(result.stdout)
+            : Effect.fail(
+                new HostStorageError({
+                  message: "Host command failed. Check the tool and scan again.",
+                }),
+              ),
+        ),
+      );
+  const cacheHost = Effect.gen(function* () {
+    const { volumes } = yield* storage();
+    // Pin the same local daemon for inventory and deletion, even if the active context changes.
+    const dockerEndpoint = yield* Effect.cached(
+      run("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).pipe(
+        Effect.map((output) => output.trim()),
+        Effect.filterOrFail(
+          (endpoint) => /^(unix|npipe):\/\//.test(endpoint),
+          () => new HostStorageError({ message: "Docker is not using a local socket." }),
+        ),
+      ),
+    );
+    const runningExecutables = (
+      platform === "win32"
+        ? run(windowsPowerShellPath(environment), [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-Process).Path",
+          ])
+        : run("/bin/ps", ["-axww", "-o", platform === "darwin" ? "comm=" : "exe="])
+    ).pipe(Effect.map((text) => text.split(/\r?\n/).map((line) => line.trim())));
+    return {
+      volumes,
+      platform,
+      environment,
+      home: volumes[0]?.home ?? home,
+      runningExecutables,
+      execSimctl: (args) => run("/usr/bin/xcrun", ["simctl", ...args], args.includes("delete")),
+      execDocker: (args) =>
+        dockerEndpoint.pipe(
+          Effect.flatMap((endpoint) =>
+            run("docker", ["--host", endpoint, ...args], args.includes("prune")),
+          ),
+        ),
+    } satisfies DevCaches.CacheHost;
+  });
+  const scanHostDevCaches: HostStorage["Service"]["scanHostDevCaches"] = Effect.fn(
+    "HostStorage.scanHostDevCaches",
+  )(function* (input) {
+    return yield* DevCaches.scanHostDevCaches(yield* cacheHost, input);
+  }, scans.withPermits(1));
+  const cleanHostDevCaches: HostStorage["Service"]["cleanHostDevCaches"] = Effect.fn(
+    "HostStorage.cleanHostDevCaches",
+  )(function* (input, beforeChange) {
+    return yield* DevCaches.cleanHostDevCaches(yield* cacheHost, input, recycle, beforeChange);
+  }, edits.withPermits(1));
+  return HostStorage.of({
+    analyze,
+    manage,
+    scanBuildArtifacts,
+    cleanBuildArtifacts,
+    scanHostDevCaches,
+    cleanHostDevCaches,
+  });
 });
 
 export const layer = Layer.effect(HostStorage, make);

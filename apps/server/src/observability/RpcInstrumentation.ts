@@ -109,6 +109,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverCheckSecretSource]: "server",
   [WS_METHODS.serverGetTraceDiagnostics]: "server",
   [WS_METHODS.serverGetProcessDiagnostics]: "server",
+  [WS_METHODS.serverScanHostDevCaches]: "server",
+  [WS_METHODS.serverCleanHostDevCaches]: "server",
   [WS_METHODS.serverScanBuildArtifacts]: "server",
   [WS_METHODS.serverCleanBuildArtifacts]: "server",
   [WS_METHODS.serverAnalyzeStorage]: "server",

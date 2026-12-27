@@ -348,6 +348,22 @@ const authorizeStorage = Effect.fnUntraced(function* <R>(
 const storageFailure = (error: HostStorageError) =>
   new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
 
+function storageChange<A>(
+  recheck: Effect.Effect<void, OrchestratorMcpFailure>,
+  change: (
+    beforeChange: Effect.Effect<void, HostStorageError>,
+  ) => Effect.Effect<A, HostStorageError>,
+) {
+  const denied = new HostStorageError({ message: "Host storage access is no longer allowed." });
+  return change(recheck.pipe(Effect.mapError(() => denied))).pipe(
+    Effect.mapError((error) =>
+      error === denied
+        ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
+        : storageFailure(error),
+    ),
+  );
+}
+
 const access = Effect.gen(function* () {
   const context = yield* readCaller();
   const environment = yield* Environment.ServerEnvironment;
@@ -374,6 +390,28 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       };
     }),
   ),
+  t3_storage_dev_caches_scan: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      const storage = yield* HostStorage.HostStorage;
+      const result = yield* storage.scanHostDevCaches(input).pipe(Effect.mapError(storageFailure));
+      yield* recheck;
+      return result;
+    }),
+  ),
+  t3_storage_dev_caches_clean: McpToolAccess.writesEnvironment(({ confirm, ...input }, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      if (!confirm)
+        return yield* invalid(
+          "Confirm the selected IDs, cleanup mode and permanent native actions with the user first.",
+        );
+      const storage = yield* HostStorage.HostStorage;
+      return yield* storageChange(recheck, (beforeChange) =>
+        storage.cleanHostDevCaches(input, beforeChange),
+      );
+    }),
+  ),
   t3_storage_scan_build_artifacts: McpToolAccess.writesEnvironment((input, check) =>
     Effect.gen(function* () {
       const recheck = yield* authorizeStorage(check);
@@ -390,18 +428,9 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         if (!confirm)
           return yield* invalid("Confirm the selected paths and cleanup mode with the user first.");
         const storage = yield* HostStorage.HostStorage;
-        const denied = new HostStorageError({
-          message: "Host storage access is no longer allowed.",
-        });
-        return yield* storage
-          .cleanBuildArtifacts(input, recheck.pipe(Effect.mapError(() => denied)))
-          .pipe(
-            Effect.mapError((error) =>
-              error === denied
-                ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
-                : storageFailure(error),
-            ),
-          );
+        return yield* storageChange(recheck, (beforeChange) =>
+          storage.cleanBuildArtifacts(input, beforeChange),
+        );
       }),
   ),
   t3_storage_analyze: McpToolAccess.writesEnvironment(({ mount, path }, check) =>
@@ -432,17 +461,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         return yield* invalid("Give a destination only for rename or move.");
       }
       const storage = yield* HostStorage.HostStorage;
-      const denied = new HostStorageError({ message: "Host storage access is no longer allowed." });
-      const beforeChange = recheck.pipe(Effect.mapError(() => denied));
-      yield* storage
-        .manage(input, beforeChange)
-        .pipe(
-          Effect.mapError((error) =>
-            error === denied
-              ? new OrchestratorMcpFailure({ code: "capability_denied", message: error.message })
-              : storageFailure(error),
-          ),
-        );
+      yield* storageChange(recheck, (beforeChange) => storage.manage(input, beforeChange));
       return { path: input.path, action: input.action };
     }),
   ),

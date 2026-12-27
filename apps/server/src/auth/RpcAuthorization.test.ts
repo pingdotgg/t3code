@@ -140,13 +140,23 @@ it.effect(
     Effect.gen(function* () {
       const scan = WS_METHODS.serverScanBuildArtifacts;
       const clean = WS_METHODS.serverCleanBuildArtifacts;
+      const cacheScan = WS_METHODS.serverScanHostDevCaches;
+      const cacheClean = WS_METHODS.serverCleanHostDevCaches;
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
-          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof scan | typeof clean> =>
-            tag !== scan && tag !== clean,
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RPC_REQUIRED_SCOPES,
+            typeof scan | typeof clean | typeof cacheScan | typeof cacheClean
+          > => tag !== scan && tag !== clean && tag !== cacheScan && tag !== cacheClean,
         ),
       );
-      const handlers = Layer.merge(
+      const handlers = Layer.mergeAll(
+        group.toLayerHandler(cacheScan, () => Effect.succeed({ entries: [], partial: false })),
+        group.toLayerHandler(cacheClean, () =>
+          Effect.die("Unauthorized host cache cleanup reached the handler"),
+        ),
         group.toLayerHandler(scan, () =>
           Effect.succeed({
             entries: [],
@@ -168,6 +178,13 @@ it.effect(
             ),
           ),
         );
+        const hostRead = client[cacheScan]({});
+        if (missing === AuthFilesystemReadScope)
+          expect(yield* Effect.flip(hostRead)).toMatchObject({ requiredPermission: missing });
+        else expect((yield* hostRead).entries).toEqual([]);
+        expect(
+          yield* client[cacheClean]({ ids: ["cache:npm-cache"], mode: "trash" }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: missing });
         const read = client[scan]({ profiles: ["node"] });
         if (missing === AuthFilesystemReadScope)
           expect(yield* Effect.flip(read)).toMatchObject({ requiredPermission: missing });

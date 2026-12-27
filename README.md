@@ -220,6 +220,12 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
       <br /><sub>Scan Node.js, Flutter, Rust, Android and Python projects, then review caches before cleanup.</sub>
     </td>
   </tr>
+  <tr>
+    <td colspan="2">
+      <img src="./docs/screenshots/ak-dark-dev-caches.png" alt="Host developer caches with safe items selected and a simulator runtime marked for review" />
+      <br /><sub>Review host caches, simulator data and Docker storage before cleanup.</sub>
+    </td>
+  </tr>
 </table>
 
 ## Download & Install

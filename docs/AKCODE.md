@@ -195,6 +195,14 @@ Trash is the default. Empty Trash on the host to free space. Permanent deletion 
 
 The Node.js and Flutter profiles draw on [npkill](https://github.com/voidcosmos/npkill) and [flutterkill](https://github.com/akshaynexus/flutterkill), both MIT licensed.
 
+Choose **Scan host caches** to inspect developer caches across the selected host. **Select all safe** skips items marked **Review**, including device backups and Xcode archives. Keep the dSYMs for production releases. Docker and simulator cleanup always runs through the native tools and permanently removes the selected data. Docker reports estimated sizes.
+
+![Host developer caches with five safe items selected](./screenshots/ak-dark-dev-caches.png)
+
+With the server running, use `akcode clean scan --caches` or `akcode clean scan --artifacts`. Review the results, then run `akcode clean run --id <id> --yes` for host items or `akcode clean run --path <path> --yes` for project artifacts. Repeat the same flag to select multiple items. Files go to Trash unless you add `--permanent`.
+
+The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/XcodesCleanupKit) and [dev-cleaner](https://github.com/jemishavasoya/dev-cleaner), both MIT licensed.
+
 ---
 
 ## 14. All-in-One Migration Wizard, GNOME Launcher, Data Dir Mover & One-Scan Mobile QR
