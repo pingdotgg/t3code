@@ -2090,6 +2090,42 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piEach(
+    [{ listed: true }, { listed: false }],
+    "[#65641] holds pending context back only from a grouped command Pi lists: $listed",
+    ({ listed }) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi({
+          override: (request, response) =>
+            Effect.succeed(
+              request["type"] === "get_commands"
+                ? {
+                    ...response,
+                    data: { commands: listed ? [{ name: "git/hello", source: "extension" }] : [] },
+                  }
+                : response,
+            ),
+        });
+        const { thread, harness } = yield* openPi({ fake });
+        const steps: Array<string> = [];
+        const text = "Earlier history\n\nUser message:\n/git/hello WORLD";
+        yield* thread.startTurn(text, {
+          onPromptOffer: Effect.sync(() => void steps.push("context")),
+          bareCommand: {
+            text: "/git/hello WORLD",
+            onSend: Effect.sync(() => void steps.push("bare")),
+          },
+        });
+        const prompt = yield* fake.takeRequest("prompt");
+        assert.equal(prompt["message"], listed ? "/git/hello WORLD" : text);
+        assert.deepEqual(steps, [listed ? "bare" : "context"]);
+        assert.equal(
+          harness.eventsOf("provider_turn.updated").at(-1)?.providerTurn.contextDeferred,
+          listed ? true : undefined,
+        );
+      }),
+  );
+
   piTest(
     "reapplies the selection after an extension changes it natively",
     Effect.gen(function* () {
@@ -3849,11 +3885,19 @@ describe("PiAdapter", () => {
       fake.setCompacting(true);
       yield* fake.emit(pi.compactStart());
       yield* awaitItem(harness, "compaction");
-      yield* turn.steer("Steer during compaction");
+      const messageId = yield* turn.steer("Steer during compaction");
+      assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
+        messageId,
+        status: "pending",
+      });
       fake.setCompacting(false);
       const compactionEnded = fake.allRequests().length;
       yield* fake.emit(pi.compactEnd());
       assert.equal((yield* fake.takeRequest("prompt"))["message"], "Steer during compaction");
+      assert.deepInclude(
+        yield* harness.awaitEventOf("steer.updated", (event) => event.status !== "pending"),
+        { messageId, status: "completed" },
+      );
 
       fake.queueState(IDLE_STATE_PATCH);
       yield* fake.emitAll(pi.agentStart, pi.settled());

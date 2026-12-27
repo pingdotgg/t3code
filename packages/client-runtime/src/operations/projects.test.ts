@@ -199,6 +199,7 @@ describe("add project shared logic", () => {
       "branch/feature/login",
       "pull-requests/?state=MERGED",
       "pipelines#latest",
+      "downloads/",
     ]) {
       const cloneUrl = normalizePastedCloneUrl(`https://bitbucket.org/workspace/repo/${page}`);
       expect.soft(cloneUrl, page).toBe("https://bitbucket.org/workspace/repo");
