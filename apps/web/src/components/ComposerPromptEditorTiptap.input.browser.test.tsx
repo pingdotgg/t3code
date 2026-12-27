@@ -30,6 +30,10 @@ import { act, fakeTimers, render } from "../../test/render";
 
 import {
   buildDocJson,
+  flatToMarkdown,
+  flatToPm,
+  markdownToFlat,
+  pmToFlat,
   serializeEditorDoc,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
@@ -1252,6 +1256,33 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(result);
   },
 );
+
+// `|` marks the caret before and after the paste.
+it.each([
+  ["1. a| b\n2. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n| b\n\n2. c"],
+  ["1. a\n2. |b\n3. c", "```ts\nx\n```", "1. a\n```ts\nx\n```\n2. |b\n3. c"],
+  ["1.|", "```ts\nx\n```", "1.\n```ts\nx\n```\n|"],
+  ["> a|\n> b", "```ts\nx\n```", "> a\n```ts\nx\n```\n|\n> b"],
+  ["- a\n- |b", "```ts\nx\n```\n```ts\ny", "- a\n- ```ts\n\nx\n```\n```ts\ny|b"],
+])("pastes into %j the code %j", async (marked, pasted, expected) => {
+  const initial = marked.replace("|", "");
+  await using screen = await mountEditor(initial);
+  const { editor } = screen;
+  await act(async () => {
+    const map = serializeEditorDoc(editor.state.doc);
+    editor.commands.setTextSelection(flatToPm(map, markdownToFlat(map, marked.indexOf("|"))));
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", pasted);
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  const map = serializeEditorDoc(editor.state.doc);
+  const caret = flatToMarkdown(map, pmToFlat(map, editor.state.selection.from));
+  expect(`${map.value.slice(0, caret)}|${map.value.slice(caret)}`).toBe(expected);
+  await act(async () => {
+    editor.commands.undo();
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(initial);
+});
 
 it("detects visual start and end edges for prompt history in a thread pop-out", async () => {
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
