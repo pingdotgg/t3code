@@ -14,6 +14,7 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
   // Settled audio kept as context, silence kept after speech, and speech needed to guess a word.
   const context = 6 * rate;
   const tail = 0.45 * rate;
+  const trail = 1.65 * rate;
   const onset = 0.4 * rate;
   // Settle at a pause of `gap` with `confirm` of later speech once a phrase reaches `phrase`.
   // Without one, `cap` settles at the widest gap, so a pass never covers much more than that.
@@ -41,6 +42,10 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
   const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
   const join = (left: string, right: string) => (left && right ? `${left} ${right}` : left + right);
   const speaking = (i: number) => (probs[i] ?? 0) > 0.3;
+  // A soft last word can stay under the speech threshold. Reach for it only when something is
+  // there, so stopping after real silence needs no further pass.
+  const reach = (last: number) =>
+    probs.slice((last + tail) / frame, (last + trail) / frame).some((p) => p > 0.1) ? trail : tail;
   // A phrase that follows a full stop opens a sentence even when its own pass cannot tell.
   const opened = (text: string) =>
     /(?<!\b[ap]\.m)[.!?]$/i.test(settledText) && /^[\p{Ll}'’]+(?![\p{L}\p{N}])/u.test(text)
@@ -119,9 +124,9 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
     }
   };
 
-  const hear = async (last: number) => {
+  const hear = async (last: number, after = tail) => {
     const from = Math.max(dropped, start - (settledText ? context : 0));
-    const to = Math.min(length, last + tail);
+    const to = Math.min(length, last + after);
     const began = performance.now();
     const heard = await decode(pcm.slice(from - dropped, to - dropped));
     spentMs = performance.now() - began;
@@ -206,7 +211,8 @@ export function createLiveTranscript(decode: (pcm: Float32Array) => Promise<read
           start = now.limit;
           continue;
         }
-        if (Math.min(length, now.last + tail) > heardTo) await hear(now.last);
+        const after = now.complete ? reach(now.last) : tail;
+        if (Math.min(length, now.last + after) > heardTo) await hear(now.last, after);
         if (now.complete) return join(settledText, opened(words.map((w) => w.text).join(" ")));
         // Audio that arrived faster than it was decoded still settles one phrase at a time.
         settle(settlePoint(now.last) ?? now.last + tail);

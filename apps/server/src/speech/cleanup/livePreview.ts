@@ -11,7 +11,7 @@ const join = (left: string, right: string) => (left && right ? `${left} ${right}
 // The start of a spoken correction or edit command, which needs the sentences before it.
 const revises =
   /^(?:no|sorry|wait|actually|i mean|make (?:it|that)|scratch|scrap|strike|delete|remove|erase)\b/i;
-// An edit command can empty its sentence, and a chunk that cleans to nothing keeps its words.
+// An edit command at the end of a chunk can be followed by another that acts on the same words.
 const edits =
   /\b(?:(?:scratch|scrap|strike) that|actually[ ,]+no|last (?:\w+ )?(?:words?|sentence))[.!?]\s*$/i;
 

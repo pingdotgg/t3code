@@ -326,7 +326,7 @@ function applyEdits(text: string, terms: ProtectedTerms) {
     if (result && separator && /[.!?]/.test(separator) && !/[.!?]$/.test(result))
       result += separator;
   }
-  return from ? (result + text.slice(from)).trim() || text : text;
+  return from ? (result + text.slice(from)).trim() : text;
 }
 
 /**

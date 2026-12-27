@@ -120,6 +120,12 @@ it("keeps going after a long pause and keeps a soft word said before it", async 
   const early = harness(texts);
   await early.feed(speak(words.slice(0, 3)));
   expect(await early.live.finish()).toBe("send it please");
+
+  const trailing = harness(texts);
+  await trailing.feed(
+    speak(words.slice(0, 3).map(({ text }, i) => ({ text, seconds: 0.6, soft: i > 0 }))),
+  );
+  expect(await trailing.live.finish()).toBe("send it please");
 });
 
 it("shows text again soon after one pass stalls", async () => {

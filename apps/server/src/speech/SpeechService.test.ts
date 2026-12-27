@@ -519,6 +519,7 @@ it.effect.each([
   ["Keep this. Cancel it,", " scratch that, send it", "Keep this. send it"],
   ["Can you delete the last word", " in this file?", "Can you delete the last word in this file?"],
   ["Do not deploy,", " scratch that, deploy", "Do not deploy, scratch that, deploy"],
+  ["Deploy now.", " Scratch that.", ""],
 ] as const)(
   "updates partial dictation across a decoder boundary: %s",
   ([committed, tentative, expected]) => {
