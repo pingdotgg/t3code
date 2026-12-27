@@ -491,7 +491,6 @@ Trace ID: ${{ traceId }}`)
     );
     for (const environment of environments) {
       const busy = deregisteringId === environment.environmentId;
-      const switching = switchingId === environment.environmentId;
       const access = connectMachineAccess(environment);
       rows.push(
         <ClerkRow
@@ -512,7 +511,7 @@ Trace ID: ${{ traceId }}`)
                     key="tunnel"
                     accessibilityTitle={m(msg`Tunnel for ${{ machine: environment.label }}`)}
                     value={access === "tunnel"}
-                    disabled={switching || switchingId !== null}
+                    disabled={switchingId !== null}
                     onChange={(enabled) => void toggleTunnel(environment, enabled)}
                   />
                 )}

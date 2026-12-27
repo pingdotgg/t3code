@@ -296,7 +296,6 @@ const INTERNAL_OPERATION_MESSAGES = {
   "update-webhook-settings": "Could not update T3 Connect webhook settings.",
   "read-preferences": "Could not read environment cloud preferences.",
   "persist-preferences": "Could not persist environment cloud preferences.",
-  "read-direct-access": "Could not read whether devices may connect to this environment.",
   "set-tunnel": "Could not change this environment's T3 Connect tunnel.",
   "answer-health": "Could not answer cloud health request.",
   "issue-credential": "Could not issue cloud connection credential.",

@@ -1648,7 +1648,9 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
     if (!enabled) {
       const current = (yield* links.getWithAllocationForUser(key))?.allocation?.tunnelId;
       // Turned off meanwhile, so the link must not name a tunnel that is gone. A relink keeps its own.
-      if (!current || current === tunnelId) yield* turnOffEnvironmentTunnelRecord(key);
+      if ((!current || current === tunnelId) && !(yield* turnOffEnvironmentTunnelRecord(key))) {
+        return yield* new HttpApiError.Unauthorized({});
+      }
       return { endpoint: provisioned.endpoint, endpointRuntime: null };
     }
     return { endpoint: provisioned.endpoint, endpointRuntime: provisioned.runtime };

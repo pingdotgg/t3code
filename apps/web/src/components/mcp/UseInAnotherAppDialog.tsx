@@ -319,7 +319,14 @@ function useGate(environment: EnvironmentPresentation) {
           publish: controller.publishAgentActivity,
         });
     controller.linkState.refresh();
-    if (!ok) setConnecting(false);
+    const latest = ok ? await readState({ target: { environmentId } }) : null;
+    // At the tunnel limit the machine is linked without one, so no tunnel is on its way.
+    if (
+      latest === null ||
+      (latest._tag === "Success" && !isManagedTunnelActive(latest.value, undefined))
+    ) {
+      setConnecting(false);
+    }
   };
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
   // spend the one automatic check.
