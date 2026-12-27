@@ -193,6 +193,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`autocomplete`,
     msg({ context: "settings search keyword" })`auto-settle`,
     msg({ context: "settings search keyword" })`settle`,
+    msg("Random snooze"),
     msg({ context: "settings search keyword" })`snooze`,
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`auto-resume`,

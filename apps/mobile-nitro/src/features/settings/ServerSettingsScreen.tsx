@@ -664,6 +664,9 @@ export function ServerSettingsScreen() {
     );
   };
 
+  const randomSnoozeSupported = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.randomSnooze === true,
+  );
   const firstTarget = selectedTargets[0] ?? null;
   const afterDays = autoSettleRef?.settings.sidebarAutoSettleAfterDays ?? null;
 
@@ -739,6 +742,26 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {projectSelected ? null : (
+              <GroupedSection>
+                <ToggleRow
+                  title={m(msg("Random snooze"))}
+                  description={
+                    randomSnoozeSupported
+                      ? (managed("randomSnooze") ??
+                        m(
+                          msg(
+                            "Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.",
+                          ),
+                        ))
+                      : m(msg("Update the T3 Code server to use Random."))
+                  }
+                  value={uniform("randomSnooze")}
+                  disabled={!randomSnoozeSupported || disabledFor("randomSnooze")}
+                  onChange={(value) => write({ randomSnooze: value })}
+                />
+              </GroupedSection>
+            )}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(

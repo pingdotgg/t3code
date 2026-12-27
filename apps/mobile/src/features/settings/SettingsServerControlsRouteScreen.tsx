@@ -311,6 +311,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  const randomSnoozeSupported = targets.every(
+    (target) => target.environment.serverConfig.environment.capabilities.randomSnooze === true,
+  );
+
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
       <ScrollView
@@ -442,6 +446,25 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="clock"
+                      label={gt`Random snooze`}
+                      subtitle={
+                        randomSnoozeSupported
+                          ? managedSubtitle(
+                              "randomSnooze",
+                              gt`Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.`,
+                            )
+                          : gt`Update the T3 Code server to use Random.`
+                      }
+                      value={uniform("randomSnooze")}
+                      disabled={!randomSnoozeSupported || disabledFor("randomSnooze")}
+                      onValueChange={(value) => write({ randomSnooze: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSection>

@@ -165,7 +165,11 @@ function environment(environmentId: string, label: string) {
         sidebarAutoSettleOnMerge: false,
       },
       environment: {
-        capabilities: { projectSettingsOverrides: true, threadAutoSettlement: true },
+        capabilities: {
+          projectSettingsOverrides: true,
+          threadAutoSettlement: true,
+          randomSnooze: true,
+        },
       },
     },
   };
@@ -223,6 +227,29 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("turns on Random snooze only when every selected server keeps it", async () => {
+    const remote = environment("remote", "Remote");
+    mocks.targets = [environment("local", "Local"), remote];
+    const randomSnooze = () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+        (button) => button.textContent === "Random snooze",
+      )!;
+
+    remote.serverConfig.environment.capabilities.randomSnooze = false;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    expect(randomSnooze().disabled).toBe(true);
+
+    remote.serverConfig.environment.capabilities.randomSnooze = true;
+    act(() => root.render(<SettingsThreadsRouteScreen key="updated" />));
+    await act(async () => randomSnooze().click());
+    for (const environmentId of ["local", "remote"]) {
+      expect(mocks.updateSettings).toHaveBeenCalledWith({
+        environmentId,
+        input: { patch: { randomSnooze: true } },
+      });
+    }
   });
 
   it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {
