@@ -42,41 +42,59 @@ const previousTurnIndexes = new WeakMap<
   Projection["providerTurns"],
   {
     readonly runs: Projection["runs"];
+    readonly attempts: Projection["attempts"];
     readonly previous: ReadonlyMap<ProviderTurn, ProviderTurn>;
   }
 >();
 
 /** Every visible reply asks, so the history is walked once per change and shared between them. */
-function previousReportedTurns({ runs, providerTurns }: Projection) {
+function previousReportedTurns({ runs, attempts, providerTurns }: Projection) {
   const cached = previousTurnIndexes.get(providerTurns);
-  if (cached?.runs === runs) return cached.previous;
-  const runByAttempt = new Map(
+  if (cached?.runs === runs && cached.attempts === attempts) return cached.previous;
+  const runById = new Map(runs.map((run) => [run.id, run]));
+  const byAttempt = new Map(
     runs.flatMap((run) =>
-      run.activeAttemptId === null || run.status === "rolled_back"
+      run.activeAttemptId === null
         ? []
-        : [[run.activeAttemptId, run] as const],
+        : [
+            [
+              run.activeAttemptId,
+              { run, attemptOrdinal: Number.MAX_SAFE_INTEGER, provider: run.providerInstanceId },
+            ] as const,
+          ],
     ),
   );
+  // A steer can replace the active attempt while leaving its earlier replies visible.
+  for (const attempt of attempts) {
+    const run = runById.get(attempt.runId);
+    if (run !== undefined) {
+      byAttempt.set(attempt.id, {
+        run,
+        attemptOrdinal: attempt.attemptOrdinal,
+        provider: attempt.providerInstanceId,
+      });
+    }
+  }
   const reported = providerTurns
     .flatMap((turn) => {
-      const run =
-        turn.model === undefined || turn.runAttemptId === null
-          ? undefined
-          : runByAttempt.get(turn.runAttemptId);
-      return run === undefined ? [] : [{ turn, run }];
+      if (turn.model === undefined || turn.runAttemptId === null) return [];
+      const owner = byAttempt.get(turn.runAttemptId);
+      return owner === undefined || owner.run.status === "rolled_back" ? [] : [{ turn, owner }];
     })
     .sort(
       (left, right) =>
-        left.run.ordinal - right.run.ordinal || left.turn.ordinal - right.turn.ordinal,
+        left.owner.run.ordinal - right.owner.run.ordinal ||
+        left.owner.attemptOrdinal - right.owner.attemptOrdinal ||
+        left.turn.ordinal - right.turn.ordinal,
     );
   const previous = new Map<ProviderTurn, ProviderTurn>();
   const latest = new Map<string, ProviderTurn>();
-  for (const { turn, run } of reported) {
-    const earlier = latest.get(run.providerInstanceId);
+  for (const { turn, owner } of reported) {
+    const earlier = latest.get(owner.provider);
     if (earlier !== undefined) previous.set(turn, earlier);
-    latest.set(run.providerInstanceId, turn);
+    latest.set(owner.provider, turn);
   }
-  previousTurnIndexes.set(providerTurns, { runs, previous });
+  previousTurnIndexes.set(providerTurns, { runs, attempts, previous });
   return previous;
 }
 

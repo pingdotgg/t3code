@@ -78,6 +78,8 @@ export function assertRestartSteerOutput(
   result: OrchestratorV2ScenarioResult,
   transcript: ProviderReplayTranscript,
 ) {
+  const { attempts } = projectionFor(result, transcript.scenario);
+  assert.equal(attempts[0]?.supersededModelSelection?.instanceId, attempts[0]?.providerInstanceId);
   assertSteeredRun(result, transcript, {
     attempts: [
       ["initial", "superseded"],

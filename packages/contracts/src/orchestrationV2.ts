@@ -1061,6 +1061,8 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** Steering replaces the request on the run. Keep the old selection with its replies. */
+  supersededModelSelection: Schema.optional(ModelSelection),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
   startedModes: Schema.optional(
     Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),

@@ -5,7 +5,10 @@ import {
   resolveV2ItemSupport,
   v2ItemSupportEqual,
 } from "@t3tools/client-runtime/state/item-support";
-import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
+import {
+  requestedReplySelection,
+  resolveReplyModel,
+} from "@t3tools/client-runtime/state/reply-model";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
@@ -51,7 +54,8 @@ export function ReplyModel(props: {
     [environmentId, projectedItem],
   );
   const support = useAtomValue(supportAtom);
-  const instanceId = support.run?.providerInstanceId;
+  const instanceId =
+    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
   const provider = useAtomValue(serverEnvironment.providersValueAtom(environmentId), (providers) =>
     providers?.find((candidate) => candidate.instanceId === instanceId),
   );

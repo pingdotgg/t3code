@@ -8,7 +8,10 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
+import {
+  requestedReplySelection,
+  resolveReplyModel,
+} from "@t3tools/client-runtime/state/reply-model";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -262,7 +265,8 @@ function AssistantReplyModel({
     sourceThreadId: projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,
   });
-  const instanceId = support.run?.providerInstanceId;
+  const instanceId =
+    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
   const provider = useAtomValue(
     providersIgnoringCheckedAtAtom(activeThreadEnvironmentId),
     (providers) => providers.find((candidate) => candidate.instanceId === instanceId),
@@ -274,8 +278,9 @@ function AssistantReplyModel({
     <SharedTooltipTrigger
       render={
         <p
+          tabIndex={0}
           className={cn(
-            "min-w-0 truncate text-muted-foreground",
+            "min-w-0 truncate rounded-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
             replyModel.rerouted ? "order-first" : hiddenClassName,
           )}
         />
@@ -326,16 +331,12 @@ function AssistantMessageMeta({
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
 
-  const hiddenClassName = cn(
-    "transition-opacity duration-200",
-    alwaysVisible
-      ? "opacity-100"
-      : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
-  );
+  const hiddenClassName =
+    "opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100";
 
   return (
     <div className={cn("flex items-center gap-2 text-xs tabular-nums", className)}>
-      <div className={cn("flex shrink-0 items-center gap-2", hiddenClassName)}>
+      <div className={cn("flex shrink-0 items-center gap-2", !alwaysVisible && hiddenClassName)}>
         {projectedItem && projectedItem.item.status !== "completed" ? (
           <AssistantStatusBadge status={projectedItem.item.status} />
         ) : null}

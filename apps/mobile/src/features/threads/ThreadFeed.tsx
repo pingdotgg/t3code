@@ -139,7 +139,10 @@ import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
-import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
+import {
+  requestedReplySelection,
+  resolveReplyModel,
+} from "@t3tools/client-runtime/state/reply-model";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -673,7 +676,8 @@ function AssistantReplyModel(props: {
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const instanceId = support.run?.providerInstanceId;
+  const instanceId =
+    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
   const provider = useAtomValue(
     serverEnvironment.providersValueAtom(props.environmentId),
     (providers) => providers?.find((candidate) => candidate.instanceId === instanceId),

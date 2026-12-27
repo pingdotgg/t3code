@@ -16,9 +16,16 @@ export interface ReplyModel {
   readonly rerouted: boolean;
 }
 
+/** Earlier attempts must never borrow the replacement attempt's request. */
+export function requestedReplySelection({ run, providerTurn, attempts }: V2ItemSupport) {
+  const id = providerTurn?.runAttemptId;
+  if (id == null || id === run?.activeAttemptId) return run?.modelSelection;
+  return attempts.find((attempt) => attempt.id === id)?.supersededModelSelection;
+}
+
 /** The model that wrote a settled reply. Null when no model ran or the turn is not loaded. */
 export function resolveReplyModel(
-  support: Pick<V2ItemSupport, "run" | "providerTurn" | "previousReportedTurn">,
+  support: V2ItemSupport,
   provider: Pick<ServerProvider, "driver" | "models"> | null | undefined,
   resolve: M = mSource,
 ): ReplyModel | null {
@@ -54,19 +61,27 @@ export function resolveReplyModel(
       )
       .find((option) => option.id === effort)?.label ?? effort;
 
-  const requestedModel = run.modelSelection.model;
+  const selection = requestedReplySelection(support);
+  // Old transcripts can have a report for a superseded attempt but no record of its request.
+  const requestedModel = selection?.model ?? turn.model;
+  if (requestedModel === undefined) return null;
   const requested = describe(requestedModel);
-  const requestedEffort = formatSelectedEffort(run.modelSelection, requested.descriptors);
-  const requestedDetail = requestedEffort
-    ? resolve(
-        msg`Requested ${{ model: requestedModel }} (reasoning: ${{ effort: requestedEffort }})`,
-      )
-    : resolve(msg`Requested ${{ model: requestedModel }}`);
+  const requestedEffort = selection && formatSelectedEffort(selection, requested.descriptors);
+  const requestDetails =
+    selection === undefined
+      ? []
+      : [
+          requestedEffort
+            ? resolve(
+                msg`Requested ${{ model: requestedModel }} (reasoning: ${{ effort: requestedEffort }})`,
+              )
+            : resolve(msg`Requested ${{ model: requestedModel }}`),
+        ];
 
   if (turn.model === undefined) {
     return {
       label: resolve(msg`Requested ${{ model: requested.name }}`),
-      details: [resolve(msg("The provider did not report which model ran")), requestedDetail],
+      details: [resolve(msg("The provider did not report which model ran")), ...requestDetails],
       rerouted: false,
     };
   }
@@ -93,7 +108,7 @@ export function resolveReplyModel(
       effort
         ? resolve(msg`Ran on ${{ model: turn.model }} (reasoning: ${{ effort }})`)
         : resolve(msg`Ran on ${{ model: turn.model }} (reasoning not reported)`),
-      requestedDetail,
+      ...requestDetails,
       ...(changed && previous?.model
         ? [
             previousEffort
