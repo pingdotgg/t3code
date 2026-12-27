@@ -21782,7 +21782,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
         }),
       );
-    return threadDispatch.withLock(threadId, lockRest(new Set()));
+    return Effect.suspend(() => threadDispatch.withLock(threadId, lockRest(new Set())));
   };
 
   // Unlike settle, thread.archive accepts a busy thread and cancels its work, and an archived thread
