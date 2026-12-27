@@ -9,6 +9,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
+import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
 import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
@@ -181,6 +182,23 @@ export function PullRequestDiffScreen() {
     () => guideFocusedRows(data.rows, target?.id, params.focus).map((row) => row.id),
     [data.rows, target?.id, params.focus],
   );
+  // Android counts only the rows it draws, iOS every row.
+  const countedRows =
+    Platform.OS === "android"
+      ? data.rows.filter((row) => row.kind === "file" || !collapsedIds.includes(row.fileId ?? ""))
+      : data.rows;
+  const focusIndex =
+    focusedRowIds.length === 0 ? -1 : countedRows.findIndex((row) => row.id === focusedRowIds[0]);
+  // Native scrolls to its first row again whenever rows or folds change, so it is dropped once the
+  // reader scrolls away from where it was shown, or picks, folds or marks a file.
+  const [focusShown, setFocusShown] = useState(false);
+  const shownFirstRow = useRef(-1);
+  const dropFocusOnScroll = (first: number, last: number) => {
+    if (focusShown || focusIndex < 0) return;
+    const row = data.rows.findIndex((entry) => entry.id === focusedRowIds[0]);
+    if (shownFirstRow.current >= 0) setFocusShown(first !== shownFirstRow.current);
+    else if (row >= first && row <= last) shownFirstRow.current = first;
+  };
 
   const loadMoreNearEnd = (fileId: string | null) => {
     const index = data.files.findIndex((file) => file.id === fileId);
@@ -191,6 +209,7 @@ export function PullRequestDiffScreen() {
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const scrollToChangedFile = (fileId: string) => {
     setSelectedFileId(fileId);
+    setFocusShown(true);
     setFolds((current) => new Map(current).set(fileId, false));
     handle.current?.scrollToFile(fileId);
   };
@@ -309,21 +328,25 @@ export function PullRequestDiffScreen() {
           collapsedFileIds={collapsedIds}
           selectedRowIds={focusedRowIds}
           viewedFileIds={viewedIds}
-          initialFileId={target?.id ?? ""}
+          initialFileId={focusIndex >= 0 ? "" : (target?.id ?? "")}
+          initialRowIndex={focusShown ? -1 : focusIndex}
           wordWrap={wordWrap}
           handle={handle}
           onVisibleFileChange={(fileId) => {
             if (fileId !== null) setSelectedFileId(fileId);
             loadMoreNearEnd(fileId);
           }}
-          onToggleFile={(fileId) =>
-            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)))
-          }
+          onVisibleRowRange={dropFocusOnScroll}
+          onToggleFile={(fileId) => {
+            if (focusIndex >= 0) setFocusShown(true);
+            setFolds((current) => new Map(current).set(fileId, !collapsedIds.includes(fileId)));
+          }}
           {...(viewed.supported
             ? {
                 onToggleViewedFile: (fileId: string) => {
                   const file = data.files.find((entry) => entry.id === fileId);
                   if (file === undefined) return;
+                  if (focusIndex >= 0) setFocusShown(true);
                   // Marking a file viewed closes it, as on the host.
                   setFolds((current) => {
                     const next = new Map(current);

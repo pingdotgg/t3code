@@ -10,6 +10,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -821,6 +822,59 @@ describe("AcpSessionRuntime", () => {
       Effect.scoped,
       Effect.provide(NodeServices.layer),
     ),
+  );
+
+  // A long history replays for longer than the load deadline; the deadline counts from the last update.
+  it.effect.each([
+    { name: "keeps waiting for session/load while replay updates arrive", replay: true },
+    { name: "fails session/load once replay goes quiet", replay: false },
+  ])("$name", ({ replay }) =>
+    Effect.gen(function* () {
+      const loadSent = yield* Deferred.make<void>();
+      const replayed = yield* Queue.unbounded<void>();
+      const runtime = yield* AcpSessionRuntime.make({
+        ...mockRuntimeOptions,
+        spawn: {
+          ...mockRuntimeOptions.spawn,
+          env: {
+            T3_ACP_LOAD_REPLY_DELAY_MS: "2000",
+            T3_ACP_LOAD_REPLAY_INTERVAL_MS: replay ? "20" : "0",
+          },
+        },
+        resumeSessionId: "mock-session-1",
+        requestLogger: (event) =>
+          event.method === "session/load" && event.status === "started"
+            ? Deferred.succeed(loadSent, undefined)
+            : Effect.void,
+        protocolLogging: {
+          logIncoming: true,
+          // One entry per decoded replay notification, however stdout was chunked.
+          logger: (event) =>
+            event.stage === "decoded" && Array.isArray(event.payload)
+              ? Queue.offerAll(
+                  replayed,
+                  event.payload
+                    .filter((message) => JSON.stringify(message).includes("mock-replay-"))
+                    .map(() => undefined),
+                ).pipe(Effect.asVoid)
+              : Effect.void,
+        },
+      });
+      const startup = yield* runtime.start().pipe(Effect.forkChild);
+      yield* Deferred.await(loadSent);
+      if (replay) {
+        // 180 s pass in steps far shorter than the deadline, each after a fresh replay update.
+        for (let step = 0; step < 9; step++) {
+          yield* Queue.take(replayed);
+          yield* TestClock.adjust("20 seconds");
+        }
+        assert.isTrue(Exit.isSuccess(yield* Fiber.await(startup)));
+      } else {
+        yield* TestClock.adjust("91 seconds");
+        const error = yield* Fiber.join(startup).pipe(Effect.flip);
+        expect(error._tag).toBe("AcpTransportError");
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("sends configured custom models the agent does not advertise", () => {
