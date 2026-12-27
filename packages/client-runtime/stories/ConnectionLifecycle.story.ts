@@ -140,6 +140,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.retryNow(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 3 }),
         Connection.expectTransport(paired, { socketCount: 4, ...tickets(2) }),
+
+        // An hour later the reason may have passed, so headers are tried again.
+        Connection.setEndpoint(paired, { rejectSocketHeaders: false }),
+        Story.advance("1 hour"),
+        Story.Host.dropSockets(paired, { code: 1012 }),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Story.Client.awaitConnected(paired, { minGeneration: 4 }),
+        Connection.expectTransport(paired, { socketCount: 5, ...tickets(2) }),
       );
     },
   );
