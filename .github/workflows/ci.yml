@@ -1024,9 +1024,20 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$1.zip" &&
               unzip -tq "$RUNNER_TEMP/$1.zip"
           }
+          # Each check writes its own ZIP. Wait for every PID so a successful
+          # download cannot mask a failed one, even if it finishes last.
+          pids=()
           for name in "${required[@]}"; do
-            readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
-              echo "::error::Measurement artifact $name is missing or unreadable."
-              exit 1
-            }
+            (
+              readable "$name" || { sleep 2 && readable "$name"; } || { sleep 5 && readable "$name"; } || {
+                echo "::error::Measurement artifact $name is missing or unreadable."
+                exit 1
+              }
+            ) &
+            pids+=("$!")
           done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
