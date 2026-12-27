@@ -127,6 +127,44 @@ describe("GitLab repository keys", () => {
   });
 });
 
+describe("a GitLab served below a path", () => {
+  // An SSH remote does not contain the path; the project's web address does.
+  const checkout = (remoteName: string) => ({
+    canonicalKey: `code.example.com/${remoteName}`,
+    displayName: remoteName,
+    webUrl: `https://code.example.com/gitlab/${remoteName}`,
+    locator: {
+      source: "git-remote" as const,
+      remoteName: "origin",
+      remoteUrl: `git@code.example.com:${remoteName}.git`,
+    },
+  });
+  const owns = (remoteName: string, url: string) =>
+    definition.isChangeRequestInRepository(
+      checkout(remoteName),
+      definition.parseChangeRequestUrl(new URL(url))!,
+    );
+
+  it("gives a link to the checkout whose web address it is, not to a remote called like it", () => {
+    const link = "https://code.example.com/gitlab/team/app/-/merge_requests/7";
+    expect(owns("team/app", link)).toBe(true);
+    expect(owns("gitlab/team/app", link)).toBe(false);
+    expect(
+      owns("gitlab/team/app", "https://code.example.com/gitlab/gitlab/team/app/-/merge_requests/7"),
+    ).toBe(true);
+  });
+
+  it("still finds a checkout by its remote's name", () => {
+    expect(
+      definition.isChangeRequestInRepository(checkout("team/app"), {
+        host: "code.example.com",
+        repository: "team/app",
+        number: 7,
+      }),
+    ).toBe(true);
+  });
+});
+
 describe("GitLab media URLs", () => {
   const SECRET = ["66dbcd21", "ec5d24ed", "6ea22517", "6098d52b"].join("");
   const media = (url: string) => definition.mediaUrl(new URL(url));

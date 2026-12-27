@@ -94,6 +94,49 @@ describe("resolveChangeRequestLinkTarget", () => {
   });
 });
 
+describe("a GitLab served below a path", () => {
+  const environmentId = EnvironmentId.make("env-1");
+  // SSH remotes: the web address has the server's path, the remote's name does not.
+  const checkout = (remoteName: string) => ({
+    id: ProjectId.make(remoteName),
+    environmentId,
+    repositoryIdentity: {
+      canonicalKey: `code.example.com/${remoteName}`,
+      provider: SourceControlProviderKind.make("gitlab"),
+      displayName: remoteName,
+      webUrl: `https://code.example.com/gitlab/${remoteName}`,
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: `git@code.example.com:${remoteName}.git`,
+      },
+    } satisfies RepositoryIdentity,
+  });
+  const app = checkout("team/app");
+  const namedLikePath = checkout("gitlab/team/app");
+
+  it("opens a pasted link in the checkout it names and asks for it by the API's name", () => {
+    expect(
+      resolvePullRequestPreviewTarget({
+        environmentId,
+        projects: [namedLikePath, app],
+        pullRequestsEnabled: true,
+        url: "https://code.example.com/gitlab/team/app/-/merge_requests/7",
+        projectId: namedLikePath.id,
+      }),
+    ).toEqual({
+      environmentId,
+      input: { projectId: app.id, host: "code.example.com", repository: "team/app", number: 7 },
+    });
+  });
+
+  it("builds a merge request's address below the path before its detail loads", () => {
+    expect(projectChangeRequestUrl(app.repositoryIdentity, "team/app", 7)).toBe(
+      "https://code.example.com/gitlab/team/app/-/merge_requests/7",
+    );
+  });
+});
+
 describe("resolvePullRequestPreviewTarget", () => {
   const environmentId = EnvironmentId.make("env-1");
   const project = {

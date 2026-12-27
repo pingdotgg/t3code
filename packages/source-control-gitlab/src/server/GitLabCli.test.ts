@@ -35,10 +35,14 @@ afterEach(() => {
 });
 
 /**
- * A GitLab at `code.example.com` that knows `projects` by their API names, and the glab settings
- * for it. Returns the service and every glab call made, as its arguments or its GraphQL project.
+ * A GitLab at `code.example.com` with `projects` by their API names and the merge requests each
+ * has, and the glab settings for it. Returns the service and every glab call made, as its
+ * arguments or its GraphQL project.
  */
-const gitLabBelowPath = (settings: Record<string, string>, projects: ReadonlyArray<string>) => {
+const gitLabBelowPath = (
+  settings: Record<string, string>,
+  projects: Record<string, ReadonlyArray<number>>,
+) => {
   const calls: Array<string> = [];
   return GitLabCli.make.pipe(
     Effect.provide(
@@ -58,30 +62,43 @@ const gitLabBelowPath = (settings: Record<string, string>, projects: ReadonlyArr
                   JSON.stringify({
                     data: {
                       currentUser: { username: "me" },
-                      project: projects.includes(fullPath) ? { id: fullPath } : null,
+                      project: fullPath in projects ? { id: fullPath } : null,
                     },
                   }),
                 ),
               );
             }
+            calls.push(input.args.join(" "));
             const repo = input.args.indexOf("--repo") + 1;
+            const [, encoded = "", , number] = target.split(/[/?]/u);
             const name =
               repo > 0
                 ? input.args[repo]!.replace("code.example.com/", "")
-                : decodeURIComponent(target.split("/")[1]!);
-            calls.push(input.args.join(" "));
-            return projects.includes(name)
-              ? Effect.succeed(processOutput(JSON.stringify({ path_with_namespace: name })))
-              : Effect.fail(
-                  new VcsProcessExitError({
-                    operation: "GitLabCli.execute",
-                    command: "glab",
-                    cwd: input.cwd,
-                    exitCode: 1,
-                    detail: "404 Project Not Found",
-                    failureKind: "not-found",
-                  }),
-                );
+                : decodeURIComponent(encoded);
+            const mergeRequest = Number(repo > 0 ? key : number);
+            const mergeRequests = projects[name];
+            if (
+              mergeRequests &&
+              (Number.isNaN(mergeRequest) || mergeRequests.includes(mergeRequest))
+            ) {
+              return Effect.succeed(processOutput(JSON.stringify({ path_with_namespace: name })));
+            }
+            // As glab prints them: `glab mr` does not say which of the two is missing.
+            const detail =
+              repo > 0
+                ? `Failed to get merge request ${mergeRequest}: 404 Not Found.`
+                : `glab: 404 ${mergeRequests ? "Not found" : "Project Not Found"} (HTTP 404)`;
+            input.classifyFailure?.(detail);
+            return Effect.fail(
+              new VcsProcessExitError({
+                operation: "GitLabCli.execute",
+                command: "glab",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail,
+                failureKind: "not-found",
+              }),
+            );
           },
         },
       }),
@@ -434,9 +451,9 @@ layer("GitLabCli.layer", (it) => {
   it.effect.each([
     { setting: "subfolder", settings: { subfolder: "/gitlab/" } },
     { setting: "api_host", settings: { api_host: "code.example.com/gitlab" } },
-  ])("reads a project GitLab did not find as a web name below glab's $setting", ({ settings }) =>
+  ])("reads a project GitLab does not have as a web name below glab's $setting", ({ settings }) =>
     Effect.gen(function* () {
-      const { glab, calls } = yield* gitLabBelowPath(settings, ["team/app"]);
+      const { glab, calls } = yield* gitLabBelowPath(settings, { "team/app": [7] });
       const read = glab.execute({
         ...HOST,
         args: ["api", "projects/gitlab%2Fteam%2Fapp/merge_requests/7?per_page=1"],
@@ -456,13 +473,12 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
-  it.effect("reads a GraphQL project that came back null, and a `--repo`, as web names", () =>
+  it.effect("reads a GraphQL project that came back null as a web name", () =>
     Effect.gen(function* () {
-      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, ["team/app"]);
+      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, { "team/app": [7] });
       const stdin = JSON.stringify({ query: "{}", variables: { fullPath: "gitlab/team/app" } });
 
       const answer = yield* glab.execute({ ...HOST, args: ["api", "graphql"], stdin });
-      yield* glab.execute({ ...HOST, args: ["mr", "close", "7", "--repo", "gitlab/team/app"] });
 
       assert.include(answer.stdout, '"id":"team/app"');
       assert.deepStrictEqual(calls, [
@@ -470,26 +486,56 @@ layer("GitLabCli.layer", (it) => {
         "config subfolder",
         "config api_host",
         "graphql team/app",
+      ]);
+    }),
+  );
+
+  it.effect("asks GitLab for the project before `glab mr` acts on a web name", () =>
+    Effect.gen(function* () {
+      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, { "team/app": [7] });
+
+      yield* glab.execute({ ...HOST, args: ["mr", "close", "7", "--repo", "gitlab/team/app"] });
+
+      assert.deepStrictEqual(calls, [
+        "mr close 7 --repo gitlab/team/app",
+        "config subfolder",
+        "config api_host",
+        "api projects/gitlab%2Fteam%2Fapp?license=false",
         "mr close 7 --repo code.example.com/team/app",
       ]);
     }),
   );
 
-  // An SSH remote names `gitlab/team/app` as the API does; its web name is `gitlab/gitlab/team/app`.
-  it.effect("sends a name GitLab finds as it is, without reading glab's settings", () =>
+  // An SSH remote names `gitlab/team/app` as the API does; `team/app` is another project.
+  it.effect("keeps a project GitLab has when something inside it is missing", () =>
     Effect.gen(function* () {
-      const { glab, calls } = yield* gitLabBelowPath({ subfolder: "gitlab" }, [
-        "team/app",
-        "gitlab/team/app",
+      const { glab, calls } = yield* gitLabBelowPath(
+        { subfolder: "gitlab" },
+        { "gitlab/team/app": [7], "team/app": [7, 8] },
+      );
+      const read = (number: number) =>
+        glab.execute({
+          ...HOST,
+          args: ["api", `projects/gitlab%2Fteam%2Fapp/merge_requests/${number}`],
+        });
+
+      assert.include((yield* read(7)).stdout, "gitlab/team/app");
+      assert.strictEqual((yield* Effect.result(read(8)))._tag, "Failure");
+      assert.include((yield* read(7)).stdout, "gitlab/team/app");
+      const closed = yield* Effect.result(
+        glab.execute({ ...HOST, args: ["mr", "close", "8", "--repo", "gitlab/team/app"] }),
+      );
+
+      assert.strictEqual(closed._tag, "Failure");
+      assert.deepStrictEqual(calls, [
+        "api projects/gitlab%2Fteam%2Fapp/merge_requests/7",
+        "api projects/gitlab%2Fteam%2Fapp/merge_requests/8",
+        "api projects/gitlab%2Fteam%2Fapp/merge_requests/7",
+        "mr close 8 --repo gitlab/team/app",
+        "config subfolder",
+        "config api_host",
+        "api projects/gitlab%2Fteam%2Fapp?license=false",
       ]);
-
-      const answer = yield* glab.execute({
-        ...HOST,
-        args: ["api", "projects/gitlab%2Fteam%2Fapp"],
-      });
-
-      assert.include(answer.stdout, "gitlab/team/app");
-      assert.deepStrictEqual(calls, ["api projects/gitlab%2Fteam%2Fapp"]);
     }),
   );
 
@@ -504,7 +550,11 @@ layer("GitLabCli.layer", (it) => {
     },
   ])("reports a missing project once when $case", ({ settings, name }) =>
     Effect.gen(function* () {
-      const { glab, calls } = yield* gitLabBelowPath(settings, ["a", "b/c", "team/app"]);
+      const { glab, calls } = yield* gitLabBelowPath(settings, {
+        a: [],
+        "b/c": [],
+        "team/app": [],
+      });
 
       const result = yield* Effect.result(
         glab.execute({ ...HOST, args: ["api", `projects/${encodeURIComponent(name)}`] }),

@@ -52,6 +52,41 @@ self-hosted.example.test
 });
 
 // regression: #15395 self-hosted GitLab remotes resolve bare MR numbers once glab is signed in
+it.effect("gives an SSH checkout the web address below its server's path", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      serverPath: (host) => Effect.succeed(host === "code.example.test" ? "gitlab" : ""),
+    });
+    const identity = (remoteUrl: string) => ({
+      canonicalKey: normalizeGitRemoteUrl(remoteUrl),
+      locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl },
+      rootPath: "/repo",
+      provider: SourceControlProviderKind.make("gitlab"),
+    });
+    const refine = (remoteUrl: string) =>
+      provider.refineRepositoryIdentity!({
+        identity: identity(remoteUrl),
+        resolveContext: () => Effect.succeed(null),
+      });
+
+    const ssh = yield* refine("git@code.example.test:team/repo.git");
+    assert.strictEqual(ssh.webUrl, "https://code.example.test/gitlab/team/repo");
+    const [host, ...repository] = ssh.canonicalKey.split("/");
+    assert.strictEqual(
+      definition.changeRequestUrl({
+        host: host!,
+        repository: repository.join("/"),
+        number: 7,
+        webUrl: ssh.webUrl,
+      }),
+      "https://code.example.test/gitlab/team/repo/-/merge_requests/7",
+    );
+    // An HTTPS remote has the path, and a server without one needs nothing.
+    assert.isUndefined((yield* refine("https://code.example.test/gitlab/team/repo.git")).webUrl);
+    assert.isUndefined((yield* refine("git@other.example.test:team/repo.git")).webUrl);
+  }),
+);
+
 it.effect.each([
   ["git@code.example.test:team/repo.git", true, "gitlab"],
   ["https://code.example.test/team/repo.git", false, "unknown"],
@@ -60,7 +95,7 @@ it.effect.each([
   "resolves MR numbers for %s with authenticated=%s as %s",
   ([remoteUrl, authenticated, expectedProvider, expectedAuthHost = "code.example.test"]) =>
     Effect.gen(function* () {
-      const provider = yield* makeProvider({});
+      const provider = yield* makeProvider({ serverPath: () => Effect.succeed("") });
       const identity = {
         canonicalKey: normalizeGitRemoteUrl(remoteUrl),
         locator: { source: "git-remote" as const, remoteName: "upstream", remoteUrl },

@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
+  type ChangeRequestProjectIdentity,
   changeRequestUrlBelow,
   defineSourceControl,
   isChangeRequestInProjectRepository,
@@ -56,6 +57,19 @@ function withCanonicalKey<Identity extends { readonly canonicalKey: string }>(
 ): Identity {
   const canonicalKey = canonicalRepositoryKey(identity.canonicalKey);
   return canonicalKey === null ? identity : { ...identity, canonicalKey };
+}
+
+/**
+ * The path a GitLab is mounted below, `gitlab` for `https://host/gitlab/team/app`, where the
+ * project's web address has it and its remote does not: an SSH remote names only `team/app`.
+ */
+function serverPathOf(identity: ChangeRequestProjectIdentity): string | null {
+  const { canonicalKey, webUrl } = identity;
+  const remoteName = canonicalKey.slice(canonicalKey.indexOf("/") + 1).toLowerCase();
+  const webName = URL.parse(webUrl ?? "")
+    ?.pathname.replace(/^\/+|\/+$/gu, "")
+    .toLowerCase();
+  return webName?.endsWith(`/${remoteName}`) ? webName.slice(0, -remoteName.length - 1) : null;
 }
 
 function webHost(host: string): string {
@@ -137,11 +151,19 @@ export const definition = defineSourceControl({
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {
     const identity = withCanonicalKey(saved);
-    return isChangeRequestInProjectRepository(
-      projectChangeRequestHost(identity, KIND),
-      identity,
-      link,
-    );
+    const host = projectChangeRequestHost(identity, KIND);
+    const serverPath = serverPathOf(identity);
+    if (serverPath === null) return isChangeRequestInProjectRepository(host, identity, link);
+    const repository = link.repository.toLowerCase();
+    const remoteName = identity.canonicalKey.slice(identity.canonicalKey.indexOf("/") + 1);
+    if (!isChangeRequestOnProjectHost(host, identity, link)) return false;
+    if (repository === `${serverPath}/${remoteName}`.toLowerCase()) return true;
+    // A remote named `gitlab/team/app` below `/gitlab` is also the web address of `team/app`,
+    // which is what a link means. Which of the two a bare name means cannot be told.
+    const isWebNameOfAnother =
+      repository.startsWith(`${serverPath}/`) &&
+      repository.slice(serverPath.length + 1).includes("/");
+    return repository === remoteName.toLowerCase() && !isWebNameOfAnother;
   },
   canReadChangeRequestOnHost: (saved, link) => {
     const identity = withCanonicalKey(saved);

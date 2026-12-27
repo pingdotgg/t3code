@@ -3,6 +3,7 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -130,9 +131,9 @@ function unknownRemoteProvider(remoteUrl: string) {
 }
 
 // A glab login confirms a self-hosted GitLab whose hostname does not identify its provider.
-const refineRepositoryIdentity: NonNullable<
+const confirmGitLabIdentity: NonNullable<
   SourceControlProvider.SourceControlProvider["Service"]["refineRepositoryIdentity"]
-> = Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(function* ({
+> = Effect.fn("GitLabSourceControlProvider.confirmGitLabIdentity")(function* ({
   identity,
   resolveContext,
 }) {
@@ -298,7 +299,27 @@ export const make = Effect.gen(function* () {
         return GitLabChangeRequestTemplate.detect(cwd, treeish, git.execute);
       },
     ),
-    refineRepositoryIdentity,
+    // An SSH remote does not contain the path its GitLab is mounted below, so only glab's
+    // settings tell the project's web address, which its links are built from and matched by.
+    refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
+      function* (input) {
+        const identity = yield* confirmGitLabIdentity(input);
+        const [host, ...name] = identity.canonicalKey.split("/");
+        if (
+          identity.provider !== discovery.kind ||
+          identity.webUrl !== undefined ||
+          !host ||
+          name.length === 0 ||
+          !isSshRemoteUrl(identity.locator.remoteUrl)
+        ) {
+          return identity;
+        }
+        const serverPath = yield* gitlab.serverPath(host).pipe(Effect.orElseSucceed(() => ""));
+        return serverPath === ""
+          ? identity
+          : { ...identity, webUrl: `https://${host}/${serverPath}/${name.join("/")}` };
+      },
+    ),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
       if (input.url.host !== "gitlab.com") return undefined;

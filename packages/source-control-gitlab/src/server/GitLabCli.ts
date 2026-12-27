@@ -37,7 +37,10 @@ const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 /** An API route below a project named by its encoded path rather than its id. */
 const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
 /** GraphQL answers a project it cannot find with a null at the start of `data`, not an error. */
-const GRAPHQL_MISS = /"(?:project|mergeRequest\w+)"\s*:\s*null/u;
+const GRAPHQL_PROJECT_MISSING =
+  /^\s*\{\s*"data"\s*:\s*\{\s*(?:"currentUser"\s*:\s*(?:null|\{[^{}]*\})\s*,\s*)?"project"\s*:\s*null/u;
+/** GitLab's answer for a project it does not have. A missing label or merge request reads otherwise. */
+const REST_PROJECT_MISSING = /404 project not found/iu;
 const WEB_NAME_CAPACITY = 256;
 const decodeGraphqlRequest = decodeJsonResult(
   Schema.Struct({ query: Schema.String, variables: Schema.Record(Schema.String, Schema.Unknown) }),
@@ -332,6 +335,12 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
+    /**
+     * The path `host` is mounted below, `gitlab` for `https://host/gitlab/team/app`; empty when it
+     * has none.
+     */
+    readonly serverPath: (host: string) => Effect.Effect<string, GitLabCliError>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
@@ -549,11 +558,6 @@ export const hostOf = (value: string) =>
 
 type ExecuteInput = Parameters<GitLabCli["Service"]["execute"]>[0];
 
-const isNotFoundError = (error: GitLabCliError) =>
-  error._tag === "GitLabCliCommandError" &&
-  isVcsProcessExitError(error.cause) &&
-  error.cause.failureKind === "not-found";
-
 /** `team/app` for the web name `gitlab/team/app` below `/gitlab`. A project has a group above it. */
 function withoutServerPath(name: string, serverPath: string): string {
   if (serverPath === "" || !name.toLowerCase().startsWith(`${serverPath.toLowerCase()}/`)) {
@@ -644,6 +648,7 @@ export const make = Effect.gen(function* () {
   const run = Effect.fnUntraced(function* (
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
+    onFailure?: (stderr: string) => void,
   ) {
     const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
     const withholdToken =
@@ -664,6 +669,7 @@ export const make = Effect.gen(function* () {
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
         classifyFailure: (stderr) => {
+          onFailure?.(stderr);
           endpointOnly = isEndpointLimit(stderr);
           return classifyGlabFailure(stderr);
         },
@@ -688,12 +694,15 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const runCommand: GitLabCli["Service"]["execute"] = (input) =>
-    run(input, (error) =>
-      GitLabCliCommandError.fromVcsError(
-        { operation: "execute", command: "glab", cwd: input.cwd },
-        error,
-      ),
+  const runCommand = (input: ExecuteInput, onFailure?: (stderr: string) => void) =>
+    run(
+      input,
+      (error) =>
+        GitLabCliCommandError.fromVcsError(
+          { operation: "execute", command: "glab", cwd: input.cwd },
+          error,
+        ),
+      onFailure,
     );
 
   // glab needs the path a server is mounted below (`gitlab` for `https://host/gitlab`) for every
@@ -722,41 +731,70 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  /** Web names that GitLab only found without its path, by `host/name`, with the name it took. */
-  const apiNames = new Map<string, string>();
+  const serverPath: GitLabCli["Service"]["serverPath"] = (host) =>
+    /(?:^|\.)gitlab\.com$/iu.test(hostOf(host))
+      ? Effect.succeed("")
+      : Cache.get(serverPaths, host.toLowerCase());
 
-  // A link names a project as its web address does, which starts with the path a GitLab is
-  // mounted below; the API does not know that name. A remote over SSH has the API's name, and a
-  // group can be called like the path, so a name is first sent as it is. Only one that GitLab did
-  // not find is read as a web name, which keeps glab's settings out of every request that works.
+  /** Per host: web names whose project GitLab has only without the path, with that name. */
+  const apiNames = new Map<string, Map<string, string>>();
+
+  /** Runs a command and tells whether GitLab answered that it has no such project. */
+  const runNamed = Effect.fnUntraced(function* (input: ExecuteInput) {
+    let isProjectMissing = false;
+    const result = yield* Effect.result(
+      runCommand(input, (stderr) => {
+        isProjectMissing = REST_PROJECT_MISSING.test(stderr);
+      }),
+    );
+    if (Result.isSuccess(result) && input.args.includes("graphql")) {
+      isProjectMissing = GRAPHQL_PROJECT_MISSING.test(result.success.stdout.slice(0, 512));
+    }
+    return { result, isProjectMissing };
+  });
+
+  // A link names a project by its web address, which starts with the path a GitLab is mounted
+  // below; an SSH remote has the API's name. So a name is sent as it is, and read as a web name
+  // only once GitLab said it has no such project: a missing merge request, label or file inside
+  // a project says nothing about the name.
   const execute: GitLabCli["Service"]["execute"] = Effect.fnUntraced(function* (input) {
     const host = (input.host ?? input.callerNamedHost)?.toLowerCase();
     if (host === undefined || hostOf(host) === "gitlab.com") return yield* runCommand(input);
-    const isMiss = (
-      result: Result.Result<SourceControlHost.SourceControlProcessOutput, GitLabCliError>,
-    ) =>
-      Result.isFailure(result)
-        ? isNotFoundError(result.failure)
-        : input.args.includes("graphql") && GRAPHQL_MISS.test(result.success.stdout.slice(0, 512));
-    if (apiNames.size > 0) {
+    const known = apiNames.get(host);
+    if (known !== undefined) {
       const project = namedProject(input);
-      const apiName = apiNames.get(`${host}/${project?.name.toLowerCase()}`);
+      const apiName = known.get(project?.name.toLowerCase() ?? "");
       if (project && apiName !== undefined) return yield* runCommand(project.rename(apiName, host));
     }
-    const result = yield* Effect.result(runCommand(input));
-    if (!isMiss(result)) return yield* Effect.fromResult(result);
+    const first = yield* runNamed(input);
+    const fail = Effect.fromResult(first.result);
+    // `glab mr` prints a missing project and a missing merge request alike.
+    const isMergeRequestCommand = input.args[0] === "mr" && Result.isFailure(first.result);
+    if (!first.isProjectMissing && !isMergeRequestCommand) return yield* fail;
     const project = namedProject(input);
-    if (project === null || project.name.split("/").length < 3)
-      return yield* Effect.fromResult(result);
-    const serverPath = yield* Cache.get(serverPaths, host).pipe(Effect.orElseSucceed(() => ""));
-    const apiName = withoutServerPath(project.name, serverPath);
-    if (apiName === project.name) return yield* Effect.fromResult(result);
-    const found = yield* Effect.result(runCommand(project.rename(apiName, host)));
-    if (!isMiss(found)) {
-      if (apiNames.size >= WEB_NAME_CAPACITY) apiNames.delete(apiNames.keys().next().value!);
-      apiNames.set(`${host}/${project.name.toLowerCase()}`, apiName);
+    if (project === null || project.name.split("/").length < 3) return yield* fail;
+    const apiName = withoutServerPath(
+      project.name,
+      yield* serverPath(host).pipe(Effect.orElseSucceed(() => "")),
+    );
+    if (apiName === project.name) return yield* fail;
+    if (isMergeRequestCommand) {
+      const probe = yield* runNamed({
+        cwd: input.cwd,
+        host: input.host,
+        callerNamedHost: input.callerNamedHost,
+        args: ["api", `projects/${encodeURIComponent(project.name)}?license=false`],
+      });
+      if (!probe.isProjectMissing) return yield* fail;
     }
-    return yield* Effect.fromResult(found);
+    const retry = yield* runNamed(project.rename(apiName, host));
+    if (Result.isSuccess(retry.result) && !retry.isProjectMissing) {
+      const names = known ?? new Map<string, string>();
+      if (names.size >= WEB_NAME_CAPACITY) names.delete(names.keys().next().value!);
+      names.set(project.name.toLowerCase(), apiName);
+      apiNames.set(host, names);
+    }
+    return yield* Effect.fromResult(retry.result);
   });
 
   const executeMergeRequest = (input: {
@@ -812,6 +850,7 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    serverPath,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;
