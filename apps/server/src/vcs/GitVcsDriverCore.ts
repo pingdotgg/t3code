@@ -1038,7 +1038,7 @@ function checkoutFailureDetail(
 ): string {
   // Not `git worktree prune`: it also drops worktrees that were only moved, with their staged changes.
   if (missingWorktree !== undefined) {
-    return `Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove "${missingWorktree}".`;
+    return `Worktree missing. If moved: git worktree repair <new folder>. If deleted: git worktree remove <folder>. Folder: ${missingWorktree}`;
   }
   if (reason === "branch_checked_out_in_worktree") {
     return "This branch is already checked out in another worktree. Use that worktree, switch its branch, or remove it first.";
@@ -12343,7 +12343,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Git prints control characters in a folder name as `?`, so such a name proves nothing.
         const holder =
           reason === "branch_checked_out_in_worktree"
-            ? /' is already (?:used by worktree|checked out) at '([^\n?\ufffd]+)'\s*$/.exec(
+            ? /(?:^|\n)fatal: '[^ ]+' is already (?:used by worktree|checked out) at '([^\n?\ufffd]+)'\s*$/.exec(
                 checkoutResult.stderr,
               )?.[1]
             : undefined;

@@ -8724,7 +8724,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         assert.match(
           yield* readFailure,
-          /worktree missing\..+worktree repair .+worktree remove ".+"/i,
+          /worktree missing\..+worktree repair .+worktree remove <folder>\. folder: .+linked-\S+$/i,
         );
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
       }),
