@@ -20,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpEffect from "effect/http/HttpEffect";
@@ -574,7 +575,10 @@ const makeFakeExternalHttp = (
   >();
 
   let apnsResponder:
-    | ((request: RecordedExternalRequest) => Response | Effect.Effect<Response>)
+    | ((
+        request: RecordedExternalRequest,
+        rawRequest: HttpClientRequest.HttpClientRequest,
+      ) => Response | Effect.Effect<Response, HttpClientError.HttpClientError>)
     | undefined;
   let fcmResponder:
     | ((request: RecordedExternalRequest) => Response | Effect.Effect<Response>)
@@ -710,7 +714,7 @@ const makeFakeExternalHttp = (
       ) {
         logBoundaryCall(`apns ${request.method} ${parsed.hostname}${parsed.pathname}`);
         apnsRequests.push(recorded);
-        const reply = apnsResponder?.(recorded);
+        const reply = apnsResponder?.(recorded, request);
         const res =
           reply === undefined
             ? new Response("{}", { status: 200, headers: { "apns-id": NodeCrypto.randomUUID() } })

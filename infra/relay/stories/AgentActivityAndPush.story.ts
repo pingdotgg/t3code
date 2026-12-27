@@ -3,6 +3,8 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as Stream from "effect/Stream";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
@@ -233,7 +235,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           ),
         ),
 
-        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 10m expiry.
+        // DeliveryAttempts claim lease prevents duplicate claims while live and reclaims after 30s expiry.
         Story.expect("claim lease blocks while active", ({ ctx }) =>
           Effect.gen(function* () {
             const claimInput = {
@@ -255,12 +257,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
                 a.claimSourceJob(claimInput),
               ),
             );
-            expect(first).toBe("claimed");
+            expect(first).toEqual({
+              sourceJobId: "claim-reclaim-1",
+              claimedAt: expect.any(String),
+            });
             expect(second).toBe("in_flight");
           }),
         ),
-        Story.advance("11 minutes"),
-        Story.expect("expired claim lease is reclaimed", ({ ctx }) =>
+        Story.advance("29 seconds"),
+        Story.expect("claim lease still blocks at 29 seconds", ({ ctx }) =>
           ctx
             .run(
               Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
@@ -276,10 +281,352 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
               ),
             )
             .pipe(
-              Effect.map((reclaimed) => {
-                expect(reclaimed).toBe("claimed");
+              Effect.map((stillInFlight) => {
+                expect(stillInFlight).toBe("in_flight");
               }),
             ),
+        ),
+        Story.advance("1 second"),
+        Story.expect("expired claim lease is reclaimed at 30 seconds", ({ ctx }) =>
+          Effect.gen(function* () {
+            const reclaimed = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob({
+                  sourceJobId: "claim-reclaim-1",
+                  kind: "push_notification",
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  environmentId: box.id,
+                  threadId: "thread-1",
+                  token: "push-prod-1",
+                }),
+              ),
+            );
+            expect(reclaimed).toEqual({
+              sourceJobId: "claim-reclaim-1",
+              claimedAt: expect.any(String),
+            });
+            if (typeof reclaimed === "string") {
+              throw new Error("Expected reclaimed claim object");
+            }
+            // Releasing with a stale timestamp leaves the active claim intact.
+            yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.releaseSourceJob({
+                  sourceJobId: "claim-reclaim-1",
+                  claimedAt: "1970-01-01T00:00:00.000Z",
+                }),
+              ),
+            );
+            const stillOwned = yield* ctx.run(
+              Effect.flatMap(DeliveryAttempts.DeliveryAttempts, (a) =>
+                a.claimSourceJob({
+                  sourceJobId: "claim-reclaim-1",
+                  kind: "push_notification",
+                  userId: alice.userId,
+                  deviceId: "ios-prod",
+                  environmentId: box.id,
+                  threadId: "thread-1",
+                  token: "push-prod-1",
+                }),
+              ),
+            );
+            expect(stillOwned).toBe("in_flight");
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "retries transient APNs failures without blocking sibling jobs and skips superseded Live Activity snapshots",
+    () => {
+      const alice = Story.User.ref("user_apns_retry");
+      const box = Story.Host.ref("env-apns-retry-1");
+      const iphone = Story.Device.ios("ios-retry", {
+        label: "Retry iPhone",
+        bundleId: "com.t3tools.t3code",
+        apsEnvironment: "production",
+        pushToken: "push-retry-1",
+        pushToStartToken: "pts-retry-1",
+      });
+      const pushOnly = Story.Device.ios("ios-retry-push", {
+        label: "Retry Push-only iPad",
+        bundleId: "com.t3tools.t3code",
+        apsEnvironment: "production",
+        pushToken: "push-retry-2",
+        preferences: { liveActivitiesEnabled: false },
+      });
+
+      const runBatchWithAck = Effect.fnUntraced(function* (
+        ctx: Parameters<Parameters<typeof Story.expect>[1]>[0]["ctx"],
+        bodies: ReadonlyArray<unknown>,
+      ) {
+        const acked: Array<number> = [];
+        const exit = yield* ctx.run(
+          Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (deliveries) =>
+            Effect.exit(
+              deliveries.processBatch(
+                Stream.fromIterable(
+                  bodies.map((body, idx) => ({
+                    body,
+                    ack: () => {
+                      acked.push(idx);
+                    },
+                  })),
+                ),
+              ),
+            ),
+          ),
+        );
+        return { exit, acked };
+      });
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, iphone),
+        Story.ok(),
+        Story.User.registerDevice(alice, pushOnly),
+        Story.ok(),
+        Story.User.registerLiveActivity(alice, iphone, "la-retry-1"),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+
+        // Push notification transport failure releases its claim and succeeds on redelivery.
+        Story.Host.publishActivity(box, "thread-transport", {
+          phase: "waiting_for_approval",
+          headline: "Approve transport test",
+        }),
+        Story.ok(),
+        Story.expect(
+          "push transport error fails, releases claim, then succeeds on retry",
+          ({ ctx }) =>
+            Effect.gen(function* () {
+              const jobs = ctx.queues.apnsJobs.splice(0, ctx.queues.apnsJobs.length);
+              const pushJob = jobs.find(
+                (job) =>
+                  (job as { readonly payload?: { readonly kind?: string } }).payload?.kind ===
+                  "push_notification",
+              );
+              expect(pushJob).toBeDefined();
+
+              let calls = 0;
+              ctx.http.setApnsResponder((_recorded, rawRequest) => {
+                calls += 1;
+                if (calls === 1) {
+                  return Effect.fail(
+                    new HttpClientError.HttpClientError({
+                      reason: new HttpClientError.TransportError({
+                        request: rawRequest,
+                        cause: new Error("connection reset"),
+                      }),
+                    }),
+                  );
+                }
+                return new Response("{}", { status: 200, headers: { "apns-id": "ok-transport" } });
+              });
+
+              const first = yield* ctx.run(
+                Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (d) =>
+                  Effect.exit(d.processSignedJob(pushJob)),
+                ),
+              );
+              expect(Exit.isFailure(first)).toBe(true);
+              if (Exit.isFailure(first)) {
+                const failReason = first.cause.reasons.find((r) => r._tag === "Fail");
+                expect(failReason?.error._tag).toBe("ApnsDeliveryTransportError");
+              }
+
+              const second = yield* ctx.run(
+                Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (d) => d.processSignedJob(pushJob)),
+              );
+              expect(second.ok).toBe(true);
+              expect(second.apnsStatus).toBe(200);
+              expect(calls).toBe(2);
+
+              const third = yield* ctx.run(
+                Effect.flatMap(ApnsDeliveries.ApnsDeliveries, (d) => d.processSignedJob(pushJob)),
+              );
+              expect(third.apnsReason).toBe("Duplicate APNs delivery job skipped.");
+              expect(calls).toBe(2);
+              ctx.http.setApnsResponder(undefined);
+            }),
+        ),
+
+        // Sibling jobs for one device keep sending after a 503 and only successful jobs are acked.
+        Story.External.clearRecorded("apns"),
+        Story.advance("5 seconds"),
+        Story.Host.publishActivity(box, "thread-batch-1", {
+          phase: "completed",
+          headline: "Batch 1 done",
+        }),
+        Story.ok(),
+        Story.Host.publishActivity(box, "thread-batch-2", {
+          phase: "completed",
+          headline: "Batch 2 done",
+        }),
+        Story.ok(),
+        Story.expect(
+          "batch keeps sending sibling push jobs after a 503 and acks only successes",
+          ({ ctx }) =>
+            Effect.gen(function* () {
+              const jobs = ctx.queues.apnsJobs.splice(0, ctx.queues.apnsJobs.length);
+              const pushJobs = jobs.filter(
+                (job) =>
+                  (
+                    job as {
+                      readonly payload?: {
+                        readonly kind?: string;
+                        readonly target?: { readonly deviceId?: string };
+                      };
+                    }
+                  ).payload?.kind === "push_notification" &&
+                  (
+                    job as {
+                      readonly payload?: { readonly target?: { readonly deviceId?: string } };
+                    }
+                  ).payload?.target?.deviceId === "ios-retry-push",
+              );
+              expect(pushJobs).toHaveLength(2);
+
+              let calls = 0;
+              ctx.http.setApnsResponder(() => {
+                calls += 1;
+                return calls === 1
+                  ? new Response('{"reason":"ServiceUnavailable"}', { status: 503 })
+                  : new Response("{}", {
+                      status: 200,
+                      headers: { "apns-id": `ok-batch-${calls}` },
+                    });
+              });
+
+              const first = yield* runBatchWithAck(ctx, pushJobs);
+              expect(Exit.isFailure(first.exit)).toBe(true);
+              expect(first.acked).toEqual([1]);
+
+              const retry = yield* runBatchWithAck(ctx, [pushJobs[0]!]);
+              expect(Exit.isSuccess(retry.exit)).toBe(true);
+              expect(retry.acked).toEqual([0]);
+              expect(calls).toBe(3);
+              ctx.http.setApnsResponder(undefined);
+            }),
+        ),
+
+        // A retried Live Activity snapshot is skipped once a later-queued one from the same ms succeeded.
+        Story.External.clearRecorded("apns"),
+        Story.advance("30 seconds"),
+        Story.Host.publishActivity(box, "thread-la-a", {
+          phase: "running",
+          headline: "Working A",
+        }),
+        Story.ok(),
+        Story.do("capture jobA and fail its first delivery with 429", (state) =>
+          Effect.gen(function* () {
+            const jobs = state.ctx.queues.apnsJobs.splice(0, state.ctx.queues.apnsJobs.length);
+            const laJobs = jobs.filter(
+              (job) =>
+                (job as { readonly payload?: { readonly kind?: string } }).payload?.kind ===
+                "live_activity_update",
+            );
+            expect(laJobs).toHaveLength(1);
+            state.lastApnsBatch = laJobs;
+
+            state.ctx.http.setApnsResponder(
+              () => new Response('{"reason":"TooManyRequests"}', { status: 429 }),
+            );
+            const first = yield* runBatchWithAck(state.ctx, laJobs);
+            expect(Exit.isFailure(first.exit)).toBe(true);
+            expect(first.acked).toEqual([]);
+            state.ctx.http.setApnsResponder(undefined);
+          }),
+        ),
+        // Same millisecond as thread-la-a: proves supersession does not rely on createdAt ordering.
+        Story.Host.publishActivity(box, "thread-la-b", {
+          phase: "waiting_for_approval",
+          headline: "Approve B",
+        }),
+        Story.ok(),
+        Story.expect(
+          "retried Live Activity snapshot is skipped after a later-queued one reached the card",
+          (state) =>
+            Effect.gen(function* () {
+              const jobA = state.lastApnsBatch[0];
+              expect(jobA).toBeDefined();
+              const jobs = state.ctx.queues.apnsJobs.splice(0, state.ctx.queues.apnsJobs.length);
+              const jobAB = jobs.find(
+                (job) =>
+                  (job as { readonly payload?: { readonly kind?: string } }).payload?.kind ===
+                  "live_activity_update",
+              );
+              expect(jobAB).toBeDefined();
+
+              const delivered = yield* runBatchWithAck(state.ctx, [jobAB]);
+              expect(Exit.isSuccess(delivered.exit)).toBe(true);
+              expect(delivered.acked).toEqual([0]);
+
+              const apnsCallsBeforeRetry = state.ctx.http.apnsRequests.length;
+              const retry = yield* runBatchWithAck(state.ctx, [jobA]);
+              expect(Exit.isSuccess(retry.exit)).toBe(true);
+              expect(retry.acked).toEqual([0]);
+              expect(state.ctx.http.apnsRequests.length).toBe(apnsCallsBeforeRetry);
+
+              const laRows = yield* Effect.promise(() =>
+                state.ctx.db
+                  .select()
+                  .from(RelaySchema.relayLiveActivities)
+                  .where(eq(RelaySchema.relayLiveActivities.deviceId, "ios-retry")),
+              );
+              const saved = laRows[0]?.lastAggregateJson as {
+                readonly activeCount?: number;
+                readonly activities?: ReadonlyArray<{ readonly threadId: string }>;
+              } | null;
+              expect(saved?.activeCount).toBe(3);
+              expect(saved?.activities?.map((row) => row.threadId)).toEqual(
+                expect.arrayContaining(["thread-la-a", "thread-la-b", "thread-transport"]),
+              );
+            }),
+        ),
+
+        // An unrelated terminal row expiring past its 15m display lifetime must not drop a queued active update/alert.
+        Story.advance("16 minutes"),
+        Story.Host.publishActivity(box, "thread-expiring-done", {
+          phase: "completed",
+          headline: "Finished earlier",
+        }),
+        Story.ok(),
+        Story.drainApns(),
+        Story.External.clearRecorded("apns"),
+        Story.advance("14 minutes"),
+        Story.advance("59 seconds"),
+        Story.Host.publishActivity(box, "thread-active-after-expiry", {
+          phase: "waiting_for_approval",
+          headline: "Approve after expiry",
+        }),
+        Story.ok(),
+        Story.advance("2 seconds"),
+        Story.drainApns(),
+        Story.expect(
+          "queued active Live Activity update and alert still deliver after unrelated terminal row expires",
+          ({ ctx }) => {
+            const laRequest = ctx.http.apnsRequests.find((req) =>
+              req.url.includes("/3/device/la-retry-1"),
+            );
+            expect(laRequest).toBeDefined();
+            const body = decodeJson(laRequest!.bodyText) as {
+              readonly aps?: {
+                readonly alert?: { readonly title?: string; readonly body?: string };
+                readonly "content-state"?: { readonly props?: string };
+              };
+            };
+            expect(body.aps?.alert).toBeDefined();
+            const contentProps = decodeJson(body.aps?.["content-state"]?.props ?? "{}") as {
+              readonly activities?: ReadonlyArray<{ readonly threadId: string }>;
+            };
+            expect(contentProps.activities?.map((r) => r.threadId)).toContain(
+              "thread-active-after-expiry",
+            );
+          },
         ),
       );
     },

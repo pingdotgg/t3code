@@ -23,11 +23,16 @@ import * as Stream from "effect/Stream";
 
 import {
   isExpiredAgentActivityState,
+  isTerminalPhase,
   notificationForActivity,
   sanitizeAgentActivityAggregateState,
   sanitizeApnsNotificationPayload,
 } from "./agentActivityPayloads.ts";
-import { makeAggregateState, statusForPhase } from "./agentActivityAggregate.ts";
+import {
+  isRecentTerminalState,
+  makeAggregateState,
+  statusForPhase,
+} from "./agentActivityAggregate.ts";
 import * as Apns from "./ApnsClient.ts";
 import {
   ApnsDeliveryJobLiveActivityAggregateMissing,
@@ -94,6 +99,8 @@ export type ApnsDeliveryError =
   | ApnsDeliveryQueue.ApnsDeliveryQueueError
   | ApnsDeliveryJobVerificationError
   | ApnsDeliveryJobClaimInFlight
+  | ApnsDeliveryTransportError
+  | ApnsDeliveryTransientError
   | DeliveryAttempts.DeliveryAttemptRecordPersistenceError
   | LiveActivities.LiveActivityTargetListPersistenceError
   | LiveActivities.LiveActivityDeliveryMarkPersistenceError;
@@ -129,6 +136,21 @@ export class ApnsDeliveryTransportError extends Schema.TaggedError<ApnsDeliveryT
   }
 }
 
+export class ApnsDeliveryTransientError extends Schema.TaggedError<ApnsDeliveryTransientError>()(
+  "ApnsDeliveryTransientError",
+  {
+    deviceId: Schema.String,
+    kind: RelayDeliveryKindSchema,
+    sourceJobId: Schema.String,
+    apnsStatus: Schema.Number,
+    apnsId: Schema.NullOr(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `APNs ${this.kind} delivery temporarily failed (${this.apnsStatus}) for device ${this.deviceId}.`;
+  }
+}
+
 const decodeRelayAgentActivityAggregateStateJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
 );
@@ -152,6 +174,34 @@ function parsePreferences(value: string): RelayAgentAwarenessPreferences | null 
 function aggregateNeedsAttention(aggregate: RelayAgentActivityAggregateState): boolean {
   return aggregate.activities.some(
     (row) => row.phase === "waiting_for_approval" || row.phase === "waiting_for_input",
+  );
+}
+
+function sameAggregate(
+  left: RelayAgentActivityAggregateState,
+  right: RelayAgentActivityAggregateState,
+): boolean {
+  return (
+    left.title === right.title &&
+    left.subtitle === right.subtitle &&
+    left.activeCount === right.activeCount &&
+    left.updatedAt === right.updatedAt &&
+    left.activities.length === right.activities.length &&
+    left.activities.every((row, index) => {
+      const other = right.activities[index];
+      return (
+        other !== undefined &&
+        row.environmentId === other.environmentId &&
+        row.threadId === other.threadId &&
+        row.projectTitle === other.projectTitle &&
+        row.threadTitle === other.threadTitle &&
+        row.modelTitle === other.modelTitle &&
+        row.phase === other.phase &&
+        row.status === other.status &&
+        row.updatedAt === other.updatedAt &&
+        row.deepLink === other.deepLink
+      );
+    })
   );
 }
 
@@ -330,6 +380,17 @@ function isPermanentApnsTokenFailure(result: Apns.ApnsDeliveryResult): boolean {
   );
 }
 
+function isTransientApnsHttpStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
+function isTransientApnsTransportError(cause: Apns.ApnsError): boolean {
+  return (
+    cause._tag === "ApnsHttpRequestError" &&
+    (cause.status === null || isTransientApnsHttpStatus(cause.status))
+  );
+}
+
 function duplicateJobResult(input: {
   readonly deviceId: string;
   readonly kind: RelayDeliveryKind;
@@ -367,23 +428,8 @@ function deliveryAttemptOutcome(result: Apns.ApnsDeliveryResult) {
   };
 }
 
-const recoverApnsDeliveryTransportError = (
-  input: {
-    readonly deviceId: string;
-    readonly kind: RelayDeliveryKind;
-    readonly sourceJobId: string | null;
-  },
-  cause: Apns.ApnsError,
-): Effect.Effect<Apns.ApnsDeliveryResult> => {
-  const error = new ApnsDeliveryTransportError({
-    deviceId: input.deviceId,
-    kind: input.kind,
-    sourceJobId: input.sourceJobId,
-    apnsErrorTag: cause._tag,
-    requestStage: cause._tag === "ApnsHttpRequestError" ? cause.stage : null,
-    cause,
-  });
-  return Effect.logError(error.message).pipe(
+const logApnsDeliveryTransportError = (error: ApnsDeliveryTransportError) =>
+  Effect.logError(error.message).pipe(
     Effect.annotateLogs({
       error: Redacted.make(error, { label: error._tag }),
       "error.type": error._tag,
@@ -394,14 +440,7 @@ const recoverApnsDeliveryTransportError = (
       "relay.delivery.kind": error.kind,
       ...(error.sourceJobId === null ? {} : { "relay.delivery.job_id": error.sourceJobId }),
     }),
-    Effect.as({
-      ok: false,
-      status: 0,
-      reason: cause.message,
-      apnsId: null,
-    }),
   );
-};
 
 interface LiveActivityDeliveryTarget {
   readonly user_id: string;
@@ -507,7 +546,7 @@ export class ApnsDeliveries extends Context.Service<
       body: unknown,
     ) => Effect.Effect<RelayDeliveryResult, ApnsDeliveryError>;
     readonly processBatch: (
-      stream: Stream.Stream<{ readonly body: unknown }>,
+      stream: Stream.Stream<{ readonly body: unknown; readonly ack?: () => void }>,
     ) => Effect.Effect<void, Arr.NonEmptyArray<ApnsDeliveryError>>;
     readonly sendPushNotification: (input: {
       readonly target: LiveActivityDeliveryTarget;
@@ -582,16 +621,25 @@ const make = Effect.gen(function* () {
   const aggregateRowsAreCurrent = Effect.fnUntraced(function* (input: {
     readonly userId: string;
     readonly aggregate: RelayAgentActivityAggregateState;
+    readonly nowMs: number;
   }) {
     return yield* activityRows.listForUser({ userId: input.userId }).pipe(
       Effect.map((currentStates) => {
+        const currentAggregate = makeAggregateState({
+          activeStates: currentStates,
+          terminalState: null,
+          nowMs: input.nowMs,
+        });
+        if (currentAggregate === null) {
+          return false;
+        }
         const currentByThread = new Map(
           currentStates.map((current) => [
             `${current.environmentId}\u0000${current.threadId}`,
             current,
           ]),
         );
-        return input.aggregate.activities.every((row) => {
+        const rowsStillMatch = input.aggregate.activities.every((row) => {
           const current = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
           return (
             current !== undefined &&
@@ -599,6 +647,34 @@ const make = Effect.gen(function* () {
             current.updatedAt === row.updatedAt
           );
         });
+        if (!rowsStillMatch) {
+          return false;
+        }
+        // When active work exists, require the snapshot to match the full current card so a
+        // retried earlier subset (even from the same millisecond) cannot replace a newer snapshot.
+        // Drop terminal rows whose display lifetime elapsed after queuing so an unrelated
+        // completed thread expiring does not discard current active updates or alerts.
+        if (currentAggregate.activeCount > 0) {
+          if (input.aggregate.activeCount !== currentAggregate.activeCount) {
+            return false;
+          }
+          const jobActivities = input.aggregate.activities.filter(
+            (row) => !isTerminalPhase(row) || isRecentTerminalState(row, input.nowMs),
+          );
+          const jobThreads = new Set(
+            jobActivities.map((row) => `${row.environmentId}\u0000${row.threadId}`),
+          );
+          return (
+            jobActivities.length === currentAggregate.activities.length &&
+            currentAggregate.activities.every((row) =>
+              jobThreads.has(`${row.environmentId}\u0000${row.threadId}`),
+            )
+          );
+        }
+        return (
+          input.aggregate.activeCount === 0 &&
+          currentAggregate.updatedAt.localeCompare(input.aggregate.updatedAt) <= 0
+        );
       }),
       Effect.catchCause((cause) =>
         Effect.logWarning("agent-activity aggregate recheck failed; skipping queued delivery", {
@@ -623,6 +699,52 @@ const make = Effect.gen(function* () {
       phase: input.notification.phase,
       updatedAt: input.notification.updatedAt,
     });
+  });
+
+  // Internal helpers share the enclosing delivery operation's span.
+  const releaseClaim = Effect.fnUntraced(function* (
+    claim: DeliveryAttempts.DeliverySourceJobClaim,
+  ) {
+    yield* attempts.releaseSourceJob(claim).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Failed to release APNs delivery claim after retryable failure").pipe(
+          Effect.annotateLogs({
+            error: Redacted.make(error, { label: error._tag }),
+            "error.type": error._tag,
+            "relay.delivery.job_id": claim.sourceJobId,
+          }),
+        ),
+      ),
+    );
+  });
+
+  const handleApnsTransportError = Effect.fnUntraced(function* (
+    input: {
+      readonly deviceId: string;
+      readonly kind: RelayDeliveryKind;
+      readonly claim: DeliveryAttempts.DeliverySourceJobClaim;
+    },
+    cause: Apns.ApnsError,
+  ): Effect.fn.Return<Apns.ApnsDeliveryResult, ApnsDeliveryTransportError> {
+    const error = new ApnsDeliveryTransportError({
+      deviceId: input.deviceId,
+      kind: input.kind,
+      sourceJobId: input.claim.sourceJobId,
+      apnsErrorTag: cause._tag,
+      requestStage: cause._tag === "ApnsHttpRequestError" ? cause.stage : null,
+      cause,
+    });
+    yield* logApnsDeliveryTransportError(error);
+    if (isTransientApnsTransportError(cause)) {
+      yield* releaseClaim(input.claim);
+      return yield* error;
+    }
+    return {
+      ok: false,
+      status: 0,
+      reason: cause.message,
+      apnsId: null,
+    };
   });
 
   const currentSignedJobTarget = Effect.fnUntraced(function* (input: {
@@ -664,15 +786,6 @@ const make = Effect.gen(function* () {
     const aggregate =
       input.aggregate === null ? null : sanitizeAgentActivityAggregateState(input.aggregate);
     let alert = input.alert ?? null;
-    const recoverTransportError = (cause: Apns.ApnsError) =>
-      recoverApnsDeliveryTransportError(
-        {
-          deviceId: input.target.device_id,
-          kind: input.kind,
-          sourceJobId: input.sourceJobId ?? null,
-        },
-        cause,
-      );
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: null,
@@ -688,11 +801,16 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
+        { deviceId: input.target.device_id, kind: input.kind, claim },
+        cause,
+      );
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: input.kind,
       token: input.token,
-    });
+    }).pipe(Effect.tapError(() => releaseClaim(claim)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -701,10 +819,22 @@ const make = Effect.gen(function* () {
       return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
     }
     deliveryTarget = currentTarget;
+    const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+    if (
+      input.kind === "live_activity_update" &&
+      aggregate !== null &&
+      previousAggregate !== null &&
+      sameAggregate(previousAggregate, aggregate)
+    ) {
+      yield* attempts.completeSourceJob({
+        sourceJobId: input.sourceJobId,
+        apnsReason: "Superseded APNs delivery job skipped.",
+      });
+      return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
+    }
     if (alert) {
       const queuedAlert = alert;
       const preferences = parsePreferences(currentTarget.preferences_json);
-      const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
       alert =
         !preferences?.notificationsEnabled || !aggregate
           ? null
@@ -740,6 +870,7 @@ const make = Effect.gen(function* () {
       !(yield* aggregateRowsAreCurrent({
         userId: input.target.user_id,
         aggregate,
+        nowMs: now.epochMilliseconds,
       }))
     ) {
       yield* attempts.completeSourceJob({
@@ -775,11 +906,23 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.catchTags({
-          ApnsJwtEncodingError: recoverTransportError,
-          ApnsJwtSigningError: recoverTransportError,
-          ApnsHttpRequestError: recoverTransportError,
+          ApnsJwtEncodingError: handleTransportError,
+          ApnsJwtSigningError: handleTransportError,
+          ApnsHttpRequestError: handleTransportError,
         }),
       );
+    if (!result.ok && isTransientApnsHttpStatus(result.status)) {
+      yield* releaseClaim(claim);
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: input.kind,
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsId: result.apnsId,
+      });
+    }
+    // Save device state before completing: a failed save then retries instead of leaving later
+    // alerts computed from a stale aggregate.
     if (result.ok) {
       yield* liveActivities.markDelivery({
         userId: input.target.user_id,
@@ -840,15 +983,6 @@ const make = Effect.gen(function* () {
       token: input.token,
       notification,
     });
-    const recoverTransportError = (cause: Apns.ApnsError) =>
-      recoverApnsDeliveryTransportError(
-        {
-          deviceId: input.target.device_id,
-          kind: "push_notification",
-          sourceJobId: input.sourceJobId ?? null,
-        },
-        cause,
-      );
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
@@ -867,11 +1001,16 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
+    const handleTransportError = (cause: Apns.ApnsError) =>
+      handleApnsTransportError(
+        { deviceId: input.target.device_id, kind: "push_notification", claim },
+        cause,
+      );
     const currentTarget = yield* currentSignedJobTarget({
       target: input.target,
       kind: "push_notification",
       token: input.token,
-    });
+    }).pipe(Effect.tapError(() => releaseClaim(claim)));
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
@@ -924,11 +1063,21 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.catchTags({
-          ApnsJwtEncodingError: recoverTransportError,
-          ApnsJwtSigningError: recoverTransportError,
-          ApnsHttpRequestError: recoverTransportError,
+          ApnsJwtEncodingError: handleTransportError,
+          ApnsJwtSigningError: handleTransportError,
+          ApnsHttpRequestError: handleTransportError,
         }),
       );
+    if (!result.ok && isTransientApnsHttpStatus(result.status)) {
+      yield* releaseClaim(claim);
+      return yield* new ApnsDeliveryTransientError({
+        deviceId: input.target.device_id,
+        kind: "push_notification",
+        sourceJobId: input.sourceJobId,
+        apnsStatus: result.status,
+        apnsId: result.apnsId,
+      });
+    }
     if (isPermanentApnsTokenFailure(result)) {
       yield* liveActivities.invalidateDeliveryToken({
         userId: input.target.user_id,
@@ -1049,20 +1198,23 @@ const make = Effect.gen(function* () {
         ? JSON.stringify([job.value.payload.target.userId, job.value.payload.target.deviceId])
         : "";
     });
-    // Finish other devices before surfacing failures so their in-flight sends aren't cancelled.
+    // Keep each device's jobs in order, but let one job's failure neither cancel nor skip the others.
     yield* Effect.validate(
       Object.values(groups),
       (group) =>
-        Effect.forEach(
+        Effect.validate(
           group,
           (message) =>
             processSignedJob(message.body).pipe(
+              // Cloudflare keeps the first ack/retry decision; ack finished messages before a
+              // sibling failure causes Alchemy to retry the batch.
+              Effect.tap(() => Effect.sync(() => message.ack?.())),
               Effect.withSpan("relay.apn_delivery_queue.process_message"),
             ),
           { discard: true },
         ),
       { concurrency: 10, discard: true },
-    );
+    ).pipe(Effect.mapError(Arr.flatten));
   });
 
   return ApnsDeliveries.of({
