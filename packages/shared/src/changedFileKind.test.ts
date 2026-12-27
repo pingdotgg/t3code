@@ -63,6 +63,8 @@ describe("classifyChangedFile", () => {
     ["bin/readme-tool", "code"],
     ["docs/setup.org", "docs"],
     ["lib/Mojo/Guides/Routing.pod", "docs"],
+    ["deploy/podman/quadlet/grimmory.pod", "code"],
+    ["etc/containers/systemd/syncthing.pod", "code"],
     ["guides/History.rdoc", "docs"],
     ["doc/install.textile", "docs"],
     ["docs/api_spec.asciidoc", "docs"],

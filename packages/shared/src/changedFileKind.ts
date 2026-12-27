@@ -158,6 +158,8 @@ const DOMAIN_CONFIG_DIRS = new Set([
   "zone",
   "zones",
 ]);
+// Podman Quadlet also uses `.pod`, for a systemd unit such as `containers/systemd/web.pod`.
+const QUADLET_DIRS = new Set(["podman", "quadlet", "quadlets"]);
 // `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
 const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
@@ -198,6 +200,10 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   const inDir = (set: ReadonlySet<string>) => dirs.some((dir) => set.has(dir));
   const isOrgDocument =
     ORG_NAME.test(name) && !(DOMAIN_NAME.test(name) && inDir(DOMAIN_CONFIG_DIRS));
+  const isQuadletPod =
+    name.toLowerCase().endsWith(".pod") &&
+    (inDir(QUADLET_DIRS) ||
+      dirs.some((dir, index) => dir === "systemd" && dirs[index - 1] === "containers"));
   if (
     GENERATED_FILES.has(name.toLowerCase()) ||
     GENERATED_NAME.test(name) ||
@@ -238,6 +244,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name) || isOrgDocument) &&
     !NOT_DOCS_NAME.test(name) &&
+    !isQuadletPod &&
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
