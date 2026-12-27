@@ -18,7 +18,7 @@ function tokens(text: string) {
       .match(/[\p{L}\p{N}\p{M}]+/gu) ?? [],
   );
 }
-export function indexPaper(scope: string, title: string, pages: string[]): Paper {
+function indexPaper(scope: string, title: string, pages: string[]): Paper {
   const index = new Map<string, number[]>();
   pages.forEach((text, n) => {
     for (const word of tokens(text)) {
