@@ -428,8 +428,8 @@ const PROJECT_ID_PATTERN =
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts. An explicitly tracked folder resolves to its project when
- * neither a registered root nor a linked checkout already matches.
+ * other checkouts. When no registered root matches either way, an explicitly
+ * tracked folder resolves to its project by the same rules.
  */
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
