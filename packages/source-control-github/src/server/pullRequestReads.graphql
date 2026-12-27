@@ -226,13 +226,7 @@ fragment PullRequestCoreFields on PullRequest {
         statusCheckRollup {
           state
           contexts(first: 100) @include(if: $detailedChecks) {
-            nodes {
-              ...CheckContext
-            }
-            pageInfo {
-              hasNextPage
-              endCursor
-            }
+            ...CheckContextPage
           }
         }
       }
@@ -259,6 +253,15 @@ query PullRequestCore(
     viewerPermission
     pullRequest(number: $number) {
       ...PullRequestCoreFields
+      potentialMergeCommit @include(if: $branchRules) {
+        oid
+        statusCheckRollup {
+          state
+          contexts(first: 100) @include(if: $detailedChecks) {
+            ...CheckContextPage
+          }
+        }
+      }
       stack @include(if: $branchRules) {
         baseRefName
       }
@@ -430,6 +433,8 @@ query PullRequestCheckContexts(
   $number: Int!
   $required: Boolean!
   $after: String
+  $mergeAfter: String
+  $mergeChecks: Boolean!
   $workflowRuns: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -446,6 +451,8 @@ query PullRequestChecks(
   $number: Int!
   $required: Boolean!
   $after: String
+  $mergeAfter: String
+  $mergeChecks: Boolean!
   $workflowRuns: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -461,7 +468,26 @@ query PullRequestChecks(
   }
 }
 
+fragment CheckContextPage on StatusCheckRollupContextConnection {
+  nodes {
+    ...CheckContext
+  }
+  pageInfo {
+    hasNextPage
+    endCursor
+  }
+}
+
 fragment HeadChecks on PullRequest {
+  potentialMergeCommit @include(if: $mergeChecks) {
+    oid
+    statusCheckRollup {
+      state
+      contexts(first: 100, after: $mergeAfter) {
+        ...CheckContextPage
+      }
+    }
+  }
   state
   headRefOid
   headRefName
@@ -491,13 +517,7 @@ fragment HeadChecks on PullRequest {
         statusCheckRollup {
           state
           contexts(first: 100, after: $after) {
-            nodes {
-              ...CheckContext
-            }
-            pageInfo {
-              hasNextPage
-              endCursor
-            }
+            ...CheckContextPage
           }
         }
       }

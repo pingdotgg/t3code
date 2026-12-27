@@ -1085,10 +1085,22 @@ layer("GitHubPullRequestApi.layer", (it) => {
           rules: null,
           refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["build"] },
         },
+        potentialMergeCommit: {
+          statusCheckRollup:
+            number === 7
+              ? {
+                  state: "SUCCESS",
+                  contexts: {
+                    nodes: [{ __typename: "StatusContext", context: "build" }],
+                    pageInfo: lastPage,
+                  },
+                }
+              : null,
+        },
         statusCheckRollup: {
           state: "SUCCESS",
           contexts: {
-            nodes: [{ __typename: "StatusContext", context: number === 7 ? "build" : "lint" }],
+            nodes: [{ __typename: "StatusContext", context: "lint" }],
             pageInfo: lastPage,
           },
         },
@@ -1176,6 +1188,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           latestReviews: { nodes: [] },
           latestOpinionatedReviews: { nodes: [] },
           stackEntry: null,
+          potentialMergeCommit: null,
           baseRef: { refUpdateRule: null, rules: branchRules([requiredChecksRule("build")]) },
           statusCheckRollup: { state },
         }).data.repository.pullRequest;
@@ -1321,6 +1334,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                       mergedAt: null,
                       closedAt: null,
                       statusCheckRollup: null,
+                      potentialMergeCommit: null,
                       baseRef: null,
                       stack: null,
                       stackEntry: null,
@@ -3683,6 +3697,34 @@ layer("GitHubPullRequestApi.layer", (it) => {
       const reported = yield* cli.getPullRequestChecks(pullRequestInput);
       expect(reported?.checks.filter((check) => check.status === "pending")).toEqual([]);
       expect(reported?.checks).toHaveLength(nodes.length);
+    }),
+  );
+
+  it.effect("uses the test merge commit's checks without changing the PR head", () =>
+    Effect.gen(function* () {
+      const rollup = (name: string) => ({
+        state: "SUCCESS",
+        contexts: { nodes: [checkRun({ name, conclusion: "SUCCESS" })], pageInfo: lastPage },
+      });
+      const answer = coreResponse({
+        baseRef: {
+          compare: null,
+          refUpdateRule: null,
+          rules: branchRules([requiredChecksRule("build", "lint")]),
+        },
+        commits: { nodes: [{ commit: { statusCheckRollup: rollup("lint") } }] },
+        potentialMergeCommit: { oid: "merge", statusCheckRollup: rollup("build") },
+      });
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+      expect(detail.headSha).toBe("abc123");
+      expect(detail.checks).toMatchObject([
+        { name: "build", status: "success" },
+        { name: "lint", status: "pending", required: true },
+      ]);
+      const refresh = yield* cli.getPullRequestChecks(pullRequestInput);
+      expect(refresh?.checks).toEqual(detail.checks);
     }),
   );
 

@@ -422,15 +422,20 @@ const isRefusedCheckContext = ({ path, type, message }: GraphQLClientError.Graph
   type === "FORBIDDEN" &&
   (message === "Resource not accessible by personal access token" ||
     message === "Resource not accessible by integration") &&
-  (path?.length === 8 || (path?.length === 10 && path[8] === "nodes" && isIndex(path[9]))) &&
-  path[0] === "repository" &&
+  path?.[0] === "repository" &&
   path[1] === "pullRequest" &&
-  path[2] === "commits" &&
-  path[3] === "nodes" &&
-  isIndex(path[4]) &&
-  path[5] === "commit" &&
-  path[6] === "statusCheckRollup" &&
-  path[7] === "contexts";
+  (path[2] === "potentialMergeCommit"
+    ? isCheckContextsPath(path.slice(3))
+    : path[2] === "commits" &&
+      path[3] === "nodes" &&
+      isIndex(path[4]) &&
+      path[5] === "commit" &&
+      isCheckContextsPath(path.slice(6)));
+
+const isCheckContextsPath = (path: ReadonlyArray<unknown>) =>
+  path[0] === "statusCheckRollup" &&
+  path[1] === "contexts" &&
+  (path.length === 2 || (path.length === 4 && path[2] === "nodes" && isIndex(path[3])));
 
 const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
@@ -1916,7 +1921,7 @@ export const make = Effect.gen(function* () {
   });
 
   /**
-   * Every check context of the head commit, a page at a time, for a rollup the detail read cut at
+   * Every check context of the selected commit, a page at a time, for a rollup the detail read cut at
    * its first hundred. Each page names the head it read, so a push mid-walk fails rather than
    * mixing two revisions' checks.
    */
@@ -1938,13 +1943,18 @@ export const make = Effect.gen(function* () {
       };
       const result = yield* legacy
         ? client.PullRequestCheckContextsLegacy(variables)
-        : client.PullRequestCheckContexts({ ...variables, workflowRuns: false });
+        : client.PullRequestCheckContexts({
+            ...variables,
+            workflowRuns: false,
+            mergeChecks: first.mergeSha !== null,
+            ...(first.mergeSha === null ? {} : { after: null, mergeAfter: after }),
+          });
       const next = toPullRequestCheckContextsPage(result);
-      if (next === null || next.headSha !== first.headSha) {
+      if (next === null || next.headSha !== first.headSha || next.mergeSha !== first.mergeSha) {
         return yield* readError(
           input.cwd,
           "getPullRequestDetail",
-          new Error("Pull request head changed while reading checks."),
+          new Error("Pull request commit changed while reading checks."),
         );
       }
       if (next.nextCursor === after) return { contexts, truncated: true };
@@ -2077,7 +2087,13 @@ export const make = Effect.gen(function* () {
     readonly number: number;
   }) =>
     client
-      .PullRequestCheckContexts({ ...subject, required: true, after: null, workflowRuns: true })
+      .PullRequestCheckContexts({
+        ...subject,
+        required: true,
+        after: null,
+        workflowRuns: true,
+        mergeChecks: true,
+      })
       .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
 
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
@@ -2094,6 +2110,7 @@ export const make = Effect.gen(function* () {
         required: true,
         after: null,
         workflowRuns: true,
+        mergeChecks: true,
       })
       .pipe(
         toleratingRefusedCheckSuites(decodePullRequestChecks),
@@ -2170,7 +2187,12 @@ export const make = Effect.gen(function* () {
       const result: PullRequestCore.Result = {
         repository: {
           ...overview.repository,
-          pullRequest: { ...pr, ...state, commits: head.commits },
+          pullRequest: {
+            ...pr,
+            ...state,
+            commits: head.commits,
+            potentialMergeCommit: head.potentialMergeCommit ?? null,
+          },
         },
       };
       return { result, workflowRuns: toHeadWorkflowRuns(checks) };
@@ -2532,7 +2554,8 @@ export const make = Effect.gen(function* () {
                   error.reason.errors.some(
                     ({ type, path }) =>
                       type === "FORBIDDEN" &&
-                      path?.slice(1, 4).join(".") === "pullRequest.statusCheckRollup.contexts",
+                      path?.[1] === "pullRequest" &&
+                      isCheckContextsPath(path.slice(path[2] === "potentialMergeCommit" ? 3 : 2)),
                   ),
                 () =>
                   GraphQLResolver.request(

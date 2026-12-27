@@ -1175,19 +1175,30 @@ export interface GitHubPullRequestSummary {
   readonly stack?: PullRequestStackMembership | null;
 }
 
+// GitHub evaluates the test merge commit when it has a status, otherwise the PR head.
+function checkedMergeCommit<A extends { readonly statusCheckRollup: unknown }>(pr: {
+  readonly state?: string;
+  readonly potentialMergeCommit?: A | null | undefined;
+}) {
+  return pr.state === "OPEN" && pr.potentialMergeCommit?.statusCheckRollup != null
+    ? pr.potentialMergeCommit
+    : null;
+}
+
 function linkedChecksState(pr: LinkedPullRequest) {
-  const rollup = rollupChecksState(rollupStates([pr]));
+  const source = checkedMergeCommit(pr) ?? pr;
+  const rollup = rollupChecksState(rollupStates([source]));
   if (pr.state !== "OPEN" || pr.baseRef === null || rollup === "failing" || rollup === "pending") {
     return rollup;
   }
   if (pr.baseRef.rules?.pageInfo.hasNextPage) return undefined;
-  const contexts = pr.statusCheckRollup?.contexts;
+  const contexts = source.statusCheckRollup?.contexts;
   const reported = nodesOf(contexts).filter(
     (node) => node.__typename === "CheckRun" || node.__typename === "StatusContext",
   );
   if (missingRequiredChecks(pr.baseRef, reported).length === 0) return rollup;
   // A rollup without its contexts cannot establish which required checks reported.
-  if (pr.statusCheckRollup !== null && contexts === undefined) return null;
+  if (source.statusCheckRollup !== null && contexts === undefined) return null;
   return contexts?.pageInfo.hasNextPage ? undefined : "pending";
 }
 
@@ -1277,6 +1288,7 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
   };
   readonly comparison: GitHubBaseComparison | null;
   readonly checksTruncated: boolean;
+  readonly checksMergeSha?: string;
   /** The head's workflow runs, when they came with the checks. Absent, they are still to be read. */
   readonly workflowRuns?: GitHubHeadWorkflowRuns | undefined;
 }
@@ -1328,7 +1340,8 @@ export function toPullRequestCore(
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const merge = checkedMergeCommit(pr);
+  const rollup = merge?.statusCheckRollup ?? nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
   const contexts = rollup?.contexts;
   const checksTruncated = all?.truncated ?? contexts?.pageInfo.hasNextPage === true;
   const reported = all?.contexts ?? toCheckContexts(nodesOf(contexts));
@@ -1418,6 +1431,7 @@ export function toPullRequestCore(
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
     checksTruncated,
+    ...(merge == null ? {} : { checksMergeSha: merge.oid }),
   };
 }
 
@@ -1513,6 +1527,7 @@ export interface GitHubPullRequestChecksRead extends Pick<
   | "isCrossRepository"
   | "checks"
   | "workflowRuns"
+  | "checksMergeSha"
 > {}
 
 /** Null when one page of checks does not tell the whole story. */
@@ -1527,6 +1542,7 @@ export function toPullRequestChecksRead(
   return {
     state: toState(pr),
     headSha: page.headSha,
+    ...(page.mergeSha === null ? {} : { checksMergeSha: page.mergeSha }),
     headBranch: pr.headRefName,
     headRepositoryOwner: trimmed(pr.headRepositoryOwner?.login),
     isCrossRepository: pr.isCrossRepository,
@@ -1642,15 +1658,19 @@ export function toPullRequestCheckContextsPage(
   result: PullRequestCheckContexts.Result | PullRequestCheckContextsLegacy.Result | CoreResult,
 ): {
   readonly headSha: string;
+  readonly mergeSha: string | null;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
   readonly truncated: boolean;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const merge = "state" in pr ? checkedMergeCommit(pr) : null;
+  const contexts = (merge?.statusCheckRollup ?? pr.commits.nodes?.[0]?.commit.statusCheckRollup)
+    ?.contexts;
   return {
     headSha: pr.headRefOid,
+    mergeSha: merge?.oid ?? null,
     contexts: toCheckContexts(nodesOf(contexts)),
     nextCursor: nextCursorOf(contexts?.pageInfo),
     truncated: contexts?.pageInfo.hasNextPage === true,

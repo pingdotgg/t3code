@@ -90,6 +90,23 @@ query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
   }
 }
 
+fragment SummaryChecks on StatusCheckRollup {
+  state
+  contexts(first: 100) @include(if: $detailedChecks) {
+    nodes {
+      ... on CheckRun {
+        name
+      }
+      ... on StatusContext {
+        context
+      }
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }
+}
+
 # github.com only: Enterprise Server has no pull request stacks.
 query PullRequestSummaryWithStacks(
   $owner: String!
@@ -107,19 +124,11 @@ query PullRequestSummaryWithStacks(
         }
       }
       statusCheckRollup {
-        state
-        contexts(first: 100) @include(if: $detailedChecks) {
-          nodes {
-            ... on CheckRun {
-              name
-            }
-            ... on StatusContext {
-              context
-            }
-          }
-          pageInfo {
-            hasNextPage
-          }
+        ...SummaryChecks
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          ...SummaryChecks
         }
       }
       stack {
