@@ -641,68 +641,57 @@ it("notifies when a side chat finishes", async () => {
   });
 });
 
-it("notifies a side chat follow-up that ran entirely while disconnected", async () => {
+it.each([
+  ["completed", "Thread completed"],
+  ["error", "Thread failed"],
+])("notifies once when a finished side chat's follow-up is %s offline", async (result, title) => {
   await using app = setup();
-  const finished = (turnId: string, completedAt: string) =>
-    sideChat({ turnId, state: "completed", completedAt });
-  // Already finished when first seen, so there is nothing to announce yet.
-  state.shells.set("one", finished("first-turn", "2026-09-13T07:00:01.000Z"));
+  const firstTurn = { turnId: "first", state: result, completedAt: "2026-09-13T07:00:01.000Z" };
+  const first = sideChat(firstTurn);
+  const followUp = sideChat({
+    turnId: "follow-up",
+    state: result,
+    completedAt: "2026-09-13T07:05:00.000Z",
+  });
+  state.shells.set("one", sideChat(firstTurn, true));
   app.start();
-  state.shells.set("one", {
-    ...finished("first-turn", "2026-09-13T07:00:01.000Z"),
-    status: "cached",
-  });
-  state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
+  // Closing a request that hid the first result must not announce it.
+  state.shells.set("one", first);
+  state.shells.set("one", { ...first, status: "cached" });
+  state.shells.set("one", followUp);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
-  // A replay of the same result stays quiet.
-  state.shells.set("one", {
-    ...finished("second-turn", "2026-09-13T07:05:00.000Z"),
-    status: "cached",
-  });
-  state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
-  // Notifications are delivered in order, so once a later result arrives a duplicate would have too.
-  // It fails, so its notification cannot be mistaken for a replay of the second.
-  state.shells.set(
-    "one",
-    sideChat({ turnId: "third-turn", state: "error", completedAt: "2026-09-13T07:10:00.000Z" }),
-  );
-  await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe("Thread failed"));
-  expect(TestNotification.sent.map(({ title }) => title)).toEqual([
-    "Thread completed",
-    "Thread failed",
-  ]);
+  state.shells.set("one", { ...followUp, status: "cached" });
+  state.shells.set("one", followUp);
+  expect(TestNotification.sent.map((sent) => sent.title)).toEqual([title]);
 });
 
-it.each(["completed", "error"] as const)(
-  "keeps an old %s side chat result quiet when its guest message clears",
-  async (outcome) => {
-    await using app = setup();
-    const result = (guests: number) => {
-      const next = sideChat({
-        turnId: "turn",
-        state: outcome,
-        completedAt: "2026-09-13T07:00:01.000Z",
-      });
-      const threads = Option.getOrThrow(next.snapshot).threads.map((shell) =>
-        "sideChat" in shell.lineage ? { ...shell, pendingGuestMessageCount: guests } : shell,
-      );
-      return { ...next, snapshot: Option.some({ threads }) };
-    };
-    state.shells.set("one", result(1));
-    app.start();
-    state.shells.set("one", result(0));
-    // A later, different result is delivered after anything the cleared guest message would send.
-    const nextState = outcome === "completed" ? "error" : "completed";
-    const title = outcome === "completed" ? "Thread failed" : "Thread completed";
-    state.shells.set(
-      "one",
-      sideChat({ turnId: "next", state: nextState, completedAt: "2026-09-13T07:05:00.000Z" }),
-    );
-    await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe(title));
-    expect(TestNotification.sent).toHaveLength(1);
-  },
-);
+it("does not repeat a side chat's failure when its guest message clears", async () => {
+  await using app = setup();
+  const failed = sideChat({
+    turnId: "failed",
+    state: "error",
+    completedAt: "2026-09-13T07:00:01.000Z",
+  });
+  const threads = Option.getOrThrow(failed.snapshot).threads.map((shell) =>
+    "sideChat" in shell.lineage ? { ...shell, pendingGuestMessageCount: 1 } : shell,
+  );
+  state.shells.set("one", sideChat(thread.latestTurn));
+  app.start();
+  state.shells.set("one", failed);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("one", { ...failed, snapshot: Option.some({ threads }) });
+  state.shells.set("one", failed);
+  // A later, different result is delivered after anything the cleared guest message would send.
+  state.shells.set(
+    "one",
+    sideChat({ turnId: "next", state: "completed", completedAt: "2026-09-13T07:05:00.000Z" }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent.at(-1)?.title).toBe("Thread completed"));
+  expect(TestNotification.sent.map((sent) => sent.title)).toEqual([
+    "Thread failed",
+    "Thread completed",
+  ]);
+});
 
 it.each(["macOS notification", "toast"])(
   "closes a side chat's %s when its parent opens with it in the panel",

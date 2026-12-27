@@ -122,6 +122,8 @@ const PERL_TEST_PATH = /(^|\/)x?t\/(?:.+\/)?[^/]+\.t$/;
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
 const TEST_DIRS = new Set(["__tests__", "__test__", "cypress", "e2e", "evals", "test", "tests"]);
+// Rails keeps the code that writes integration tests in `generators/rails/integration_test/`.
+const INTEGRATION_TEST_PATH = /^(?:(?!generators\/)[^/]+\/)*(?:e2e-tests|integration[-_]tests?)\//i;
 // Test folders in Ruby and JS projects, but `.kiro/specs/login/requirements.md` is a specification.
 const SPEC_DIRS = new Set(["spec", "specs"]);
 const SPEC_DOC_NAME = /\.(mdx?|markdown|rst|adoc)$/i;
@@ -216,5 +218,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   )
     return "docs";
   if (UNITY_META_PATH.test(path)) return "generated";
+  // After docs, so prose in these folders stays visible when tests are hidden.
+  if (INTEGRATION_TEST_PATH.test(path)) return "tests";
   return "code";
 }
