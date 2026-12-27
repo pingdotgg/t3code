@@ -461,6 +461,77 @@ describe("Spec: Queue and Holds", () => {
     );
   });
 
+  it.effect.each(["disabled", "limited"] as const)(
+    "Send now keeps a %s provider's command held, so other held work still runs",
+    (reason) => {
+      const story = Story.make({
+        name: `send-now-held-${reason}`,
+        defaultModel: codexModel,
+        providers: {
+          codex: { driver: "codex" },
+          codex_alt: { driver: "codex", enabled: reason !== "disabled" },
+        },
+      });
+      const { codex, codex_alt: alt } = story.providers;
+      const t1 = Thread.ref(`held-${reason}`);
+      const earlier = reason === "limited" ? (["failed"] as const) : [];
+      return story(
+        Story.when(
+          Thread.create(t1, { modelSelection: reason === "limited" ? altModel : codexModel }),
+        ),
+        ...(reason === "limited"
+          ? [
+              Story.when(Thread.send(t1, "limited")),
+              Story.turnStarts(t1, "limited"),
+              Story.emit(
+                Provider.turnFailed(t1, {
+                  message: "Usage limit reached",
+                  class: "usage_limit",
+                  code: "usage_limit",
+                  resetInMs: 60 * 60_000,
+                }),
+              ),
+            ]
+          : []),
+        Story.when(Thread.send(t1, "active", { modelSelection: codexModel })),
+        ...(reason === "limited"
+          ? [Story.call(alt.unloadThread, { threadId: t1 }), Story.succeed(alt.unloadThread)]
+          : []),
+        Story.call(codex.startTurn, { threadId: t1, text: /active/ }),
+        Story.succeed(codex.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.when(
+          Thread.queue(t1, "agent-issue", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+          Thread.queue(t1, "/compact", { modelSelection: altModel }),
+        ),
+        Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "queued:held"]),
+
+        Story.when(
+          Thread.send(t1, "tick", {
+            createdBy: "agent",
+            creationSource: "server",
+            modelSelection: codexModel,
+          }),
+        ),
+        Story.turnStarts(t1, /tick/),
+        Story.when(Thread.promoteQueued(t1, 1)),
+        Story.rejected(
+          "OrchestratorDispatchError",
+          reason === "disabled" ? /is disabled for this project/ : /Continue the limited thread/,
+        ),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "agent-issue"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, [...earlier, "failed", "queued:held", "completed", "completed"]),
+      );
+    },
+  );
+
   it.effect("Send now starts only the held message whose target turn just ended", () => {
     const story = Story.make({ name: "send-now-held-after-target-ended" });
     const t1 = Thread.ref("held-after-target-ended");

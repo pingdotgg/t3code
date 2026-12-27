@@ -14648,16 +14648,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     { thread, runs }: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
     instanceId: ProviderInstanceId,
+    automaticStartAt?: DateTime.Utc,
   ) {
     // A manual start only honors a usage limit on the latest executed run.
-    const latest = latestExecutedRun(runs);
+    const latest = latestExecutedRun(
+      automaticStartAt === undefined
+        ? runs
+        : runs.filter((run) => run.providerInstanceId === instanceId),
+    );
     if (latest?.status === "failed" && latest.providerInstanceId === instanceId) {
       const failure = yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
         turnItemTypes: ["error"],
         turnItemStatuses: ["failed"],
         turnItemRunId: latest.id,
       });
-      if (usageLimitHoldsQueue({ ...failure, runs }, instanceId)) {
+      if (usageLimitHoldsQueue({ ...failure, runs }, instanceId, automaticStartAt)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -14800,6 +14805,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const releaseHold = Effect.gen(function* () {
       if (queuedRun.queueHeld !== true) return queuedRun;
+      // Released first in line, a message that cannot start would keep the rest of the queue waiting.
+      yield* ensureQueueProviderAvailable(
+        command,
+        projection,
+        modelSelection.instanceId,
+        projection.runs.some(isActiveRun) ? now : undefined,
+      );
       if (worktreeSetupPending(projection)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -14817,10 +14829,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       target !== undefined &&
       (startsReleased || (targetMessage !== undefined && isCompactionCommandMessage(targetMessage)))
     ) {
-      if (startsReleased) {
-        yield* ensureQueueProviderAvailable(command, projection, modelSelection.instanceId);
-        yield* Ref.set(startsQueuedRun, true);
-      }
+      if (startsReleased) yield* Ref.set(startsQueuedRun, true);
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
@@ -14832,6 +14841,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         queuedRun: yield* releaseHold,
+        releasesHold: queuedRun.queueHeld === true,
         targetRunId: stops ? target.id : undefined,
         reason: "Skipped compaction to send a queued message",
         now,
@@ -14917,6 +14927,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         queuedRun: yield* releaseHold,
+        releasesHold: queuedRun.queueHeld === true,
         targetRunId: stops ? target.id : undefined,
         reason: "Stopped to apply /goal",
         now,
@@ -17611,6 +17622,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
       readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">;
       readonly queuedRun: OrchestrationV2Run;
+      readonly releasesHold?: boolean;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
       readonly now: DateTime.Utc;
@@ -17619,9 +17631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Place the command ahead of every queued run, including promotions currently in flight.
       const moved = moveQueuedRun(projection.runs, input.queuedRun, "first");
       const releasedInPlace =
-        input.queuedRun.queueHeld === false &&
-        !moved.some((run) => run.id === input.queuedRun.id) &&
-        projection.runs.some((run) => run.id === input.queuedRun.id && run.queueHeld === true);
+        input.releasesHold === true && !moved.some((run) => run.id === input.queuedRun.id);
       for (const run of releasedInPlace ? [input.queuedRun, ...moved] : moved) {
         yield* emit(
           events,
