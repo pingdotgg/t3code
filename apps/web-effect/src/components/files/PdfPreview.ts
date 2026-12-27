@@ -1,7 +1,9 @@
 import { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Effect from "effect/Effect";
 import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
+import * as Queue from "effect/Queue";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
@@ -123,6 +125,54 @@ const fromPages = (event: PdfPagesEvent): PdfPreviewMessage => {
       return PdfPreviewMessage.FailedSearch({ query: event.query, message: event.message });
   }
 };
+
+/**
+ * apps/web's find shortcut: a dialog opens with focus on its header, so the Find key pressed
+ * anywhere in the viewer's dialog or panel opens Find, except in the file tree, which has its own.
+ * Capture runs it ahead of the chat, which takes the key while focus is in a dialog.
+ */
+const PdfFindShortcut = Mount.makeStream(
+  "PdfFindShortcut",
+  { args: { keybindings: ResolvedKeybindingsConfig, ready: Schema.Boolean } },
+  (root: HTMLElement, initial, changes) =>
+    Stream.callback<"find">((queue) =>
+      Effect.gen(function* () {
+        let { keybindings, ready } = initial;
+        const page = root.ownerDocument;
+        const onKeyDown = (event: KeyboardEvent) => {
+          // Hidden panel tabs stay mounted.
+          if (!ready || event.isComposing || root.getClientRects().length === 0) return;
+          const focused = page.activeElement;
+          const host = root.closest('[role="dialog"], [data-layout-panel]') ?? root;
+          if (!host.contains(focused) || focused?.closest("[data-file-browser-panel]")) return;
+          const press = {
+            key: event.key,
+            code: event.code,
+            meta: event.metaKey,
+            ctrl: event.ctrlKey,
+            shift: event.shiftKey,
+            alt: event.altKey,
+          };
+          const context = { previewFocus: true, previewOpen: true, rightPanelOpen: true };
+          if (resolveShortcutCommand(press, { keybindings, context }) !== "preview.find") return;
+          event.preventDefault();
+          event.stopPropagation();
+          Queue.offerUnsafe(queue, "find");
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => page.addEventListener("keydown", onKeyDown, { capture: true })),
+          () =>
+            Effect.sync(() => page.removeEventListener("keydown", onKeyDown, { capture: true })),
+        );
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            ({ keybindings, ready } = next);
+          }),
+        ).pipe(Effect.forkScoped);
+        return yield* Effect.never;
+      }),
+    ),
+);
 
 const CLOSED_FIND = {
   findOpen: false,
@@ -262,16 +312,9 @@ export const PdfPreview = Html.component({
     const ready = pages !== null && model.error === null;
     const keybindings = h.props.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
     const findKey = (press: Html.KeyPayload) =>
-      !ready || press.composing
-        ? undefined
-        : model.findOpen && press.key === "Escape"
-          ? PdfPreviewMessage.PressedCloseFind()
-          : resolveShortcutCommand(press, {
-                keybindings,
-                context: { previewFocus: true, previewOpen: true, rightPanelOpen: true },
-              }) === "preview.find"
-            ? PdfPreviewMessage.PressedFindShortcut()
-            : undefined;
+      ready && !press.composing && model.findOpen && press.key === "Escape"
+        ? PdfPreviewMessage.PressedCloseFind()
+        : undefined;
     const action = (
       label: string,
       disabled: boolean,
@@ -448,6 +491,11 @@ export const PdfPreview = Html.component({
     return h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden")
       .on("keydown", findKey, { preventDefault: true })
+      .onMount(
+        PdfFindShortcut({ keybindings, ready }).pipe(
+          Mount.map(() => PdfPreviewMessage.PressedFindShortcut()),
+        ),
+      )
       .children(
         toolbar,
         h.div.class("relative flex min-h-0 min-w-0 flex-1 flex-col").children(
