@@ -191,7 +191,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
               accessibleLabel={`Delete ${user.email}`}
               variant="danger"
               title={`Delete ${user.email}?`}
-              description={`Their account is gone for good, and their machines are unlinked and lose their tunnels. This cannot be undone; ban them instead to keep the account. It is refused while they are the last owner of an organization. ${OPEN_CONNECTIONS}`}
+              description={`Their account is gone for good, and their machines are unlinked and lose their tunnels. This cannot be undone; ban them instead to keep the account. It is refused while they are the last owner of an organization with other members. An organization they are alone in is suspended. ${OPEN_CONNECTIONS}`}
               onConfirm={() => deleteUser(user.id)}
             />
           </>
