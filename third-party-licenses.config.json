@@ -1,7 +1,7 @@
 {
   "customNotices": [
     {
-      "bundles": ["desktop", "web"],
+      "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
       "name": "Synara (Emanuele Di Pietro, MIT License)",
       "sourceUrl": "https://github.com/Emanuele-web04/synara",

@@ -263,6 +263,7 @@ const Preferences = Schema.Struct({
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
+  infinityLayout: Schema.String,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
   pullRequestListFilters: PullRequestListPreferences,
@@ -343,6 +344,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
+  infinityLayout: "",
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestMergeMethod: null,
@@ -510,6 +512,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListFilters,
       DEFAULT_PREFERENCES.threadListFilters,
     ),
+    infinityLayout: stringOr(record.infinityLayout, ""),
     threadSearchHistory: readSearchQueryHistory(record.threadSearchHistory),
     pullRequestListFilters: fieldOr(
       PullRequestListPreferences,

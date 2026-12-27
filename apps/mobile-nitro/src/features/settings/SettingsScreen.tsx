@@ -84,6 +84,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "InfinityCanvas":
+      return "infinity";
     case "SystemMonitor":
       return "system";
     case "Access":
@@ -483,6 +485,13 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`this device`,
           ],
           open: openPage("Providers"),
+        },
+        {
+          id: "infinity",
+          icon: "square.on.square",
+          title: m(msg("Spatial Canvas")),
+          terms: [msg("Desktops"), msg("Workspace"), "Infinity"],
+          open: openPage("InfinityCanvas"),
         },
         {
           id: "threads",

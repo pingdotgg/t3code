@@ -39,6 +39,7 @@ import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
 import { WorktreeManagerScreen } from "../features/thread/git/WorktreeManagerScreen.tsx";
+import { InfinityScreen } from "../features/settings/InfinityScreen.tsx";
 import {
   SystemMonitorScreen,
   ThreadDetailsScreen,
@@ -289,6 +290,11 @@ export function detailScreens(m: MessageResolver) {
         name="ManageWorktrees"
         component={WorktreeManagerScreen}
         options={{ title: m(msg("Manage worktrees")) }}
+      />
+      <DetailStack.Screen
+        name="InfinityCanvas"
+        component={InfinityScreen}
+        options={{ title: m(msg("Spatial Canvas")) }}
       />
       <DetailStack.Screen
         name="SystemMonitor"

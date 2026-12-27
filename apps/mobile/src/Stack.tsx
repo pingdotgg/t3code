@@ -136,6 +136,7 @@ import {
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
+import { InfinityScreen } from "./features/settings/InfinityScreen";
 import {
   SettingsSystemRouteScreen,
   ThreadDetailsSheet,
@@ -207,6 +208,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsInfinity: msg("Spatial Canvas"),
   SettingsSystem: msg("System"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
@@ -303,6 +305,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsInfinity: createNativeStackScreen({
+    screen: InfinityScreen,
+    linking: "infinity",
     options: settingsPage(),
   }),
   SettingsSystem: createNativeStackScreen({

@@ -294,6 +294,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
+        page("SettingsInfinity", "square.on.square", gt`Spatial Canvas`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
         serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`),
       ],

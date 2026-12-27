@@ -67,6 +67,7 @@ import {
   BugIcon,
   ActivityIcon,
   ChartNoAxesColumnIcon,
+  InfinityIcon,
   GiftIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -2049,6 +2050,16 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:infinity",
+    searchTerms: ["infinity", "spatial", "canvas", "desktop", "agents"],
+    title: gt`Open Spatial Canvas`,
+    icon: <InfinityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/infinity" });
+    },
+  });
   actionItems.push({
     kind: "action",
     value: "action:usage",

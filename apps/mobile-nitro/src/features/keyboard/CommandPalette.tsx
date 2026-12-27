@@ -467,6 +467,13 @@ function OpenCommandPaletteContent() {
           }),
       },
       {
+        key: "infinity",
+        kind: "action",
+        title: m(msg("Spatial Canvas")),
+        searchTerms: ["canvas", "infinity", "workspace", "desktops"],
+        run: () => openTabDetail("SettingsTab", "InfinityCanvas"),
+      },
+      {
         key: "systemMonitor",
         kind: "action",
         title: m(msg("System monitor")),

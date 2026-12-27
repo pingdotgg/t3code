@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  InfinityIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
@@ -343,6 +344,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleIssuesClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<InfinityIcon />}
+            label={gt`Spatial Canvas`}
+            onClick={() => {
+              closeMobileSidebar();
+              void navigate({ to: "/infinity" });
+            }}
+          />
           {!hiddenEntries.includes("usage") ? (
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon />}

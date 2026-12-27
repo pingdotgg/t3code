@@ -280,6 +280,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/key
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
+import { ComposerOverlay } from "./infinity/InfinityDock";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
@@ -4506,7 +4507,7 @@ export default function ChatView(props: ChatViewProps) {
               )}
             </div>
 
-            <div
+            <ComposerOverlay
               {...workspaceAreaProps(
                 "composer",
                 2,
@@ -4868,7 +4869,7 @@ export default function ChatView(props: ChatViewProps) {
                   </div>
                 </div>
               </div>
-            </div>
+            </ComposerOverlay>
 
             {canOperatePreview && activeThreadRef && activeEnvironmentServerBrowser ? (
               <PreviewSessionSync threadRef={activeThreadRef} />

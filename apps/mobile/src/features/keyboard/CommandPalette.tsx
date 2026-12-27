@@ -401,6 +401,13 @@ export function CommandPalette(props: {
           }),
       },
       {
+        key: "infinity",
+        kind: "action",
+        title: gt`Spatial Canvas`,
+        searchTerms: ["canvas", "infinity", "workspace", "desktops"],
+        run: () => openSettings(navigation, "SettingsInfinity"),
+      },
+      {
         key: "systemMonitor",
         kind: "action",
         title: gt`System monitor`,

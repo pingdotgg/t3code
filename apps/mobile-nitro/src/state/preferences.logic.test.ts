@@ -65,6 +65,10 @@ describe("decodePreferences", () => {
       projectGroupingMode: "repository_path",
       sidebarThreadGroupTint: true,
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
+      infinityLayout: JSON.stringify({
+        activeDesktopId: "1",
+        desktops: [{ id: "1", name: "Review", panes: [] }],
+      }),
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
         environmentId: null,

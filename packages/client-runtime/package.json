@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./providerFallback": "./src/providerFallback.ts",
+    "./storageGraph.logic": "./src/storageGraph.logic.ts",
+    "./storageFocus.logic": "./src/storageFocus.logic.ts",
+    "./worktreeStorage": "./src/worktreeStorage.ts",
+    "./infinityStore": "./src/infinityStore.ts",
     "./worktreeManagement": "./src/worktreeManagement.ts",
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",

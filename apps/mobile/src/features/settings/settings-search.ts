@@ -26,6 +26,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
   ],
+  SettingsInfinity: [msg("Desktops"), msg("Workspace"), "Infinity"],
   SettingsSystem: [
     msg("System monitor"),
     msg("Storage"),
