@@ -1731,6 +1731,67 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       }),
   );
 
+  it.effect.each(["left on", "turned off and on"] as const)(
+    "tells the agent a push got no checks after checks ran, with the watch %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId, key } = yield* createWatchedThread(
+          `no-checks-${mode.replaceAll(" ", "-")}`,
+        );
+        const detail = watchedPullRequestDetail({
+          projectId: ProjectId.make(`${threadId}-project`),
+          number: key.number,
+          at: "2026-10-02T12:00:00.000Z",
+        });
+        let pushed = false;
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                detail: () =>
+                  Effect.sync(() => ({
+                    ...detail,
+                    capabilities: { ...detail.capabilities, checksAlwaysReport: false },
+                    headSha: pushed ? "def5678abc" : detail.headSha,
+                    checks: pushed
+                      ? []
+                      : [{ name: "ci", status: "pending" as const, description: null, url: null }],
+                  })),
+              }),
+            ),
+          ),
+        );
+
+        yield* reactor.sweep;
+        pushed = true;
+        yield* TestClock.adjust("1 minute");
+        yield* reactor.sweep;
+        if (mode === "turned off and on") {
+          for (const watching of [false, true]) {
+            yield* TestClock.adjust("1 millis");
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.watch",
+              commandId: CommandId.make(`${threadId}-watching-${watching}`),
+              threadId,
+              ...key,
+              watching,
+            });
+          }
+        }
+        yield* TestClock.adjust("16 minutes");
+        yield* reactor.sweep;
+
+        const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.lengthOf(
+          messages.filter((message) => message.text.includes("No checks")),
+          1,
+        );
+      }),
+  );
+
   it.effect.each(["open", "merged", "closed", "closed notice", "reopened"] as const)(
     "revalidates a pull-request wake before idle dispatch: %s",
     (mode) =>
