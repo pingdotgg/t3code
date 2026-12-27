@@ -652,6 +652,32 @@ function trackDiffHunk() {
   };
 }
 
+/** Reads only the diff-like lines around each position, so typing a list marker never walks the draft. */
+function dropDiffHunkLines(doc: ProseMirrorNode, positions: Set<number>): void {
+  const lineAt = (index: number) => {
+    const node = doc.maybeChild(index);
+    return node?.type.name === "paragraph" ? paragraphText(node) : "";
+  };
+  let scanned = 0;
+  for (const pos of [...positions].sort((a, b) => a - b)) {
+    const $pos = doc.resolve(pos);
+    if ($pos.depth !== 0 || $pos.index() < scanned) continue;
+    let header = $pos.index() - 1;
+    while (header >= scanned && /^[ +\-\\]/.test(lineAt(header))) header -= 1;
+    scanned = $pos.index() + 1;
+    if (header < 0 || !lineAt(header).startsWith("@@ ")) continue;
+    const inHunk = trackDiffHunk();
+    let index = header;
+    let linePos = $pos.posAtIndex(header);
+    while (inHunk(lineAt(index))) {
+      positions.delete(linePos);
+      linePos += doc.child(index).nodeSize;
+      index += 1;
+    }
+    scanned = Math.max(scanned, index);
+  }
+}
+
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
   if (task) return { prefix: { kind: "task", ...task.prefix }, markerLength: task.markerLength };
@@ -730,10 +756,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         return null;
 
       if (!pending.size) return null;
-      const inHunk = trackDiffHunk();
-      state.doc.forEach((node, pos) => {
-        if (inHunk(node.type.name === "paragraph" ? paragraphText(node) : "")) pending.delete(pos);
-      });
+      dropDiffHunkLines(state.doc, pending);
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);

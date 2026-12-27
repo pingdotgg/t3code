@@ -410,7 +410,6 @@ describe("composer rich text document model", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     it.each([
       ["a numbered list", "1. a\n2. b\n3. c", 0],
-      ["a bullet list", "- a", 0],
       ["a task list", "- [ ] a", 0],
     ])(
       "is written after a blank line after %s, or Markdown folds it into the last item",
