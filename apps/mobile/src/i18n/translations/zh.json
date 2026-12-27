@@ -104,10 +104,10 @@
   "3166aac59e03e6b1": "提交更改",
   "7ff599ce2f4147af": "分支与工作树",
   "4e2024a1649b5481": "管理工作树",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "89e4c5c259270e26": "Edit rule",
-  "03ed2b35c6f2a73f": "New rule",
-  "2fd44837c2537e74": "Test match",
+  "c60d52171f6b1cb1": "issue 自动修复",
+  "89e4c5c259270e26": "编辑规则",
+  "03ed2b35c6f2a73f": "新建规则",
+  "2fd44837c2537e74": "测试匹配条件",
   "8ad1df9e16ad0615": "空间画布",
   "0462710704f77d56": "系统",
   "3ed9c97f8d57c3ee": "会话详情",
@@ -1507,9 +1507,9 @@
   "1d90e83ff6260ec8": "自动接受编辑",
   "bad8d825cfbc6c4c": "自动",
   "782f53e41d8cb118": "完全访问",
-  "3edad2fe9b8fdb3d": "Interaction mode",
-  "bfe26ebd9eb97d4f": "Default",
-  "f1e1dc74eb233c16": "Plan",
+  "3edad2fe9b8fdb3d": "交互模式",
+  "bfe26ebd9eb97d4f": "默认",
+  "f1e1dc74eb233c16": "计划",
   "c64ab020a8d1c210": "模型",
   "aaefb2f83f151149": "默认",
   "0487e070e5500e83": "旧版",
@@ -1979,16 +1979,16 @@
   "f0bfc2f4382b2a6c": "删除此草稿？",
   "06e55e9e27679d55": "你的其他审查评论会保留。",
   "dda0b75fc5854fda": "删除",
-  "39dbb4270aa709b6": "Recent runs",
-  "683163098ebe1807": "No recent runs.",
+  "39dbb4270aa709b6": "最近的运行记录",
+  "683163098ebe1807": "最近没有运行记录。",
   "7240518ec6b9bbe2": [
-    "Current tier ",
+    "当前优先级：",
     [
       "tier"
     ]
   ],
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "与此项重复：",
     [
       "issue"
     ]
@@ -3362,7 +3362,7 @@
   "28877d57def7066d": "刷新报告",
   "f7d8ba2f9ab16c15": "复制报告",
   "3ec5fb24a1d31358": "清除",
-  "22a794ad59e5820b": "Auto-Fix",
+  "22a794ad59e5820b": "自动修复",
   "2175b734b4bd7172": "报告",
   "8250168b4848d840": "需要相机权限",
   "48a6fa34da982072": "请在设置中允许访问麦克风，以录制有声视频。",
@@ -4107,7 +4107,7 @@
   "e11ff5af2803aa84": "搜索会话，包括较早的会话",
   "c86301c5839b837a": "延续同一个会话",
   "61e1c641d5d79afa": "在同一个会话中每次重新开始",
-  "78807d2cfb173b59": "Automations",
+  "78807d2cfb173b59": "自动化",
   "ef53234e7822c472": "连接一个环境以查看和创建定时任务。",
   "fa68c8daf15dc314": [
     [
@@ -5931,13 +5931,13 @@
   "8deda35b623b297e": "只读。这些子智能体无法接收消息。",
   "660d4592c4e9501d": "提供方没有记录这次调用启动了哪些子智能体。",
   "91d4bb5c268624f3": "刷新",
-  "d1d0b422c88b27eb": "Loading rules and runs…",
-  "8c1fc35d3cc3599e": "No rules yet. Create one to watch for new issues.",
-  "4bd6d5c945dae995": "Test",
+  "d1d0b422c88b27eb": "正在加载规则和运行记录…",
+  "8c1fc35d3cc3599e": "暂无规则。创建规则即可监控新 issue。",
+  "4bd6d5c945dae995": "测试",
   "78850f02ffe54227": "此主机未报告任何卷。",
   "760c447cb1e88e20": "当前连接无法读取文件。",
   "bd5351a590d4bb8b": "工作树占用空间",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
+  "14b5e1b0fa0f54d1": "工作树图表范围",
   "4afc4bccf786214f": "未找到工作树。",
   "6597f5425ec4cf82": "大小信息不可用",
   "c66a12d14c76927b": [
@@ -5946,20 +5946,20 @@
     ],
     " 已测量"
   ],
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
+  "e9c69c753e28a171": "要清理可安全删除的工作树吗？",
+  "056c1fcece84d8b2": "删除工作树",
+  "5bb467b76adb3866": "部分工作树无法删除",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "正在清理：",
     [
       "cleaning"
     ],
-    " of ",
+    " / ",
     [
       "count"
     ]
   ],
-  "c2f751897201c423": "Clean all safe",
+  "c2f751897201c423": "清理所有可安全删除的项",
   "c2c58c0234355f79": "子智能体",
   "19706e06b349f9c3": "更早的步骤未显示。",
   "31534e5a9b2104e4": "暂无记录。",
@@ -6608,7 +6608,7 @@
   "efb476970bebe324": "已中断",
   "9e54267112d61252": "其他",
   "4c363d865e9f082e": "选择项目",
-  "012509d191c0a91a": "Issue scope (optional)",
+  "012509d191c0a91a": "issue 范围（可选）",
   "5d3ec9d6b326fe06": "无法开始问题排查",
   "38f9abb166d8185b": [
     [
@@ -7912,57 +7912,57 @@
   "9438f05ee269d191": "已拒绝",
   "d507ee6caf81d7fd": "已关闭",
   "fd0bab34a6f7af7a": [
-    "Prefixes: ",
+    "前缀：",
     [
       "prefixes"
     ]
   ],
   "76c2e412079eb14a": [
-    "Title regex: ",
+    "标题正则表达式：",
     [
       "pattern"
     ]
   ],
   "364358559e16e80e": [
-    "Body regex: ",
+    "正文正则表达式：",
     [
       "pattern"
     ]
   ],
   "6ff87ce34e4b1ef9": [
-    "Required: ",
+    "必须包含的标签：",
     [
       "labels"
     ]
   ],
   "b896384c70553772": [
-    "Excluded: ",
+    "排除的标签：",
     [
       "labels"
     ]
   ],
   "e9c9df9eb26d56ba": [
-    "Authors: ",
+    "作者：",
     [
       "authors"
     ]
   ],
   "31299f62432be26a": [
-    "Debounce: ",
+    "防抖延迟：",
     [
       "seconds"
     ],
-    "s"
+    " 秒"
   ],
-  "a64e1ea5a9903c99": "Fallback tiers on",
-  "6bf9d5e282320db4": "Fallback tiers off",
-  "92617445df45747f": "Auto-merge on",
-  "2be6991168ebf1bc": "Auto-merge off",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
-  "becfcab8deea2c6d": "Keep worktree after merge",
-  "42a1e5d1e2e6eff3": "Connect an environment to manage Issue Auto-Fix.",
-  "eab84ef0ed16d029": "Update this environment to use Issue Auto-Fix.",
-  "0a7ae1bca9fca0da": "Read access is required to view rules and runs.",
+  "a64e1ea5a9903c99": "故障转移优先级已开启",
+  "6bf9d5e282320db4": "故障转移优先级已关闭",
+  "92617445df45747f": "自动合并已开启",
+  "2be6991168ebf1bc": "自动合并已关闭",
+  "f2c6ecaea83c56eb": "合并后删除工作树",
+  "becfcab8deea2c6d": "合并后保留工作树",
+  "42a1e5d1e2e6eff3": "请连接环境以管理 issue 自动修复。",
+  "eab84ef0ed16d029": "请更新此环境以使用 issue 自动修复。",
+  "0a7ae1bca9fca0da": "查看规则和运行记录需要读取权限。",
   "127f416f5b8ac336": "macOS 可能会将本地智能体及其工具占用的内存计入 T3 Code 的内存总量。",
   "0720c6a62e83b5b4": [
     "本地智能体及其工具约占用 ",
@@ -7973,9 +7973,9 @@
   ],
   "4b4347a583a51a97": "等你处理",
   "8e87a705b94895b2": "运行中",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "59ae8adc37d6edc8": "Duplicate",
+  "96d6e664ee9ed6b3": "PR 已打开",
+  "e87caef39f18c765": "正在监控 CI",
+  "59ae8adc37d6edc8": "重复项",
   "cd1f04ec5213bc69": [
     "以“",
     [
@@ -8345,38 +8345,38 @@
       "name"
     ]
   ],
-  "be31ac3b7a2e23a3": "All drives",
+  "be31ac3b7a2e23a3": "所有驱动器",
   "de67944c398dd16b": [
-    "This disk only · ",
+    "仅此磁盘 · ",
     [
       "mount"
     ]
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
+  "b0d2ab4a8e36c7ef": "AK Code 存储空间占用",
+  "863b4c173a0bcad8": "仅显示部分结果。无法获取部分文件夹或大小信息。",
   "5957605eaffb739d": [
-    "App data · ",
+    "应用数据 · ",
     [
       "size"
     ]
   ],
-  "069a6c1223b558ad": "App data",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
-  "e2a09504e23bd191": "Cancel scan",
-  "3eb1902392eea5c6": "Scan storage",
+  "069a6c1223b558ad": "应用数据",
+  "f60d9ace6c90c081": "项目大小包括 Git 检查点。",
+  "e2a09504e23bd191": "取消扫描",
+  "3eb1902392eea5c6": "扫描存储空间",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    "（所有驱动器的实测总量）"
   ],
-  "283d8f3aef501152": "Projects on all drives",
+  "283d8f3aef501152": "所有驱动器上的项目",
   "ffeb03af26e5553f": [
-    "Projects ",
+    "项目 ",
     [
       "size"
     ],
-    " · Worktrees ",
+    " · 工作树 ",
     [
       "bytes"
     ]
@@ -8846,8 +8846,8 @@
   "6e6af059eb85a88d": "智能体集群任务已取消",
   "9014158ac5a17f3b": "智能体集群任务已完成",
   "5fd3e9d8430ef53c": "已排队",
-  "8c8d8d474465a35e": "Launching",
-  "e5ac9cc3387cf60f": "Linking",
+  "8c8d8d474465a35e": "正在启动",
+  "e5ac9cc3387cf60f": "正在关联",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -12339,99 +12339,99 @@
     " 及其中被 Git 忽略的文件吗？分支、分支历史和聊天记录都将保留。"
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "清理可安全删除的工作树（",
     [
       "count"
     ],
-    " · ",
+    " 个 · ",
     [
       "size"
     ],
-    ")"
+    "）"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "清理可安全删除的工作树（",
     [
       "count"
     ],
-    ")"
+    " 个）"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "要删除这些已合并的工作树及其中被 Git 忽略的文件，释放约 ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    " 的空间吗？分支和聊天记录将保留。"
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
+  "4b45916d3f05b7f6": "要删除这些已合并的工作树及其中被 Git 忽略的文件吗？部分工作树的大小未知。分支和聊天记录将保留。",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "已统计的部分占用 · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "总占用 · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "数据库 ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "附件 ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "日志 ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "缓存 ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "其他 ",
     [
       "size"
     ]
   ],
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "检出目录 ",
     [
       "size"
     ],
-    " · Worktrees (",
+    " · 工作树（",
     [
       "count"
     ],
-    ") ",
+    " 个）",
     [
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "可释放空间未知",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " 可释放"
   ],
   "8b1df3f4ec754a57": [
     [
       "count"
     ],
-    " worktrees"
+    " 个工作树"
   ],
   "b153ba11b13829e6": [
     "请在 ",
@@ -14172,7 +14172,7 @@
   "522d9cf03359e241": "等待中",
   "f8b06e0fdc488a5b": "重试配对失败的设备",
   "a9085ba0260e7e7b": "已完成",
-  "d60b6b409d88cae5": "Merged",
+  "d60b6b409d88cae5": "已合并",
   "8faa4d870b9d92cd": "已中断",
   "50961c67ff831d25": "已取消",
   "c7d455a844fb17d7": [
@@ -17860,7 +17860,7 @@
   "a7bcc4ed3e4e3383": "该 VS Code 主题没有“editor.background”颜色，无法据此生成配色。",
   "816a5b426cba009e": "归档",
   "16da8b4d8924a6a2": "聊天",
-  "9971cd120f9cbe84": "Rule settings",
+  "9971cd120f9cbe84": "规则设置",
   "e16a5f04ad34bea6": "编辑定时任务",
   "fc4d22d805be5987": "账户",
   "62a91d7d9601d676": "UI 组件",
@@ -19308,18 +19308,18 @@
       "number"
     ]
   ],
-  "ad7f9bebed80b105": "Show more runs",
-  "267f65e7864790a7": "Unmatched · Filters did not match",
-  "151db85f67ca22f0": "Duplicate · Open thread",
-  "3945d2b586ddabd0": "Unmatched · Cooldown",
-  "2d624edf6528decf": "Matched",
-  "bb7afcb3f20d2fdd": "Read access is required to test a rule.",
-  "c9cc9b974ba16372": "Testing open issues…",
-  "7d25230f714b5a63": "This rule cannot run on this environment.",
-  "aeea1dab48443892": "No open issues.",
-  "d39e2bdd3e09ce6a": "Show more issues",
-  "faa41d205d31e781": "Basics",
-  "44a9dfb7711c23cc": "An enabled rule with no filters can start a fix for every open issue.",
+  "ad7f9bebed80b105": "显示更多运行记录",
+  "267f65e7864790a7": "未匹配 · 不符合筛选条件",
+  "151db85f67ca22f0": "重复项 · 已有未关闭的会话",
+  "3945d2b586ddabd0": "未匹配 · 冷却中",
+  "2d624edf6528decf": "已匹配",
+  "bb7afcb3f20d2fdd": "测试规则需要读取权限。",
+  "c9cc9b974ba16372": "正在测试未关闭的 issue…",
+  "7d25230f714b5a63": "此规则无法在当前环境中运行。",
+  "aeea1dab48443892": "没有处于打开状态的 issue。",
+  "d39e2bdd3e09ce6a": "显示更多 issue",
+  "faa41d205d31e781": "基本设置",
+  "44a9dfb7711c23cc": "启用未设置筛选条件的规则可能会为每个未关闭的 issue 启动修复。",
   "a648ff3ea5ccb1f3": "无法复制",
   "3446540566683f55": "提及用户",
   "1e69f6a7c7aabdb9": "正在搜索用户…",
@@ -19965,7 +19965,7 @@
       "baseBranch"
     ]
   ],
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "测量大小",
   "63201fdd70d5e2c4": "搜索工作树",
   "726d9b57a1dda6ad": "仅显示已合并的分支",
   "b1ef9d8fd20197a1": "正在加载工作树…",
@@ -20252,37 +20252,37 @@
   "e4ae57e5f7524e2b": "选择导航中显示的链接。设置始终可见。保存在此设备上。",
   "36c7621ada1896ee": "导航项",
   "d5042c871aa6729a": "启用",
-  "ef38552eaea826af": "Debounce in seconds (5–600)",
-  "e62a470baaaff0cd": "Poll interval in seconds (10–3600)",
-  "eccba5e371151227": "Target environments",
+  "ef38552eaea826af": "防抖延迟（5–600 秒）",
+  "e62a470baaaff0cd": "轮询间隔（10–3600 秒）",
+  "eccba5e371151227": "目标环境",
   "f566eadebd5b5eba": [
-    "Saved on ",
+    "已保存在 ",
     [
       "host"
     ],
-    ". Leave all switches off to allow any environment. This rule only runs where it is saved."
+    "。如需允许所有环境，请关闭所有开关。此规则仅在保存它的环境中运行。"
   ],
-  "91628fecd3877e1d": "Match issues",
-  "92d43b4fd7daa87a": "Separate prefixes, labels and authors with commas. Regular expressions use RE2 syntax.",
-  "4f954bb323fc497e": "Title prefixes",
-  "b59ed983ac20468c": "Case sensitive",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "59f162e927afa607": "Exclude pull requests",
-  "20013981ded00ba7": "Deduplication",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "370945178e30edb0": "Similarity threshold (0.3–1.0)",
-  "1ea29ff9810233b5": "Comment on duplicates",
-  "4b8f6c3dbaca22c3": "Cooldown in minutes (0–10080)",
-  "8ecfaf7bde3dec75": "Max concurrent runs (1–10)",
-  "6640a045f53c5d28": "Model policy",
-  "fc81a161ad24175d": "Use provider fallback tiers",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "91628fecd3877e1d": "匹配 issue",
+  "92d43b4fd7daa87a": "请用英文逗号分隔前缀、标签和作者。正则表达式使用 RE2 语法。",
+  "4f954bb323fc497e": "标题前缀",
+  "b59ed983ac20468c": "区分大小写",
+  "cbd5959079118e98": "标题正则表达式",
+  "303b3789ff937675": "正文正则表达式",
+  "5f71ccaa51c9d08a": "必须包含的标签",
+  "f154f2f99c7e2a93": "排除的标签",
+  "b85d0f18d71298e8": "允许的作者",
+  "59f162e927afa607": "排除 PR",
+  "20013981ded00ba7": "去重",
+  "45386d77633e28f7": "检查未关闭的会话",
+  "1be8b172d5444b47": "检查未关闭的 issue",
+  "370945178e30edb0": "相似度阈值（0.3–1.0）",
+  "1ea29ff9810233b5": "为重复项添加评论",
+  "4b8f6c3dbaca22c3": "冷却时间（0–10080 分钟）",
+  "8ecfaf7bde3dec75": "最大并发运行数（1–10）",
+  "6640a045f53c5d28": "模型选择策略",
+  "fc81a161ad24175d": "使用提供方故障转移优先级",
+  "83a68f8910fd3f76": "运行模式",
+  "27164853a02e45f0": "需要批准",
   "e154835da5c058b1": "测试",
   "ecea0195303bda42": "正在测试…",
   "dd34523bd7749fdc": "测试失败",
@@ -22660,43 +22660,43 @@
   ],
   "a28a72ca7a62c2a7": "无法开始审查导览。",
   "74676ac4a7cd9524": "分支前缀",
-  "babcd4b974e6ebd8": "Open pull request",
-  "99bde34c8f9fb1da": "Enable PR Auto-Fix CI",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "c16daa997ef15f38": "Merge",
-  "a35ed3a8f81d2d76": "Rebase",
-  "4b37f77b63651dd0": "Delete branch on merge",
-  "48f8d73a6f517346": "Close issue on merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "53764efa44b4bbf5": "Reconnect with permission to manage rules.",
-  "920f5fdc6a80d6e9": "Add a project to this environment first.",
-  "f63e1ba340a697c0": "Save rule",
-  "9f9f837c3b88db00": "Use a valid, safe RE2 expression for the title.",
-  "a663ea394c02a0b2": "Use a valid, safe RE2 expression for the body.",
-  "e1c434daaca35094": "Enter a rule name.",
-  "b55dd68cb27cf9eb": "Choose a project.",
-  "165252694a9d52ad": "Debounce must be 5–600 whole seconds.",
-  "e6bb486c2fce3c8e": "Poll every 10–3600 whole seconds.",
-  "90e74daaf9fe67b0": "Check the similarity threshold, cooldown and concurrent run limits.",
-  "2aea3b64b357e6b5": "Check the branch names and limit extra instructions to 16,000 characters.",
-  "401a928bae197878": "Use at most 100 entries per list and 256 characters per name.",
+  "babcd4b974e6ebd8": "创建 PR",
+  "99bde34c8f9fb1da": "启用 PR 的 CI 失败自动修复",
+  "d48992ddc80619e0": "CI 通过后自动合并",
+  "205cc77213324bfe": "合并方式",
+  "d7e96722d8f11112": "压缩合并",
+  "c16daa997ef15f38": "合并",
+  "a35ed3a8f81d2d76": "变基",
+  "4b37f77b63651dd0": "合并时删除分支",
+  "48f8d73a6f517346": "合并时关闭 issue",
+  "75c31febdd7180d7": "补充说明",
+  "53764efa44b4bbf5": "请使用有权管理规则的身份重新连接。",
+  "920f5fdc6a80d6e9": "请先在此环境中添加项目。",
+  "f63e1ba340a697c0": "保存规则",
+  "9f9f837c3b88db00": "请为标题输入有效且安全的 RE2 正则表达式。",
+  "a663ea394c02a0b2": "请为正文输入有效且安全的 RE2 正则表达式。",
+  "e1c434daaca35094": "请输入规则名称。",
+  "b55dd68cb27cf9eb": "请选择项目。",
+  "165252694a9d52ad": "防抖延迟必须为 5 到 600 之间的整数，单位为秒。",
+  "e6bb486c2fce3c8e": "轮询间隔必须为 10 到 3600 之间的整数，单位为秒。",
+  "90e74daaf9fe67b0": "请检查相似度阈值、冷却时间和并发运行数上限。",
+  "2aea3b64b357e6b5": "请检查分支名称，并将补充说明限制在 16,000 个字符以内。",
+  "401a928bae197878": "每个列表最多包含 100 项，每个名称最多 256 个字符。",
   "1ccf87e33472f63c": [
-    "Queued or active: ",
+    "排队中或运行中：",
     [
       "queued"
     ],
-    " · Duplicates: ",
+    " · 重复：",
     [
       "duplicates"
     ],
-    " · Failed or cancelled: ",
+    " · 失败或已取消：",
     [
       "failed"
     ]
   ],
-  "9778bbafb13c3f48": "Check recent runs before retrying. The server did not confirm the request.",
+  "9778bbafb13c3f48": "服务器未确认请求。请先检查最近的运行记录，再重试。",
   "ea59a37d51ad7dd7": "分支命名指令",
   "2bc57a197d6e6d26": "将说明附加到命名提示词中。",
   "e476c7992bc7bd3e": "回收数据库空间",
@@ -24555,7 +24555,7 @@
   "b57c98da94af259e": "取消置顶会话",
   "b961442b275c16aa": "取消置顶不可用的会话",
   "74395c33a6bfab0c": "置顶会话",
-  "1f80b44b84f3f9e7": "Delete rule?",
+  "1f80b44b84f3f9e7": "要删除此规则吗？",
   "e4d992a3791defa9": "小组件",
   "b4ed5e8267765416": [
     [
