@@ -14,8 +14,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import { textDirection, withTextDirectionMark } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
 import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
@@ -215,54 +216,48 @@ export function PendingApprovalCard(props: {
   const { pushHooks } = approval;
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   const tones = {
-    primary: {
-      background: theme.primary,
-      borderColor: theme.primary,
-      color: theme.primaryForeground,
-    },
-    danger: {
-      background: theme.dangerBackground,
-      borderColor: theme.dangerBorder,
-      color: theme.danger,
-    },
-    secondary: {
-      background: theme.cardAlt,
-      borderColor: colorWithAlpha(theme.foreground, 0.15),
-      color: theme.foreground,
-    },
+    primary: { background: theme.prominentAction, color: theme.prominentActionForeground },
+    danger: { background: colorWithAlpha(theme.foreground, 0.08), color: theme.foreground },
+    secondary: { background: theme.screenClear, color: colorWithAlpha(theme.foreground, 0.7) },
   };
+  const ios = Platform.OS === "ios";
   return (
     <View
-      layout={{ gap: 10, padding: 12, borderWidth: 1 }}
-      style={{ background: theme.cardAlt, cornerRadius: 16, borderColor: theme.border }}
+      layout={{ gap: 12, padding: 16, borderWidth: ios ? 1 : 0 }}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: 24,
+        cornerCurve: "continuous",
+        borderColor: colorWithAlpha(theme.foreground, 0.1),
+      }}
     >
-      <View layout={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+      <View layout={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
         <View
-          layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
-          style={{ background: colorWithAlpha(theme.foreground, 0.07), cornerRadius: 8 }}
+          layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+          style={{ background: colorWithAlpha(theme.foreground, 0.07), cornerRadius: 16 }}
         >
-          <Icon name={header.icon} size={16} color={theme.foreground} />
+          <Icon name={header.icon} size={17} color={theme.foreground} />
         </View>
-        <Text
-          layout={{ flex: 1 }}
-          fontSize={16}
-          fontWeight="bold"
-          color={theme.foreground}
-          textAlign={textAlignOf(header.title)}
-        >
-          {withTextDirectionMark(header.title)}
-        </Text>
-        <View
-          layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
-          style={{ background: colorWithAlpha(theme.foreground, 0.07), cornerRadius: 14 }}
-        >
-          <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
-            {m(msg("Approval"))}
+        <View layout={{ flex: 1 }}>
+          <Text
+            fontSize={16}
+            lineHeight={23}
+            fontWeight="semibold"
+            color={theme.foreground}
+            textAlign={textAlignOf(header.title)}
+          >
+            {withTextDirectionMark(header.title)}
+          </Text>
+          <Text fontSize={13} lineHeight={17} color={theme.muted}>
+            {header.caption}
           </Text>
         </View>
       </View>
       {pushHooks ? (
-        <View layout={{ gap: 6 }}>
+        <View
+          layout={{ gap: 8, padding: 12 }}
+          style={{ background: theme.inputBackground, cornerRadius: 16 }}
+        >
           {pushHooksApprovalRows(pushHooks, m).map((row) => (
             <View key={`${row.label}:${row.code}`} layout={{ gap: 2 }}>
               <Text fontSize={12} color={theme.muted}>
@@ -276,7 +271,10 @@ export function PendingApprovalCard(props: {
         </View>
       ) : detail ? (
         <>
-          <ApprovalTextScroll text={approvalSectionText(detail.parts)} />
+          <ApprovalTextScroll
+            text={approvalSectionText(detail.parts)}
+            command={approval.requestKind === "command"}
+          />
           {detail.hiddenLength > 0 ? (
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
@@ -291,20 +289,21 @@ export function PendingApprovalCard(props: {
       ) : null}
       {approval.reason || warning ? (
         <View
-          layout={{ gap: 4, borderWidth: 1, padding: 8 }}
+          layout={{ gap: 4, paddingTop: 8, paddingBottom: 8, paddingLeft: 12, paddingRight: 12 }}
           style={{
-            background: theme.warningBackground,
-            borderColor: theme.warningBorder,
-            cornerRadius: 8,
+            background: warning
+              ? colorWithAlpha(theme.warningForeground, 0.06)
+              : colorWithAlpha(theme.foreground, 0.04),
+            cornerRadius: 12,
           }}
         >
           {approval.reason ? (
-            <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+            <Text fontSize={13} lineHeight={19} color={colorWithAlpha(theme.foreground, 0.8)}>
               {approval.reason}
             </Text>
           ) : null}
           {warning ? (
-            <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
+            <Text fontSize={13} lineHeight={19} color={theme.warningForeground}>
               {warning}
             </Text>
           ) : null}
@@ -312,7 +311,7 @@ export function PendingApprovalCard(props: {
       ) : null}
       {approval.fullAccessOverride ? (
         <Pressable onPress={() => setExplanationOpen((open) => !open)} layout={{ gap: 4 }}>
-          <View layout={{ minHeight: 36, flexDirection: "row", gap: 8, alignItems: "center" }}>
+          <View layout={{ minHeight: 44, flexDirection: "row", gap: 8, alignItems: "center" }}>
             <Text layout={{ flex: 1 }} fontSize={13} fontWeight="medium" color={theme.secondary}>
               {m(FULL_ACCESS_OVERRIDE_QUESTION)}
             </Text>
@@ -334,42 +333,54 @@ export function PendingApprovalCard(props: {
           {m(NO_LONGER_AVAILABLE)}
         </Text>
       )}
-      <View layout={{ gap: 8 }}>
+      <View layout={{ gap: 4 }}>
         {rows.map((row) => (
-          <View key={row[0]!.decision} layout={{ flexDirection: "row", gap: 8 }}>
-            {row.map(({ decision, label, tone }) => (
-              <Pressable
-                key={decision}
-                disabled={disabled}
-                onPress={() =>
-                  void submitApproval(submitting, approval.requestId, disabled, () =>
-                    respondToApproval(props.threadRef, approval.requestId, decision),
-                  )
-                }
-                layout={{
-                  flex: 1,
-                  minHeight: 44,
-                  padding: 6,
-                  borderWidth: 1,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-                style={{
-                  background: tones[tone].background,
-                  borderColor: tones[tone].borderColor,
-                  cornerRadius: 12,
-                  opacity: disabled ? 0.5 : 1,
-                }}
-              >
-                <Text
-                  fontSize={14}
-                  fontWeight="medium"
-                  color={tones[tone].color}
-                  textAlign="center"
+          <View
+            key={row[0]!.decision}
+            layout={{
+              flexDirection: "row",
+              gap: 10,
+              justifyContent: "center",
+            }}
+          >
+            {row.map(({ decision, label, tone }, index) => (
+              <Fragment key={decision}>
+                {index > 0 && row[0]?.tone === "secondary" && tone === "secondary" ? (
+                  <View
+                    layout={{ width: 3, height: 3, alignSelf: "center" }}
+                    style={{ background: theme.dotSeparator, cornerRadius: 2 }}
+                  />
+                ) : null}
+                <Pressable
+                  disabled={disabled}
+                  onPress={() =>
+                    void submitApproval(submitting, approval.requestId, disabled, () =>
+                      respondToApproval(props.threadRef, approval.requestId, decision),
+                    )
+                  }
+                  layout={{
+                    ...(tone === "secondary" ? { flexShrink: 1 } : { flex: 1 }),
+                    minHeight: ios ? 44 : 48,
+                    padding: 8,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                  style={{
+                    background: tones[tone].background,
+                    cornerRadius: 999,
+                    opacity: disabled ? 0.5 : 1,
+                  }}
                 >
-                  {label}
-                </Text>
-              </Pressable>
+                  <Text
+                    fontSize={tone === "secondary" ? 13 : 14}
+                    fontWeight={tone === "primary" ? "semibold" : "medium"}
+                    color={tones[tone].color}
+                    textAlign="center"
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              </Fragment>
             ))}
           </View>
         ))}
@@ -383,33 +394,46 @@ export function PendingApprovalCard(props: {
   );
 }
 
-function ApprovalTextScroll(props: { readonly text: string; readonly ending?: boolean }) {
+function ApprovalTextScroll(props: {
+  readonly text: string;
+  readonly command?: boolean;
+  readonly ending?: boolean;
+}) {
   const theme = useTheme();
   const m = useMessages();
   return (
     <View
-      layout={{ flexDirection: "row", alignItems: "flex-start", borderWidth: 1 }}
-      style={{
-        background: "#0d1016",
-        borderColor: colorWithAlpha(theme.foreground, 0.15),
-        cornerRadius: 12,
-      }}
+      layout={{ flexDirection: "row", alignItems: "flex-start", overflow: "hidden" }}
+      style={{ background: theme.inputBackground, cornerRadius: 16 }}
     >
       <ScrollView
         contentInsetAdjustmentBehavior="never"
         isNestedScrollingEnabled
         layout={{ flex: 1, maxHeight: 160 }}
       >
-        <ScrollViewContent layout={{ paddingLeft: 12, paddingTop: 11, paddingBottom: 11 }}>
-          <Text font={monoFont} fontSize={13} lineHeight={19} color="#f1f5f9">
+        <ScrollViewContent
+          layout={{ flexDirection: "row", paddingLeft: 12, paddingTop: 13, paddingBottom: 13 }}
+        >
+          {props.command ? (
+            <Text font={monoFont} fontSize={13} lineHeight={19} color={theme.muted}>
+              {"$ "}
+            </Text>
+          ) : null}
+          <Text
+            layout={{ flex: 1 }}
+            font={monoFont}
+            fontSize={13}
+            lineHeight={19}
+            color={theme.foreground}
+          >
             {props.text}
           </Text>
         </ScrollViewContent>
       </ScrollView>
       <CopyButton
         text={props.text}
-        size={40}
-        color="#cbd5e1"
+        size={44}
+        color={theme.iconMuted}
         title={props.ending ? m(msg("Copy ending")) : m(msg("Copy details"))}
       />
     </View>
