@@ -528,24 +528,47 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
-  it.effect("claims a waiting effect after the clock is set back", () =>
+  it.effect("keeps only the intended delay of waiting effects after the clock is set back", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const effectId = "effect:outbox-clock-set-back";
-      yield* TestClock.adjust("2 hours");
-      yield* outbox.enqueue([
-        {
-          id: effectId,
-          commandId: CommandId.make("command:outbox-clock-set-back"),
-          threadId: ThreadId.make("thread:outbox-clock-set-back"),
-          request: { type: "provider-turn.start", runId: RunId.make("run:outbox-clock-set-back") },
+      const workerId = "clock-set-back-worker";
+      const start = (name: string) => ({
+        id: `effect:outbox-clock-set-back:${name}`,
+        commandId: CommandId.make(`command:outbox-clock-set-back:${name}`),
+        threadId: ThreadId.make(`thread:outbox-clock-set-back:${name}`),
+        request: {
+          type: "provider-turn.start" as const,
+          runId: RunId.make(`run:outbox-clock-set-back:${name}`),
         },
-      ]);
+      });
+      const claimedId = outbox
+        .claimNext({ workerId })
+        .pipe(Effect.map((claimed) => Option.getOrUndefined(claimed)?.id));
+      const nextClaimableMs = outbox
+        .nextClaimableAt()
+        .pipe(Effect.map((next) => DateTime.toEpochMillis(Option.getOrThrow(next))));
+
+      yield* TestClock.adjust("2 hours");
+      const retried = start("retried");
+      yield* outbox.enqueue([retried]);
+      yield* outbox.claimNext({ workerId });
+      yield* outbox.retry({
+        effectId: retried.id,
+        workerId,
+        error: "failed once",
+        delayMs: 10_000,
+      });
+      const due = start("due");
+      yield* outbox.enqueue([due]);
+
       yield* TestClock.setTime(0);
-      assert.equal(
-        Option.getOrUndefined(yield* outbox.claimNext({ workerId: "clock-set-back-worker" }))?.id,
-        effectId,
-      );
+      assert.equal(yield* nextClaimableMs, 0);
+      assert.equal(yield* claimedId, due.id);
+
+      assert.equal(yield* nextClaimableMs, 10_000);
+      assert.isUndefined(yield* claimedId);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* claimedId, retried.id);
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

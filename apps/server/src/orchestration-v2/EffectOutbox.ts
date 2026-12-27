@@ -480,9 +480,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ${
           availableBefore === undefined
             ? sql`1 = 1`
-            : // A row written later than now was scheduled before the clock was set back. Waiting for
-              // that clock again could hold up its thread for hours.
-              sql`(candidate.available_at <= ${availableBefore} OR candidate.updated_at > ${availableBefore})`
+            : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
         AND ${
@@ -925,15 +923,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       nextClaimableAt: Effect.fnUntraced(
         function* ({ lane, delegateFilter }: ClaimOptions = {}) {
-          const rows = yield* sql<{ readonly available_at: string | null }>`
-            SELECT candidate.available_at AS available_at
+          const rows = yield* sql<{
+            readonly effect_id: string;
+            readonly available_at: string | null;
+            readonly updated_at: string;
+          }>`
+            SELECT candidate.effect_id, candidate.available_at, candidate.updated_at
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
-          const availableAt = rows[0]?.available_at;
-          if (availableAt === undefined || availableAt === null) return Option.none();
+          const row = rows[0];
+          const availableAt = row?.available_at;
+          if (row === undefined || availableAt == null) return Option.none();
           const parsed = DateTime.make(availableAt);
           if (Option.isNone(parsed)) {
             return yield* new EffectOutboxError({
@@ -941,7 +944,26 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               cause: `Invalid available_at timestamp: ${availableAt}`,
             });
           }
-          return parsed;
+          const now = yield* DateTime.now;
+          const updatedAt = DateTime.make(row.updated_at);
+          if (Option.isNone(updatedAt) || !DateTime.isGreaterThan(updatedAt.value, now)) {
+            return parsed;
+          }
+          // Written later than now: the clock was set back. Restart the row's delay from this
+          // clock, or its thread waits until the old time comes around again.
+          const delayMs = Math.max(
+            0,
+            DateTime.toEpochMillis(parsed.value) - DateTime.toEpochMillis(updatedAt.value),
+          );
+          const rescheduled = DateTime.add(now, { milliseconds: delayMs });
+          yield* sql`
+            UPDATE orchestration_v2_effect_outbox
+            SET available_at = ${DateTime.formatIso(rescheduled)}, updated_at = ${DateTime.formatIso(now)}
+            WHERE effect_id = ${row.effect_id}
+              AND status = 'pending'
+              AND updated_at = ${row.updated_at}
+          `;
+          return Option.some(rescheduled);
         },
         Effect.mapError((cause) =>
           isEffectOutboxError(cause)
