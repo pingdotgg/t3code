@@ -708,7 +708,6 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
       const servers = yield* PlayServers;
-      yield* openClients(play);
       servers.get(BUILD_BOX).settings.failWrites(1);
       yield* play.click(previewSwitch(true));
       const toast = Locator.and(
@@ -721,7 +720,6 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Try again" }));
       yield* play.expect(toast).toHaveCount(0);
       yield* router.navigate("/settings/access");
-      yield* openClients(play);
       yield* play.expect(previewSwitch(false)).toExist();
       assert.isFalse(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
     }).pipe(Effect.provide(previewTunnelApp(true, true))),
