@@ -1897,12 +1897,14 @@ const make = Effect.gen(function* () {
     // Threads may store one checkout through different symlinked spellings; compare real paths.
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
+    // Kept apart from canonicalPaths: a parent looked up here must not count as a key's first use below.
+    const parentPaths = new Map<string, string>();
     const missingPaths = new Set<string>();
-    const canonical: (target: string) => Effect.Effect<string> = Effect.fnUntraced(
-      function* (target) {
+    const canonical: (target: string, cache?: Map<string, string>) => Effect.Effect<string> =
+      Effect.fnUntraced(function* (target, cache = canonicalPaths) {
         if (isWslSharePath(target)) return pathKey(target);
         const resolved = path.resolve(target);
-        const cached = canonicalPaths.get(resolved);
+        const cached = cache.get(resolved);
         if (cached !== undefined) return cached;
         const realPath = yield* realPathIfPresent(resolved, realPathOnDisk);
         let key = pathKey(realPath ?? resolved);
@@ -1911,14 +1913,15 @@ const make = Effect.gen(function* () {
           // A disconnected Windows drive has no parent.
           const parent = path.dirname(resolved);
           if (parent !== resolved)
-            key = pathKey(path.join(yield* canonical(parent), path.basename(resolved)));
-          canonicalPaths.set(key, key);
+            key = pathKey(
+              path.join(yield* canonical(parent, parentPaths), path.basename(resolved)),
+            );
+          cache.set(key, key);
           missingPaths.add(resolved).add(key);
         }
-        canonicalPaths.set(resolved, key);
+        cache.set(resolved, key);
         return key;
-      },
-    );
+      });
     // A path inside the folder that is gone or links elsewhere has no spelling on disk to compare,
     // so on macOS keep the adapter's spelling too, always last.
     const spellings = Effect.fnUntraced(function* (target: string) {
