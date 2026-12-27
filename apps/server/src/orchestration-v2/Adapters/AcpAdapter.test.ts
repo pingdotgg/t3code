@@ -4658,7 +4658,6 @@ describe("AcpAdapter", () => {
           opts: {
             readonly runtimeMode?: RuntimeMode;
             readonly meta?: EffectAcpSchema.CreateElicitationRequest["_meta"];
-            readonly flavor?: Partial<AcpAdapterFlavor>;
             readonly answer?: (
               q: ReadonlyArray<OrchestrationV2UserInputQuestion>,
             ) => ProviderUserInputAnswers | undefined;
@@ -4667,7 +4666,6 @@ describe("AcpAdapter", () => {
           let response: EffectAcpSchema.CreateElicitationResponse | undefined;
           const acp = yield* openAcpHarness({
             runtimeMode: opts.runtimeMode ?? "approval-required",
-            ...(opts.flavor ? { flavor: opts.flavor } : {}),
             runtime: {
               onPrompt: Effect.fn("form.onPrompt")(function* (_p, _o, ctrl) {
                 response = yield* ctrl.requestElicitation({
@@ -4735,25 +4733,6 @@ describe("AcpAdapter", () => {
         assert.deepStrictEqual((yield* runForm(schema, { answer: () => undefined })).response, {
           action: "cancel",
         });
-        // A field's description replaces the message, unless the agent's message says who is asking.
-        const asked = Effect.fn("asked")(function* (flavor?: Partial<AcpAdapterFlavor>) {
-          let questions: ReadonlyArray<string> = [];
-          yield* runForm(
-            { type: "object", properties: { note: { type: "string", description: "Any notes?" } } },
-            {
-              ...(flavor ? { flavor } : {}),
-              answer: (q) => {
-                questions = q.map((question) => question.question);
-                return undefined;
-              },
-            },
-          );
-          return questions;
-        });
-        assert.deepStrictEqual(yield* asked(), ["Any notes?"]);
-        assert.deepStrictEqual(yield* asked({ keepElicitationMessage: true }), [
-          "Approve this request?\n\nAny notes?",
-        ]);
         assert.deepStrictEqual(
           (yield* runForm({
             type: "object",

@@ -762,8 +762,9 @@ describe("KiroAdapter", () => {
                     description: "Kiro needs the region.",
                     enum: ["us-east-1", "eu-west-1"],
                   },
+                  confirm: { type: "boolean", title: "Confirm", description: "Confirm it." },
                 },
-                required: ["region"],
+                required: ["region", "confirm"],
               },
             },
           },
@@ -798,6 +799,7 @@ describe("KiroAdapter", () => {
           const { requestId, questions } = yield* Deferred.await(asked);
           assert.deepStrictEqual(questions, [
             'The MCP server "deploy" asks: Which region?\n\nKiro needs the region.',
+            "Confirm it.",
           ]);
           yield* respond(requestId, "cancel");
           assert.equal(terminalStatus(yield* Fiber.join(turn)), "completed");
