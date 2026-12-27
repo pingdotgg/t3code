@@ -1,3 +1,4 @@
+import { insertMessageReference } from "../thread/Composer.tsx";
 import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -267,6 +268,20 @@ interface FileProps {
   readonly onToggleFilesInspector: (() => void) | undefined;
 }
 
+function referenceFile(props: FileProps, title: string): MenuItem {
+  return {
+    id: "reference",
+    title,
+    icon: "at",
+    onPress: () =>
+      insertMessageReference(props.threadRef, {
+        type: "file",
+        environmentId: props.threadRef.environmentId,
+        path: props.path,
+      }),
+  };
+}
+
 /** A binary, media, archive, or document file shown through its signed URL. */
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
@@ -290,6 +305,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
         menu={{
           title: m(msg("File actions")),
           items: [
+            referenceFile(props, m(msg("Reference in message"))),
             {
               id: "copy-path",
               title: m(msg("Copy path")),
@@ -490,6 +506,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
           },
         ]
       : []),
+    referenceFile(props, m(msg("Reference in message"))),
     {
       id: "copy-path",
       title: m(msg("Copy path")),

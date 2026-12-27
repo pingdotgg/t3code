@@ -1,3 +1,4 @@
+import { startReferenceDrag } from "./components/chat/referenceDrag";
 import { startLimitHistory } from "./state/limitHistory";
 import {
   scopedThreadKey,
@@ -358,6 +359,7 @@ export function startAppServices(): AppRouter {
   installIdleThreadPages();
   startMainAppLocationTracking(router);
   startWorkspaceFocus(router);
+  startReferenceDrag(document);
   startThreadVisitedMigration(appAtomRegistry);
   startSshPasswordPromptQueue();
 

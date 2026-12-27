@@ -305,6 +305,7 @@
     "./model-traits": "./src/modelTraits.ts",
     "./pull-request-reviewers": "./src/pullRequestReviewers.ts",
     "./checkout-branch": "./src/checkoutBranch.ts",
+    "./composer-reference": "./src/composerReference.ts",
     "./issue-links": "./src/issueLinks.ts",
     "./issue-selection": "./src/issueSelection.ts",
     "./pull-request-selection": "./src/pullRequestSelection.ts",

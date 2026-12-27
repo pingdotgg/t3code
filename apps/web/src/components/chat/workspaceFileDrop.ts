@@ -1,3 +1,6 @@
+// Adapted from Better T3 by Paolo Auletta (https://github.com/paolo-auletta/better-t3), MIT license.
+import { type DraggedReference, takeDraggedFile } from "./referenceDrag";
+
 interface WorkspaceFileDragEvent {
   readonly dataTransfer: {
     readonly types: ReadonlyArray<string>;
@@ -21,6 +24,8 @@ interface WorkspaceFileDropHost {
   setDragActive(active: boolean): void;
   addFiles(files: File[]): void;
   addFolders(folders: File[]): void;
+  /** Takes a file dragged from the app itself, which is otherwise attached like any other. */
+  addReference?: (reference: DraggedReference) => void;
   onUnreadyImages?: (count: number) => void;
 }
 
@@ -87,6 +92,11 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
       event.preventDefault();
       host.setDragActive(false);
       const { files, folders, unreadyImages } = splitTransferredFiles(event.dataTransfer);
+      const dragged = takeDraggedFile([...files, ...folders]);
+      if (dragged !== null && host.addReference) {
+        host.addReference(dragged);
+        return;
+      }
       if (files.length > 0) host.addFiles(files);
       if (folders.length > 0) host.addFolders(folders);
       if (unreadyImages > 0) host.onUnreadyImages?.(unreadyImages);

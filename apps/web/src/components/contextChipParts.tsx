@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./chat/referenceDrag";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestContextMetadata } from "@t3tools/contracts/composerContext";
 import { useGT } from "gt-react";
@@ -118,6 +119,10 @@ export function PullRequestChip(props: {
       onFocus={preloadPullRequestDetailPanel}
       onClick={(event) => props.onOpen(event, props.metadata.url)}
       onAuxClick={(event) => props.onOpen(event, props.metadata.url)}
+      // In the composer the chip is text being edited, which the editor drags itself.
+      {...(props.copyMarkdown === undefined
+        ? {}
+        : referenceDragProps({ type: "pull-request", pullRequest: props.metadata }))}
     >
       <StateIcon />
       <ContextChipLabel>{props.label}</ContextChipLabel>

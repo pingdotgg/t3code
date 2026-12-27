@@ -39,10 +39,7 @@ import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 import { memo, useState } from "react";
 
-import {
-  COMPOSER_PULL_REQUEST_DRAG_TYPE,
-  encodePullRequestDragPayload,
-} from "~/components/chat/composerMentionDrag";
+import { referenceDragProps } from "~/components/chat/referenceDrag";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import type { Unresolved } from "~/i18n/messages";
@@ -243,24 +240,22 @@ function LinkRowImpl({
       <a
         href={link.url}
         onClick={(event) => openPrLink(event, link.url, threadRef)}
-        // Outside drops use the URL; the composer uses this context-chip payload.
-        onDragStart={
+        {...referenceDragProps(
           status === null
-            ? undefined
-            : (event) =>
-                event.dataTransfer.setData(
-                  COMPOSER_PULL_REQUEST_DRAG_TYPE,
-                  encodePullRequestDragPayload({
-                    number: link.number,
-                    title: status.title,
-                    url: link.url,
-                    headBranch: status.headBranch,
-                    baseBranch: status.baseBranch,
-                    state: status.state,
-                    isDraft,
-                  }),
-                )
-        }
+            ? { type: "link", url: link.url, title: `#${link.number}` }
+            : {
+                type: "pull-request",
+                pullRequest: {
+                  number: link.number,
+                  title: status.title,
+                  url: link.url,
+                  headBranch: status.headBranch,
+                  baseBranch: status.baseBranch,
+                  state: status.state,
+                  isDraft,
+                },
+              },
+        )}
         className="flex min-w-0 flex-1"
         data-workspace-focus-default={focusDefault ? "" : undefined}
       >

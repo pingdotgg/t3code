@@ -1,3 +1,4 @@
+import { referenceDragProps } from "../chat/referenceDrag";
 import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -225,6 +226,7 @@ function PullRequestRowImpl({
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
+        {...referenceDragProps({ type: "pull-request", pullRequest: entry })}
         onClick={() => onSelect(entry)}
         onPointerEnter={() => onIntent?.(entry)}
         onPointerLeave={(event) => {

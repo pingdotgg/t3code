@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./chat/referenceDrag";
 import { useAtomValue } from "@effect/atom-react";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -81,7 +82,9 @@ export function ThreadContextChip(props: {
                     ),
                   });
                 }}
-                draggable={false}
+                {...(props.copyMarkdown === undefined
+                  ? { draggable: false }
+                  : referenceDragProps({ type: "thread", ...threadRef, title }))}
               />
             }
             aria-label={gt`Thread, ${{ title }}`}

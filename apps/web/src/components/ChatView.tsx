@@ -20,7 +20,12 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { threadContextDropZoneProps } from "./chat/threadContextDrag";
+import {
+  ThreadContextDropOverlay,
+  ScrollToEndButton,
+  WorkspaceFileDropOverlay,
+} from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -4161,6 +4166,10 @@ export default function ChatView(props: ChatViewProps) {
     (files: Parameters<ChatComposerHandle["addDroppedFiles"]>[0]) =>
       composerRef.current?.addDroppedFiles(files),
   );
+  const addDroppedReferenceToComposer = useStableCallback(
+    (reference: Parameters<ChatComposerHandle["addDroppedReference"]>[0]) =>
+      composerRef.current?.addDroppedReference(reference),
+  );
   const addDroppedFoldersToComposer = useStableCallback(
     (folders: Parameters<ChatComposerHandle["addDroppedFolders"]>[0]) =>
       composerRef.current?.addDroppedFolders(folders),
@@ -4287,6 +4296,7 @@ export default function ChatView(props: ChatViewProps) {
     setDragActive: setIsWorkspaceFileDragActive,
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
+    addReference: addDroppedReferenceToComposer,
     onUnreadyImages: handleUnreadyDroppedImagesStable,
   });
 
@@ -4407,6 +4417,7 @@ export default function ChatView(props: ChatViewProps) {
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             data-chat-workspace-drop-target="true"
+            {...threadContextDropZoneProps()}
             onDragEnter={workspaceFileDropHandlers.onDragEnter}
             onDragOver={workspaceFileDropHandlers.onDragOver}
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
@@ -4414,6 +4425,7 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
+            <ThreadContextDropOverlay />
             <ChatBannerLane
               environmentId={activeThread.environmentId}
               providerStatus={visibleProviderStatus}

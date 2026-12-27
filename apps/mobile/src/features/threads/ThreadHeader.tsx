@@ -1,3 +1,11 @@
+import {
+  referenceFromUrl,
+  referenceTitle,
+  threadReferenceChoices,
+} from "@t3tools/client-runtime/composer-reference";
+import { insertMessageReference } from "../../state/use-thread-composer-state";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { useGT, useMessages } from "gt-react-native";
 import { useNavigation, useNavigationState, useRoute } from "@react-navigation/native";
 import { useAtomValue } from "@effect/atom-react";
@@ -93,6 +101,43 @@ export function ThreadHeader(props: {
     });
   }
   if (thread && menu && serverConfig) {
+    titleMenu.push({
+      id: "reference",
+      title: gt`Reference in message`,
+      icon: "at",
+      onPress: () => {
+        const ref = { environmentId, threadId: thread.id };
+        const references = threadReferenceChoices({
+          thread,
+          sideChats: appAtomRegistry.get(environmentThreadShells.sideChatsAtom(ref)),
+          descendants: appAtomRegistry.get(environmentThreadShells.descendantSubagentsAtom(ref)),
+          subagents:
+            appAtomRegistry.get(environmentThreadDetails.subagentsSourceAtom(ref))?.subagents ?? [],
+          threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+        });
+        void Dialog.choose(gt`Reference in message`, [
+          {
+            text: gt`Add link…`,
+            onPress: () =>
+              void Dialog.prompt({
+                title: gt`Add link`,
+                initialValue: "",
+                placeholder: gt`Paste a URL`,
+                confirmText: gt`Add`,
+                onConfirm: (value) => {
+                  const link = referenceFromUrl(value.trim(), "");
+                  if (link) insertMessageReference(ref, link, m);
+                  else Dialog.alert(gt`Enter a valid web address.`);
+                },
+              }),
+          },
+          ...references.map((reference) => ({
+            text: referenceTitle(reference),
+            onPress: () => insertMessageReference(ref, reference, m),
+          })),
+        ]);
+      },
+    });
     const pin = menu.pin;
     titleMenu.push({
       id: pin,

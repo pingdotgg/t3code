@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./referenceDrag";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadIssueKeyOf, type ThreadIssueLink } from "@t3tools/contracts/issue";
@@ -59,6 +60,7 @@ function LinkedIssueRow({
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
   const anchorProps = {
+    ...referenceDragProps({ type: "link", url: link.url, title }),
     href: link.url,
     target: "_blank",
     rel: "noopener noreferrer",

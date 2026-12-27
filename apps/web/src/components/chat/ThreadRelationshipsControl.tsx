@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./referenceDrag";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -375,7 +376,16 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
-              {...(opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : {})}
+              {...(opener
+                ? trigger(opener.open, {
+                    panel: opener.mode === "linked",
+                    reference: {
+                      environmentId: remoteChild.environmentId,
+                      threadId: remoteChild.threadId,
+                      title,
+                    },
+                  })
+                : {})}
             />
           }
         >
@@ -502,6 +512,7 @@ function DelegatedFromRow(props: {
               size="sm"
               variant="ghost"
               part="row"
+              {...referenceDragProps({ type: "thread", ...parentRef, title })}
               onClick={() => {
                 if (opener?.mode === "linked") void openUnconnected();
                 else void openParent();
@@ -1021,10 +1032,14 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     const project = projects.find((project) => project.id === childThread?.projectId);
     const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
+    const reference = { environmentId: props.environmentId, threadId, title: threadTitle };
     const openProps =
       isSideChat || (isSubagent && !isParent)
-        ? trigger((intent) => openSideThreadRow(threadId, intent))
-        : { onClick: () => openThread(threadId) };
+        ? trigger((intent) => openSideThreadRow(threadId, intent), { reference })
+        : {
+            onClick: () => openThread(threadId),
+            ...referenceDragProps({ type: "thread", ...reference }),
+          };
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
       <LineageSubagentTooltip

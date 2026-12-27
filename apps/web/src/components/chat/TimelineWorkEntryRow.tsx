@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./referenceDrag";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { workEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
@@ -194,6 +195,12 @@ export function ThreadReadLabel({
   );
   const dir = textDirection(label.title);
   const linkProps = {
+    ...referenceDragProps({
+      type: "thread",
+      environmentId: label.environmentId,
+      threadId: label.threadId,
+      title: label.title,
+    }),
     className:
       "min-w-0 truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
     onClick: stopRowToggle,
@@ -871,6 +878,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <button
               type="button"
               className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              {...referenceDragProps({
+                type: "thread",
+                environmentId: ctx.activeThreadEnvironmentId,
+                threadId: createdThread.targetThreadId,
+                title: createdThread.title ?? gt`Thread`,
+              })}
               aria-label={
                 createdThread.title != null
                   ? gt`Open ${{ title: createdThread.title }}`
@@ -1065,7 +1078,12 @@ function NotifiedSubagentOpenButton(props: {
 }) {
   const gt = useGT();
   const trigger = useSideThreadTrigger();
-  const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent));
+  const { activeThreadEnvironmentId: environmentId } = use(TimelineRowCtx);
+  const ref = scopeThreadRef(environmentId, props.threadId);
+  const title = useThreadTitle(ref, environmentId) ?? gt`Subagent`;
+  const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent), {
+    reference: { ...ref, title },
+  });
   return (
     <InlineButton
       aria-label={gt`Open subagent thread`}

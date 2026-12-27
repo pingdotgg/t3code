@@ -1,3 +1,5 @@
+import { referenceFromPullRequest } from "@t3tools/client-runtime/composer-reference";
+import { insertMessageReference } from "../../state/use-thread-composer-state";
 import {
   pullRequestLinkProject,
   resolveLinkPullRequestInput,
@@ -185,6 +187,9 @@ export function useLinkedPullRequestActions(input: {
     const open = link.snapshot === null || link.snapshot.state === "open";
     const watching = link.watch !== undefined;
     return [
+      ...(thread && canOperate
+        ? [{ id: "reference", title: gt`Reference in message`, image: "at" }]
+        : []),
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
       ...(canStartWatch && capabilities?.pullRequestAutoFix && open
@@ -219,6 +224,14 @@ export function useLinkedPullRequestActions(input: {
   };
 
   const onMenuAction = (link: ThreadPullRequestLink, action: string) => {
+    if (action === "reference" && thread) {
+      insertMessageReference(
+        { environmentId: thread.environmentId, threadId: thread.id },
+        referenceFromPullRequest(link),
+        m,
+      );
+      return;
+    }
     if (action === "copy") {
       notifyClipboardWriteStart();
       void Clipboard.setStringAsync(link.url);

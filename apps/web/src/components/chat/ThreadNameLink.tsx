@@ -1,3 +1,4 @@
+import { referenceDragProps } from "./referenceDrag";
 import { threadReferenceRef } from "@t3tools/client-runtime/thread-origin";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ThreadReference } from "@t3tools/contracts/orchestrationV2";
@@ -30,6 +31,7 @@ export function ThreadNameLink(props: {
     <SharedTooltipTrigger
       render={
         <InlineButton
+          {...referenceDragProps({ type: "thread", ...ref, title })}
           tone="muted"
           className="max-w-full min-w-0 shrink"
           aria-label={known ? gt`Open thread ${{ title: known }}` : undefined}

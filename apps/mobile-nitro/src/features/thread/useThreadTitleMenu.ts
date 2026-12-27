@@ -1,3 +1,9 @@
+import {
+  referenceFromUrl,
+  referenceTitle,
+  threadReferenceChoices,
+} from "@t3tools/client-runtime/composer-reference";
+import { insertMessageReference } from "./Composer.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -14,8 +20,8 @@ import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScopeDenied } from "../../state/server.ts";
 import { useNowAfter, useThreadListNow } from "../../state/threadList.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
-import { alert, chooseOption } from "../../ui/uikit.ts";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { alert, chooseOption, prompt } from "../../ui/uikit.ts";
 import * as Actions from "../home/threadListActions.ts";
 
 export function useThreadTitleMenu(
@@ -52,11 +58,43 @@ export function useThreadTitleMenu(
           : m(msg({ context: "verb, thread action" })`Settle`),
   };
   const snooze = { id: "snooze", title: m(msg("Snooze until")) };
-  const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
+  const reference = { id: "reference", title: m(msg("Reference in message")) };
+  const items = menu.snooze ? [reference, pin, snooze, primary] : [reference, pin, primary];
   return {
     items: [details, ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false }))],
     onSelect: async (id: string) => {
       if (id === details.id) return openDetails();
+      if (id === reference.id) {
+        const ref = { environmentId, threadId: thread.id };
+        const references = threadReferenceChoices({
+          thread,
+          sideChats: appAtomRegistry.get(environmentThreadShells.sideChatsAtom(ref)),
+          descendants: appAtomRegistry.get(environmentThreadShells.descendantSubagentsAtom(ref)),
+          subagents:
+            appAtomRegistry.get(environmentThreadDetails.subagentsSourceAtom(ref))?.subagents ?? [],
+          threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+        });
+        const selected = await chooseOption(reference.title, [
+          { title: m(msg("Add link…")), selected: false },
+          ...references.map((item) => ({ title: referenceTitle(item), selected: false })),
+        ]);
+        if (selected === 0) {
+          const value = await prompt({
+            title: m(msg("Add link")),
+            initialValue: "",
+            placeholder: m(msg("Paste a URL")),
+            confirmText: m(msg("Add")),
+          });
+          if (value === undefined) return;
+          const link = referenceFromUrl(value.trim(), "");
+          if (link) insertMessageReference(ref, link);
+          else alert(m(msg("Enter a valid web address.")), "");
+          return;
+        }
+        const picked = references[selected - 1];
+        if (picked) insertMessageReference(ref, picked);
+        return;
+      }
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);
       if (id !== snooze.id || !menu.snooze) return;

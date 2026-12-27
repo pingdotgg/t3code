@@ -1,3 +1,4 @@
+import { referenceDragProps } from "../chat/referenceDrag";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { MessageSquareIcon } from "lucide-react";
@@ -61,6 +62,7 @@ function IssueRowImpl({
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
+        {...referenceDragProps({ type: "link", url: entry.url, title: entry.title })}
         onClick={() => onSelect(entry)}
         onPointerEnter={() => onIntent?.(entry)}
         onPointerLeave={(event) => {

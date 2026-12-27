@@ -1,3 +1,4 @@
+import { type DraggedReference, referenceDragProps } from "./referenceDrag";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -554,6 +555,23 @@ export function ThreadDetailsPrRow({
       </SharedTooltipTrigger>
     ) : null;
 
+  const dragged: DraggedReference | null =
+    detail !== null
+      ? {
+          type: "pull-request",
+          pullRequest: {
+            number: detail.number,
+            title: detail.title,
+            url: detail.url,
+            headBranch: detail.headBranch,
+            baseBranch: detail.baseBranch,
+            state: detail.state,
+            isDraft: detail.isDraft,
+          },
+        }
+      : pr === null
+        ? null
+        : { type: "link", url: pr.url, title: `#${number} ${pr.title}` };
   // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
   const openRow = (text: string, part: "row" | "primary", wrap = false) => (
     <SharedTooltipTrigger
@@ -569,6 +587,7 @@ export function ThreadDetailsPrRow({
           onFocus={preloadPullRequestDetailPanel}
           onClick={onOpen}
           onAuxClick={onOpen}
+          {...(dragged === null ? {} : referenceDragProps(dragged))}
         />
       }
     >

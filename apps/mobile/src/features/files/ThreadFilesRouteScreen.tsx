@@ -1,3 +1,4 @@
+import { insertMessageReference } from "../../state/use-thread-composer-state";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -1055,6 +1056,20 @@ export function ThreadFileScreen(
             icon: "character.cursor.ibeam",
             inline: false,
             onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+          } as const)
+        : null,
+      environmentId !== null && threadId !== null
+        ? ({
+            id: "reference",
+            title: gt`Reference in message`,
+            icon: "at",
+            inline: false,
+            onPress: () =>
+              insertMessageReference(
+                { environmentId, threadId },
+                { type: "file", environmentId, path: relativePath },
+                messages,
+              ),
           } as const)
         : null,
       ...(mediaSource

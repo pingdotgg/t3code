@@ -460,7 +460,18 @@ function RemoteSubagentRow(props: {
           ) : null
         }
         updatedAt={!row.active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : null}
+        triggerProps={
+          opener
+            ? trigger(opener.open, {
+                panel: opener.mode === "linked",
+                reference: {
+                  environmentId: remoteChild.environmentId,
+                  threadId: remoteChild.threadId,
+                  title,
+                },
+              })
+            : null
+        }
         tooltip={
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
@@ -571,8 +582,13 @@ function SubagentRowItem(props: {
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
   const continueKey = childThreadId ?? subagent?.id ?? row.key;
-  const openTrigger = (id: ThreadId | null) =>
-    id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
+  const openTrigger = (id: ThreadId | null, name: string) =>
+    id !== null
+      ? trigger((intent) => ctx.openSideThread(id, intent), {
+          reference: { environmentId: ctx.threadRef.environmentId, threadId: id, title: name },
+        })
+      : null;
+
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
@@ -639,7 +655,7 @@ function SubagentRowItem(props: {
                     </span>
                   ) : null
                 }
-                triggerProps={openTrigger(memberThreadId)}
+                triggerProps={openTrigger(memberThreadId, member.title)}
                 tooltip={
                   providerInstanceId ? (
                     <ThreadHoverCardPopup side="left">
@@ -752,7 +768,7 @@ function SubagentRowItem(props: {
           ) : null
         }
         updatedAt={!active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={openTrigger(childThreadId)}
+        triggerProps={openTrigger(childThreadId, title)}
         tooltip={
           subagent && providerInstanceId ? (
             <ThreadHoverCardPopup side="left">

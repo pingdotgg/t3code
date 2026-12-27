@@ -1,3 +1,5 @@
+import { referenceFromPullRequest } from "@t3tools/client-runtime/composer-reference";
+import { insertMessageReference } from "./Composer.tsx";
 import { autoFixStatus } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -245,6 +247,9 @@ export function ThreadPullRequestsScreen() {
   const menu = (link: ThreadPullRequestLink): MenuEntry[] => {
     const watching = link.watch !== undefined;
     return [
+      ...(canOperate
+        ? [{ id: "reference", title: m(msg("Reference in message")), systemImage: "at" }]
+        : []),
       { id: "copy", title: m(msg("Copy link")), systemImage: "link" },
       { id: "browser", title: m(msg("Open in browser")), systemImage: "safari" },
       ...(canStartWatch && capabilities?.pullRequestAutoFix && isOpenLink(link)
@@ -284,7 +289,8 @@ export function ThreadPullRequestsScreen() {
   };
 
   const onMenu = (link: ThreadPullRequestLink, id: string) => {
-    if (id === "copy") copyText(link.url);
+    if (id === "reference") insertMessageReference(threadRef, referenceFromPullRequest(link));
+    else if (id === "copy") copyText(link.url);
     else if (id === "browser") openUrl(link.url);
     else if (id === "unlink") setLinked(link, false);
     else if ((id === "watch" || id === "auto-fix") && thread !== null)

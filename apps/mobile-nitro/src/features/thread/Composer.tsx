@@ -1,3 +1,7 @@
+import {
+  type DraggedReference,
+  toComposerReference,
+} from "@t3tools/client-runtime/composer-reference";
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { cycleModel, cycleEffort } from "@t3tools/client-runtime/composer-cycling";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
@@ -133,6 +137,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  addComposerDraftRecord,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -222,7 +227,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { m as resolveMessage, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
@@ -596,6 +601,28 @@ export function queueComposerDraft(
   }
   if (mode === "replace") globalVoiceSession.cancel(key);
   writeDraft(key, key, text);
+}
+
+export function insertMessageReference(ref: ScopedThreadRef, reference: DraggedReference) {
+  const key = composerDraftKey(ref);
+  const content = toComposerReference(reference, ref.environmentId);
+  if (
+    !content ||
+    hasQueuedDictationSend(draftKeyOf(ref)) ||
+    (content.record && !addComposerDraftRecord(key, content.record))
+  ) {
+    void showAlert(
+      resolveMessage(msg("Unable to add to chat")),
+      resolveMessage(msg("Check your draft and try again.")),
+    );
+    return;
+  }
+  const current = readComposerDraft(key).text;
+  writeDraft(
+    draftKeyOf(ref),
+    key,
+    `${current}${leadingBoundary(current, current.length)}${content.text} `,
+  );
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */

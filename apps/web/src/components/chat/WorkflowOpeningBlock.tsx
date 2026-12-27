@@ -9,7 +9,7 @@ import {
   type RuntimeSubagent,
   type WorkflowOpening,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
@@ -146,7 +146,13 @@ function WorkflowMemberRow(props: {
                 type="button"
                 aria-label={gt`Open ${{ title: member.title }}`}
                 aria-description={member.status}
-                {...trigger((intent) => props.onOpenThread(threadId, intent))}
+                {...trigger((intent) => props.onOpenThread(threadId, intent), {
+                  reference: {
+                    environmentId: props.environmentId,
+                    threadId: threadId as ThreadId,
+                    title: member.title,
+                  },
+                })}
                 className={cn(
                   className,
                   "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",

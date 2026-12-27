@@ -1,3 +1,7 @@
+import {
+  type DraggedReference,
+  toComposerReference,
+} from "@t3tools/client-runtime/composer-reference";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -258,6 +262,23 @@ function activeComposerDraftKey(thread: {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+}
+
+export function insertMessageReference(ref: ScopedThreadRef, reference: DraggedReference, m: M) {
+  const content = toComposerReference(reference, ref.environmentId);
+  const key = activeComposerDraftKey({ environmentId: ref.environmentId, id: ref.threadId });
+  if (
+    !content ||
+    !insertComposerDraftContext(key, {
+      text: content.text,
+      context: { version: 1, records: content.record ? [content.record] : [] },
+    })
+  ) {
+    Dialog.alert(
+      m(msg("Unable to add to chat")),
+      m(msg("Remove some context from the draft and try again.")),
+    );
+  }
 }
 
 export function useThreadDraftForThread(input: {
