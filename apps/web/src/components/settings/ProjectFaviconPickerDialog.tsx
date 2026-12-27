@@ -79,6 +79,7 @@ export function ProjectFaviconPickerDialog(props: {
     searchTerms: [match.name, match.path],
     title: match.name,
     description: match.path,
+    pathText: true,
     icon: (
       <ProjectFaviconThumbnail
         cwd={props.cwd}

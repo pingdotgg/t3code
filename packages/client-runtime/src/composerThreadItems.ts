@@ -41,6 +41,8 @@ export function matchComposerProjectItems(input: {
       id: `project:${project.environmentId}:${project.id}`,
       type: "path" as const,
       path: project.workspaceRoot,
+      /** The label is a title someone wrote, not a file or folder name. */
+      isProject: true as const,
       label: project.title,
       description: project.workspaceRoot,
     }));

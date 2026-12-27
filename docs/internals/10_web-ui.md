@@ -32,7 +32,9 @@ call site is readable without a `dir`. Code and monospace text stay left to righ
 
 - Set `dir="ltr"` on a path, file name, command or branch that is not monospace, in a field (a
   search over them too) or cut off on screen. Otherwise a right-to-left folder name moves the file
-  name in front of it.
+  name in front of it. In a list, show the path through `leftToRightPath` too: a slash between two
+  right-to-left names still joins them into one run. Native text has no `dir`, so on mobile that
+  function does both.
 - Set `dir="auto"` on cut-off text that people or agents write. The default is only a fallback
   there: on right-to-left text Safari draws its ellipsis over the first letters. A file name alone in
   a narrow spot, such as a tab, also uses `auto`, or its first word is what gets cut. A wrapped
