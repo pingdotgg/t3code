@@ -3754,6 +3754,8 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.guest-share.close"),
     commandId: CommandId,
     threadId: ThreadId,
+    /** The link the owner saw. A newer one on the thread stays open. */
+    shareId: Schema.optional(GuestShareId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-message.dismiss"),
