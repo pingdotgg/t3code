@@ -162,7 +162,7 @@ export const MountNotebookOutputFrame = Mount.make(
   {
     args: { html: Schema.String, title: Schema.String, theme: Schema.Literals(["dark", "light"]) },
   },
-  (node: HTMLIFrameElement, initial) =>
+  (node: HTMLIFrameElement, initial, changes) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const observer = new ResizeObserver(() => measure());
@@ -195,7 +195,19 @@ export const MountNotebookOutputFrame = Mount.make(
         };
       }),
       (stop) => Effect.sync(stop),
-    ).pipe(Effect.andThen(Effect.never)),
+    ).pipe(
+      // The frame stays while its cell shows: a new theme or output reloads it, as apps/web's srcDoc.
+      Effect.andThen(
+        Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            node.title = args.title;
+            const source = documentSource(args.html, args.theme, 1, true);
+            if (node.srcdoc !== source) node.srcdoc = source;
+          }),
+        ),
+      ),
+      Effect.andThen(Effect.never),
+    ),
 );
 
 export const EpubStyle = Schema.Struct({ css: Schema.String, media: Schema.String });
