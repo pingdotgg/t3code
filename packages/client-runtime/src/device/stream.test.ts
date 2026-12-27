@@ -614,15 +614,35 @@ describe("iOS key protocol", () => {
   });
 
   it("reads a new app's layout after the stream's ticket expired", async () => {
-    const { client, tap, expectPackets, openApp, expireTicket, onUnauthorized, renewAccess } =
-      await connectKeyboard(US_KEYS);
+    const {
+      client,
+      tap,
+      expectPackets,
+      openApp,
+      setKeys,
+      pid,
+      createAccess,
+      expireTicket,
+      onUnauthorized,
+      renewAccess,
+    } = await connectKeyboard(US_KEYS);
     try {
       expireTicket();
+      renewAccess.mockImplementationOnce(async () => ({
+        ...createAccess(),
+        httpBase: "https://relay.test",
+      }));
       openApp((lastPid += 1));
       tap("KeyA", "q");
       await expectPackets(["+14", "-14"]);
       expect(renewAccess).toHaveBeenCalledOnce();
       expect(onUnauthorized).not.toHaveBeenCalled();
+
+      // The new access can go over another connection, and the apps keep their layouts.
+      setKeys(FRENCH_KEYS);
+      openApp(pid);
+      tap("KeyA", "q");
+      await expectPackets(["+14", "-14"]);
 
       // Without new access, typing goes on with the layout it had.
       expireTicket();

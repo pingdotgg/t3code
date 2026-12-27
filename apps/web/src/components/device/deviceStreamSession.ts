@@ -84,6 +84,7 @@ export const deviceStreamSessionAtom = Atom.family((key: DeviceStreamKey) =>
     };
     const client = createDeviceStreamClient(
       {
+        environmentId: key.environmentId,
         platform: key.platform,
         deviceId: key.deviceId,
         access: key.access,

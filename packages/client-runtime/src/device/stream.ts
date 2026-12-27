@@ -125,6 +125,8 @@ export interface DeviceStreamEvents {
 }
 
 export interface DeviceStreamTarget {
+  /** Needed where one page can show devices of several environments. */
+  readonly environmentId?: string;
   readonly platform: DevicePlatform;
   readonly deviceId: string;
   readonly access: DeviceHubAccess;
@@ -1276,9 +1278,9 @@ export function createDeviceStreamClient(
       ),
     );
     if (request.signal.aborted) return;
-    // The device's own URL, because hosts can have the same device and process IDs.
+    // Hosts can have the same device and process IDs. Renewed access can have another URL.
     iosApp = Option.isSome(foreground)
-      ? `${access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
+      ? `${target.environmentId ?? target.access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
       : null;
     if (iosApp !== unconfirmedIosApp) unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
