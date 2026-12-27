@@ -17,7 +17,6 @@ import {
 import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
-  isFilePreviewEdited,
   isFilePreviewScrollRestored,
   isHtmlRenderSelectionScrolled,
   readFilePreviewScroll,
@@ -185,8 +184,8 @@ export function BrowserDocumentFrame(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
-  /** Standalone HTML may defer grant-only reloads after a user edit. */
-  readonly standaloneRenewal?: number | undefined;
+  /** Standalone HTML can offer a fresh grant without replacing a live document. */
+  readonly offerStandaloneReload?: boolean | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
   /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
@@ -219,7 +218,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : (
     <FileDocument
-      standaloneRenewal={props.standaloneRenewal}
+      offerStandaloneReload={props.offerStandaloneReload}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
@@ -229,7 +228,6 @@ export function BrowserDocumentFrame(props: {
 }
 
 interface FileDocumentRevision {
-  readonly documentKey: string;
   readonly key: string;
   readonly src: string;
 }
@@ -279,37 +277,27 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
-  readonly standaloneRenewal?: number | undefined;
+  readonly offerStandaloneReload?: boolean | undefined;
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
 }) {
   const gt = useGT();
-  const key =
-    props.standaloneRenewal === undefined
-      ? props.documentKey
-      : `${props.documentKey}:grant:${props.standaloneRenewal}`;
+  const [reload, setReload] = useState(0);
+  const key = `${props.documentKey}:reload:${reload}`;
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
-    shown: { key, documentKey: props.documentKey, src: props.src },
+    shown: { key, src: props.src },
     next: null,
   }));
-  const [edited, setEdited] = useState<FileDocumentRevision | null>(null);
-  // A different file revision, explicit refresh or reconnect always takes precedence.
-  const hold =
-    edited === frames.shown &&
-    props.standaloneRenewal !== undefined &&
-    frames.shown.documentKey === props.documentKey &&
-    frames.shown.key !== key;
-  const target = hold ? frames.shown.key : key;
-  if ((frames.next ?? frames.shown).key !== target) {
+  if ((frames.next ?? frames.shown).key !== key) {
     setFrames({
       shown: frames.shown,
-      next:
-        frames.shown.key === target
-          ? null
-          : { key: target, documentKey: props.documentKey, src: props.src },
+      next: frames.shown.key === key ? null : { key, src: props.src },
     });
   }
+  // The sandbox cannot reliably tell us whether this page contains unsaved input.
+  const canReload =
+    props.offerStandaloneReload && frames.shown.src !== props.src && frames.shown.key === key;
   const view = useOwnerWindow();
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
@@ -326,14 +314,6 @@ function FileDocument(props: {
       view.requestAnimationFrame(() => setFrames(showRevision(revision))),
     );
   const onFrameMessage = useEffectEvent((event: MessageEvent) => {
-    if (
-      props.standaloneRenewal !== undefined &&
-      event.source === shownFrame.current?.contentWindow &&
-      isFilePreviewEdited(event.data)
-    ) {
-      setEdited(frames.shown);
-      return;
-    }
     const position = readFilePreviewScroll(event.data);
     if (position !== undefined) {
       if (event.source === shownFrame.current?.contentWindow) {
@@ -395,14 +375,14 @@ function FileDocument(props: {
   );
   return (
     <>
-      {hold ? (
+      {canReload ? (
         <div
           role="status"
           className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
         >
-          {gt`Unsaved changes`}
-          <button type="button" className="underline" onClick={() => setEdited(null)}>
-            {gt`Reload`}
+          {gt`May be stale`}
+          <button type="button" className="underline" onClick={() => setReload((value) => value + 1)}>
+            {gt`Reload`} · {gt`Discard changes`}
           </button>
         </div>
       ) : null}

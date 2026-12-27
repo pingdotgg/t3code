@@ -42,7 +42,7 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_EDIT_SCRIPT, FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -118,41 +118,6 @@ describe("MCP app asset responses", () => {
 });
 
 describe("workspace page preview responses", () => {
-  it.effect("append the edit notice only to opted-in standalone HTML using the opened file", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-standalone-" });
-      const page = path.join(directory, "report.html");
-      const html = "<input>☃";
-      yield* fs.writeFileString(page, html);
-      const canonical = yield* fs.realPath(page);
-      const openAsset = Effect.gen(function* () {
-        const file = yield* openMediaFile(canonical);
-        if (!file) throw new Error("Expected an opened HTML file");
-        return { path: canonical, file, mimeType: "text/html", standalonePreview: true };
-      });
-      const response = HttpServerResponse.toWeb(yield* assetFileResponse(yield* openAsset));
-      const expected = html + FILE_PREVIEW_EDIT_SCRIPT;
-      const head = HttpServerResponse.toWeb(
-        yield* assetFileResponse(yield* openAsset, undefined, undefined, "HEAD"),
-      );
-      expect(head.headers.get("content-length")).toBe(response.headers.get("content-length"));
-      expect(yield* Effect.promise(() => head.text())).toBe("");
-      expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect(response.headers.get("content-length")).toBe(
-        String(new TextEncoder().encode(expected).length),
-      );
-      expect(yield* Effect.promise(() => response.text())).toBe(expected);
-      for (const other of [{ standalonePreview: false }, { download: true }]) {
-        const raw = HttpServerResponse.toWeb(
-          yield* assetFileResponse({ ...(yield* openAsset), ...other }),
-        );
-        expect(yield* Effect.promise(() => raw.text())).toBe(html);
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
-  );
-
   it.effect("append the scroll script only to inline HTML previews", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

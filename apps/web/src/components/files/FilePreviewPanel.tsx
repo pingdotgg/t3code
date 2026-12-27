@@ -117,7 +117,6 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
-import { FILE_PREVIEW_EDIT_PARAM } from "@t3tools/shared/htmlRender";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { LargeTextPreview } from "./LargeTextPreview";
 import { PreviewImage } from "./PreviewImage";
@@ -449,14 +448,11 @@ export function WorkspaceBrowserPreview(props: {
   }
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
   const renewal = standaloneHtml ? "" : frame?.renewAt;
-  const editNotice = standaloneHtml
-    ? `${revisionSuffix || url?.includes("?") ? "&" : "?"}${FILE_PREVIEW_EDIT_PARAM}`
-    : "";
   return (
     <BrowserDocumentFrame
-      src={`${url}${revisionSuffix}${editNotice}`}
+      src={`${url}${revisionSuffix}`}
       documentKey={`${documentId}:${revision}${pdf ? "" : `:${renewal}:${frame?.reconnects}`}`}
-      standaloneRenewal={standaloneHtml ? frame?.renewAt : undefined}
+      offerStandaloneReload={standaloneHtml && !grantEnding && !assetUrl.waiting}
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}

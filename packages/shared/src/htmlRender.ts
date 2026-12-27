@@ -658,32 +658,6 @@ export function readFilePreviewScroll(data: unknown): FilePreviewScroll | undefi
     : undefined;
 }
 
-const FILE_PREVIEW_EDITED_METHOD = "t3/notifications/file-preview-edited";
-
-export const FILE_PREVIEW_EDIT_PARAM = "t3-file-edit-notice";
-
-// Only exact-file HTML previews request this helper. Never copy form values to the host.
-export const FILE_PREVIEW_EDIT_SCRIPT = `<script>(() => {
-  if (window.parent === window) return;
-  const edited = (event) => {
-    if (!event.isTrusted) return;
-    window.removeEventListener("input", edited, true);
-    window.removeEventListener("change", edited, true);
-    window.parent.postMessage({ jsonrpc: "2.0", method: "${FILE_PREVIEW_EDITED_METHOD}" }, "*");
-  };
-  window.addEventListener("input", edited, true);
-  window.addEventListener("change", edited, true);
-})();</script>`;
-
-export function isFilePreviewEdited(data: unknown): boolean {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    (data as Record<string, unknown>).jsonrpc === "2.0" &&
-    (data as Record<string, unknown>).method === FILE_PREVIEW_EDITED_METHOD
-  );
-}
-
 export function isFilePreviewScrollRestored(data: unknown): boolean {
   return (
     typeof data === "object" &&

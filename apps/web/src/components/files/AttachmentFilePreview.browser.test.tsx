@@ -1459,7 +1459,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   }
 });
 
-it.each(["edited", "untouched"] as const)("renews an %s standalone HTML preview", async (state) => {
+it.each(["reload", "refresh"] as const)("keeps standalone HTML until explicit %s", async (action) => {
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
   const preview = (mutation: string, refreshRevision = 0) => (
     <WorkspaceBrowserPreview
@@ -1486,29 +1486,29 @@ it.each(["edited", "untouched"] as const)("renews an %s standalone HTML preview"
   await using screen = await render(preview("first"));
   const opened = screen.container.querySelector("iframe");
   expect(opened).not.toBeNull();
-  const edit = (source: Window | null) =>
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        source,
-        data: { jsonrpc: "2.0", method: "t3/notifications/file-preview-edited" },
-      }),
-    );
-  await act(() => {
-    edit(state === "edited" ? (opened?.contentWindow ?? null) : window);
-  });
   grant("renewed", 90);
   await screen.rerender(preview("second"));
   await act(() => vi.advanceTimersByTime(59 * 60_000));
-  if (state === "untouched") {
-    expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);
-    return;
-  }
   expect(screen.container.querySelector("iframe")).toBe(opened);
   expect(opened?.getAttribute("src")).toMatch(/^data:text\/html,original/);
-  expect(screen.container.querySelector('[role="status"]')).not.toBeNull();
 
-  await screen.rerender(preview("second", 1));
-  expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,renewed/);
+  expect(screen.container.querySelector('[role="status"] button')).not.toBeNull();
+  await act(() => vi.advanceTimersByTime(30 * 60_000));
+  expect(screen.container.querySelector('[role="status"] button')).toBeNull();
+  expect(screen.container.querySelector("iframe")).toBe(opened);
+  grant("latest", 150);
+  await screen.rerender(preview("third"));
+  expect(screen.container.querySelector("iframe")).toBe(opened);
+  const reload = screen.container.querySelector<HTMLButtonElement>('[role="status"] button');
+  expect(reload).not.toBeNull();
+  if (action === "reload") {
+    if (!reload) throw new Error("Missing standalone reload action");
+    await act(() => reload.click());
+  } else {
+    await screen.rerender(preview("third", 1));
+  }
+  expect(screen.container.querySelector("iframe")?.src).toMatch(/^data:text\/html,latest/);
+  expect(screen.container.querySelector('[role="status"]')).toBeNull();
 });
 
 it.each(["draft", "thread"] as const)(
