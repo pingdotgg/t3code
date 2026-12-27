@@ -10,7 +10,12 @@ const unpatchedFs = () =>
 // A bind mount has the folder's own device number, and deleting would empty the folder it shows.
 function refuseMountPoints(fs: typeof NodeFS, targetPath: string) {
   const mounts = "/proc/self/mountinfo";
-  if (!fs.existsSync(mounts)) return;
+  if (!fs.existsSync(mounts)) {
+    // Only Linux lists its mounts. Elsewhere the device number shows a mounted volume.
+    if (fs.lstatSync(targetPath).dev !== fs.lstatSync(NodePath.dirname(targetPath)).dev)
+      throw new Error(`'${targetPath}' is on another filesystem`);
+    return;
+  }
   const real = fs.realpathSync(targetPath);
   const root = `${real}/`;
   for (const line of fs.readFileSync(mounts, "utf8").split("\n")) {
@@ -158,34 +163,37 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   const asides: string[] = [];
   const plans: Array<{
     readonly folder: string;
-    readonly names: ReadonlyArray<string>;
-    readonly inPlace: ReadonlyArray<string>;
     /** What the next cleanup recognizes a cut-short delete by, so it goes last. */
     readonly aside: string | undefined;
+    /** Set when the disk was full: all the folder's names, and those that did not move. */
+    readonly full?: { readonly names: ReadonlyArray<string>; readonly rest: ReadonlyArray<string> };
   }> = [];
   const moved: Array<{ readonly from: string; readonly to: string }> = [];
   const links: string[] = [];
   // What marks a folder as deletable stays in place until everything else is gone.
   const tags = new Map<string, number>();
+  const isTag = (path: string) => {
+    const stat = fs.lstatSync(path);
+    if (NodePath.basename(path) !== "CACHEDIR.TAG" || !stat.isFile()) return false;
+    tags.set(path, stat.mtimeMs);
+    return true;
+  };
   const move = (from: string, to: string) => {
     fs.renameSync(from, to);
     moved.push({ from, to });
   };
-  const refuseRepository = (directory: string, entries: ReadonlyArray<string>) => {
-    const names = new Set(entries.map((name) => name.toLowerCase()));
+  const refuseRepository = (directory: string, names: ReadonlySet<string>) => {
     if (names.has(".git") || ["head", "objects", "refs"].every((name) => names.has(name)))
       throw new Error(`'${directory}' is a Git repository`);
   };
   // `dev` is set for what is deleted in place: that must not stop partway, so whatever would
   // refuse to be deleted refuses here.
-  const inspect = (directory: string, dev?: number, only?: ReadonlySet<string>) => {
-    const entries = fs
-      .readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => only === undefined || only.has(entry.name));
-    refuseRepository(
-      directory,
-      entries.map((entry) => entry.name),
-    );
+  const inspect = (
+    directory: string,
+    dev?: number,
+    entries = fs.readdirSync(directory, { withFileTypes: true }),
+  ) => {
+    refuseRepository(directory, new Set(entries.map((entry) => entry.name.toLowerCase())));
     if (dev !== undefined) {
       refuseProtected(fs, directory, dev);
       if (entries.length > 0) fs.accessSync(directory, fs.constants.W_OK | fs.constants.X_OK);
@@ -199,63 +207,61 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   };
   try {
     for (const folder of folders) {
-      const stat = fs.lstatSync(folder);
       // A folder swapped for a link since it was measured leads somewhere else.
-      if (!stat.isDirectory() || fs.realpathSync(folder) !== folder)
+      if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== folder)
         throw new Error(`'${folder}' is not a folder in this worktree`);
-      // Only Linux lists its mounts. Elsewhere the device number shows a mounted volume.
-      if (stat.dev !== fs.lstatSync(NodePath.dirname(folder)).dev)
-        throw new Error(`'${folder}' is on another filesystem`);
-      refuseMountPoints(fs, folder);
       const names = fs.readdirSync(folder);
-      // Sorted, so records of a finished install, such as `.package-lock.json`, go first.
-      const waiting = names
-        .filter((name) => {
-          const path = NodePath.join(folder, name);
-          const entry = fs.lstatSync(path);
-          if (name !== "CACHEDIR.TAG" || !entry.isFile()) return true;
-          tags.set(path, entry.mtimeMs);
-          return false;
-        })
-        .sort();
       let aside: string | undefined;
+      let staged = 0;
       try {
         aside = fs.mkdtempSync(NodePath.join(folder, ".removing-"));
         asides.push(aside);
-        while (waiting.length > 0) {
-          move(NodePath.join(folder, waiting[0]!), NodePath.join(aside, waiting[0]!));
-          waiting.shift();
+        for (const name of names) {
+          const from = NodePath.join(folder, name);
+          if (!isTag(from)) move(from, NodePath.join(aside, name));
+          staged++;
         }
+        plans.push({ folder, aside });
       } catch (cause) {
         if ((cause as NodeJS.ErrnoException).code !== "ENOSPC") throw cause;
+        // Sorted, so records of a finished install, such as `.package-lock.json`, go first.
+        const rest = names
+          .slice(staged)
+          .filter((name) => !isTag(NodePath.join(folder, name)))
+          .sort();
         // Renaming one entry needs no new folder. The rest stay: in a large folder, renaming them
         // all can run out of space too.
-        if (aside === undefined && waiting.length > 0) {
+        if (aside === undefined && rest.length > 0) {
           const suffix = process.getBuiltinModule("node:crypto").randomBytes(3).toString("hex");
           const marker = NodePath.join(folder, `.removing-${suffix}`);
           try {
-            move(NodePath.join(folder, waiting[0]!), marker);
-            waiting.shift();
+            move(NodePath.join(folder, rest[0]!), marker);
+            rest.shift();
             aside = marker;
           } catch (markerCause) {
             // Freeing the disk matters more than marking the folder.
             if ((markerCause as NodeJS.ErrnoException).code !== "ENOSPC") throw markerCause;
           }
         }
+        plans.push({ folder, aside, full: { names, rest } });
       }
-      plans.push({ folder, names, inPlace: waiting, aside });
     }
     // The last look before anything is deleted: a clone made since the folders were measured.
-    for (const { folder, names, inPlace, aside } of plans) {
-      if (inPlace.length === 0 && asides.includes(aside!)) {
+    for (const { folder, aside, full } of plans) {
+      if (full === undefined) {
         inspect(aside!);
         continue;
       }
-      refuseRepository(folder, names);
+      refuseMountPoints(fs, folder);
+      refuseRepository(folder, new Set(full.names.map((name) => name.toLowerCase())));
       fs.accessSync(NodePath.dirname(folder), fs.constants.W_OK | fs.constants.X_OK);
-      const only = new Set([...inPlace, "CACHEDIR.TAG"]);
-      if (aside !== undefined) only.add(NodePath.basename(aside));
-      inspect(folder, fs.lstatSync(folder).dev, only);
+      const deleted = new Set([...full.rest, "CACHEDIR.TAG"]);
+      if (aside !== undefined) deleted.add(NodePath.basename(aside));
+      inspect(
+        folder,
+        fs.lstatSync(folder).dev,
+        fs.readdirSync(folder, { withFileTypes: true }).filter((entry) => deleted.has(entry.name)),
+      );
     }
   } catch (cause) {
     // Something may have written the same name again. That one is newer, so the old one stays aside.
@@ -266,8 +272,8 @@ export function removeRebuildableFolders(folders: ReadonlyArray<string>) {
   }
   // See removeWorktreeContents: moved junctions point nowhere, and rmSync can stop at them.
   for (const link of links) fs.unlinkSync(link);
-  for (const { folder, inPlace, aside } of plans) {
-    const targets = inPlace.map((name) => NodePath.join(folder, name));
+  for (const { folder, aside, full } of plans) {
+    const targets = (full?.rest ?? []).map((name) => NodePath.join(folder, name));
     if (aside !== undefined) targets.push(aside);
     for (const target of targets) {
       fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
