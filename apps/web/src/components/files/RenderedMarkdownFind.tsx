@@ -18,6 +18,7 @@ import { MarkdownFindContext } from "~/components/chat/markdownFindContext";
 import { formatThreadFindCount } from "~/components/chat/threadFind";
 import {
   collectFindRuns,
+  findMatchRect,
   type FindRun,
   findRunRange,
   revealFolded,
@@ -104,31 +105,24 @@ function indexRowMatches(row: Element, query: string): RowMatches {
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
-function firstMatchBelow(matches: RowMatches, top: number): number {
+function firstMatchBelow(row: Element, matches: RowMatches, top: number): number {
   const count = matches.offsets.length;
-  const isBelow = (index: number) =>
-    (matchRange(matches, index)?.getBoundingClientRect().bottom ?? 0) > top;
+  const isBelow = (index: number) => {
+    const range = matchRange(matches, index);
+    return range !== null && findMatchRect(range, row).bottom > top;
+  };
   if (count <= MAX_SCANNED_FOR_VIEW) {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
   }
-  // A hidden match, such as one in a diagram's searchable source, has an empty box out of order.
-  const firstShown = (index: number, end: number): [number, DOMRect | null] => {
-    for (; index < end; index++) {
-      const rect = matchRange(matches, index)?.getBoundingClientRect();
-      if (rect?.height) return [index, rect];
-    }
-    return [end, null];
-  };
   let low = 0;
   let high = count;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    const [probe, rect] = firstShown(mid, high);
-    if (!rect || rect.bottom > top) high = mid;
-    else low = probe + 1;
+    if (isBelow(mid)) high = mid;
+    else low = mid + 1;
   }
-  return firstShown(low, count)[0];
+  return low;
 }
 
 // File searches in the same window share registrations but remove only their own ranges.
@@ -205,9 +199,11 @@ export function RenderedMarkdownFind(props: {
     setSearch({ ...search, indexed: null, measured: new Map() });
   }
   const { open, query } = find;
+  const hasQuery = query.trim().length > 0;
   const loading = props.loading === true;
-  const searching = open && query.length > 0 && !loading;
+  const searching = open && hasQuery && !loading;
   const indexes = props.rowText !== undefined;
+  const searchComplete = indexes ? search.indexed !== null : search.measured.size >= rowCount;
   const findBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocus = useRef<Element | null>(null);
@@ -216,7 +212,11 @@ export function RenderedMarkdownFind(props: {
   const controller = useRef<{ sync: () => void; firstInView: () => FindMatch } | null>(null);
   // The list's jump to a row outside the DOM, while it is in progress.
   const jump = useRef<Promise<void> | null>(null);
-  const latest = useEffectEvent(() => ({ active: search.active, showRow: props.showRow }));
+  const latest = useEffectEvent(() => ({
+    active: search.active,
+    complete: searchComplete,
+    showRow: props.showRow,
+  }));
   const readRowText = useEffectEvent((row: number) => props.rowText?.(row) ?? "");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paints CSS Highlight ranges for the query over the mounted rows, follows their DOM mutations, and scrolls the list to the active match.
@@ -243,7 +243,7 @@ export function RenderedMarkdownFind(props: {
       rows.delete(row);
     };
     const sync = () => {
-      const { active: match, showRow } = latest();
+      const { active: match, complete, showRow } = latest();
       const row = match
         ? surface.querySelector<HTMLElement>(`[data-markdown-find-row="${match.row}"]`)
         : null;
@@ -258,9 +258,13 @@ export function RenderedMarkdownFind(props: {
           highlights?.active.add(range);
         }
       }
+      if (!match) {
+        if (complete) pendingReveal.current = false;
+        return;
+      }
       // The list finishes one jump before the next reveal, so an old jump cannot move the view
       // after it. When the jump ends, this runs again for the match that is active by then.
-      if (!match || !pendingReveal.current || jump.current) return;
+      if (!pendingReveal.current || jump.current) return;
       if (!row) {
         if (requestedRow === match.row) return;
         requestedRow = match.row;
@@ -287,7 +291,7 @@ export function RenderedMarkdownFind(props: {
         last = rowIndex(row);
         if (row.getBoundingClientRect().bottom <= top) continue;
         const matches = rows.get(row)!;
-        const occurrence = firstMatchBelow(matches, top);
+        const occurrence = firstMatchBelow(row, matches, top);
         if (occurrence < matches.offsets.length) return { row: last, occurrence };
       }
       return { row: last + 1, occurrence: 0 };
@@ -395,8 +399,9 @@ export function RenderedMarkdownFind(props: {
   useEffect(() => {
     controller.current?.sync();
   }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The controller reads the active match itself; these say when it changed or was stepped to again.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The controller reads the active match itself; these say when it changed, completed, or was stepped to again.
     search.active,
+    searchComplete,
     search.revealId,
   ]);
 
@@ -524,7 +529,7 @@ export function RenderedMarkdownFind(props: {
               value={query}
               onChange={(event) => {
                 const next = event.target.value;
-                pendingReveal.current = true;
+                pendingReveal.current = next.trim().length > 0;
                 setFind((current) => ({ ...current, query: next }));
                 setSearch(EMPTY_FIND_SEARCH);
               }}
@@ -542,7 +547,7 @@ export function RenderedMarkdownFind(props: {
               }}
             />
             <InputGroupAddon align="inline-end" inset="pill">
-              {query ? (
+              {hasQuery ? (
                 <span
                   role="status"
                   className={cn(

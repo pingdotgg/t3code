@@ -13,6 +13,7 @@ import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
+import { markdownWithWholeDisplayMath, mayContainMath } from "@t3tools/shared/markdownDisplayMath";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
@@ -511,6 +512,7 @@ interface MarkdownHtml {
 }
 
 function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
+  const source = options.texDelimiters ? markdownWithWholeDisplayMath(markdown, false) : markdown;
   return {
     markdown,
     options,
@@ -518,7 +520,7 @@ function markdownHtml(markdown: string, options: RenderOptions): MarkdownHtml {
     render: (respell, escapeHtml) =>
       decoder.decode(
         renderToHtml(
-          respell ? respell(markdown) : markdown,
+          respell ? respell(source) : source,
           { ...options, ...(escapeHtml && { escapeHtml }), sourcePositions: true },
           markdown,
         ),
@@ -1420,6 +1422,8 @@ function populateMathSearchText(walk: Walk): void {
   normalizeMathSearchText(targets, walk);
 }
 
+const SVG_POSITION = /<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g;
+
 /** Search text for all of a file's math at once, by `positionKey`: it takes a parse of the file. */
 function documentMathSearchTexts(
   html: string,
@@ -1427,7 +1431,7 @@ function documentMathSearchTexts(
   offsetOf: (byte: number) => number,
 ): ReadonlyMap<string, string> {
   const targets = new Map<string, MathSearchTarget>();
-  for (const match of html.matchAll(/<svg [^>]*?data-sourcepos="(\d+)-(\d+)"/g)) {
+  for (const match of html.matchAll(SVG_POSITION)) {
     const start = offsetOf(Number(match[1]));
     const end = offsetOf(Number(match[2]));
     const raw = walk.source.slice(start, end);
@@ -2270,9 +2274,27 @@ export function markdownTree(
   });
 }
 
+// Raw HTML can hide a formula in an open quote or comment, or write its own `<svg>`.
+const RAW_HTML = /<[a-z/!?]/i;
+// `parseHtml` turns formulas in a file link's label back into text.
+const DOLLAR_LINK = /<a [^>]*?href="[^"]*(?:\$|%24)/;
+
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)) return [];
+  // Most drafts hold none of these, and one scan settles that.
+  if (!/[$\\`~]/.test(text)) return [];
+  // Words also reads a `$` formula across a line that ends in a backslash.
+  if (!mayContainMath(text) && !(text.includes("$") && /\\[\r\n]/.test(text))) return [];
+  const rendered = markdownHtml(text, { math: true, texDelimiters: true });
+  const html = rendered.render();
+  if (!html.includes("<svg")) return [];
+  // The composer asks on every key press, and most of the HTML is glyph paths.
+  if (!RAW_HTML.test(text) && !DOLLAR_LINK.test(html)) {
+    return Array.from(html.matchAll(SVG_POSITION), (match) => ({
+      start: rendered.offsetOf(Number(match[1])),
+      end: rendered.offsetOf(Number(match[2])),
+    }));
+  }
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
@@ -2286,7 +2308,16 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       visit(child);
     }
   };
-  visit(parse(text, { math: true, texDelimiters: true }));
+  visit(
+    parseHtml(
+      {
+        ...rendered,
+        render: (respell, escapeHtml) =>
+          respell || escapeHtml ? rendered.render(respell, escapeHtml) : html,
+      },
+      (part) => part,
+    ),
+  );
   return ranges;
 }
 

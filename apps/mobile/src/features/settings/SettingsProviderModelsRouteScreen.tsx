@@ -142,7 +142,7 @@ function ProviderModels(props: {
   if (provider === null) {
     return (
       <ModelsNotice
-        title={gt`This provider instance is no longer available on this device.`}
+        title={gt`This provider is no longer available on this device.`}
         description=""
       />
     );
@@ -226,7 +226,7 @@ function ProviderModels(props: {
           customModels={lists.customModels}
           onSave={saveCustomModels}
           onRemoved={(slug) => {
-            const patch = forgetModelPatch(instanceId, lists, locks, slug);
+            const patch = forgetModelPatch(settings, providers, instanceId, lists, locks, slug);
             if (patch !== null) void write(patch);
           }}
           onClose={() => setEditing(null)}
