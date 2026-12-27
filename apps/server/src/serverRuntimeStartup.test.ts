@@ -879,9 +879,7 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             hasWorkingTreeChanges: cwd === "/dirty",
           });
         }),
-      readConfigValue: (_, key) =>
-        Effect.succeed(key.endsWith(".remote") ? "origin" : "refs/heads/main"),
-      fetchRefCommit: () => Effect.succeed({ commitSha: "tip" }),
+      prepareFastForward: () => Effect.succeed({ commitSha: "tip", recurseSubmodules: false }),
       resolveCommit: () => Effect.succeed({ commitSha: "tip" }),
       fastForward: (cwd) =>
         Effect.sync(() => {

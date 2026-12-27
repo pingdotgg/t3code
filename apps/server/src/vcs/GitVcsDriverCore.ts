@@ -64,7 +64,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
-import { gitBool } from "./checkpointCaptureIndex.ts";
+import { gitBool, lastConfigValue } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
@@ -11633,9 +11633,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { commitSha };
   });
 
-  const fetchRefCommit: GitVcsDriver.GitVcsDriver["Service"]["fetchRefCommit"] = Effect.fn(
-    "GitVcsDriver.fetchRefCommit",
-  )(function* (input) {
+  const fetchRefCommit = Effect.fn("GitVcsDriver.fetchRefCommit")(function* (
+    input: GitVcsDriver.GitFetchRefInput,
+    pull?: { readonly exclusions: string[]; readonly recurseSubmodules: boolean },
+  ) {
     const remoteName = input.remoteName ?? (yield* resolvePrimaryRemoteName(input.cwd));
     // A private ref, not a branch (it may be checked out elsewhere) and not FETCH_HEAD (any
     // other fetch in this worktree can replace it before it is read).
@@ -11655,9 +11656,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "--quiet",
           "--no-tags",
           "--no-write-fetch-head",
+          ...(pull?.recurseSubmodules ? ["--recurse-submodules=yes"] : []),
           "--",
           remoteName,
           `+${input.ref}:${fetchedRef}`,
+          ...(pull?.exclusions ?? []),
         ],
         {
           ...((yield* GitVcsDriver.BackgroundGitWork)
@@ -11668,6 +11671,85 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return yield* resolveCommit({ cwd: input.cwd, revision: fetchedRef });
     }).pipe(Effect.ensuring(dropFetchedRef));
+  });
+
+  const prefetchCheckoutBlobs = Effect.fn("GitVcsDriver.prefetchCheckoutBlobs")(
+    function* (cwd: string, commit: string) {
+      // A two-tree dry run fetches the blobs Git would check out, respecting sparse patterns.
+      // Even a dry run locks its index, so use a copy while waiting for the promisor.
+      const index = yield* runGitStdout("GitVcsDriver.prefetchCheckoutBlobs.index", cwd, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "index",
+      ]);
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-auto-pull-" });
+      const copy = path.join(directory, "index");
+      yield* copyIndexFile(index.replace(/\n$/, ""), copy);
+      yield* executeGit(
+        "GitVcsDriver.prefetchCheckoutBlobs.readTree",
+        cwd,
+        ["read-tree", "--dry-run", "-m", "-u", "HEAD", commit],
+        { env: { ...(yield* upstreamRefreshEnvironment), GIT_INDEX_FILE: copy } },
+      );
+    },
+    Effect.scoped,
+    (effect, cwd) =>
+      effect.pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "GitVcsDriver.prefetchCheckoutBlobs",
+                command: "copy index",
+                cwd,
+                detail: "Failed to prepare a private index for the automatic pull.",
+                cause,
+              }),
+            ),
+        }),
+      ),
+  );
+
+  const prepareFastForward: GitVcsDriver.GitVcsDriver["Service"]["prepareFastForward"] = Effect.fn(
+    "GitVcsDriver.prepareFastForward",
+  )(function* (cwd, branch) {
+    const config = yield* runGitStdoutWithOptions(
+      "GitVcsDriver.prepareFastForward.config",
+      cwd,
+      [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^(branch\\..+\\.(remote|merge)|remote\\..+\\.(fetch|promisor|partialclonefilter)|extensions\\.partialclone|submodule\\.recurse)$",
+      ],
+      { env: { GIT_CONFIG: undefined } },
+    );
+    const remoteName = lastConfigValue(config, `branch.${branch}.remote`);
+    const ref = lastConfigValue(config, `branch.${branch}.merge`);
+    if (!remoteName || !ref) return null;
+    // Explicit refspecs otherwise bypass exclusions in remote.<name>.fetch.
+    const prefix = `remote.${remoteName}.fetch\n`;
+    const records = config.split("\0");
+    const exclusions = records
+      .filter((r) => r.startsWith(prefix + "^"))
+      .map((r) => r.slice(prefix.length));
+    const recurse = lastConfigValue(config, "submodule.recurse");
+    const recurseSubmodules = recurse !== undefined && gitBool(recurse);
+    const { commitSha } = yield* fetchRefCommit(
+      { cwd, remoteName, ref },
+      { exclusions, recurseSubmodules },
+    );
+    // A full clone can still have a blob-filtered submodule.
+    if (
+      recurseSubmodules ||
+      records.some((r) =>
+        /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))(\n|$)/.test(r),
+      )
+    ) {
+      yield* prefetchCheckoutBlobs(cwd, commitSha);
+    }
+    return { commitSha, recurseSubmodules };
   });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
@@ -12769,20 +12851,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
     }),
-    fastForward: Effect.fn("GitVcsDriver.fastForward")(function* (cwd, commit) {
+    prepareFastForward,
+    fastForward: Effect.fn("GitVcsDriver.fastForward")(function* (cwd, target) {
       // A slow checkout (e.g. LFS smudge) must finish once it starts writing files.
       yield* withListRefsInvalidation(
         cwd,
         executeGit(
           "GitVcsDriver.fastForward.merge",
           cwd,
-          ["merge", "--ff-only", "--no-stat", "--", commit],
+          ["merge", "--ff-only", "--no-stat", "--", target.commitSha],
           {
             timeoutMs: null,
             appendTruncationMarker: true,
+            env: { GIT_NO_LAZY_FETCH: "1" },
           },
         ),
       );
+      if (target.recurseSubmodules) {
+        yield* executeGit(
+          "GitVcsDriver.fastForward.submodules",
+          cwd,
+          ["submodule", "update", "--recursive", "--checkout", "--no-fetch"],
+          {
+            timeoutMs: null,
+            appendTruncationMarker: true,
+            env: { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+          },
+        );
+      }
     }),
     readRangeContext,
     getReviewBranchCommits,

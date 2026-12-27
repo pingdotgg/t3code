@@ -1551,6 +1551,84 @@ describe("pullCurrentBranch", () => {
     };
   });
 
+  it.effect(
+    "automatic pulls honor fetch exclusions even when the tracking ref already matches",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        yield* git(cwd, ["fetch", "origin"]);
+        assert.equal(yield* git(cwd, ["rev-parse", "@{upstream}"]), remoteHead);
+        yield* git(cwd, ["config", "--add", "remote.origin.fetch", "^refs/heads/" + initialBranch]);
+        yield* Effect.flip(driver.prepareFastForward(cwd, initialBranch));
+        assert.notEqual(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "automatic pulls can check out a partial clone offline without locking its index during fetch",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        const { remote, initialBranch, remoteHead } = yield* cloneBehindRemote;
+        const cwd = yield* makeTmpDir();
+        yield* git(remote, ["--git-dir", ".", "config", "uploadpack.allowFilter", "true"]);
+        yield* git(cwd, [
+          "clone",
+          "--filter=blob:none",
+          "--no-checkout",
+          NodeURL.pathToFileURL(remote).href,
+          ".",
+        ]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        assert.include(
+          yield* git(cwd, ["rev-list", "--objects", "--missing=print", "HEAD..@{upstream}"]),
+          "?",
+        );
+        const lock = NodePath.join(cwd, ".git", "index.lock");
+        yield* fs.writeFileString(lock, "busy");
+        const target = yield* driver.prepareFastForward(cwd, initialBranch);
+        assert.isNotNull(target);
+        yield* fs.remove(lock);
+        yield* fs.remove(remote, { recursive: true });
+        yield* driver.fastForward(cwd, target);
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "remote\n");
+      }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
+  );
+
+  it.effect("recursive automatic pulls fetch the new submodule commit before checkout", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* makeTmpDir();
+      const remote = yield* makeTmpDir();
+      const dep = yield* makeTmpDir();
+      yield* initRepoWithCommit(dep);
+      const { initialBranch } = yield* initRepoWithCommit(remote);
+      yield* git(remote, ["submodule", "add", NodeURL.pathToFileURL(dep).href, "lib"]);
+      yield* git(remote, ["commit", "-m", "Add lib"]);
+      yield* git(dep, ["config", "uploadpack.allowFilter", "true"]);
+      yield* git(cwd, ["clone", remote, "."]);
+      yield* git(cwd, ["submodule", "update", "--init", "--filter=blob:none"]);
+      yield* git(cwd, ["config", "submodule.recurse", "true"]);
+      yield* git(cwd, ["config", "fetch.recurseSubmodules", "false"]);
+      yield* writeTextFile(dep, "README.md", "updated");
+      yield* git(dep, ["commit", "-am", "Update lib"]);
+      yield* git(NodePath.join(remote, "lib"), ["pull", "--ff-only"]);
+      yield* git(remote, ["commit", "-am", "Bump lib"]);
+      yield* git(cwd, ["fetch", "origin"]);
+      const target = yield* driver.prepareFastForward(cwd, initialBranch);
+      assert.isNotNull(target);
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "# test\n");
+      yield* fs.remove(dep, { recursive: true });
+      yield* driver.fastForward(cwd, target);
+      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "lib", "README.md")), "updated");
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+    }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
+  );
+
   it.effect("resolves a status waiter when Pull claims its queued fetch", () =>
     Effect.scoped(
       Effect.gen(function* () {

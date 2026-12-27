@@ -922,13 +922,13 @@ describe("VcsStatusBroadcaster", () => {
       const edit = path.join(cwd, "local.txt");
       const driverLayerGated = Layer.succeed(GitVcsDriver.GitVcsDriver, {
         ...driver,
-        fetchRefCommit: (input) =>
+        prepareFastForward: (root, branch) =>
           // A parent project's turn needs every tracked checkout, even during a slow fetch.
           withTurnStartLeases(
             [fixture, cwd],
             editDuringFetch ? fs.writeFileString(edit, "mine").pipe(Effect.orDie) : Effect.void,
-          ).pipe(Effect.andThen(driver.fetchRefCommit(input))),
-        fastForward: (pullCwd, commit) =>
+          ).pipe(Effect.andThen(driver.prepareFastForward(root, branch))),
+        fastForward: (pullCwd, target) =>
           Effect.gen(function* () {
             // Model Git holding the index lock during a fast-forward checkout.
             yield* Effect.acquireUseRelease(
@@ -939,7 +939,7 @@ describe("VcsStatusBroadcaster", () => {
                 ),
               () => fs.remove(indexLock).pipe(Effect.orDie),
             ).pipe(Effect.orDie);
-            yield* driver.fastForward(pullCwd, commit);
+            yield* driver.fastForward(pullCwd, target);
           }),
         pullCurrentBranch: (pullCwd) =>
           Effect.suspend(() => {

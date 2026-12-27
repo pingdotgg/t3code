@@ -503,14 +503,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         if (typeof before === "string") return before;
 
         // Status may have used stale refs. Fetch without holding up turn starts or writing FETCH_HEAD.
-        const [remoteName, ref] = yield* Effect.all([
-          git.readConfigValue(cwd, `branch.${expectedBranch}.remote`),
-          git.readConfigValue(cwd, `branch.${expectedBranch}.merge`),
-        ]);
-        if (!remoteName || !ref) return "checkout-changed" as const;
-        const { commitSha } = yield* git
-          .fetchRefCommit({ cwd, remoteName, ref })
+        const target = yield* git
+          .prepareFastForward(cwd, expectedBranch)
           .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
+        if (!target) return "checkout-changed" as const;
 
         return yield* withCheckoutLease(
           repository.rootPath,
@@ -520,10 +516,11 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
             if (
               current.headSha !== before.headSha ||
               current.upstreamRef !== before.upstreamRef ||
-              (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !== commitSha
+              (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !==
+                target.commitSha
             )
               return "checkout-changed" as const;
-            yield* git.fastForward(cwd, commitSha);
+            yield* git.fastForward(cwd, target);
             return {
               status: "pulled" as const,
               refName: expectedBranch,
