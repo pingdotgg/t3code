@@ -179,6 +179,7 @@ describe("iOS key protocol", () => {
     const pid = (lastPid += 1);
     let foregroundPid = pid;
     const packets: Uint8Array[] = [];
+    let packetSent = () => {};
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
       opened = resolve;
@@ -193,6 +194,7 @@ describe("iOS key protocol", () => {
       }
       send(packet: Uint8Array) {
         packets.push(packet);
+        packetSent();
       }
       close() {}
     }
@@ -219,9 +221,10 @@ describe("iOS key protocol", () => {
         url.pathname === "/keyboard-layout" && url.searchParams.get("device") === "keypad-device";
       if (!isForeground && !isLayout) return new Response("frame");
       if (url.searchParams.get("wsTicket") !== ticket) return new Response(null, { status: 401 });
-      if (isForeground) return Response.json({ pid: foregroundPid });
-      await layoutAsked;
-      return Response.json(keys);
+      if (!isForeground) await layoutAsked;
+      const answer = isForeground ? { pid: foregroundPid } : keys;
+      // Reading a real body takes timers, which these tests move by hand.
+      return { status: 200, json: async () => answer };
     });
     const client = createDeviceStreamClient(
       {
@@ -283,6 +286,16 @@ describe("iOS key protocol", () => {
         const { type, usage } = JSON.parse(new TextDecoder().decode(packet.subarray(1)));
         return `${type === "down" ? "+" : "-"}${usage.toString(16)}`;
       });
+    /** Waits for the packets that a layout lookup holds back. */
+    const expectPackets = async (expected: ReadonlyArray<string>) => {
+      await new Promise<void>((resolve) => {
+        packetSent = () => {
+          if (packets.length >= expected.length) resolve();
+        };
+        packetSent();
+      });
+      expect(readPackets()).toEqual(expected);
+    };
     const tap = (code: string, character: string, held?: ReadonlyArray<string>) => [
       ...key("down", code, character, held),
       ...key("up", code, character, held),
@@ -295,11 +308,13 @@ describe("iOS key protocol", () => {
     client.sendTouch("end", 0, 0);
     expect(readPackets()).toEqual([]);
     answerLayout();
-    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28"]));
-    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28", "touch"]));
+    await expectPackets(["+28", "-28"]);
+    vi.advanceTimersByTime(100);
+    expect(readPackets()).toEqual(["+28", "-28", "touch"]);
+    vi.advanceTimersByTime(200);
     // The touch could have opened another app.
     expect(tap("Enter", "Enter")).toEqual([]);
-    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28"]));
+    await expectPackets(["+28", "-28"]);
     const openApp = (app: number) => {
       foregroundPid = app;
       vi.advanceTimersByTime(200);
@@ -316,6 +331,7 @@ describe("iOS key protocol", () => {
       key,
       tap,
       readPackets,
+      expectPackets,
       setInputAvailable,
       openApp,
       setKeys,
@@ -468,13 +484,13 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the layout each app got its first key with", async () => {
-    const { client, key, tap, readPackets, openApp, setKeys, pid } =
+    const { client, key, tap, readPackets, expectPackets, openApp, setKeys, pid } =
       await connectKeyboard(FRENCH_KEYS);
     const newApp = (lastPid += 1);
     const newerApp = (lastPid += 1);
     const expectTyped = async (packets: ReadonlyArray<string>) => {
       expect(readPackets()).toEqual([]);
-      await vi.waitFor(() => expect(readPackets()).toEqual(packets));
+      await expectPackets(packets);
     };
     try {
       setKeys(US_KEYS);
@@ -504,8 +520,8 @@ describe("iOS key protocol", () => {
       setKeys(FRENCH_KEYS);
       expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
       key("up", "ShiftLeft", "Shift");
-      // A shortcut follows the layout but is not a character, so repeating it confirms nothing.
-      await vi.waitFor(() => expect(tap("KeyA", "a", ["Control"])).toEqual(["+14", "-14"]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tap("KeyA", "a", ["Control"])).toEqual(["+e0", "+14", "-14"]);
       key("up", "ControlLeft", "Control");
       openApp(newerApp);
       tap("KeyA", "a");
@@ -516,28 +532,32 @@ describe("iOS key protocol", () => {
   });
 
   it("reads a new app's layout after the stream's ticket expired", async () => {
-    const { client, tap, readPackets, openApp, expireTicket, onUnauthorized, renewAccess } =
+    const { client, tap, expectPackets, openApp, expireTicket, onUnauthorized, renewAccess } =
       await connectKeyboard(US_KEYS);
     try {
       expireTicket();
       openApp((lastPid += 1));
       tap("KeyA", "q");
-      await vi.waitFor(() => expect(readPackets()).toEqual(["+14", "-14"]));
+      await expectPackets(["+14", "-14"]);
       expect(renewAccess).toHaveBeenCalledOnce();
       expect(onUnauthorized).not.toHaveBeenCalled();
 
       expireTicket();
       renewAccess.mockResolvedValueOnce(null);
+      const refused = new Promise<void>((resolve) => {
+        onUnauthorized.mockImplementationOnce(resolve);
+      });
       openApp((lastPid += 1));
       tap("KeyA", "q");
-      await vi.waitFor(() => expect(onUnauthorized).toHaveBeenCalledOnce());
+      await refused;
     } finally {
       client.stop();
     }
   });
 
   it("keeps key positions for a simulator whose layout is not known", async () => {
-    const { client, key, tap, readPackets, openApp, setKeys } = await connectKeyboard(null);
+    const { client, key, tap, readPackets, expectPackets, openApp, setKeys } =
+      await connectKeyboard(null);
     try {
       expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
       expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
@@ -551,7 +571,7 @@ describe("iOS key protocol", () => {
         setKeys(US_KEYS);
         openApp((lastPid += 1));
         tap("KeyQ", "a");
-        await vi.waitFor(() => expect(readPackets()).toEqual(["+4", "-4"]));
+        await expectPackets(["+4", "-4"]);
         // This key goes down before the app's layout is asked for.
         setKeys(null);
         openApp((lastPid += 1));
@@ -559,7 +579,7 @@ describe("iOS key protocol", () => {
         expect(key("down", "KeyE", "e")).toEqual([]);
         typeAccent();
         key("up", "KeyE", "e");
-        await vi.waitFor(() => expect(readPackets()).toEqual(["+2f", "-2f", "+8", "-8"]));
+        await expectPackets(["+2f", "-2f", "+8", "-8"]);
 
         // The text field also reports accents whose keys already went out by position.
         expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
@@ -572,7 +592,7 @@ describe("iOS key protocol", () => {
         openApp((lastPid += 1));
         expect(tap("KeyQ", "a")).toEqual([]);
         expect(tap("BracketLeft", "Dead")).toEqual([]);
-        await vi.waitFor(() => expect(readPackets()).toEqual(["+14", "-14"]));
+        await expectPackets(["+14", "-14"]);
         expect(key("down", "KeyE", "e")).toEqual([]);
         typeAccent();
         expect([...readPackets(), ...key("up", "KeyE", "e")]).toEqual(["+2f", "-2f", "+8", "-8"]);
@@ -583,9 +603,7 @@ describe("iOS key protocol", () => {
         expect(key("down", "KeyE", "e")).toEqual([]);
         typeAccent();
         key("up", "KeyE", "e");
-        await vi.waitFor(() =>
-          expect(readPackets()).toEqual(["+e2", "+c", "-c", "-e2", "+8", "-8"]),
-        );
+        await expectPackets(["+e2", "+c", "-c", "-e2", "+8", "-8"]);
       }
 
       // The second dead key types the first one's accent, then waits for the letter.
@@ -596,9 +614,7 @@ describe("iOS key protocol", () => {
       client.typeText("^");
       expect(tap("KeyE", "e")).toEqual([]);
       client.typeText("\u00ea");
-      await vi.waitFor(() =>
-        expect(readPackets()).toEqual(["+2f", "-2f", "+2f", "-2f", "+8", "-8"]),
-      );
+      await expectPackets(["+2f", "-2f", "+2f", "-2f", "+8", "-8"]);
     } finally {
       client.stop();
     }
