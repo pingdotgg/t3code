@@ -1107,6 +1107,21 @@ it.effect(
         skipDebounce: true,
       })).runs[0]!;
       expect(retriedRun.status).toBe("running");
+
+      // 3. Cancelling a running multi-host run releases its owned claim so retryRun succeeds.
+      const cancelled = yield* serviceA.cancelRun({ runId: retriedRun.id });
+      expect(cancelled.status).toBe("cancelled");
+      const afterCancelClaim = yield* runGit(
+        "-C",
+        "A",
+        "ls-remote",
+        "--heads",
+        "origin",
+        "refs/heads/autofix/claims/8",
+      );
+      expect(afterCancelClaim.stdout.trim()).toBe("");
+      const retriedAfterCancel = yield* serviceA.retryRun({ runId: retriedRun.id });
+      expect(retriedAfterCancel.status).toBe("running");
     }).pipe(Effect.provide(a.layer));
   },
 );

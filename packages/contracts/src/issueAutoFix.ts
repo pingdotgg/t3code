@@ -235,6 +235,8 @@ export const IssueAutoFixRun = Schema.Struct({
   pullRequest: Schema.NullOr(PullRequestRef),
   checksState: Schema.NullOr(PullRequestChecksState),
   observedChecksHeadShas: Schema.optionalKey(Schema.Array(Schema.String)),
+  claimRef: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  claimCommitSha: Schema.optionalKey(Schema.NullOr(Schema.String)),
   error: Schema.NullOr(Schema.String),
 });
 export type IssueAutoFixRun = typeof IssueAutoFixRun.Type;

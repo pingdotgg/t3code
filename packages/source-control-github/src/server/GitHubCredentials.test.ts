@@ -469,6 +469,29 @@ describe("GitHubCredentials", () => {
         'github.com:\n    user: personal\n    oauth_token: "gho_unclosed\n',
       ).size,
     ).toBe(0);
+    // Reject nested user mappings, embedded tabs, malformed quoted or flow field names.
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        [
+          "github.com:",
+          "  user: personal",
+          "  users:",
+          "    personal:",
+          "      oauth_token: personal_token",
+          "      work:",
+          "        oauth_token: work_token",
+        ].join("\n"),
+      ).size,
+    ).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml("github.com:\n  user: personal\n  oauth_token:\tgho_tab\n")
+        .size,
+    ).toBe(0);
+    expect(
+      GitHubCredentials.parseGhHostsYaml(
+        'github.com:\n  "user": personal\n  {oauth_token}: gho_flow\n',
+      ).size,
+    ).toBe(0);
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const active = yield* credentials.get("github.com");

@@ -68,10 +68,27 @@ function parseStrictYamlKey(trimmed: string): string | null {
   return parsed && !/\s/u.test(parsed) ? parsed : null;
 }
 
+const PLAIN_YAML_FIELD = /^[A-Za-z0-9_]+$/u;
+
+function parseStrictYamlFieldLine(
+  trimmed: string,
+): { readonly field: string; readonly value: string } | null {
+  const colon = trimmed.indexOf(":");
+  if (colon <= 0) return null;
+  const field = trimmed.slice(0, colon);
+  // Reject quoted, flow-style, or whitespace-padded field names.
+  if (!PLAIN_YAML_FIELD.test(field)) return null;
+  const rest = trimmed.slice(colon + 1);
+  if (rest.length > 0 && rest[0] !== " ") return null;
+  const value = parseStrictYamlScalar(rest);
+  if (value === null) return null;
+  return { field, value };
+}
+
 /**
  * Strict fail-closed parser for `gh`'s `hosts.yml` (`<host>:` → `user:`, `oauth_token:`,
- * `users: <login>: oauth_token:`). Any ambiguous or complex YAML returns an empty map so the
- * caller falls through to `gh auth token`.
+ * `users: <login>: oauth_token:`). Enforces exact nesting depths and plain field names; any
+ * ambiguous, nested, or malformed YAML returns an empty map so callers fall through to `gh`.
  */
 export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlEntry> {
   const result = new Map<
@@ -82,25 +99,28 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
   let hostFieldIndent: number | null = null;
   let inUsers = false;
   let usersIndent = 0;
+  let userKeyIndent: number | null = null;
   let currentUser: string | null = null;
-  let currentUserIndent = 0;
+  let userFieldIndent: number | null = null;
 
   for (const rawLine of text.split(/\r?\n/u)) {
+    if (rawLine.includes("\t")) return new Map();
     if (!rawLine.trim() || rawLine.trimStart().startsWith("#")) continue;
-    const leading = rawLine.slice(0, rawLine.length - rawLine.trimStart().length);
-    if (leading.includes("\t")) return new Map();
-    const indent = leading.length;
+    const indent = rawLine.length - rawLine.trimStart().length;
     const trimmed = rawLine.trim();
 
     if (indent === 0) {
       inUsers = false;
+      userKeyIndent = null;
       currentUser = null;
+      userFieldIndent = null;
       hostFieldIndent = null;
       const hostKey = parseStrictYamlKey(trimmed);
       if (hostKey === null) return new Map();
       const host = hostKey.toLowerCase();
+      if (result.has(host)) return new Map();
       currentHost = host;
-      if (!result.has(host)) result.set(host, { users: {} });
+      result.set(host, { users: {} });
       continue;
     }
 
@@ -109,26 +129,38 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
 
     if (inUsers && indent <= usersIndent) {
       inUsers = false;
+      userKeyIndent = null;
       currentUser = null;
+      userFieldIndent = null;
     }
 
     if (inUsers) {
-      if (currentUser !== null && indent <= currentUserIndent) {
-        currentUser = null;
+      if (userKeyIndent === null) {
+        if (indent <= usersIndent) return new Map();
+        userKeyIndent = indent;
       }
-      if (currentUser === null) {
+      if (indent === userKeyIndent) {
         const login = parseStrictYamlKey(trimmed);
-        if (login === null) return new Map();
+        if (login === null || login in entry.users) return new Map();
         currentUser = login;
-        currentUserIndent = indent;
+        userFieldIndent = null;
         continue;
       }
-      const colon = trimmed.indexOf(":");
-      if (colon <= 0) return new Map();
-      const field = trimmed.slice(0, colon).trim();
-      const value = parseStrictYamlScalar(trimmed.slice(colon + 1));
-      if (value === null) return new Map();
-      if (field === "oauth_token" && value) entry.users[currentUser] = value;
+      if (currentUser === null || indent < userKeyIndent) return new Map();
+      if (userFieldIndent === null) {
+        userFieldIndent = indent;
+      } else if (indent !== userFieldIndent) {
+        // Deeper nesting inside a user entry (e.g. a nested mapping) is rejected.
+        return new Map();
+      }
+      // Reject nested mapping headers (e.g. `work:` inside `users.personal`).
+      if (trimmed.endsWith(":")) return new Map();
+      const parsed = parseStrictYamlFieldLine(trimmed);
+      if (parsed === null || parsed.value === "") return new Map();
+      if (parsed.field === "oauth_token") {
+        if (currentUser in entry.users) return new Map();
+        entry.users[currentUser] = parsed.value;
+      }
       continue;
     }
 
@@ -141,20 +173,23 @@ export function parseGhHostsYaml(text: string): ReadonlyMap<string, GhHostsYamlE
     if (trimmed === "users:") {
       inUsers = true;
       usersIndent = indent;
+      userKeyIndent = null;
       currentUser = null;
+      userFieldIndent = null;
       continue;
     }
     if (trimmed.startsWith("users:")) {
-      // Inline comment or value after `users:` (e.g. `users: # comment` or `users: {}`) is ambiguous.
       return new Map();
     }
-    const colon = trimmed.indexOf(":");
-    if (colon <= 0) return new Map();
-    const field = trimmed.slice(0, colon).trim();
-    const value = parseStrictYamlScalar(trimmed.slice(colon + 1));
-    if (value === null) return new Map();
-    if (field === "user" && value) entry.user = value;
-    else if (field === "oauth_token" && value) entry.oauthToken = value;
+    const parsed = parseStrictYamlFieldLine(trimmed);
+    if (parsed === null) return new Map();
+    if (parsed.field === "user" && parsed.value) {
+      if (entry.user !== undefined) return new Map();
+      entry.user = parsed.value;
+    } else if (parsed.field === "oauth_token" && parsed.value) {
+      if (entry.oauthToken !== undefined) return new Map();
+      entry.oauthToken = parsed.value;
+    }
   }
 
   return result;

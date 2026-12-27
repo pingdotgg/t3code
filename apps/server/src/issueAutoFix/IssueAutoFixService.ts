@@ -452,6 +452,14 @@ const make = Effect.gen(function* () {
     return { matches, environmentAllowed: (yield* preferred(rule)) !== "blocked" };
   }, mapFailure);
 
+  const releaseOwnedClaim = Effect.fn("IssueAutoFixService.releaseOwnedClaim")(function* (
+    run: IssueAutoFixRun,
+  ) {
+    if (!run.claimRef || !run.claimCommitSha) return run;
+    yield* workflow.releaseClaim(run, { ref: run.claimRef, commitSha: run.claimCommitSha });
+    return { ...run, claimRef: null, claimCommitSha: null };
+  });
+
   const process = Effect.fn("IssueAutoFixService.process")(function* (
     run: IssueAutoFixRun,
     rule: IssueAutoFixRule,
@@ -551,18 +559,31 @@ const make = Effect.gen(function* () {
         rule,
       );
     }
-    const launched = yield* workflow.launch(current, rule, issue).pipe(
-      Effect.tapError(() =>
+    const launched = yield* workflow
+      .launch(
         claim === null
-          ? Effect.void
-          : Effect.gen(function* () {
-              const created =
-                current.threadId !== null && (yield* workflow.getThreadShell(current.threadId));
-              if (!created) yield* workflow.releaseClaim(current, claim);
-            }),
-      ),
+          ? current
+          : { ...current, claimRef: claim.ref, claimCommitSha: claim.commitSha },
+        rule,
+        issue,
+      )
+      .pipe(
+        Effect.tapError(() =>
+          claim === null
+            ? Effect.void
+            : Effect.gen(function* () {
+                const created =
+                  current.threadId !== null && (yield* workflow.getThreadShell(current.threadId));
+                if (!created) yield* workflow.releaseClaim(current, claim);
+              }),
+        ),
+      );
+    return yield* save(
+      claim === null
+        ? launched
+        : { ...launched, claimRef: claim.ref, claimCommitSha: claim.commitSha },
+      rule,
     );
-    return yield* save(launched, rule);
   });
   const dispatch = Effect.fn("IssueAutoFixService.dispatch")(function* (
     run: IssueAutoFixRun,
@@ -704,7 +725,8 @@ const make = Effect.gen(function* () {
       if (!active(run) && run.status !== "queued")
         return yield* invalid("Only queued or active runs can be cancelled.");
       yield* workflow.stop(run);
-      return yield* save({ ...run, status: "cancelled" }, rule);
+      const released = yield* releaseOwnedClaim(run);
+      return yield* save({ ...released, status: "cancelled" }, rule);
     },
     serial,
     mapFailure,
@@ -738,7 +760,8 @@ const make = Effect.gen(function* () {
         const { run, rule } = yield* load(id);
         const live = run.ruleId ? yield* lookup(run.ruleId) : rule;
         if (!live || live.projectId !== run.projectId || rule.projectId !== run.projectId) {
-          yield* save({ ...run, status: "cancelled" }, rule);
+          const released = yield* releaseOwnedClaim(run);
+          yield* save({ ...released, status: "cancelled" }, rule);
         } else if (run.status === "queued" || run.status === "launching") {
           yield* dispatch(run, live, undefined, batch);
         } else {
@@ -754,14 +777,21 @@ const make = Effect.gen(function* () {
               }),
             ),
           );
+          const terminalClaimRelease =
+            next.status === "cancelled" ||
+            next.status === "failed" ||
+            next.status === "merged" ||
+            next.status === "closed";
+          const finalized = terminalClaimRelease ? yield* releaseOwnedClaim(next) : next;
           if (
-            next.status !== run.status ||
-            next.error !== run.error ||
-            next.checksState !== run.checksState ||
-            (next.observedChecksHeadShas ?? []).join(",") !==
+            finalized.status !== run.status ||
+            finalized.error !== run.error ||
+            finalized.checksState !== run.checksState ||
+            finalized.claimRef !== run.claimRef ||
+            (finalized.observedChecksHeadShas ?? []).join(",") !==
               (run.observedChecksHeadShas ?? []).join(",")
           )
-            yield* save(next, rule);
+            yield* save(finalized, rule);
         }
       }
       const rules = yield* sql<{
