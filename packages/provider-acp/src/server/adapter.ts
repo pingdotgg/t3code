@@ -9882,6 +9882,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 nativeForm === undefined
                   ? parseElicitationForm(params.requestedSchema, params.message, {
                       allowOther: unknownRecord(params._meta)?.["cognition.ai/allowOther"] === true,
+                      keepMessage: true,
                     })
                   : undefined;
               const form: ElicitationQuestionForm | undefined =

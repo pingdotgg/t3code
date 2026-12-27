@@ -273,12 +273,23 @@ export function withOptionalChoices(
   };
 }
 
+function questionText(description: string | undefined, message: string, withMessage: boolean) {
+  const intro = withMessage ? text(message) : undefined;
+  if (description === undefined) return message;
+  if (intro === undefined || description.includes(intro)) return description;
+  return intro.includes(description) ? intro : `${intro}\n\n${description}`;
+}
+
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
 // `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
+// `keepMessage` asks the first question with the message ahead of its field's description, not replaced by it.
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
-  { allowOther = false }: { readonly allowOther?: boolean } = {},
+  {
+    allowOther = false,
+    keepMessage = false,
+  }: { readonly allowOther?: boolean; readonly keepMessage?: boolean } = {},
 ): ElicitationForm | undefined {
   const schema = unknownRecord(requestedSchema);
   const required = requiredIds(schema);
@@ -318,7 +329,11 @@ export function parseElicitationForm(
     questions.push({
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
-      question: text(property.description) ?? message,
+      question: questionText(
+        text(property.description),
+        message,
+        keepMessage && questions.length === 0,
+      ),
       options,
       ...(kind === "text" ||
       kind === "number" ||

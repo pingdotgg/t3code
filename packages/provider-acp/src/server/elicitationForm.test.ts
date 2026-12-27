@@ -100,6 +100,56 @@ describe("parseElicitationForm", () => {
     });
   });
 
+  it("keeps the message once, ahead of the first field's description", () => {
+    const message = 'The MCP server "deploy" asks: Which region?';
+    const questions = (properties: Record<string, unknown>, text = message) =>
+      parseElicitationForm({ type: "object", properties }, text, {
+        keepMessage: true,
+      })?.questions.map((question) => question.question);
+    const region = (description?: string) => ({
+      type: "string",
+      title: "Region",
+      enum: ["us-east-1", "eu-west-1"],
+      ...(description === undefined ? {} : { description }),
+    });
+    const confirm = (description?: string) => ({
+      type: "boolean",
+      title: "Confirm",
+      ...(description === undefined ? {} : { description }),
+    });
+
+    assert.deepStrictEqual(questions({ region: region("I am Kiro.") }), [
+      `${message}\n\nI am Kiro.`,
+    ]);
+    assert.deepStrictEqual(
+      questions({ region: region("I am Kiro."), confirm: confirm("Confirm it.") }),
+      [`${message}\n\nI am Kiro.`, "Confirm it."],
+    );
+    assert.deepStrictEqual(questions({ region: region(), confirm: confirm("Confirm it.") }), [
+      message,
+      "Confirm it.",
+    ]);
+    assert.deepStrictEqual(questions({ region: region("I am Kiro."), confirm: confirm() }), [
+      `${message}\n\nI am Kiro.`,
+      message,
+    ]);
+    assert.deepStrictEqual(questions({ region: region() }), [message]);
+    // Text already in the other is not shown twice.
+    assert.deepStrictEqual(questions({ region: region("Which region?") }), [message]);
+    assert.deepStrictEqual(questions({ region: region(`${message} Pick one.`) }), [
+      `${message} Pick one.`,
+    ]);
+    assert.deepStrictEqual(questions({ region: region("Pick one.") }, " "), ["Pick one."]);
+    // Without the option a description still replaces the message.
+    assert.deepStrictEqual(
+      parseElicitationForm(
+        { type: "object", properties: { region: region("I am Kiro.") } },
+        message,
+      )?.questions.map((question) => question.question),
+      ["I am Kiro."],
+    );
+  });
+
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
     const form = parseElicitationForm(

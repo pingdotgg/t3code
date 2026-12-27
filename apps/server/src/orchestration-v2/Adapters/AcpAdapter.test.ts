@@ -4733,6 +4733,18 @@ describe("AcpAdapter", () => {
         assert.deepStrictEqual((yield* runForm(schema, { answer: () => undefined })).response, {
           action: "cancel",
         });
+        // A field's description does not hide the message, which may name who is asking.
+        let asked: ReadonlyArray<string> = [];
+        yield* runForm(
+          { type: "object", properties: { note: { type: "string", description: "Any notes?" } } },
+          {
+            answer: (q) => {
+              asked = q.map((question) => question.question);
+              return undefined;
+            },
+          },
+        );
+        assert.deepStrictEqual(asked, ["Approve this request?\n\nAny notes?"]);
         assert.deepStrictEqual(
           (yield* runForm({
             type: "object",
