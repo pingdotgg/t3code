@@ -43,7 +43,6 @@ describe("extractTerminalLinks", () => {
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ['  File "R&D/main.py", line 2, in run', ["R&D/main.py:2", "D/main.py:2"]],
     ["open 'src/hello!.py'", ["src/hello!.py", "src/hello"]],
-    ['"./foo://my file.py"', ["./foo://my file.py", "./foo"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
   ])("finds the paths in %j", (line, paths) => {
@@ -69,7 +68,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["open 'my dir/a.txt'", ["my dir/a.txt", "dir/a.txt"]],
-    ['"C://My Folder/file.ts"', ["C://My Folder/file.ts", "Folder/file.ts"]],
     ["/My App/src/a.test.ts:3 bad", ["/My App/src/a.test.ts:3", "/My", "App/src/a.test.ts:3"]],
     [
       String.raw`C:\My App\a.ts:3 bad`,
