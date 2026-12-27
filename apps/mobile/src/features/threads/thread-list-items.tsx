@@ -22,6 +22,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { refreshHandoffTargets } from "../../state/threadHandoff";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -2901,6 +2902,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
             : menuActions
         }
         onPressAction={handleMenuAction}
+        onCloseMenu={() => {
+          if (canContinueElsewhere) refreshHandoffTargets(thread.environmentId);
+        }}
         shouldOpenOnLongPress
       >
         {rowContent(close, accessibility)}

@@ -5,7 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it } from "vite-plus/test";
 
-import { listedCloneStarts, waitForProjectClone } from "./sourceControl.ts";
+import { watchProjectClones } from "./sourceControl.ts";
 
 const projectId = ProjectId.make("project-reused");
 const snapshot = (
@@ -32,9 +32,8 @@ it("waits for the new clone when the reused project still lists its failed attem
     // An open stream's values stay `waiting`.
     AsyncResult.success(list, { waiting: true });
   const clones = Atom.make(listed([snapshot("failed", "2026-12-09T10:00:00.000Z")]));
-  const earlierStarts = listedCloneStarts(registry, clones);
 
-  const waited = waitForProjectClone(registry, clones, projectId, earlierStarts);
+  const waited = watchProjectClones(registry, clones)(projectId);
   registry.set(clones, listed([snapshot("running", "2026-12-09T10:05:00.000Z")]));
   registry.set(clones, listed([snapshot("done", "2026-12-09T10:05:00.000Z")]));
 

@@ -235,12 +235,13 @@ export function handoffAction(
               : input.waits
                 ? resolve(msg("The thread is working. It moves once that work finishes."))
                 : null,
-    label: project.canClone
-      ? resolve(msg("Add project and move"))
-      : chosen === undefined
-        ? resolve(msg("Move thread"))
-        : chosen.toLink !== null
-          ? resolve(msg("Link and move"))
+    // Linking comes first. The clone then has a screen of its own.
+    label: chosen?.toLink
+      ? resolve(msg("Link and move"))
+      : project.canClone
+        ? resolve(msg("Add project and move"))
+        : chosen === undefined
+          ? resolve(msg("Move thread"))
           : resolve(msg`Move to ${{ machine: chosen.label }}`),
     projectId: project.projectId ?? check.suggestedProject ?? check.option?.projectId ?? undefined,
   };

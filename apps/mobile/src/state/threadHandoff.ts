@@ -7,6 +7,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "./atom-registry";
 import { peerLinkEnvironment } from "./peerLinks";
 import { environmentIdentitiesAtom } from "./presentation";
 import { environmentServerConfigsAtom } from "./server";
@@ -17,11 +18,18 @@ export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(
   environmentThreadShells.quietThreadShellAtom,
 );
 
+const linkNames = (environmentId: EnvironmentId) =>
+  peerLinkEnvironment.names({ environmentId, input: {} });
+
+/** Links made elsewhere are not pushed, so each menu rereads them for the next one. */
+export const refreshHandoffTargets = (environmentId: EnvironmentId) =>
+  appAtomRegistry.refresh(linkNames(environmentId));
+
 /** The machines thread menus name. */
 export const handoffTargetsAtom = createHandoffTargetsAtom({
   serverConfigsAtom: environmentServerConfigsAtom,
   identitiesAtom: environmentIdentitiesAtom,
-  namesAtom: (environmentId) => peerLinkEnvironment.names({ environmentId, input: {} }),
+  namesAtom: linkNames,
   permissionAtom: threadHandoffEnvironment.start.permissionAtom,
 });
 

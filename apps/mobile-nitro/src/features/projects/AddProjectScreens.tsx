@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
-import {
-  listedCloneStarts,
-  waitForProjectClone,
-} from "@t3tools/client-runtime/state/source-control";
+import { watchProjectClones } from "@t3tools/client-runtime/state/source-control";
 import {
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
@@ -73,6 +70,7 @@ import {
 } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { threadOutboxAtom } from "../../state/threadOutbox.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -753,8 +751,18 @@ export function AddProjectDestinationScreen() {
       handoff ? appAtomRegistry.get(environmentThreadShells.threadShellAtom(handoff)) : null,
     );
     const finishHandoff = async (projectId: ProjectId) => {
-      if (!handoff) return;
-      const stays = messaged(mNow);
+      if (!handoff || !navigation.isFocused()) return;
+      const outboxWaiting = appAtomRegistry
+        .get(threadOutboxAtom)
+        .some(
+          (entry) =>
+            entry.environmentId === handoff.environmentId && entry.threadId === handoff.threadId,
+        );
+      const stays = outboxWaiting
+        ? mNow(
+            msg("A message is still waiting to send from this device. Send or discard it first."),
+          )
+        : messaged(mNow);
       if (stays !== null) {
         setError(stays);
         return;
@@ -775,7 +783,7 @@ export function AddProjectDestinationScreen() {
       );
       if (result._tag === "Failure") {
         setError(failureMessage(result));
-      } else {
+      } else if (navigation.isFocused()) {
         navigation.goBack();
         if (handoff.turnItemId === undefined) navigation.goBack();
       }
@@ -811,12 +819,15 @@ export function AddProjectDestinationScreen() {
       setSubmitting(false);
       return;
     }
-    // The server can reuse a project whose earlier clone is still listed when the reply arrives.
-    const clones = sourceControlEnvironment.projectClones({
-      environmentId: environment.environmentId,
-      input: {},
-    });
-    const earlierStarts = listedCloneStarts(appAtomRegistry, clones);
+    const cloneEnds = handoff
+      ? watchProjectClones(
+          appAtomRegistry,
+          sourceControlEnvironment.projectClones({
+            environmentId: environment.environmentId,
+            input: {},
+          }),
+        )
+      : null;
     const started = await runAtomCommand(
       appAtomRegistry,
       sourceControlEnvironment.startProjectClone,
@@ -840,8 +851,8 @@ export function AddProjectDestinationScreen() {
     }
     void suggestAppAccessForRemote(environment.environmentId, remoteUrl);
     const { projectId } = started.value;
-    if (handoff) {
-      const clone = await waitForProjectClone(appAtomRegistry, clones, projectId, earlierStarts);
+    if (cloneEnds) {
+      const clone = await cloneEnds(projectId);
       if (clone?.phase === "done") {
         setClonedProject(projectId);
         await finishHandoff(projectId);
@@ -896,7 +907,17 @@ export function AddProjectDestinationScreen() {
             onChange={onTextChanged}
           />
           <Button
-            label={submitting ? m(msg("Starting clone…")) : m(msg("Clone project"))}
+            label={
+              clonedProject !== null
+                ? submitting
+                  ? m(msg("Moving…"))
+                  : m(msg("Move"))
+                : submitting
+                  ? m(msg("Starting clone…"))
+                  : handoff
+                    ? m(msg("Add project and move"))
+                    : m(msg("Clone project"))
+            }
             tone="primary"
             fullWidth
             disabled={!canClone || submitting}

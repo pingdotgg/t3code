@@ -1,8 +1,5 @@
 import { watchForMessages } from "@t3tools/client-runtime/handoff-request";
-import {
-  listedCloneStarts,
-  waitForProjectClone,
-} from "@t3tools/client-runtime/state/source-control";
+import { watchProjectClones } from "@t3tools/client-runtime/state/source-control";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -1777,12 +1774,15 @@ export function AddProjectDestinationScreen(props: {
       setIsSubmitting(false);
       return;
     }
-    // The server can reuse a project whose earlier clone is still listed when the reply arrives.
-    const clones = sourceControlEnvironment.projectClones({
-      environmentId: environment.environmentId,
-      input: {},
-    });
-    const earlierStarts = listedCloneStarts(appAtomRegistry, clones);
+    const cloneEnds = handoff
+      ? watchProjectClones(
+          appAtomRegistry,
+          sourceControlEnvironment.projectClones({
+            environmentId: environment.environmentId,
+            input: {},
+          }),
+        )
+      : null;
     const title = inferProjectTitleFromPath(resolved.path);
     const startResult = await startProjectClone({
       environmentId: environment.environmentId,
@@ -1800,8 +1800,8 @@ export function AddProjectDestinationScreen(props: {
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
-      if (handoff) {
-        const clone = await waitForProjectClone(appAtomRegistry, clones, projectId, earlierStarts);
+      if (cloneEnds) {
+        const clone = await cloneEnds(projectId);
         if (clone?.phase === "done") {
           setClonedProject(projectId);
           await move(projectId);

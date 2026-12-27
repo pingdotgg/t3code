@@ -24,35 +24,31 @@ type ProjectClones = Atom.Atom<
   AsyncResult.AsyncResult<ReadonlyArray<ProjectCloneSnapshot>, unknown>
 >;
 
-/** Start times of the clones listed now, so a reused project's earlier attempt is not taken for a new one. */
-export const listedCloneStarts = (
-  registry: AtomRegistry.AtomRegistry,
-  clones: ProjectClones,
-): ReadonlySet<string> =>
-  new Set(AsyncResult.getOrElse(registry.get(clones), () => []).map((clone) => clone.startedAt));
-
-/** Resolves with the project's clone once it stops running, or null after five minutes. */
-export const waitForProjectClone = (
-  registry: AtomRegistry.AtomRegistry,
-  clones: ProjectClones,
-  projectId: ProjectId,
-  earlierStarts: ReadonlySet<string>,
-): Promise<ProjectCloneSnapshot | null> =>
-  AtomRegistry.toStream(registry, clones).pipe(
-    Stream.map((result) =>
-      AsyncResult.getOrElse(result, () => []).find(
-        (clone) =>
-          clone.projectId === projectId &&
-          clone.phase !== "running" &&
-          !earlierStarts.has(clone.startedAt),
+/**
+ * Watches for a clone started after this call. The result resolves with the project's clone once it
+ * stops running, or null after five minutes. The server can reuse a project whose earlier clone is
+ * still listed, so the ones listed now do not count.
+ */
+export function watchProjectClones(registry: AtomRegistry.AtomRegistry, clones: ProjectClones) {
+  const listed = (result: Atom.Type<ProjectClones>) => AsyncResult.getOrElse(result, () => []);
+  const earlier = new Set(listed(registry.get(clones)).map((clone) => clone.startedAt));
+  return (projectId: ProjectId): Promise<ProjectCloneSnapshot | null> =>
+    AtomRegistry.toStream(registry, clones).pipe(
+      Stream.map((result) =>
+        listed(result).find(
+          (clone) =>
+            clone.projectId === projectId &&
+            clone.phase !== "running" &&
+            !earlier.has(clone.startedAt),
+        ),
       ),
-    ),
-    Stream.filter((clone) => clone !== undefined),
-    Stream.runHead,
-    Effect.timeoutOption("5 minutes"),
-    Effect.map((ended) => Option.getOrNull(Option.flatten(ended))),
-    Effect.runPromise,
-  );
+      Stream.filter((clone) => clone !== undefined),
+      Stream.runHead,
+      Effect.timeoutOption("5 minutes"),
+      Effect.map((ended) => Option.getOrNull(Option.flatten(ended))),
+      Effect.runPromise,
+    );
+}
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
