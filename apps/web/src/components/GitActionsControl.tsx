@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { sumCommitFileLines } from "@t3tools/client-runtime/diff-count";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -1188,8 +1189,7 @@ function CheckoutGitActionsControl({
   const selectedFiles = allFiles.filter((f) => !excludedFiles.has(f.path));
   const allSelected = selectedFiles.length === allFiles.length;
   const noneSelected = selectedFiles.length === 0;
-  const selectedInsertions = selectedFiles.reduce((sum, f) => sum + f.insertions, 0);
-  const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
+  const selectedLines = sumCommitFileLines(selectedFiles);
 
   const initAction = useVcsInitAction(sourceControlScope);
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
@@ -2079,7 +2079,9 @@ function CheckoutGitActionsControl({
                                   aria-description={
                                     isExcluded
                                       ? undefined
-                                      : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
+                                      : file.countUnavailable
+                                        ? gt`Not counted`
+                                        : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
                                   onClick={() =>
                                     isEditingFiles
@@ -2095,6 +2097,10 @@ function CheckoutGitActionsControl({
                                     {isExcluded ? (
                                       <span className="text-muted-foreground">
                                         <T>Excluded</T>
+                                      </span>
+                                    ) : file.countUnavailable ? (
+                                      <span className="text-muted-foreground">
+                                        {gt`Not counted`}
                                       </span>
                                     ) : (
                                       <>
@@ -2115,22 +2121,26 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
-                    <div
-                      role="group"
-                      aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
-                      className="flex justify-end font-mono"
-                    >
-                      <span aria-hidden="true" className="text-diff-addition">
-                        +{formatDiffCount(selectedInsertions)}
-                      </span>
-                      <span aria-hidden="true" className="text-muted-foreground">
-                        {" "}
-                        /{" "}
-                      </span>
-                      <span aria-hidden="true" className="text-diff-deletion">
-                        -{formatDiffCount(selectedDeletions)}
-                      </span>
-                    </div>
+                    {selectedLines === null ? (
+                      <p className="text-end text-muted-foreground">{gt`Total unavailable`}</p>
+                    ) : (
+                      <div
+                        role="group"
+                        aria-label={gt`${{ additions: selectedLines.insertions }} additions, ${{ deletions: selectedLines.deletions }} deletions`}
+                        className="flex justify-end font-mono"
+                      >
+                        <span aria-hidden="true" className="text-diff-addition">
+                          +{formatDiffCount(selectedLines.insertions)}
+                        </span>
+                        <span aria-hidden="true" className="text-muted-foreground">
+                          {" "}
+                          /{" "}
+                        </span>
+                        <span aria-hidden="true" className="text-diff-deletion">
+                          -{formatDiffCount(selectedLines.deletions)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

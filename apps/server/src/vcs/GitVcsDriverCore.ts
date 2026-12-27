@@ -5735,7 +5735,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     let insertions = 0;
     let deletions = 0;
-    const files = Array.from(fileStatMap.entries()).map(([filePath, stat]) => {
+    const files: Array<GitVcsDriver.GitStatusDetails["workingTree"]["files"][number]> = Array.from(
+      fileStatMap.entries(),
+    ).map(([filePath, stat]) => {
       insertions += stat.insertions;
       deletions += stat.deletions;
       return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
@@ -5794,11 +5796,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
+    const untrackedRootSet = new Set(untrackedRoots);
     for (const filePath of changedFilesWithoutNumstat) {
       if (fileStatMap.has(filePath)) continue;
-      const count = changes?.untrackedInsertions.get(filePath) ?? 0;
-      insertions += count;
-      files.push({ path: filePath, insertions: count, deletions: 0 });
+      const count = changes?.untrackedInsertions.get(filePath);
+      insertions += count ?? 0;
+      files.push({
+        path: filePath,
+        insertions: count ?? 0,
+        deletions: 0,
+        ...(count === undefined && untrackedRootSet.has(filePath)
+          ? { countUnavailable: true as const }
+          : {}),
+      });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 
@@ -8264,6 +8274,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (untrackedPaths.has(file.path)) untrackedStats.set(file.path, file);
     }
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
+    // Entries whose lines could not all be counted are left out.
     const untrackedInsertions = new Map<string, number>();
     if (untrackedPaths.size > 0) {
       const rootSet = new Set(roots);
@@ -8277,7 +8288,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       let againstHead: ReadonlyMap<string, number> | undefined;
       if (paired.length > 0) {
         // The same base content and the same +/- always add up to the same number of lines, so
-        // polls reuse the answer. A failed read is remembered too, as no count.
+        // polls reuse the answer. A failed read is remembered too, as unavailable.
         const key = [
           options?.headOid,
           mergeBase,
@@ -8292,11 +8303,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const pairedRoots = new Set(
             paired.flatMap((filePath) => untrackedRootOf(filePath, rootSet) ?? []),
           );
-          const head = yield* readNumstat(
-            options?.headOid ?? "HEAD",
-            "--no-renames",
-            toPathspecs([...pairedRoots]),
-          ).pipe(Effect.orElseSucceed(() => null));
+          const pathspecs = toPathspecs([...pairedRoots]);
+          // Without pathspecs this would diff the whole tree.
+          const head =
+            pathspecs.length === 0
+              ? null
+              : yield* readNumstat(options?.headOid ?? "HEAD", "--no-renames", pathspecs).pipe(
+                  Effect.orElseSucceed(() => null),
+                );
           againstHead = new Map(
             head?.exitCode === 0
               ? parseReviewNumstatWithMeta(head.stdout)
@@ -8312,14 +8326,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
         }
       }
+      const uncountedRoots = new Set<string>();
       for (const filePath of untrackedPaths) {
         const root = untrackedRootOf(filePath, rootSet);
         if (root === undefined) continue;
         const additions = pairedPaths.has(filePath)
           ? againstHead?.get(filePath)
           : untrackedStats.get(filePath)?.additions;
-        untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + (additions ?? 0));
+        if (additions === undefined) uncountedRoots.add(root);
+        else untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + additions);
       }
+      for (const root of uncountedRoots) untrackedInsertions.delete(root);
     }
     return { branchChanges: { baseRef, insertions, deletions }, untrackedInsertions };
   }, Effect.scoped);

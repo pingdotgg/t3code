@@ -7179,7 +7179,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("drops merge base counts when the HEAD comparison fails", () =>
+    it.effect("marks a count unavailable when the HEAD comparison fails", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -7208,7 +7208,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
         assert.deepStrictEqual(status.workingTree.files, [
           { path: "new.txt", insertions: 1, deletions: 0 },
-          { path: "restored.txt", insertions: 0, deletions: 0 },
+          { path: "restored.txt", insertions: 0, deletions: 0, countUnavailable: true },
         ]);
       }),
     );
@@ -7529,7 +7529,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetails(nestedCwd);
 
         assert.deepEqual(status.workingTree.files, [
-          { path: "nested/new.txt", insertions: 0, deletions: 0 },
+          { path: "nested/new.txt", insertions: 0, deletions: 0, countUnavailable: true },
           { path: "nested/tracked.txt", insertions: 1, deletions: 0 },
           { path: "README.md", insertions: 1, deletions: 0 },
         ]);
