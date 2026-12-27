@@ -67,8 +67,9 @@ const RESTART_END = new RegExp(
 );
 const SPACE = /\s/;
 // Initials ("e.g", "z. B", "J") and short forms that a name, number or example follows.
+// Not the last letter of a contraction ("can't") or of a word written with combining marks.
 const ABBREVIATION =
-  /(?:^|[^\p{L}\p{N}])(?:(?:\p{L}\.)*\p{L}|Dr|Mr|Mrs|Ms|Prof|St|Sr|Sra|vs|cf|ca|approx|Fig|Nr)$/u;
+  /(?:^|[^\p{L}\p{M}\p{N}'’])(?:(?:\p{L}\.)*\p{L}|Dr|Mr|Mrs|Ms|Prof|St|Sr|Sra|vs|cf|ca|approx|Fig|Nr)$/u;
 const LOWERCASE_NEXT = /^["'“‘„«([]*\p{Ll}/u;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
