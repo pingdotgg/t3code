@@ -119,6 +119,9 @@ export function TextGeneratorsSection(props: {
   const navigation = useSettingsNavigation();
   const { environments, online } = props;
   const rows = buildTextGeneratorRows(environments, m);
+  // Why nothing can be added here, when no online environment allows it.
+  const addLocks = online.map((environment) => textGeneratorConnectionLock(environment));
+  const addLock = addLocks.includes(null) ? null : (addLocks[0] ?? null);
   return (
     <EnvironmentMatrix
       title={m(msg("Text generators"))}
@@ -127,7 +130,7 @@ export function TextGeneratorsSection(props: {
       renderIcon={({ config }) => <TextGeneratorIcon config={config} />}
       note={({ config }) => ({ tone: "muted", text: textGeneratorHost(config) })}
       onOpen={({ key }) => navigation.push("TextGenerator", { generatorKey: key })}
-      footer={m(msg("Write titles and commit messages without starting an agent."))}
+      footer={m(addLock ?? msg("Write titles and commit messages without starting an agent."))}
     >
       {rows.length > 0 ? null : (
         <MatrixListRow
@@ -140,7 +143,7 @@ export function TextGeneratorsSection(props: {
           }
         />
       )}
-      {online.some((environment) => textGeneratorConnectionLock(environment) === null) ? (
+      {addLocks.includes(null) ? (
         <ActionRow
           key="add"
           icon="plus"

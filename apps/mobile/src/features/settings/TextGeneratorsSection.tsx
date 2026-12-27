@@ -72,6 +72,9 @@ export function TextGeneratorsSection(props: {
   const { environments, online } = props;
   const rows = buildTextGeneratorRows(environments, m);
   const [adding, setAdding] = useState(false);
+  // Why nothing can be added here, when no online environment allows it.
+  const addLocks = online.map((environment) => textGeneratorConnectionLock(environment));
+  const addLock = addLocks.includes(null) ? null : (addLocks[0] ?? null);
   return (
     <>
       {props.hidden ? null : (
@@ -84,7 +87,11 @@ export function TextGeneratorsSection(props: {
           onOpen={({ key }) =>
             pushSettingsPage(navigation, "SettingsTextGenerator", { generatorKey: key })
           }
-          footer={gt`Write titles and commit messages without starting an agent.`}
+          footer={
+            addLock === null
+              ? gt`Write titles and commit messages without starting an agent.`
+              : m(addLock)
+          }
         >
           {rows.length > 0 ? null : (
             <Text textRole="body" className="px-4 py-3 text-foreground-muted">
@@ -93,7 +100,7 @@ export function TextGeneratorsSection(props: {
                 : gt`No text generators yet`}
             </Text>
           )}
-          {online.some((environment) => textGeneratorConnectionLock(environment) === null) ? (
+          {addLocks.includes(null) ? (
             <ListActionRow
               icon="plus"
               label={gt`Add text generator`}
