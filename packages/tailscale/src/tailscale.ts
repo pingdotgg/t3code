@@ -695,10 +695,16 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
-/** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
+type LoopbackListener = { readonly host: string; readonly port: number };
+
+/**
+ * A handler at the root of a Serve port: this server's, or another with the loopback port it dials.
+ * One that dials `localhost` is this server's only while nothing listens at `rival`, the other
+ * loopback address.
+ */
 export type TailscaleServeRootHolder =
-  | { readonly ours: true }
-  | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
+  | { readonly ours: true; readonly rival?: LoopbackListener }
+  | { readonly ours: false; readonly loopback?: LoopbackListener };
 
 /**
  * What answers at the root of `servePort` outside any Tailscale Service, where
@@ -721,8 +727,17 @@ export const parseTailscaleServeRootHolders = (
         return [];
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
-      if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
+      const found = reachesTarget(url, target);
+      if (found?.reach === "exact") return [{ ours: true }];
       const dialed = dialedHostPort(url);
+      const rivalHost = { "127.0.0.1": "::1", "::1": "127.0.0.1" }[target.host];
+      if (
+        found !== undefined &&
+        rivalHost !== undefined &&
+        ["localhost", "::"].includes(normalizeHostname(found.hostname))
+      ) {
+        return [{ ours: true, rival: { host: rivalHost, port: target.port } }];
+      }
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
           ? {
@@ -756,15 +771,17 @@ const readTailscaleServeRootHolders = (
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
   function* (servePort: number, target: { readonly host: string; readonly port: number }) {
     const net = yield* NetService.NetService;
-    const holders = yield* readTailscaleServeRootHolders(servePort, target);
-    if (holders.length === 0) return "none" as const;
-    if (holders.some((holder) => holder.ours)) return "ours" as const;
-    const live = yield* Effect.forEach(holders, (holder) =>
-      holder.ours || holder.loopback === undefined
-        ? Effect.succeed(true)
-        : net.hasListenerOnHost(holder.loopback.port, holder.loopback.host),
+    const isLive = ({ host, port }: LoopbackListener) => net.hasListenerOnHost(port, host);
+    const holders = yield* Effect.forEach(
+      yield* readTailscaleServeRootHolders(servePort, target),
+      Effect.fnUntraced(function* (holder) {
+        if (holder.ours) {
+          return holder.rival !== undefined && (yield* isLive(holder.rival)) ? "other" : "ours";
+        }
+        return holder.loopback === undefined || (yield* isLive(holder.loopback)) ? "other" : "dead";
+      }),
     );
-    return live.includes(true) ? ("other" as const) : ("dead" as const);
+    return (["ours", "other", "dead"] as const).find((kind) => holders.includes(kind)) ?? "none";
   },
 );
 
