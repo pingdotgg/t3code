@@ -2541,10 +2541,8 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
-  const getPullRequestSummary: GitHubPullRequestApi["Service"]["getPullRequestSummary"] = Effect.fn(
-    "GitHubPullRequestApi.getPullRequestSummary",
-  )(
-    function* (input) {
+  const readPullRequestSummary = Effect.fn("GitHubPullRequestApi.readPullRequestSummary")(
+    function* (input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestSummary"]>[0]) {
       const lookup = pullRequestLookup(input);
       if (lookup === null) {
         return yield* new GitHubRepositorySelectorError({
@@ -2586,9 +2584,28 @@ export const make = Effect.gen(function* () {
           ...(result.repository == null ? {} : { repositoryVisible: true }),
         });
       }
+      return pullRequest;
+    },
+  );
+
+  const getPullRequestSummary: GitHubPullRequestApi["Service"]["getPullRequestSummary"] = Effect.fn(
+    "GitHubPullRequestApi.getPullRequestSummary",
+  )(
+    function* (input) {
+      const pullRequest = yield* readPullRequestSummary(input);
       const summary = toPullRequestSummary(pullRequest);
-      if (summary.checksState !== undefined) return summary;
+      if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
       const detail = yield* getPullRequestDetail(input);
+      if (
+        summary.baseBranch !== detail.baseBranch ||
+        pullRequest.headRefOid !== detail.headSha ||
+        summary.state !== detail.state
+      ) {
+        // A push or retarget invalidates the earlier summary. Retry once and leave
+        // checks unknown if the new summary is also incomplete.
+        const fresh = toPullRequestSummary(yield* readPullRequestSummary(input));
+        return { ...fresh, checksState: fresh.checksState ?? null };
+      }
       return { ...summary, checksState: detail.checksState };
     },
     (effect, input) =>
