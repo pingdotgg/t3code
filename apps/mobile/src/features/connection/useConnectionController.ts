@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
@@ -69,10 +70,16 @@ export function useConnectionController() {
       })),
     [discovery.environments, messages],
   );
-  const availableRelayEnvironments = useMemo(
-    () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
-    [registeredIds, relayEnvironments],
-  );
+  const availableRelayEnvironments = useMemo(() => {
+    const savedIds = new Set(connectedEnvironments.map((environment) => environment.environmentId));
+    return relayEnvironments.filter(
+      ({ environment }) =>
+        !registeredIds.has(environment.environmentId) &&
+        !(
+          savedIds.has(environment.environmentId) && !Discovery.acceptsRelayConnections(environment)
+        ),
+    );
+  }, [connectedEnvironments, registeredIds, relayEnvironments]);
 
   const connectPairingUrl = (pairingUrl: string, expectedEnvironmentId?: EnvironmentId) =>
     connectPairingUrlMutation({

@@ -650,6 +650,32 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
+  it.effect(
+    "relists a host that switched to publish-only while the app was in the background",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const host = environments[0]!;
+        yield* Ref.set(harness.listedEnvironments, [host]);
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          yield* TestClock.adjust(0);
+          const requests = yield* Ref.get(harness.statusRequests);
+          yield* Deferred.succeed(requests.get(host.environmentId)!, status(host, "online"));
+          yield* discovery.refresh;
+
+          yield* Ref.set(harness.listedEnvironments, [
+            { ...host, endpoint: { ...host.endpoint, providerKind: "manual" } },
+          ]);
+          yield* harness.wake("application-active");
+          yield* TestClock.adjust(0);
+
+          const { environments: listed } = yield* SubscriptionRef.get(discovery.state);
+          expect(listed.get(host.environmentId)!.environment.endpoint.providerKind).toBe("manual");
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
   describe("window focus", () => {
     const settle = Effect.fn("RelayDiscoveryTest.settle")(function* (
       harness: Effect.Success<ReturnType<typeof makeHarness>>,

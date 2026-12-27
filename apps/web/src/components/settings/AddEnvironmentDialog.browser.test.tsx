@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     AsyncResult.success(undefined),
   ),
   refresh: () => {},
+  relayEnvironments: new Map<string, unknown>(),
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
@@ -38,7 +39,7 @@ vi.mock(import("~/state/query"), async (original) => ({
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
-  useRelayEnvironmentDiscovery: (() => ({ environments: new Map() })) as never,
+  useRelayEnvironmentDiscovery: (() => ({ environments: mocks.relayEnvironments })) as never,
 }));
 vi.mock(import("~/state/server"), async (original) => ({
   ...(await original()),
@@ -47,17 +48,24 @@ vi.mock(import("~/state/server"), async (original) => ({
 
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
+import type { EnvironmentPresentation } from "~/state/environments";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 
-function Owner({ prefill = null }: { readonly prefill?: AddEnvironmentPrefill | null }) {
-  const [open, setOpen] = useState(prefill !== null);
+function Owner({
+  prefill = null,
+  routeTarget = null,
+}: {
+  readonly prefill?: AddEnvironmentPrefill | null;
+  readonly routeTarget?: EnvironmentPresentation | null;
+}) {
+  const [open, setOpen] = useState(prefill !== null || routeTarget !== null);
   const [error, setError] = useState<string | null>(null);
   return (
     <AppAtomRegistryProvider>
       <AddEnvironmentDialog
         open={open}
         prefill={prefill}
-        routeTarget={null}
+        routeTarget={routeTarget}
         error={error}
         savedEnvironments={[]}
         onOpenChange={setOpen}
@@ -124,6 +132,30 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
       expectedEnvironmentId: vm,
     });
+  });
+
+  it("offers a T3 Connect route only to a machine that can accept one", async () => {
+    using _bridge = setup();
+    const vm = EnvironmentId.make("vm");
+    const routeTarget = {
+      environmentId: vm,
+      label: "vm",
+      relayManaged: false,
+    } as EnvironmentPresentation;
+    const offer = page.getByRole("button", { name: "Add T3 Connect" });
+
+    mocks.relayEnvironments.set(vm, {
+      environment: { endpoint: { providerKind: "cloudflare_tunnel" } },
+    });
+    {
+      await using _screen = await render(<Owner routeTarget={routeTarget} />);
+      await expect.element(offer).toBeInTheDocument();
+    }
+
+    mocks.relayEnvironments.set(vm, { environment: { endpoint: { providerKind: "manual" } } });
+    await using _screen = await render(<Owner routeTarget={routeTarget} />);
+    await expect.element(page.getByRole("dialog")).toBeInTheDocument();
+    await expect.element(offer).not.toBeInTheDocument();
   });
 
   it("reopens on Remote link after adding an SSH environment", async () => {

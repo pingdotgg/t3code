@@ -73,6 +73,11 @@ export function relayEnvironmentRegistration(
   return state.listed ? "unregistered" : "unknown";
 }
 
+/** The relay connects only managed tunnels; a publish-only link just reports agent activity. */
+export function acceptsRelayConnections(environment: RelayClientEnvironmentRecord): boolean {
+  return environment.endpoint.providerKind === "cloudflare_tunnel";
+}
+
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
   status: RelayEnvironmentStatusResponse,
@@ -398,7 +403,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       const known = (yield* SubscriptionRef.get(state)).environments;
       if (
         listed.length === known.size &&
-        listed.every((environment) => known.has(environment.environmentId))
+        listed.every(
+          (environment) =>
+            known.get(environment.environmentId)?.environment.endpoint.providerKind ===
+            environment.endpoint.providerKind,
+        )
       ) {
         // A refresh already holding the lock checks every status itself; one queued behind
         // this recheck publishes after it, so a late reply never overwrites newer state.

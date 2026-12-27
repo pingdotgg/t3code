@@ -1,3 +1,4 @@
+import { Discovery } from "@t3tools/client-runtime/relay";
 import {
   errorDisplayMessage,
   findErrorTraceId,
@@ -210,14 +211,19 @@ export function CloudEnvironmentConnectRows({
   };
 
   // Omit machines saved over other routes; onboarding selection must not add a T3 Connect route.
-  const isVisibleEnvironment = (environmentId: EnvironmentId) =>
-    (only === undefined || environmentId === only) &&
-    environmentId !== primaryEnvironmentId &&
-    !desktopLocalIds.has(environmentId) &&
-    (showSavedEnvironments || !savedById.has(environmentId)) &&
-    !(selection && savedWithoutRelay.has(environmentId));
+  const isVisibleEnvironment = (environment: RelayClientEnvironmentRecord) => {
+    const { environmentId } = environment;
+    return (
+      (only === undefined || environmentId === only) &&
+      environmentId !== primaryEnvironmentId &&
+      !desktopLocalIds.has(environmentId) &&
+      (showSavedEnvironments || !savedById.has(environmentId)) &&
+      !(selection && savedWithoutRelay.has(environmentId)) &&
+      !(savedWithoutRelay.has(environmentId) && !Discovery.acceptsRelayConnections(environment))
+    );
+  };
   const visibleEnvironments = [...discovered.values()].filter(({ environment }) =>
-    isVisibleEnvironment(environment.environmentId),
+    isVisibleEnvironment(environment),
   );
   // Discovery clears its list on refresh, so poll only until a machine appears.
   const shouldRefreshWhileEmpty =

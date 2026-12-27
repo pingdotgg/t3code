@@ -6,6 +6,7 @@ import {
 import {
   createManagedRelayQueryManager,
   deregisterManagedRelayEnvironment,
+  Discovery,
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
@@ -61,7 +62,12 @@ export const availableRelayEnvironmentsAtom = Atom.make((get) => {
     if (hasRelayRoute(entry)) registered.add(environmentId);
   }
   return [...discovery.environments.values()].filter(
-    (entry) => !registered.has(entry.environment.environmentId),
+    ({ environment }) =>
+      !registered.has(environment.environmentId) &&
+      !(
+        catalog.entries.has(environment.environmentId) &&
+        !Discovery.acceptsRelayConnections(environment)
+      ),
   );
 }).pipe(Atom.withLabel("nitro:available-relay-environments"));
 
