@@ -35,7 +35,7 @@ import { deriveServerPaths } from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
-import { resolveServerConfig } from "./config.ts";
+import { resolveServerConfig, TtlFromString } from "./config.ts";
 
 const deriveExplicitServerPaths = (baseDir: string, devUrl: URL | undefined) =>
   deriveServerPaths(baseDir, devUrl, { baseDirIsExplicit: true });
@@ -742,4 +742,14 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       });
     }),
   );
+});
+
+it("rejects a --ttl whose expiry is not a date", () => {
+  const decode = Schema.decodeUnknownResult(TtlFromString);
+  for (const ttl of ["Infinity", "-Infinity", "100000000000d", "-100000000000 days"]) {
+    assert.isTrue(Result.isFailure(decode(ttl)), ttl);
+  }
+  for (const ttl of ["5m", "3650001d"]) {
+    assert.isTrue(Result.isSuccess(decode(ttl)), ttl);
+  }
 });

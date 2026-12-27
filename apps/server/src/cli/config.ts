@@ -9,6 +9,7 @@ import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
 import { DesktopBackendBootstrap } from "@t3tools/contracts/desktopBootstrap";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -603,6 +604,30 @@ export const DurationFromString = Schema.String.pipe(
         );
       },
       encode: (duration) => Effect.succeed(Duration.format(duration)),
+    }),
+  ),
+);
+
+/** A token lifetime: `Infinity` or `100000000000d` would put the expiry outside the dates a token can carry. */
+export const TtlFromString = DurationFromString.pipe(
+  Schema.decodeTo(
+    Schema.Duration,
+    SchemaTransformation.transformEffect({
+      decode: (ttl) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            Number.isNaN(
+              DateTime.add(now, { milliseconds: Duration.toMillis(ttl) }).epochMilliseconds,
+            )
+              ? Effect.fail(
+                  new SchemaIssue.InvalidValue({
+                    message: "Invalid duration. Use values like 5m, 1h, 30d, or 15 minutes.",
+                  }),
+                )
+              : Effect.succeed(ttl),
+          ),
+        ),
+      encode: Effect.succeed,
     }),
   ),
 );
