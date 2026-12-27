@@ -33,7 +33,7 @@ import {
   Table2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { useEffectEvent, useEffect, useRef, useState } from "react";
+import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -60,7 +60,6 @@ import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { LargeTextPreview } from "./LargeTextPreview";
 import { FontFilePreview } from "./FontFilePreview";
-import { MermaidFilePreview } from "./MermaidFilePreview";
 import { OfficeFilePreview } from "./OfficeFilePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
@@ -71,6 +70,10 @@ import {
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
+
+const MermaidFilePreview = lazy(() =>
+  import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
+);
 
 export const ReadOnlySourcePreview = lazyPanel(
   () => import("./ReadOnlySourcePreview"),
@@ -453,7 +456,9 @@ export function AttachmentFilePreview(props: {
         delimiter={delimiter}
       />
     ) : kind === "mermaid" && rendered ? (
-      <MermaidFilePreview text={content.text} />
+      <Suspense fallback={<FileSurfaceLoading />}>
+        <MermaidFilePreview text={content.text} />
+      </Suspense>
     ) : kind === "markdown" && rendered ? (
       <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
         <ScrollArea
