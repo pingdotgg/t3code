@@ -832,6 +832,35 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it.each([
+    ["Claude Max Subscription", 17, 83],
+    ["Claude Ultra Subscription", 5, 95],
+  ])(
+    "weights a used-up %s session against an unused Claude Pro one",
+    (plan, remainingPercent, restoresPercent) => {
+      const account = (id: string, label: string, usedPercent: number) =>
+        provider({
+          instanceId: ProviderInstanceId.make(id),
+          driver: claude,
+          auth: { status: "authenticated", email: `${id}@example.com`, label },
+          usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
+        });
+      const providers = [account("spent", plan, 100), account("pro", "Claude Pro Subscription", 0)];
+      const [pool] = collectLimitPools(
+        collectLimitAccounts(
+          new Map([[EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers } }]]),
+        ),
+        now,
+      );
+      const [session] = pool?.windows ?? [];
+      expect.soft(session?.remainingPercent).toBe(remainingPercent);
+      expect(
+        session?.resets.find(({ member }) => member.account.email === "spent@example.com")
+          ?.restoresPercent,
+      ).toBe(restoresPercent);
+    },
+  );
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
