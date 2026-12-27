@@ -759,6 +759,20 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
         Connection.setEndpoint(mobileBox, { httpDelay: null }),
 
+        // A brief resume to that busy host lets the replacement race the silent socket; the 4s probe answer keeps the session.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: "10 seconds" }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.settle(1),
+        Story.advance("5 seconds"),
+        Connection.expectState(mobileBox, {
+          phase: "connected",
+          generation: 1,
+          minConfirmedResumes: 2,
+        }),
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
+        Connection.setEndpoint(mobileBox, { socketOpenDelay: null }),
+
         // credentials-changed skips healthy direct; timed-out foreground probe is rescued by follow-up probe at 15s.
         Connection.remember(mobileBox),
         Story.Network.wakeup("credentials-changed"),

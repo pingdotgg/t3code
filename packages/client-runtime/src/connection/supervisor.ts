@@ -1416,6 +1416,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
       let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
+      // A busy host answers HTTP at once while its socket replies queue. After a
+      // brief resume a replacement is already connecting beside the silent
+      // socket, so whichever of the two answers first decides.
+      let racingReplacement = false;
+      const replacementCanRace = () => {
+        if (longResume) return false;
+        if (replacementDue !== undefined) return true;
+        const exit = replacement?.pollUnsafe();
+        return replacement !== undefined && (exit === undefined || Exit.isSuccess(exit));
+      };
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const probeEvent = yield* Effect.raceAllFirst([
@@ -1436,12 +1446,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
-          // A replacement that fails decides nothing: the probe still does.
+          // A replacement that fails decides nothing: the probe still does,
+          // unless the socket was already found silent.
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
-            Effect.flatMap((exit) =>
+            Effect.filterOrElse(
+              (exit) => Exit.isSuccess(exit) || racingReplacement,
+              () => Effect.never,
+            ),
+            Effect.map((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({ _tag: "ReplacementReady" as const })
-                : Effect.never,
+                ? { _tag: "ReplacementReady" as const }
+                : { _tag: "SocketSilent" as const },
             ),
           ),
         ]);
@@ -1460,6 +1475,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "SocketAlive") {
           silentSocket = undefined;
+          racingReplacement = false;
           if (replacementDue !== undefined) {
             yield* Fiber.interrupt(replacementDue);
             replacementDue = undefined;
@@ -1476,9 +1492,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         }
         if (probeEvent._tag === "SocketSilent") {
           // The host is reachable, so replace the socket at once, even while
-          // the network reports offline.
+          // the network reports offline, unless a replacement can race it.
           yield* stopSilentSocketCheck;
-          return true;
+          if (!replacementCanRace()) return true;
+          silentSocket = undefined;
+          racingReplacement = true;
+          const patientDeadline =
+            (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(CONNECTION_PROBE_TIMEOUT);
+          if (patientDeadline > deadline) deadline = patientDeadline;
+          continue;
         }
         if (probeEvent._tag === "TimedOut") {
           if (toleratesMiss) {
@@ -1513,6 +1535,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (endDuringProbe !== undefined) {
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
+        }
+        // The reconnect an explicit retry or a long resume asks for must not
+        // adopt a replacement that may hang.
+        if (
+          racingReplacement &&
+          (probeEvent.signal._tag === "RetryRequested" || isLongResume(probeEvent.signal))
+        ) {
+          yield* stopSilentSocketCheck;
+          yield* dropReplacement;
+          return true;
         }
         resuming ||= isResume(probeEvent.signal);
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
