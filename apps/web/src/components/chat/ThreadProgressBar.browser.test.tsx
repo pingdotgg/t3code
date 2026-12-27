@@ -116,6 +116,16 @@ it("expands the summary into all builds and lanes with rates, ETAs and resources
   await expect.element(screen.getByText("ETA 2m 5s")).toBeVisible();
   await toggle.click();
   expect(screen.container.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
+  await screen.rerender(
+    <ProgressOverview tasks={tasks.slice(0, 1)} environmentId={environmentId} threadId="thread" />,
+  );
+  const single = screen.getByRole("button", { name: /oneios-tool · Android ROM · 3 lanes/ });
+  await expect.element(single).toHaveAttribute("aria-expanded", "false");
+  await single.click();
+  await expect
+    .element(screen.getByRole("progressbar", { name: "Kernel" }))
+    .toHaveAttribute("aria-valuenow", "84");
+
   await screen.rerender(<ProgressOverview tasks={tasks} environmentId={environmentId} />);
   await expect
     .element(screen.getByRole("link", { name: "Open thread for AK Code Release" }))

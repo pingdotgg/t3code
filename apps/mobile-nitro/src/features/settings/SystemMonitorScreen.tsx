@@ -6,7 +6,7 @@ import {
   type HostStorageSummary,
 } from "@t3tools/client-runtime/host-storage";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 import {
   DEFAULT_SYSTEM_MONITOR_REFRESH_SECONDS,
@@ -45,6 +45,7 @@ export function SystemMonitorScreen() {
   const m = useMessages();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["SystemMonitor"];
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
@@ -86,7 +87,19 @@ export function SystemMonitorScreen() {
               selected={tab}
               onSelect={setTab}
             />
-            {tab === "overview" && <ThreadProgressCard environmentId={host[0]} />}
+            {tab === "overview" && (
+              <ThreadProgressCard
+                environmentId={host[0]}
+                onOpenThread={(threadId) =>
+                  navigation.push("Thread", {
+                    environmentId: host[0],
+                    threadId: ThreadId.make(threadId),
+                    title: "",
+                    subtitle: "",
+                  })
+                }
+              />
+            )}
             <HostResources
               key={host[0]}
               environmentId={host[0]}

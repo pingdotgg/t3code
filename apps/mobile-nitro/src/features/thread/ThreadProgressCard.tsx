@@ -3,85 +3,138 @@ import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProgressLaneSnapshot, ProgressTaskSnapshot } from "@t3tools/contracts/progress";
+import {
+  summarizeProgress,
+  formatProgressCpu,
+  formatProgressEta,
+} from "@t3tools/shared/progressReporter";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
+import monoFont from "../../assets/fonts/MesloLGS-NF-Regular.ttf";
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { useTheme } from "../../ui/theme.ts";
+import { useTheme, type Theme } from "../../ui/theme.ts";
 
-function ProgressRow({ row, onDismiss }: { row: ProgressLaneSnapshot; onDismiss?: () => void }) {
+function progressColor(theme: Theme, state: ProgressLaneSnapshot["state"]) {
+  return {
+    error: theme.danger,
+    completed: theme.done,
+    paused: theme.warning,
+    normal: theme.secondary,
+    indeterminate: theme.muted,
+  }[state];
+}
+
+function DismissProgress({ onPress }: { onPress: () => void }) {
   const theme = useTheme();
   const m = useMessages();
-  const display = progressRow(row, m);
   return (
-    <View layout={{ gap: 5 }}>
-      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1 }}>
-          <Text fontSize={13} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
-            {row.label}
-          </Text>
-        </View>
-        <Text fontSize={12} color={theme.foreground}>
-          {display.status} {display.percent}
-        </Text>
-        {onDismiss && (
-          <Pressable
-            accessibilityTitle={m(msg("Dismiss progress"))}
-            onPress={onDismiss}
-            layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+    <Pressable
+      accessibilityTitle={m(msg("Dismiss progress"))}
+      onPress={onPress}
+      layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+    >
+      <Icon name="xmark" size={12} color={theme.muted} />
+    </Pressable>
+  );
+}
+
+function ProgressRow({
+  row,
+  lane,
+  action,
+}: {
+  row: ProgressLaneSnapshot;
+  lane?: boolean;
+  action?: ReactNode;
+}) {
+  const display = progressRow(row, useMessages());
+  const metrics = [...(lane ? display.resources : []), display.rate].filter(Boolean).join(" · ");
+  const stats = [display.status, display.percent].filter(Boolean).join(" · ");
+
+  const theme = useTheme();
+  const color = progressColor(theme, row.state);
+  return (
+    <View layout={{ gap: 4 }}>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <View
+          layout={{
+            flex: 1,
+            flexDirection: "row",
+            alignItems: "center",
+            flexWrap: "wrap",
+            columnGap: 8,
+            rowGap: 2,
+          }}
+        >
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              flexGrow: 1,
+              width: 140,
+            }}
           >
-            <Icon name="xmark" size={12} color={theme.muted} />
-          </Pressable>
-        )}
+            <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
+            <Text
+              layout={{ flexShrink: 1 }}
+              fontSize={lane ? 12 : 13}
+              fontWeight="medium"
+              color={theme.foreground}
+            >
+              {row.label}
+            </Text>
+            {row.detail && (
+              <Text layout={{ flexShrink: 1 }} fontSize={12} color={theme.muted}>
+                {row.detail}
+              </Text>
+            )}
+          </View>
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              flexGrow: 1,
+              maxWidth: "100%",
+              justifyContent: "flex-end",
+            }}
+          >
+            {!!metrics && (
+              <Text layout={{ flexShrink: 1 }} fontSize={11} color={theme.muted}>
+                {metrics}
+              </Text>
+            )}
+            {!!stats && (
+              <Text font={monoFont} fontSize={11} color={theme.foreground}>
+                {stats}
+              </Text>
+            )}
+          </View>
+        </View>
+        {action}
       </View>
       <View
-        layout={{ height: 5, width: "100%", overflow: "hidden" }}
-        style={{ background: theme.borderSubtle, cornerRadius: 5 }}
+        layout={{ height: 2.5, overflow: "hidden" }}
+        style={{ background: theme.subtleStrong, cornerRadius: 2 }}
       >
         <View
-          layout={{ height: 5, width: display.width }}
-          style={{
-            background:
-              row.state === "error"
-                ? theme.danger
-                : row.state === "completed"
-                  ? theme.done
-                  : theme.primary,
-          }}
+          layout={{ height: 2.5, width: display.width }}
+          style={{ background: color, cornerRadius: 2 }}
         />
       </View>
-      {row.detail || display.rate ? (
-        <View layout={{ flexDirection: "row", gap: 8 }}>
-          <View layout={{ flex: 1 }}>
-            <Text numberOfLines={1} fontSize={12} color={theme.muted}>
-              {row.detail ?? ""}
-            </Text>
-          </View>
-          <Text fontSize={12} color={theme.muted}>
-            {display.rate}
-          </Text>
-        </View>
-      ) : null}
-      {display.resources.length > 0 && (
-        <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
-          {display.resources.map((label) => (
-            <View
-              key={label}
-              layout={{ paddingHorizontal: 6, paddingVertical: 2 }}
-              style={{ background: theme.screen, cornerRadius: 5 }}
-            >
-              <Text fontSize={12} color={theme.muted}>
-                {label}
-              </Text>
-            </View>
-          ))}
-        </View>
+      {!lane && display.resources.length > 0 && (
+        <Text fontSize={11} color={theme.muted}>
+          {display.resources.join(" · ")}
+        </Text>
       )}
     </View>
   );
@@ -89,22 +142,153 @@ function ProgressRow({ row, onDismiss }: { row: ProgressLaneSnapshot; onDismiss?
 
 export function ProgressTaskRows({
   task,
-  expanded,
-  onDismiss,
+  action,
+  onOpen,
 }: {
   task: ProgressTaskSnapshot;
-  expanded: boolean;
-  onDismiss?: () => void;
+  action?: ReactNode;
+  onOpen?: (() => void) | undefined;
 }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const content = (
+    <View
+      layout={{ paddingHorizontal: 12, paddingVertical: 10, gap: 7 }}
+      style={{ background: theme.subtle, cornerRadius: 20 }}
+    >
+      <ProgressRow
+        row={task}
+        action={onOpen ? <Icon name="arrow.up.right" size={13} color={theme.muted} /> : action}
+      />
+      {task.lanes.map((lane, index) => (
+        <View key={lane.id} layout={{ gap: 6 }}>
+          {index > 0 && (
+            <View layout={{ height: 0.5 }} style={{ background: theme.borderSubtle }} />
+          )}
+          <ProgressRow row={lane} lane />
+        </View>
+      ))}
+    </View>
+  );
+  return onOpen ? (
+    <Pressable
+      accessibilityTitle={task.threadId ? m(msg("Open thread")) : m(msg("System monitor"))}
+      onPress={onOpen}
+    >
+      {content}
+    </Pressable>
+  ) : (
+    content
+  );
+}
+
+function ProgressStrip({
+  view,
+  expanded,
+  onToggle,
+  action,
+}: {
+  view: ReturnType<typeof progressOverview>;
+  expanded: boolean;
+  onToggle: () => void;
+  action: ReactNode;
+}) {
+  const m = useMessages();
+  const single = view.tasks.length === 1 ? view.tasks[0] : undefined;
+  const active = view.tasks.filter((task) => task.state !== "completed");
+  const count = active.length;
+  const lanes = active.reduce(
+    (total, task) => total + task.lanes.filter((lane) => lane.state !== "completed").length,
+    0,
+  );
+  const title =
+    single?.label ??
+    (count
+      ? m(
+          msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
+        )
+      : view.title);
+  const detail = lanes
+    ? m(
+        msg`${plural({ lanes }, { one: part`${{ lanes }} lane`, other: part`${{ lanes }} lanes` })}`,
+      )
+    : single?.detail;
+  const row: ProgressLaneSnapshot = single ?? {
+    ...view.tasks[0]!,
+    ...summarizeProgress(count ? active : view.tasks, false),
+    state: !count
+      ? "completed"
+      : active.some((task) => task.state === "error")
+        ? "error"
+        : active.every((task) => task.state === "paused")
+          ? "paused"
+          : "normal",
+  };
+  const display = progressRow(row, m);
+  const status =
+    row.state === "normal" && row.etaSeconds ? formatProgressEta(row.etaSeconds) : display.status;
+  const stats = [display.percent, (single || count) && status].filter(Boolean).join(" · ");
+  const resources = [
+    formatProgressCpu(row.resources?.cpuPercent),
+    row.resources?.memoryBytes != null ? formatBytes(row.resources.memoryBytes) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const summary = single
+    ? [title, detail, display.percent, display.status, ...display.resources.slice(0, 2)]
+        .filter(Boolean)
+        .join(" · ")
+    : view.title;
+
+  const theme = useTheme();
+  const color = progressColor(theme, row.state);
   return (
-    <View layout={{ gap: 8, paddingVertical: 8 }}>
-      <ProgressRow row={task} {...(onDismiss ? { onDismiss } : {})} />
-      {expanded &&
-        task.lanes.map((lane) => (
-          <View key={lane.id} layout={{ paddingLeft: 12 }}>
-            <ProgressRow row={lane} />
-          </View>
-        ))}
+    <View layout={{ overflow: "hidden" }} style={{ background: theme.subtle, cornerRadius: 12 }}>
+      <View layout={{ flexDirection: "row", alignItems: "center", paddingRight: 4 }}>
+        <Pressable
+          onPress={onToggle}
+          accessibilityTitle={summary}
+          layout={{
+            minHeight: 34,
+            flex: 1,
+            paddingHorizontal: 10,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+          }}
+        >
+          <View layout={{ width: 6, height: 6 }} style={{ background: color, cornerRadius: 3 }} />
+          <Text
+            layout={{ flex: 1 }}
+            numberOfLines={1}
+            fontSize={12}
+            fontWeight="medium"
+            color={theme.foreground}
+          >
+            {[title, detail].filter(Boolean).join(" · ")}
+          </Text>
+          {!!stats && (
+            <Text font={monoFont} fontSize={11} color={theme.foreground}>
+              {stats}
+            </Text>
+          )}
+          {!!resources && (
+            <Text
+              layout={{ flexShrink: 1, maxWidth: "35%" }}
+              numberOfLines={1}
+              fontSize={11}
+              color={theme.muted}
+            >
+              {resources}
+            </Text>
+          )}
+          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
+        </Pressable>
+        {action}
+      </View>
+      <View layout={{ height: 2 }} style={{ background: theme.subtleStrong }}>
+        <View layout={{ height: 2, width: display.width }} style={{ background: color }} />
+      </View>
     </View>
   );
 }
@@ -112,9 +296,11 @@ export function ProgressTaskRows({
 export function ThreadProgressCard({
   environmentId,
   threadId,
+  onOpenThread,
 }: {
   environmentId: EnvironmentId;
   threadId?: string;
+  onOpenThread?: (threadId: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -129,54 +315,72 @@ export function ThreadProgressCard({
   );
   const [expanded, setExpanded] = useState(!threadId);
   if (!view.tasks.length) return null;
-  const cards = view.tasks.map((task) => (
-    <ProgressTaskRows
-      key={task.id}
-      task={task}
-      expanded={expanded}
-      {...(threadId && allowed
-        ? {
-            onDismiss: () => {
-              void runAtomCommand(appAtomRegistry, serverEnvironment.dismissProgressTask, {
-                environmentId,
-                input: { id: task.id },
-              });
-            },
-          }
-        : {})}
-    />
-  ));
+
+  function dismissAction(task: ProgressTaskSnapshot) {
+    if (!threadId || !allowed) return null;
+    return (
+      <DismissProgress
+        onPress={() => {
+          void runAtomCommand(appAtomRegistry, serverEnvironment.dismissProgressTask, {
+            environmentId,
+            input: { id: task.id },
+          });
+        }}
+      />
+    );
+  }
+  const single = view.tasks.length === 1 ? view.tasks[0] : undefined;
+  const cards =
+    expanded &&
+    view.tasks.map((task) => {
+      const target = task.threadId;
+      return (
+        <ProgressTaskRows
+          key={task.id}
+          task={task}
+          action={!single && dismissAction(task)}
+          onOpen={target && onOpenThread ? () => onOpenThread(target) : undefined}
+        />
+      );
+    });
+
   return (
-    <View
-      layout={{ paddingHorizontal: 12, paddingVertical: 6, gap: 4 }}
-      style={{ cornerRadius: 12, background: theme.subtle }}
-    >
+    <View layout={{ gap: 6 }}>
       {!threadId && (
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
           {m(msg("Active Builds & Lanes"))}
         </Text>
       )}
-      {view.showToggle && (
+      {threadId ? (
+        <ProgressStrip
+          view={view}
+          expanded={expanded}
+          onToggle={() => setExpanded(!expanded)}
+          action={single && dismissAction(single)}
+        />
+      ) : (
         <Pressable
           onPress={() => setExpanded(!expanded)}
-          layout={{ minHeight: 44, justifyContent: "center" }}
+          layout={{ minHeight: 34, flexDirection: "row", alignItems: "center", gap: 8 }}
         >
-          <Text fontSize={12} color={theme.foreground}>
-            {expanded ? "▾ " : "▸ "}
+          <Text layout={{ flex: 1 }} fontSize={12} color={theme.muted}>
             {view.title}
           </Text>
+          <Icon name={expanded ? "chevron.up" : "chevron.down"} size={12} color={theme.muted} />
         </Pressable>
       )}
       {threadId
-        ? (expanded || !view.multiple) && (
+        ? expanded && (
             <ScrollView
               contentInsetAdjustmentBehavior="never"
               layout={{ flex: undefined, maxHeight: 224 }}
             >
-              <ScrollViewContent>{cards}</ScrollViewContent>
+              <ScrollViewContent>
+                <View layout={{ gap: 6 }}>{cards}</View>
+              </ScrollViewContent>
             </ScrollView>
           )
-        : expanded && cards}
+        : cards}
     </View>
   );
 }
