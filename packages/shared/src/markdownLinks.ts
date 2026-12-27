@@ -1388,9 +1388,11 @@ const BARE_ABSOLUTE_OR_DRIVE_PATH = bareAbsolutePath(
   `${POSIX_PATH}|${pathFrom(DRIVE_ROOT, `${POSIX_ROOT}|${DRIVE_ROOT}`)}`,
 );
 
+type BareFilePath = Omit<AbsoluteFilePathMatch, "index">;
+
 // Bare prose paths need a filesystem root, a position or `file://`, so `/api/users.json` stays a
 // route, and a file-shaped last segment.
-function bareFilePath(source: string): string | null {
+function bareFilePath(source: string): BareFilePath | null {
   let parentheses = 0;
   let brackets = 0;
   for (const character of source) {
@@ -1411,12 +1413,13 @@ function bareFilePath(source: string): string | null {
   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
   const drive = isWindowsDrivePath(path);
+  const isUrl = path.startsWith(FILE_URL_PREFIX);
   const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
   const position = hashPosition ?? POSITION_SUFFIX_PATTERN.exec(path)?.[0];
   if (
     !drive &&
     !position &&
-    !path.startsWith(FILE_URL_PREFIX) &&
+    !isUrl &&
     !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))
   )
     return null;
@@ -1432,7 +1435,12 @@ function bareFilePath(source: string): string | null {
   const parsed = parseMarkdownFileLink(path);
   if (!parsed || isNetworkPath(parsed.path) || (hashPosition && parsed.line === undefined))
     return null;
-  return path;
+  // Only a URL holds escapes: `%3A` in a plain path is part of the file's name.
+  return {
+    path,
+    href: isUrl ? path : path.replaceAll("%", "%25"),
+    isDrivePath: isUrl ? isWindowsDrivePath(parsed.path) : drive,
+  };
 }
 
 // A drive path separates with `\` as well as `/`.
@@ -1463,7 +1471,7 @@ function throughFullWidthGroups(candidate: string, cut: number): string {
 // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
 // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
 // dashes and the first one are tried so a long run of dashes stays linear.
-function bareFilePathBeforeDash(source: string): string | null {
+function bareFilePathBeforeDash(source: string): BareFilePath | null {
   const start = nameStart(source, isWindowsDrivePath(source));
   let path = bareFilePath(source);
   if (path === null) {
@@ -1503,23 +1511,13 @@ export function absoluteFilePathMatches(
     const candidate = match[2]!;
     const cut = scriptPunctuationAfterAscii(candidate);
     const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
-    const path =
+    const file =
       bareFilePathBeforeDash(source) ??
       (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     // Drop a glob only here: cutting `/tmp/a.md—*.log` at its dash would link another file.
-    if (!path || (!keepWildcards && path.includes("*"))) continue;
-    const isUrl = path.startsWith(FILE_URL_PREFIX);
-    const isDrivePath = isWindowsDrivePath(
-      isUrl ? stripSlashPrefixedWindowsDrive(path.slice(FILE_URL_PREFIX.length)) : path,
-    );
-    if (isDrivePath && windowsDrivePaths === false) continue;
-    paths.push({
-      index: match.index + match[1]!.length,
-      path,
-      // Only a URL holds escapes: `%20` in a plain path is part of the file's name.
-      href: isUrl ? path : path.replaceAll("%", "%25"),
-      isDrivePath,
-    });
+    if (!file || (!keepWildcards && file.path.includes("*"))) continue;
+    if (file.isDrivePath && windowsDrivePaths === false) continue;
+    paths.push({ index: match.index + match[1]!.length, ...file });
   }
   return paths;
 }
