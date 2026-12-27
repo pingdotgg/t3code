@@ -119,8 +119,13 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
     yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
     const find = page.getByRole("searchbox", { name: "Find in file" });
     yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
-    yield* Effect.promise(() => userEvent.keyboard("zanzibar"));
     const status = page.getByRole("search", { name: "Find in file" }).getByRole("status");
+    // Spaces alone start no search: no count and no highlight over every space.
+    yield* Effect.promise(() => userEvent.keyboard("   "));
+    yield* Effect.promise(() => expectElement.element(status).not.toBeInTheDocument());
+    expect(container.querySelector("[data-file-find-highlights]")).toBeNull();
+    expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+    yield* Effect.promise(() => find.fill("zanzibar"));
     // Every piece is counted, drawn or not.
     yield* Effect.promise(() =>
       expectElement.poll(() => status.element().textContent, { timeout: 20_000 }).toBe("1/2"),

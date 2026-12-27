@@ -568,7 +568,7 @@ export const RenderedMarkdownFind = Html.component({
   },
   subscriptions: ({ props, model }) => {
     const rows = props.rows;
-    const searching = model.open && model.query.length > 0 && props.loading !== true;
+    const searching = model.open && model.query.trim().length > 0 && props.loading !== true;
     return [
       Subscription.make("find-request", props.request, (seq) =>
         Stream.make(RenderedMarkdownFindMessage.ReceivedFindRequest({ seq })),
@@ -587,7 +587,9 @@ export const RenderedMarkdownFind = Html.component({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const loading = h.props.loading === true;
-    const searching = model.open && model.query.length > 0 && !loading;
+    // A query of only spaces would paint every space.
+    const hasQuery = model.query.trim().length > 0;
+    const searching = model.open && hasQuery && !loading;
     const { search } = model;
     const rowCount = h.props.rows?.count ?? 1;
     const indexes = h.props.rows !== undefined;
@@ -642,7 +644,7 @@ export const RenderedMarkdownFind = Html.component({
                 { preventDefault: true },
               ),
             InputGroup.Addon(h, { align: "end" }).children(
-              model.query.length > 0
+              hasQuery
                 ? h.span
                     .attr("role", "status")
                     .class(
