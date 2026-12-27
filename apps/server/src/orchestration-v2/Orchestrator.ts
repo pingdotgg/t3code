@@ -9121,6 +9121,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetModelSelection,
     });
 
+  /** False when the instance is gone or now runs another driver than the conversation's. */
+  const compactsOnReturn = Effect.fn("Orchestrator.compactsOnReturn")(
+    function* (instanceId: ProviderInstanceId, driver: ProviderDriverKind) {
+      const adapter = yield* providerAdapters.get(instanceId);
+      if (adapter.driver !== driver) return false;
+      return (yield* adapter.getCapabilities()).context.supportsCompactionOnReturn === true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   // Snooze, Settle or a fresh-session schedule can invalidate a timer. A syncing client
   // can also send from a cached snapshot that predates the conversation's latest work.
   const isStaleIdleCompaction = Effect.fn("Orchestrator.isStaleIdleCompaction")(function* (
@@ -9157,13 +9167,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const target = command.modelSelection ?? projection.thread.modelSelection;
     if (conversation === undefined) {
       const fork = pendingForkTransferForThread(projection);
+      const source = fork?.sourcePoint.providerThreadRef;
       return (
-        fork?.sourcePoint.providerThreadRef?.driver !== "claudeAgent" ||
+        fork === undefined ||
+        source === undefined ||
         fork.sourceProviderInstanceId !== target.instanceId ||
+        !(yield* compactsOnReturn(target.instanceId, source.driver)) ||
         !canCompactOnReturn(projection, conversation, nowMs, fork.sourceTokenUsage)
       );
     }
-    if (conversation.driver !== "claudeAgent") return true;
+    if (!(yield* compactsOnReturn(conversation.providerInstanceId, conversation.driver)))
+      return true;
     if (
       conversation.providerInstanceId !== target.instanceId &&
       (conversation.nativeThreadRef === null ||
@@ -9172,12 +9186,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )).transition.type !== "restart_and_resume")
     )
       return true;
-    // The dispatch projection only reads prompts and errors.
-    const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
-      turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-      turnItemStatuses: ["pending", "running", "waiting"],
-    });
-    return !canCompactOnReturn({ ...projection, turnItems }, conversation, nowMs);
+    return !canCompactOnReturn(projection, conversation, nowMs);
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (

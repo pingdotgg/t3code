@@ -63,25 +63,6 @@ function latestUsage(
   return latest;
 }
 
-function pendingNativeWork(
-  {
-    runs,
-    providerThreads,
-    turnItems,
-  }: Pick<IdleCompactionRecords, "runs" | "providerThreads" | "turnItems">,
-  latestRun: IdleCompactionRecords["runs"][number] | undefined,
-  activeProviderThreadId: OrchestrationV2ProviderThread["id"] | null,
-) {
-  // Delegated children report later as their own message.
-  return derivePendingBackgroundWork({
-    latestRun,
-    runs,
-    providerThreads,
-    turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
-    activeProviderThreadId,
-  });
-}
-
 function cacheExpired(usage: OrchestrationV2ProviderTurnTokenUsage, nowMs: number) {
   const expiresAt = Date.parse(usage.promptCacheExpiresAt ?? "");
   if (Number.isFinite(expiresAt)) return nowMs >= expiresAt;
@@ -110,7 +91,7 @@ export function canCompactOnReturn(
       projection.messages.some(
         (message) => message.id === latestRun.userMessageId && isCompactionCommandMessage(message),
       )) ||
-    pendingNativeWork(projection, latestRun, conversation.id).some(blocksIdleCompaction)
+    conversation.pendingBackgroundTasks?.some(blocksIdleCompaction)
   )
     return false;
 
@@ -171,11 +152,14 @@ export function idleCompactionWindow(
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
-  const pendingNativeBackgroundWork = pendingNativeWork(
-    { runs, providerThreads, turnItems },
+  // Delegated children report later as their own message, so they never count as native work.
+  const pendingNativeBackgroundWork = derivePendingBackgroundWork({
     latestRun,
-    thread.activeProviderThreadId,
-  );
+    runs,
+    providerThreads,
+    turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
+    activeProviderThreadId: thread.activeProviderThreadId,
+  });
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.

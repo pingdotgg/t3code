@@ -130,6 +130,7 @@ export const ClaudeProviderCapabilities = {
     supportsDeltaHandoff: true,
     supportsFullThreadHandoff: true,
     maxRecommendedHandoffChars: null,
+    supportsCompactionOnReturn: true,
   },
   checkpointing: {
     appCanCheckpointFilesystem: true,

@@ -31,6 +31,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -897,7 +898,10 @@ describe("idle compaction dispatch", () => {
   const adapterFor = (driver: string) => ({
     instanceId: ProviderInstanceId.make(driver),
     driver: ProviderDriverKind.make(driver),
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    getCapabilities: () =>
+      Effect.succeed(
+        driver === "claudeAgent" ? ClaudeProviderCapabilities : CodexProviderCapabilities,
+      ),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("no provider session expected"),
   });
