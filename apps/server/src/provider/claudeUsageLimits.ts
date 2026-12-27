@@ -196,8 +196,8 @@ export function claudeRateLimitEventToUpdate(
           ? scopedWindow(names.overageIncluded, utilization * 100, resetsAt)
           : undefined;
     if (!window) continue;
-    if (window.usedPercent === 100 && claudeOverageAllowed(info)) {
-      if (primary) windows.push({ ...window, overageAllowed: true });
+    if (primary && window.usedPercent === 100 && claudeOverageAllowed(primary)) {
+      windows.push({ ...window, overageAllowed: true });
       continue;
     }
     // A rejection may reveal a full sibling for the first time, but cannot revoke its overage.
