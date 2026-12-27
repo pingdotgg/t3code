@@ -1468,6 +1468,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Default browser profile"),
     to: "/settings/browser",
     targetId: "browser-profiles",
+    searchTerms: [msg("Browsing")],
   },
   {
     id: "browser-default-viewport",
