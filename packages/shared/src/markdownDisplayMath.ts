@@ -11,8 +11,10 @@ const UNDERLINE_BREAK = /\n(?=[ \t]*[=-][ \t]*\r?$)/gm;
 const BLOCK_START = /^[ \t]*(?:[-+*][ \t]+[^ \t\r\n]|\d{1,9}[.)][ \t]|>|#{1,6}[ \t])/m;
 // Up to and with the line break, which TeX drops too.
 const TEX_COMMENT = /(?<!\\)((?:\\\\)*)(%[^\n]*\n?)/g;
-const OPERATOR_AFTER_COMMENT = /(%[^\n]*\n[ \t]*)([=-])([ \t]*(?:\r?\n[ \t]*)?)(?=\S|$)/g;
-const OPERATOR_BREAK = /\r?\n(?<!%[^\n]*\n)(?=[ \t]*[=-][ \t]*\r?(?:\n|$))/g;
+// The lookbehinds find a comment's `%`, not a literal `\%`, on the line before.
+const OPERATOR_AFTER_COMMENT =
+  /(\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<=(?<!\\)(?:\\\\)*%[^\n]*\n)[ \t]*)([=-])([ \t]*(?:\r?\n[ \t]*)?)/g;
+const OPERATOR_BREAK = /\r?\n(?=[ \t]*[=-][ \t]*\r?(?:\n|$))(?<!(?<!\\)(?:\\\\)*%[^\n]*\n)/g;
 const QUOTE_OR_HEADING_START = /^[ \t]*(?:>|#{1,6}[ \t])/;
 
 /** Whether an underline starts in `start..end`; asked in document order, so the scan is linear. */

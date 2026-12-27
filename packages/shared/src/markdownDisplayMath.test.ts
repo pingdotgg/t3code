@@ -8,6 +8,7 @@ describe("markdownWithWholeDisplayMath", () => {
     ["a lone -", "Where \\[ x\n-\ny \\] holds.", "Where \\[ x -\ny \\] holds."],
     ["CRLF line ends", "$$\r\nx\r\n=\r\ny\r\n$$", "$$\r\nx  =\r\ny\r\n$$"],
     ["an indented formula", "- So:\n  $$\n  x\n  =\n  y\n  $$", "- So:\n  $$\n  x   =\n  y\n  $$"],
+    ["a lone = after a literal percent", "$$\n50\\%\n=\ny\n$$", "$$\n50\\% =\ny\n$$"],
     ["a lone = after a comment", "$$\nx % note\n=\ny\n$$", "$$\nx        =\ny\n$$"],
   ])("joins %s to the line before it", (_name, markdown, whole) => {
     expect(markdownWithWholeDisplayMath(markdown, true)).toBe(whole);
@@ -46,5 +47,8 @@ describe("markdownWithWholeDisplayMath", () => {
   it("keeps the line break that ends a TeX comment for a parser that reads it", () => {
     const whole = markdownWithWholeDisplayMath("\\[ x % note\n=\ny % note\n-\nz \\]", false);
     expect(whole).toBe("\\[ x % note\n= y % note\n -z \\]");
+    expect(markdownWithWholeDisplayMath("\\[ \\text{50\\%\n-\n60\\%} \\]", false)).toBe(
+      "\\[ \\text{50\\% -\n60\\%} \\]",
+    );
   });
 });
