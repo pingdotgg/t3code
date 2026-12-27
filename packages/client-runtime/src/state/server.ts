@@ -71,9 +71,10 @@ import * as Persistence from "../platform/persistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
 import {
+  fillWrappedModelNames,
   hasCurrentWrappedNames,
+  isCompleteWrappedYear,
   isFinishedWrappedYear,
-  refreshWrappedYear,
 } from "./wrappedSavedNames.ts";
 import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
 import {
@@ -1889,10 +1890,12 @@ export function createServerEnvironmentAtoms<R, E>(
       execute: (input, _emit, saved) => {
         const old = Option.getOrUndefined(saved);
         if (old !== undefined && isFinishedWrappedYear(old)) return Effect.succeed(old);
-        const keepNames = (history: WrappedHistory) =>
-          old === undefined ? history : refreshWrappedYear(history, old);
         return request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-          Effect.map(keepNames),
+          Effect.map((history) =>
+            old !== undefined && isCompleteWrappedYear(old)
+              ? fillWrappedModelNames(old, history)
+              : history,
+          ),
           Effect.catchCauseIf(
             (cause) => isUnknownRequestTag(cause),
             (cause) => {
@@ -1909,11 +1912,12 @@ export function createServerEnvironmentAtoms<R, E>(
               );
               if (old === undefined) return rebuilt;
               if (old.fromThreads !== 1 || hasCurrentWrappedNames(old)) return Effect.succeed(old);
-              // Threads that cannot be read now may have been when this year was saved.
               return rebuilt.pipe(
-                Effect.map((history) =>
-                  hasCurrentWrappedNames(history) ? keepNames(history) : old,
-                ),
+                Effect.map((history) => {
+                  if (old.namesRetired === 1) return fillWrappedModelNames(old, history);
+                  // Threads that cannot be read now may have been when this year was saved.
+                  return history.namesRetired === 1 ? history : old;
+                }),
                 Effect.catchCause(() => Effect.succeed(old)),
               );
             },

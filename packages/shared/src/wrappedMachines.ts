@@ -78,11 +78,16 @@ export function wrappedMachines(
   // A thread moved between machines is on both. It counts where it cost more, as in the report.
   const claims = new Map<string, { source: WrappedMachineSource; driver: string; usd: number }>();
   for (const source of sources) {
-    const { threads, models, spend } = source.history;
-    for (const { t, m, d = "", usd } of spend?.items ?? []) {
-      const key = `${threads[t]}\n${m === undefined ? "" : models[m]?.name}\n${d}`;
+    const { threads, spend } = source.history;
+    // Per provider and not per model: machines on different versions do not name the same models.
+    const own = new Map<string, { driver: string; usd: number }>();
+    for (const { t, d = "", usd } of spend?.items ?? []) {
+      const key = `${threads[t]}\n${d}`;
+      own.set(key, { driver: d, usd: (own.get(key)?.usd ?? 0) + usd });
+    }
+    for (const [key, { driver, usd }] of own) {
       const claim = claims.get(key);
-      if (!claim || usd > claim.usd) claims.set(key, { source, driver: d, usd });
+      if (!claim || usd > claim.usd) claims.set(key, { source, driver, usd });
     }
   }
   const computers = usageByComputer(

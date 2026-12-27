@@ -662,14 +662,21 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
   };
 }
 
+const cents = (usd: number) => Math.round(usd * 100);
+const spendTotal = (items: ReadonlyArray<SpendItem>) =>
+  cents(items.reduce((total, { usd }) => total + usd, 0));
+const unnamedTotal = (items: ReadonlyArray<SpendItem>) =>
+  spendTotal(items.filter(({ model }) => model === undefined));
+
 /** Every machine's events in one list. A thread moved between machines can be on both. */
 function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const prompts: Sent[] = [];
   const settled = new Map<string, number>();
   const turns: Turn[] = [];
   const tasks: Task[] = [];
-  // Keep the larger USD per (thread, model, provider) when a thread moved between machines.
-  const spendByKey = new Map<string, SpendItem>();
+  // A thread moved between machines counts where it cost more, per provider and not per model:
+  // machines on different versions do not name the same models.
+  const spendByProvider = new Map<string, ReadonlyArray<SpendItem>>();
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
@@ -718,13 +725,18 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       if (history.spend.since > 0 && history.spend.since < spendSince) {
         spendSince = history.spend.since;
       }
-      for (const item of history.spend.items) {
-        const threadId = thread(item.t);
-        const named = model(item.m);
-        const key = `${threadId}\n${named?.name ?? ""}\n${item.d ?? ""}`;
-        const existing = spendByKey.get(key);
-        if (!existing || item.usd > existing.usd) {
-          spendByKey.set(key, { threadId, model: named, usd: item.usd });
+      const own = Map.groupBy(history.spend.items, (item) => `${thread(item.t)}\n${item.d ?? ""}`);
+      for (const [key, group] of own) {
+        const items = group.map((item) => ({
+          threadId: thread(item.t),
+          model: model(item.m),
+          usd: item.usd,
+        }));
+        const known = spendByProvider.get(key);
+        const [usd, knownUsd] = [spendTotal(items), known ? spendTotal(known) : -1];
+        // Of two copies that cost the same, the one with more of it named says more.
+        if (usd > knownUsd || (usd === knownUsd && unnamedTotal(items) < unnamedTotal(known!))) {
+          spendByProvider.set(key, items);
         }
       }
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
@@ -744,7 +756,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     settled: Array.from(settled, ([threadId, settledAt]) => ({ threadId, settledAt })),
     turns,
     tasks,
-    spend: Array.from(spendByKey.values()),
+    spend: Array.from(spendByProvider.values()).flat(),
     spendByDay: Array.from(spendByThreadDay.values()),
     spendSince: Number.isFinite(spendSince) ? spendSince : null,
   };

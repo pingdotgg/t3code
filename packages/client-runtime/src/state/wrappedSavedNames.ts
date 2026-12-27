@@ -1,51 +1,47 @@
 import { WRAPPED_MODEL_NAMES_VERSION, type WrappedHistory } from "@t3tools/contracts/wrapped";
 import { wrappedModelName } from "@t3tools/shared/wrappedReport";
 
+type SpendItem = NonNullable<WrappedHistory["spend"]>["items"][number];
+
 export const hasCurrentWrappedNames = (history: WrappedHistory) =>
   history.namesRetired === 1 && (history.modelNames ?? 0) >= WRAPPED_MODEL_NAMES_VERSION;
 
 const hasEveryCost = ({ spend }: WrappedHistory) =>
   spend?.byDay !== undefined && spend.items.every(({ d }) => d !== undefined);
 
+/** A year from the server's own history that only lacks names given to models since. */
+export const isCompleteWrappedYear = (saved: WrappedHistory) =>
+  saved.fromThreads !== 1 && saved.namesRetired === 1 && hasEveryCost(saved);
+
 /** A saved year from the server's own history that another read could add nothing to. */
 export const isFinishedWrappedYear = (saved: WrappedHistory) =>
-  saved.fromThreads !== 1 && hasCurrentWrappedNames(saved) && hasEveryCost(saved);
+  isCompleteWrappedYear(saved) && hasCurrentWrappedNames(saved);
 
-/**
- * What a new read of a saved year leaves the client with. A read without the rates has no costs,
- * so it does not replace a saved year that has them, and the next read tries again.
- */
-export const refreshWrappedYear = (history: WrappedHistory, saved: WrappedHistory) =>
-  hasEveryCost(saved) && !hasEveryCost(history) ? saved : keepWrappedModelNames(history, saved);
-
-/** One value per key, or none for a key whose entries disagree. */
-function unambiguous<T, V>(
-  entries: ReadonlyArray<T>,
-  keyOf: (entry: T) => string,
-  valueOf: (entry: T) => V,
-  isSame: (a: V, b: V) => boolean,
-) {
-  const byKey = new Map<string, { readonly value: V } | null>();
+const groupBy = <T>(entries: ReadonlyArray<T>, keyOf: (entry: T) => string) => {
+  const groups = new Map<string, T[]>();
   for (const entry of entries) {
     const key = keyOf(entry);
-    const value = valueOf(entry);
-    const known = byKey.get(key);
-    const agrees = known === undefined || (known !== null && isSame(known.value, value));
-    byKey.set(key, agrees ? { value } : null);
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
   }
-  return (key: string) => byKey.get(key)?.value;
-}
+  return groups;
+};
 
 /**
- * A year read again, with the model names its saved copy had and the new read lacks. A server
- * names models from the providers and aliases it has now, so a provider removed since the year
- * was saved would otherwise take its models' names with it.
+ * A complete saved year with the names a new read has for what it left unnamed. The saved year
+ * stays whole: the server only knows the threads, providers and aliases it has now, so a new read
+ * can lack threads deleted since, and names of a provider removed since.
  */
-function keepWrappedModelNames(history: WrappedHistory, saved: WrappedHistory): WrappedHistory {
-  const models = [...history.models];
+export function fillWrappedModelNames(saved: WrappedHistory, read: WrappedHistory): WrappedHistory {
+  const models = [...saved.models];
   const indexes = new Map(models.map(({ name }, index) => [wrappedModelName(name), index]));
-  const keep = (index: number | undefined) => {
-    const model = index === undefined ? undefined : saved.models[index];
+  const nameOf = (history: WrappedHistory, index: number | undefined) => {
+    const model = index === undefined ? undefined : history.models[index];
+    return model && wrappedModelName(model.name);
+  };
+  const take = (index: number | undefined) => {
+    const model = index === undefined ? undefined : read.models[index];
     if (model === undefined) return undefined;
     const name = wrappedModelName(model.name);
     const known = indexes.get(name);
@@ -53,32 +49,25 @@ function keepWrappedModelNames(history: WrappedHistory, saved: WrappedHistory): 
     indexes.set(name, models.length);
     return models.push(model) - 1;
   };
-  const at = (threads: ReadonlyArray<string>, entry: { readonly t: number; readonly at: number }) =>
-    `${threads[entry.t]}\n${entry.at}`;
+  const at = (history: WrappedHistory, entry: { readonly t: number; readonly at: number }) =>
+    `${history.threads[entry.t]}\n${entry.at}`;
+  // One machine can have two events at one moment, and then neither says which is which.
+  const only = <T>(group: ReadonlyArray<T> | undefined) =>
+    group?.length === 1 ? group[0] : undefined;
 
-  const savedPrompt = unambiguous(
-    saved.prompts,
-    (prompt) => at(saved.threads, prompt),
-    (prompt) => prompt.m,
-    (a, b) => a === b,
-  );
-  const prompts = history.prompts.map((prompt) => {
+  const readPrompts = groupBy(read.prompts, (prompt) => at(read, prompt));
+  const prompts = saved.prompts.map((prompt) => {
     if (prompt.m !== undefined) return prompt;
-    const m = keep(savedPrompt(at(history.threads, prompt)));
+    const m = take(only(readPrompts.get(at(saved, prompt)))?.m);
     return m === undefined ? prompt : { ...prompt, f: models[m]!.family, m };
   });
 
-  const savedTask = unambiguous(
-    saved.tasks,
-    (task) => at(saved.threads, task),
-    (task) => task,
-    (a, b) => a.from === b.from && a.to === b.to,
-  );
-  const tasks = history.tasks.map((task) => {
+  const readTasks = groupBy(read.tasks, (task) => at(read, task));
+  const tasks = saved.tasks.map((task) => {
     if (task.from !== undefined && task.to !== undefined) return task;
-    const old = savedTask(at(history.threads, task));
-    const from = task.from ?? keep(old?.from);
-    const to = task.to ?? keep(old?.to);
+    const named = only(readTasks.get(at(saved, task)));
+    const from = task.from ?? take(named?.from);
+    const to = task.to ?? take(named?.to);
     return {
       t: task.t,
       at: task.at,
@@ -87,35 +76,35 @@ function keepWrappedModelNames(history: WrappedHistory, saved: WrappedHistory): 
     };
   });
 
-  // Spend is a sum per thread, model and provider. An unnamed sum takes the saved name only when
-  // everything that provider ran in the thread had that one name.
-  const provider = (threads: ReadonlyArray<string>, item: { readonly t: number; d?: string }) =>
-    `${threads[item.t]}\n${item.d ?? ""}`;
-  const savedSpend = unambiguous(
-    saved.spend?.items ?? [],
-    (item) => provider(saved.threads, item),
-    (item) => item.m,
-    (a, b) => a === b,
-  );
-  const items = new Map<string, NonNullable<WrappedHistory["spend"]>["items"][number]>();
-  for (const item of history.spend?.items ?? []) {
-    const m = item.m ?? keep(savedSpend(provider(history.threads, item)));
-    const key = `${item.t}\n${m ?? ""}\n${item.d ?? ""}`;
-    const known = items.get(key);
-    items.set(key, {
-      ...item,
-      ...(m === undefined ? {} : { m }),
-      usd: known === undefined ? item.usd : Math.round((known.usd + item.usd) * 100) / 100,
-    });
-  }
+  // Unnamed spend is one sum per thread and provider. It is what the models named since cost,
+  // but only when the new read names everything that provider ran in the thread.
+  const provider = (history: WrappedHistory, item: SpendItem) =>
+    `${history.threads[item.t]}\n${item.d ?? ""}`;
+  const readSpend = groupBy(read.spend?.items ?? [], (item) => provider(read, item));
+  const savedSpend = groupBy(saved.spend?.items ?? [], (item) => provider(saved, item));
+  const items = Array.from(savedSpend).flatMap(([key, group]) => {
+    const named = readSpend.get(key) ?? [];
+    if (group.every(({ m }) => m !== undefined) || named.some(({ m }) => m === undefined)) {
+      return group;
+    }
+    const known = new Set(group.map(({ m }) => nameOf(saved, m)));
+    const added = named.filter(({ m }) => !known.has(nameOf(read, m)));
+    if (added.length === 0) return group;
+    return [
+      ...group.filter(({ m }) => m !== undefined),
+      ...added.map(({ m, usd }) => ({ ...group[0]!, m: take(m)!, usd })),
+    ];
+  });
 
   return {
-    ...history,
+    ...saved,
     models,
     prompts,
     tasks,
-    ...(history.spend === undefined
+    ...(saved.spend === undefined ? {} : { spend: { ...saved.spend, items } }),
+    // A read without the rates has no costs to name, so the next one tries again.
+    ...(read.modelNames === undefined || (saved.spend !== undefined && read.spend === undefined)
       ? {}
-      : { spend: { ...history.spend, items: Array.from(items.values()) } }),
+      : { modelNames: read.modelNames }),
   };
 }
