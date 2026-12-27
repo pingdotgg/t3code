@@ -328,7 +328,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message, ...row }, index) => {
         const controls = resolveThreadQueueRowControls({
-          busy: resuming || busyRunId !== null,
+          busy: busyRunId !== null,
           canSend: !workspaceMissing && row.canSend,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,

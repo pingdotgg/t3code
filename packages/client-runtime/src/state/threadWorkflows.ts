@@ -262,14 +262,12 @@ export function deriveThreadQueueWorkflowState(
       : projection.messages.find((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
-  const activeAttemptProviderTurn =
-    activeRun?.activeAttemptId == null
-      ? undefined
-      : projection.providerTurns.findLast(
-          (turn) => turn.runAttemptId === activeRun.activeAttemptId,
-        );
   const hasSteerableProviderTurn =
-    activeRun?.status === "running" && activeAttemptProviderTurn?.status === "running";
+    activeRun?.status === "running" &&
+    activeRun.activeAttemptId !== null &&
+    projection.providerTurns.some(
+      (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
+    );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const canSendNow =
     activeRun === null &&
@@ -282,12 +280,16 @@ export function deriveThreadQueueWorkflowState(
     (hasSteerableProviderTurn && canSteer);
   // Until its turn starts, the server keeps what is sent to a run in the queue, held or not.
   // A terminal provider turn is no longer starting even if the app run has not settled yet.
-  const activeRunStarting =
+  const waitsForActiveRun = (run: Run) =>
     activeRun !== null &&
+    run.steerWhenReadyRunId === activeRun.id &&
     activeRun.status !== "waiting" &&
-    (activeAttemptProviderTurn === undefined || activeAttemptProviderTurn.status === "pending") &&
     !stopRequested &&
-    !promoteSkipsCompaction;
+    !promoteSkipsCompaction &&
+    (activeRun.activeAttemptId === null ||
+      !projection.providerTurns.some(
+        (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status !== "pending",
+      ));
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -296,11 +298,8 @@ export function deriveThreadQueueWorkflowState(
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const startsOwnTurn = run.freshContext === true || run.outputSchema !== undefined;
-    const sendPending =
-      activeRunStarting &&
-      run.steerWhenReadyRunId === activeRun.id &&
-      !startsOwnTurn &&
-      !(message !== undefined && isSlashCommand(message));
+    const isCommand = () => message !== undefined && isSlashCommand(message);
+    const sendPending = waitsForActiveRun(run) && !startsOwnTurn && !isCommand();
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -316,7 +315,7 @@ export function deriveThreadQueueWorkflowState(
           // A fresh session or a requested result needs its own turn.
           !startsOwnTurn &&
           // After Stop the server still moves a queued command first, but rejects a steer.
-          (!stopRequested || (message !== undefined && isSlashCommand(message)))),
+          (!stopRequested || isCommand())),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
