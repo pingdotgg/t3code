@@ -468,21 +468,20 @@ export default function DiffPanel({
       (turnDiffsOnly &&
         storedDiffSelection.kind !== "turn" &&
         storedDiffSelection.kind !== "tool-call"));
-  const diffSelection: DiffPanelSelection =
-    followsLatestTurn && latestTurn !== undefined
-      ? {
-          kind: "turn",
-          turnId: latestTurn.runId,
-          filePath: null,
-          revealRequestId: 0,
-          ...(storedDiffSelection.kind === "latest-turn" &&
-          storedDiffSelection.repository !== undefined
-            ? { repository: storedDiffSelection.repository }
-            : {}),
-        }
-      : storedDiffSelection.kind === "latest-turn"
-        ? { kind: "branch", baseRef: rememberedBaseRef }
-        : storedDiffSelection;
+  const diffSelection: DiffPanelSelection = followsLatestTurn
+    ? {
+        kind: "turn",
+        turnId: latestTurn.runId,
+        filePath: null,
+        revealRequestId: 0,
+        ...(storedDiffSelection.kind === "latest-turn" &&
+        storedDiffSelection.repository !== undefined
+          ? { repository: storedDiffSelection.repository }
+          : {}),
+      }
+    : storedDiffSelection.kind === "latest-turn"
+      ? { kind: "branch", baseRef: rememberedBaseRef }
+      : storedDiffSelection;
   const toolCallSelection = diffSelection.kind === "tool-call" ? diffSelection : null;
   // Turn and git diffs name files from the repository root; a tool call's diff names them as
   // its provider recorded them, absolute or relative to the workspace.

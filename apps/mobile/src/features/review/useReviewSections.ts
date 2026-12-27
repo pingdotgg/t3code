@@ -1,4 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import {
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  reviewFollowsLatestTurn,
+} from "@t3tools/client-runtime/review-section-selection";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   branchChangesStatusRevision,
@@ -31,9 +36,6 @@ import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
-  resolveReviewSelectedSectionId,
-  reviewDefaultSectionFor,
-  reviewFollowsLatestTurn,
   reviewTurnDiffsBySectionId,
   type ReviewGitSectionKind,
   type ReviewSectionItem,

@@ -6,11 +6,8 @@ import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
-import {
-  getReviewSectionIdForCheckpoint,
-  LATEST_TURN_SECTION_ID,
-  type ReviewSectionItem,
-} from "./reviewModel";
+import { LATEST_TURN_SECTION_ID } from "@t3tools/client-runtime/review-section-selection";
+import { getReviewSectionIdForCheckpoint, type ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
 import {

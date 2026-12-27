@@ -194,6 +194,10 @@ describe("diffPanelStore", () => {
     expect(selection(ref)).toEqual({ kind: "latest-turn" });
     store.selectLatestTurn(ref, "api");
     expect(selection(ref)).toEqual({ kind: "latest-turn", repository: "api" });
+    store.selectTurn(ref, RunId.make("run-1"));
+    expect(selection(ref)).toMatchObject({ kind: "turn", repository: "api" });
+    store.selectLatestTurn(ref);
+    expect(selection(ref)).toEqual({ kind: "latest-turn", repository: "api" });
     store.selectLatestTurn(ref, null);
     expect(selection(ref)).toEqual({ kind: "latest-turn" });
 
