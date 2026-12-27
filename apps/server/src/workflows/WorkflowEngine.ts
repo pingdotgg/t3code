@@ -908,7 +908,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
     if (resuming.has(row.run_id) || (yield* store.placesPending(row.run_id))) return;
-    if (resumeOwed.has(row.run_id)) return yield* Effect.ignore(resumeRun(row.run_id));
+    if (resumeOwed.has(row.run_id)) return yield* Effect.ignore(resumeRun(row.run_id, row));
     const cause = result.value.cause;
     // Held as it was: a run that waited for a person still does.
     const paused = yield* store.runPaused(
