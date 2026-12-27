@@ -174,6 +174,18 @@ describe("resolveAutoSettlementAt", () => {
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
 
+    const requested = { ...thread, settleOnMerge: { "example.test/owner/repository#42": true } };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: requested }),
+    ).toEqual(thread.latestRunCompletedAt);
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: requested,
+        autoSettleOnMerge: false,
+      }),
+    ).toBeNull();
+
     const review = { ...link, reviewTarget: true };
     const worktree = {
       ...thread,
