@@ -1738,6 +1738,27 @@ describe("document preview contents", () => {
     expect((await book.page(1)).title).toBe("Leaf Plants");
   });
 
+  it("keeps the letters Cairo draws outside their symbol in EPUB pages", async () => {
+    // Cairo puts each letter above its symbol's origin, so only overflow="visible" shows it.
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "a.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 20 20"><defs><symbol overflow="visible" id="glyph0-1"><path d="M 1 -6 L 7 -6 L 7 0 Z"/></symbol></defs><use xlink:href="#glyph0-1" x="4" y="12"/></svg></body></html>`,
+      );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain(
+      '<symbol id="glyph0-1" overflow="visible"><path d="M 1 -6 L 7 -6 L 7 0 Z"></path></symbol>',
+    );
+  });
+
   it("keeps the spaces Inkscape preserves on SVG text in EPUB pages", async () => {
     // Inkscape marks each text element, not the drawing, with xml:space="preserve".
     const archive = new JSZip()
