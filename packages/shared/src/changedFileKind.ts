@@ -38,6 +38,7 @@ const GENERATED_FILES = new Set([
   "gradle.lockfile",
   "gradlew",
   "gradlew.bat",
+  "lint-baseline.xml",
   "mix.lock",
   "module.bazel.lock",
   "mvnw",
@@ -56,6 +57,7 @@ const GENERATED_FILES = new Set([
   "pubspec.lock",
   "uniwind-types.d.ts",
   "uv.lock",
+  "verification-metadata.xml",
   "worker-configuration.d.ts",
   "yarn.lock",
 ]);
