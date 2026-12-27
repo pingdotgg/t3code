@@ -3303,8 +3303,8 @@
   "f7d8ba2f9ab16c15": "レポートをコピー",
   "3ec5fb24a1d31358": "クリア",
   "22a794ad59e5820b": "自動修正",
-  "5e4b21cca5fe342b": "Project defaults",
-  "7c4c0b8fe1ec7d1c": "Saved rule",
+  "5e4b21cca5fe342b": "プロジェクトのデフォルト設定",
+  "7c4c0b8fe1ec7d1c": "保存済みのルール",
   "2175b734b4bd7172": "レポート",
   "8250168b4848d840": "カメラへのアクセスが必要です",
   "48a6fa34da982072": "音声付きの動画を撮影するには、設定でマイクへのアクセスを許可してください。",
@@ -5196,8 +5196,8 @@
     ],
     " のリリースが見つかりませんでした。"
   ],
-  "4eb7caf95e20a964": "Host cache cleaner",
-  "410319982e260b13": "Build cache scanner",
+  "4eb7caf95e20a964": "ホストキャッシュの整理",
+  "410319982e260b13": "ビルドキャッシュのスキャン",
   "4af602f201c5d500": "一部の機能を改変して使用",
   "eef2e73fa6620cea": "markdown フォークで固定",
   "5da8957fc626070a": [
@@ -5871,19 +5871,19 @@
     ]
   ],
   "c2f751897201c423": "安全に削除できるものをすべて整理",
-  "9ae79459e4433708": "Registered projects",
-  "e41ff14bbe0d11fa": "Selected disk",
-  "65dff2b27c64dfbc": "Scan caches",
-  "6f8e88af990f5c45": "No matching caches found.",
-  "ae51229185d4513f": "Delete permanently",
-  "883ab1486e41c929": "Cleaning…",
-  "85a00fc6b5735c38": "Scan host caches",
-  "1b844d13f63aa244": "Select safe",
-  "b149fb469599d6d0": "Clear selection",
-  "80eea8bf570080ab": "Review",
-  "52ee652d9d5dec9f": "Safe",
-  "b1caecc856ebd2fd": "Move files to Trash",
-  "f6e328d01343a436": "Delete files permanently",
+  "9ae79459e4433708": "登録済みのプロジェクト",
+  "e41ff14bbe0d11fa": "選択したディスク",
+  "65dff2b27c64dfbc": "キャッシュをスキャン",
+  "6f8e88af990f5c45": "条件に一致するキャッシュが見つかりませんでした。",
+  "ae51229185d4513f": "完全に削除",
+  "883ab1486e41c929": "整理中…",
+  "85a00fc6b5735c38": "ホストのキャッシュをスキャン",
+  "1b844d13f63aa244": "安全な項目を選択",
+  "b149fb469599d6d0": "選択を解除",
+  "80eea8bf570080ab": "要確認",
+  "52ee652d9d5dec9f": "安全",
+  "b1caecc856ebd2fd": "ファイルをゴミ箱に移動",
+  "f6e328d01343a436": "ファイルを完全に削除",
   "c2c58c0234355f79": "サブエージェント",
   "19706e06b349f9c3": "以前のステップは表示されていません。",
   "31534e5a9b2104e4": "トランスクリプトはまだありません。",
@@ -5954,7 +5954,7 @@
     " テキストの末尾:"
   ],
   "1da0581ed9634ac7": "この接続では承認に応答できません。",
-  "a788123e424cc5d5": "Copy ending",
+  "a788123e424cc5d5": "末尾をコピー",
   "a42873ec14e92426": [
     [
       "count",
@@ -6464,8 +6464,8 @@
   "46f608cd8fa95054": "ワークツリーは準備できましたが、セットアップスクリプトが失敗しました",
   "817181fac980f349": "セットアップをキャンセル",
   "4566e8a4ab1dd088": "ローカルで作業",
-  "a1bf6d612ebc74ab": "Run command",
-  "0218a54b58e3e94e": "Edit files",
+  "a1bf6d612ebc74ab": "コマンドを実行",
+  "0218a54b58e3e94e": "ファイルを編集",
   "730db67b8fa5c1ac": [
     [
       "label"
@@ -7329,53 +7329,53 @@
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
   "74407e829d39b869": "Python",
-  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
+  "d48ea33b0bcabaf8": "ビルドと依存関係のキャッシュ（npkill · flutterkill）",
   "9775810a912ece0a": [
     [
       "days"
     ],
-    "d ago"
+    " 日前"
   ],
-  "449d7c48b8113f6a": "Today",
+  "449d7c48b8113f6a": "今日",
   "9bfb06fb47f757bb": [
-    "and ",
+    "ほか ",
     [
       "count"
     ],
-    " more"
+    " 件"
   ],
   "4d81a88a68e936d8": [
-    "Permanently delete ",
+    "選択した ",
     [
       "size"
     ],
-    " on ",
+    " 分のデータを ",
     [
       "host"
     ],
-    "? This cannot be undone."
+    " から完全に削除しますか？この操作は取り消せません。"
   ],
   "b5f190d56205e4dc": [
-    "Move ",
+    "選択した ",
     [
       "size"
     ],
-    " to Trash on ",
+    " 分のデータを ",
     [
       "host"
     ],
-    "? Empty Trash on that machine to free space."
+    " のゴミ箱に移動しますか？空き容量を増やすには、そのマシンのゴミ箱を空にしてください。"
   ],
   "9f60f965b6d733e7": [
-    "Clean selected (",
+    "選択項目を整理（",
     [
       "count"
     ],
-    " · ",
+    " 件 · ",
     [
       "size"
     ],
-    ")"
+    "）"
   ],
   "222f13f4adfb81ed": [
     "OpenAI で ",
@@ -7860,62 +7860,62 @@
     " への移動を承認"
   ],
   "9438f05ee269d191": "拒否しました",
-  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
-  "cc61c0e08d01bcfe": "All",
+  "6b81716d79ea8919": "ホストの開発用キャッシュ、Xcode、Docker",
+  "cc61c0e08d01bcfe": "すべて",
   "a1fdbf665cdd2259": "Xcode",
-  "8c17dca2ebf5a65a": "Simulators",
+  "8c17dca2ebf5a65a": "シミュレーター",
   "d44eac39ba0cb745": "Node",
-  "7c89b3f59b44ee24": "Languages",
-  "6d0d0a9df2f73f14": "AI CLIs",
+  "7c89b3f59b44ee24": "プログラミング言語",
+  "6d0d0a9df2f73f14": "AI 用 CLI",
   "80dc3a632b9bf98a": "Docker",
   "41b3a386382104f1": [
-    "Last used ",
+    "最終使用日：",
     [
       "date"
     ]
   ],
   "775f3c3dd76ddc8c": [
-    "Modified ",
+    "更新日：",
     [
       "date"
     ]
   ],
   "3bbbe83cbbfe8c8d": [
-    "At least ",
+    "少なくとも ",
     [
       "size"
     ]
   ],
-  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "cbeebf9cfaa1e4b5": "1 件の項目を整理できませんでした。",
   "420581ff163f8a81": [
-    "Could not clean ",
+    "合計 ",
     [
       "count"
     ],
-    " items."
+    " 件の項目を整理できませんでした。"
   ],
-  "5b23bf7d550f9fef": "Cleaned one item.",
+  "5b23bf7d550f9fef": "1 件の項目を整理しました。",
   "e6bb730d4c9cee34": [
-    "Cleaned ",
+    "合計 ",
     [
       "count"
     ],
-    " items."
+    " 件の項目を整理しました。"
   ],
   "d7dbd22b542a4fa0": [
-    "Clean ",
+    "選択した ",
     [
       "size"
     ],
-    " on ",
+    " 分のデータを ",
     [
       "host"
     ],
-    "?"
+    " で整理しますか？"
   ],
-  "4241afb00d776941": "Selected files will be deleted permanently.",
-  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
-  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
+  "4241afb00d776941": "選択したファイルは完全に削除されます。",
+  "6ef413583cb2d069": "ファイルはゴミ箱に移動します。空き容量を増やすには、ホストのゴミ箱を空にしてください。",
+  "f8073557ffeca4f8": "ファイルをゴミ箱に移動する場合でも、Docker prune と simctl はそれぞれが管理する項目を完全に削除します。",
   "d507ee6caf81d7fd": "終了",
   "fd0bab34a6f7af7a": [
     "プレフィックス：",
@@ -7966,11 +7966,11 @@
   "2be6991168ebf1bc": "自動マージ：オフ",
   "f2c6ecaea83c56eb": "マージ後にワークツリーを削除",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "自動修正を開始（",
     [
       "count"
     ],
-    ")"
+    " 件）"
   ],
   "becfcab8deea2c6d": "マージ後もワークツリーを保持",
   "42a1e5d1e2e6eff3": "Issue の自動修正を管理するには、環境に接続してください。",
@@ -12326,26 +12326,26 @@
     ],
     " 解放可能"
   ],
-  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "a13d0828dd9c33ac": "一部の項目をスキャンできなかったため、結果は不完全です。",
   "99ee1e8820fab1ec": [
-    "Reclaimed ",
+    "解放した容量：",
     [
       "size"
     ]
   ],
   "55c44d4bc7d0e236": [
-    "Moved ",
+    "合計 ",
     [
       "size"
     ],
-    " to Trash"
+    " をゴミ箱に移動しました"
   ],
   "95437eff286a2843": [
-    "Could not clean ",
+    "合計 ",
     [
       "count"
     ],
-    " items. ",
+    " 件の項目を整理できませんでした。",
     [
       "reason"
     ]
@@ -16754,8 +16754,8 @@
   ],
   "e9425ec49c42b470": "思考",
   "547f96861c267f10": "ファイルを読み取りました",
-  "7763028168f20f4f": "MCP request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "7763028168f20f4f": "MCP リクエスト",
+  "77dfbefcf82a7a2e": "権限のリクエスト",
   "7e2c9d593ebbeb07": [
     [
       "path"
@@ -17014,64 +17014,64 @@
   "099eef32a2cf82a1": "画像のテンプレート",
   "26916b8f5cd2d44b": "メールのテンプレート",
   "06b52c7c27f85367": "Slack のテンプレート",
-  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
-  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
-  "e59457b01db9a4eb": "Xcode DerivedData",
-  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
-  "8f2133b6403b34d6": "Xcode caches",
-  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
-  "db5d4c2afe2cd697": "Xcode previews",
-  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
-  "f509a4c8fd13d2cd": "Xcode documentation",
-  "596556002b8133b0": "Offline documentation may need to download again.",
-  "531b151253eba267": "XCTest devices",
-  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
-  "9f7865c78adca80e": "CoreSimulator caches",
-  "6ee7df229aff3eda": "The next simulator launch may take longer.",
-  "67dd482cc5dff74f": "CocoaPods cache",
-  "5a72bdb103c390d2": "Swift Package Manager cache",
-  "ebeac53d94811d38": "iOS device support",
-  "e8acb07ab732d3a6": "watchOS device support",
-  "2a056a4f8df39f51": "tvOS device support",
-  "776ebaa8d138f4ec": "visionOS device support",
-  "eac6d632ab565674": "iOS device logs",
-  "66251ee963928287": "Keep crash reports you still need for debugging.",
-  "67103897b725c550": "Xcode archives",
-  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
-  "dd129aac0c9dbfaa": "iPhone or iPad backup",
-  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
-  "07d5cab7c0708ec2": "Gradle caches",
-  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
-  "e65f3aa2af40b885": "Android build cache",
-  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
-  "6131ba5bce6afe2f": "Android system image",
-  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
-  "da551d9fe2077b9e": "Flutter and Dart pub cache",
-  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
-  "c94262fe5dcb2ec5": "npm cache",
-  "0c0f5f5fa80edbc3": "Yarn cache",
-  "fc08b170b75b082d": "Bun install cache",
-  "b69500d68fb98426": "pnpm store",
-  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
-  "8c5e1bca48d918bf": "Cargo registry cache",
-  "6fb3dd776bdf0c15": "Go build cache",
-  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
-  "6aca63ddc0afa6aa": "pip cache",
-  "bb2de7f7a49b3dcf": "uv cache",
-  "dba66a01424f74c6": "Old Claude CLI version",
-  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
-  "1f2eccab97915d15": "Simulator runtime",
-  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
-  "a828456c8574d34b": "Simulator device",
-  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
-  "8415a1c61c3711ca": "Prune unavailable simulators",
-  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
-  "224d6ed4abc66f0e": "Docker build cache",
-  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
-  "8c7a57360baa0a3f": "Unused images and stopped containers",
-  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
-  "3ac6c69d33008d85": "Unused Docker volumes",
-  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
+  "d129dfc48b8d5045": "不足しているパッケージは次回のインストール時に再ダウンロードされます。",
+  "163d778831999bac": "対応するデバイスを再接続すると、Xcode がデバッグシンボルを復元します。",
+  "e59457b01db9a4eb": "Xcode の DerivedData",
+  "2e37b5c637d1802e": "先に Xcode を終了してください。プロジェクトのインデックスとビルド成果物は必要に応じて再作成されます。",
+  "8f2133b6403b34d6": "Xcode のキャッシュ",
+  "fe5c70e663cd4b57": "Xcode を再度開くと、一時ファイルが再作成されます。",
+  "db5d4c2afe2cd697": "Xcode のプレビュー",
+  "16dd57d34013a0ed": "次にキャンバスを開くと、SwiftUI がプレビューを再生成します。",
+  "f509a4c8fd13d2cd": "Xcode のドキュメント",
+  "596556002b8133b0": "オフラインドキュメントの再ダウンロードが必要になる場合があります。",
+  "531b151253eba267": "XCTest のデバイス",
+  "c86d393cba1463ea": "先に実行中のテストを終了してください。XCTest が一時デバイスを再作成します。",
+  "9f7865c78adca80e": "CoreSimulator のキャッシュ",
+  "6ee7df229aff3eda": "次回のシミュレーターの起動に時間がかかる場合があります。",
+  "67dd482cc5dff74f": "CocoaPods のキャッシュ",
+  "5a72bdb103c390d2": "Swift Package Manager のキャッシュ",
+  "ebeac53d94811d38": "iOS デバイスのサポートファイル",
+  "e8acb07ab732d3a6": "watchOS デバイスのサポートファイル",
+  "2a056a4f8df39f51": "tvOS デバイスのサポートファイル",
+  "776ebaa8d138f4ec": "visionOS デバイスのサポートファイル",
+  "eac6d632ab565674": "iOS デバイスのログ",
+  "66251ee963928287": "デバッグにまだ必要なクラッシュレポートは残しておいてください。",
+  "67103897b725c550": "Xcode のアーカイブ",
+  "3e11d3f99ae97c02": "クラッシュレポートを読み解けるように、現在運用中の本番リリースのアーカイブと dSYM ファイルは残しておいてください。",
+  "dd129aac0c9dbfaa": "iPhone または iPad のバックアップ",
+  "89a712cf5d670cd2": "このバックアップを削除すると、デバイスのデータの唯一のコピーを失うおそれがあります。",
+  "07d5cab7c0708ec2": "Gradle のキャッシュ",
+  "df50e7a19dea3b58": "次回のビルド時に Gradle が依存関係をダウンロードし、ローカルキャッシュを再構築します。",
+  "e65f3aa2af40b885": "Android のビルドキャッシュ",
+  "f5f13d1ad93a1abf": "これらのファイルは次回の Android ビルド時に再生成されます。",
+  "6131ba5bce6afe2f": "Android システムイメージ",
+  "23ec39abba99e4df": "このイメージを使うエミュレーターは、イメージを再インストールするまで起動できません。",
+  "da551d9fe2077b9e": "Flutter と Dart の pub キャッシュ",
+  "0e9feb0de0213f30": "パッケージやグローバルに有効化したツールの再インストールが必要になる場合があります。",
+  "c94262fe5dcb2ec5": "npm のキャッシュ",
+  "0c0f5f5fa80edbc3": "Yarn のキャッシュ",
+  "fc08b170b75b082d": "Bun のインストールキャッシュ",
+  "b69500d68fb98426": "pnpm のストア",
+  "6ddb137f6b974348": "このストアは複数のプロジェクトで共有されています。オフラインでのインストールに失敗したり、リンクされたファイルが引き続き容量を占めたりする場合があります。",
+  "8c5e1bca48d918bf": "Cargo レジストリのキャッシュ",
+  "6fb3dd776bdf0c15": "Go のビルドキャッシュ",
+  "e70d5f24aa833b2b": "次回のビルド時に Go がキャッシュにあったパッケージを再コンパイルします。",
+  "6aca63ddc0afa6aa": "pip のキャッシュ",
+  "bb2de7f7a49b3dcf": "uv のキャッシュ",
+  "dba66a01424f74c6": "旧バージョンの Claude CLI",
+  "19288187d6ba98c9": "使われていない実行ファイルを削除します。設定と会話はそのまま残ります。",
+  "1f2eccab97915d15": "シミュレーターのランタイム",
+  "e3d3935cbdc8ab49": "このランタイムを使うデバイスは、ランタイムを再ダウンロードするまで利用できません。",
+  "a828456c8574d34b": "シミュレーターのデバイス",
+  "a0de556147dfc68c": "シミュレーターとその中のすべてのアプリとデータを完全に削除します。",
+  "8415a1c61c3711ca": "利用できないシミュレーターを削除",
+  "c8e19ea7df06075f": "利用できないすべてのデバイスを、アプリやデータも含めて完全に削除します。",
+  "224d6ed4abc66f0e": "Docker のビルドキャッシュ",
+  "a3addfb0de1564f0": "再ビルドに時間がかかる場合があります。Docker は未使用のビルドキャッシュを完全に削除します。",
+  "8c7a57360baa0a3f": "未使用のイメージと停止中のコンテナ",
+  "c1961ea89b962d2a": "停止中のコンテナとそのデータ、および未使用のイメージ、ネットワーク、ビルドキャッシュを完全に削除します。",
+  "3ac6c69d33008d85": "未使用の Docker ボリューム",
+  "ac1b0a29c0571fd1": "未使用の匿名ボリュームを削除すると、データベースなどのデータが完全に失われるおそれがあります。Docker の見積もりには名前付きボリュームが含まれる場合があります。",
   "1fa5fc7da32a345d": "Open VSX から不正な形式のテーマ詳細が返されました。",
   "c2e3c3c3b63ea680": "Open VSX の応答に時間がかかりすぎました。",
   "027f403ccd41459f": "現在 Open VSX の検索は利用できません。",

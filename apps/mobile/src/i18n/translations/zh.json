@@ -3363,8 +3363,8 @@
   "f7d8ba2f9ab16c15": "复制报告",
   "3ec5fb24a1d31358": "清除",
   "22a794ad59e5820b": "自动修复",
-  "5e4b21cca5fe342b": "Project defaults",
-  "7c4c0b8fe1ec7d1c": "Saved rule",
+  "5e4b21cca5fe342b": "项目默认设置",
+  "7c4c0b8fe1ec7d1c": "已保存的规则",
   "2175b734b4bd7172": "报告",
   "8250168b4848d840": "需要相机权限",
   "48a6fa34da982072": "请在设置中允许访问麦克风，以录制有声视频。",
@@ -5283,8 +5283,8 @@
     ],
     " 版本。"
   ],
-  "4eb7caf95e20a964": "Host cache cleaner",
-  "410319982e260b13": "Build cache scanner",
+  "4eb7caf95e20a964": "主机缓存清理工具",
+  "410319982e260b13": "构建缓存扫描工具",
   "4af602f201c5d500": "经改编的功能",
   "eef2e73fa6620cea": "由 markdown 分支固定",
   "5da8957fc626070a": [
@@ -5964,19 +5964,19 @@
     ]
   ],
   "c2f751897201c423": "清理所有可安全删除的项",
-  "9ae79459e4433708": "Registered projects",
-  "e41ff14bbe0d11fa": "Selected disk",
-  "65dff2b27c64dfbc": "Scan caches",
-  "6f8e88af990f5c45": "No matching caches found.",
-  "ae51229185d4513f": "Delete permanently",
-  "883ab1486e41c929": "Cleaning…",
-  "85a00fc6b5735c38": "Scan host caches",
-  "1b844d13f63aa244": "Select safe",
-  "b149fb469599d6d0": "Clear selection",
-  "80eea8bf570080ab": "Review",
-  "52ee652d9d5dec9f": "Safe",
-  "b1caecc856ebd2fd": "Move files to Trash",
-  "f6e328d01343a436": "Delete files permanently",
+  "9ae79459e4433708": "已注册的项目",
+  "e41ff14bbe0d11fa": "所选磁盘",
+  "65dff2b27c64dfbc": "扫描缓存",
+  "6f8e88af990f5c45": "未找到匹配的缓存。",
+  "ae51229185d4513f": "永久删除",
+  "883ab1486e41c929": "正在清理…",
+  "85a00fc6b5735c38": "扫描主机缓存",
+  "1b844d13f63aa244": "选择安全项",
+  "b149fb469599d6d0": "取消选择",
+  "80eea8bf570080ab": "需检查",
+  "52ee652d9d5dec9f": "安全",
+  "b1caecc856ebd2fd": "将文件移到废纸篓",
+  "f6e328d01343a436": "永久删除文件",
   "c2c58c0234355f79": "子智能体",
   "19706e06b349f9c3": "更早的步骤未显示。",
   "31534e5a9b2104e4": "暂无记录。",
@@ -6047,7 +6047,7 @@
     " 文本结尾为："
   ],
   "1da0581ed9634ac7": "此连接无法响应批准请求。",
-  "a788123e424cc5d5": "Copy ending",
+  "a788123e424cc5d5": "复制末尾内容",
   "a42873ec14e92426": [
     [
       "count",
@@ -6568,8 +6568,8 @@
   "46f608cd8fa95054": "工作树已就绪，但设置脚本失败",
   "817181fac980f349": "取消设置",
   "4566e8a4ab1dd088": "在本地工作",
-  "a1bf6d612ebc74ab": "Run command",
-  "0218a54b58e3e94e": "Edit files",
+  "a1bf6d612ebc74ab": "运行命令",
+  "0218a54b58e3e94e": "编辑文件",
   "730db67b8fa5c1ac": [
     [
       "label"
@@ -7446,53 +7446,53 @@
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
   "74407e829d39b869": "Python",
-  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
+  "d48ea33b0bcabaf8": "构建和依赖项缓存（npkill · flutterkill）",
   "9775810a912ece0a": [
     [
       "days"
     ],
-    "d ago"
+    " 天前"
   ],
-  "449d7c48b8113f6a": "Today",
+  "449d7c48b8113f6a": "今天",
   "9bfb06fb47f757bb": [
-    "and ",
+    "另有 ",
     [
       "count"
     ],
-    " more"
+    " 项"
   ],
   "4d81a88a68e936d8": [
-    "Permanently delete ",
+    "要永久删除这 ",
     [
       "size"
     ],
-    " on ",
+    " 的数据（主机：",
     [
       "host"
     ],
-    "? This cannot be undone."
+    "）吗？此操作无法撤销。"
   ],
   "b5f190d56205e4dc": [
-    "Move ",
+    "要将这 ",
     [
       "size"
     ],
-    " to Trash on ",
+    " 的数据移到 ",
     [
       "host"
     ],
-    "? Empty Trash on that machine to free space."
+    " 上的废纸篓吗？请清空该计算机上的废纸篓以释放空间。"
   ],
   "9f60f965b6d733e7": [
-    "Clean selected (",
+    "清理所选项（",
     [
       "count"
     ],
-    " · ",
+    " 项 · ",
     [
       "size"
     ],
-    ")"
+    "）"
   ],
   "222f13f4adfb81ed": [
     "在 OpenAI 页面以 ",
@@ -7982,62 +7982,62 @@
     ]
   ],
   "9438f05ee269d191": "已拒绝",
-  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
-  "cc61c0e08d01bcfe": "All",
+  "6b81716d79ea8919": "主机开发缓存、Xcode 和 Docker",
+  "cc61c0e08d01bcfe": "全部",
   "a1fdbf665cdd2259": "Xcode",
-  "8c17dca2ebf5a65a": "Simulators",
+  "8c17dca2ebf5a65a": "模拟器",
   "d44eac39ba0cb745": "Node",
-  "7c89b3f59b44ee24": "Languages",
-  "6d0d0a9df2f73f14": "AI CLIs",
+  "7c89b3f59b44ee24": "编程语言",
+  "6d0d0a9df2f73f14": "AI 命令行工具",
   "80dc3a632b9bf98a": "Docker",
   "41b3a386382104f1": [
-    "Last used ",
+    "上次使用于 ",
     [
       "date"
     ]
   ],
   "775f3c3dd76ddc8c": [
-    "Modified ",
+    "修改于 ",
     [
       "date"
     ]
   ],
   "3bbbe83cbbfe8c8d": [
-    "At least ",
+    "至少 ",
     [
       "size"
     ]
   ],
-  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "cbeebf9cfaa1e4b5": "有 1 项无法清理。",
   "420581ff163f8a81": [
-    "Could not clean ",
+    "有 ",
     [
       "count"
     ],
-    " items."
+    " 项无法清理。"
   ],
-  "5b23bf7d550f9fef": "Cleaned one item.",
+  "5b23bf7d550f9fef": "已清理 1 项。",
   "e6bb730d4c9cee34": [
-    "Cleaned ",
+    "已清理 ",
     [
       "count"
     ],
-    " items."
+    " 项。"
   ],
   "d7dbd22b542a4fa0": [
-    "Clean ",
+    "要清理这 ",
     [
       "size"
     ],
-    " on ",
+    " 的数据（主机：",
     [
       "host"
     ],
-    "?"
+    "）吗？"
   ],
-  "4241afb00d776941": "Selected files will be deleted permanently.",
-  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
-  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
+  "4241afb00d776941": "所选文件将被永久删除。",
+  "6ef413583cb2d069": "文件会移到废纸篓。请清空主机上的废纸篓以释放空间。",
+  "f8073557ffeca4f8": "即使选择将文件移到废纸篓，Docker prune 和 simctl 也会永久删除它们管理的项目。",
   "d507ee6caf81d7fd": "已关闭",
   "fd0bab34a6f7af7a": [
     "前缀：",
@@ -8088,11 +8088,11 @@
   "2be6991168ebf1bc": "自动合并已关闭",
   "f2c6ecaea83c56eb": "合并后删除工作树",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "启动自动修复（",
     [
       "count"
     ],
-    ")"
+    " 项）"
   ],
   "becfcab8deea2c6d": "合并后保留工作树",
   "42a1e5d1e2e6eff3": "请连接环境以管理 issue 自动修复。",
@@ -12562,26 +12562,26 @@
     ],
     " 可释放"
   ],
-  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "a13d0828dd9c33ac": "仅显示部分结果。有些项目无法扫描。",
   "99ee1e8820fab1ec": [
-    "Reclaimed ",
+    "已释放 ",
     [
       "size"
     ]
   ],
   "55c44d4bc7d0e236": [
-    "Moved ",
+    "已将 ",
     [
       "size"
     ],
-    " to Trash"
+    " 移到废纸篓"
   ],
   "95437eff286a2843": [
-    "Could not clean ",
+    "有 ",
     [
       "count"
     ],
-    " items. ",
+    " 项无法清理。",
     [
       "reason"
     ]
@@ -17030,8 +17030,8 @@
   ],
   "e9425ec49c42b470": "已思考",
   "547f96861c267f10": "已读取文件",
-  "7763028168f20f4f": "MCP request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "7763028168f20f4f": "MCP 请求",
+  "77dfbefcf82a7a2e": "权限请求",
   "7e2c9d593ebbeb07": [
     [
       "path"
@@ -17294,64 +17294,64 @@
   "099eef32a2cf82a1": "图片模板",
   "26916b8f5cd2d44b": "邮件模板",
   "06b52c7c27f85367": "Slack 模板",
-  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
-  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
-  "e59457b01db9a4eb": "Xcode DerivedData",
-  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
-  "8f2133b6403b34d6": "Xcode caches",
-  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
-  "db5d4c2afe2cd697": "Xcode previews",
-  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
-  "f509a4c8fd13d2cd": "Xcode documentation",
-  "596556002b8133b0": "Offline documentation may need to download again.",
-  "531b151253eba267": "XCTest devices",
-  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
-  "9f7865c78adca80e": "CoreSimulator caches",
-  "6ee7df229aff3eda": "The next simulator launch may take longer.",
-  "67dd482cc5dff74f": "CocoaPods cache",
-  "5a72bdb103c390d2": "Swift Package Manager cache",
-  "ebeac53d94811d38": "iOS device support",
-  "e8acb07ab732d3a6": "watchOS device support",
-  "2a056a4f8df39f51": "tvOS device support",
-  "776ebaa8d138f4ec": "visionOS device support",
-  "eac6d632ab565674": "iOS device logs",
-  "66251ee963928287": "Keep crash reports you still need for debugging.",
-  "67103897b725c550": "Xcode archives",
-  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
-  "dd129aac0c9dbfaa": "iPhone or iPad backup",
-  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
-  "07d5cab7c0708ec2": "Gradle caches",
-  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
-  "e65f3aa2af40b885": "Android build cache",
-  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
-  "6131ba5bce6afe2f": "Android system image",
-  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
-  "da551d9fe2077b9e": "Flutter and Dart pub cache",
-  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
-  "c94262fe5dcb2ec5": "npm cache",
-  "0c0f5f5fa80edbc3": "Yarn cache",
-  "fc08b170b75b082d": "Bun install cache",
-  "b69500d68fb98426": "pnpm store",
-  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
-  "8c5e1bca48d918bf": "Cargo registry cache",
-  "6fb3dd776bdf0c15": "Go build cache",
-  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
-  "6aca63ddc0afa6aa": "pip cache",
-  "bb2de7f7a49b3dcf": "uv cache",
-  "dba66a01424f74c6": "Old Claude CLI version",
-  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
-  "1f2eccab97915d15": "Simulator runtime",
-  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
-  "a828456c8574d34b": "Simulator device",
-  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
-  "8415a1c61c3711ca": "Prune unavailable simulators",
-  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
-  "224d6ed4abc66f0e": "Docker build cache",
-  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
-  "8c7a57360baa0a3f": "Unused images and stopped containers",
-  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
-  "3ac6c69d33008d85": "Unused Docker volumes",
-  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
+  "d129dfc48b8d5045": "下次安装时会重新下载缺失的软件包。",
+  "163d778831999bac": "重新连接匹配的设备时，Xcode 会恢复调试符号。",
+  "e59457b01db9a4eb": "Xcode 的 DerivedData 目录",
+  "2e37b5c637d1802e": "请先退出 Xcode。它会按需重新生成项目索引和构建产物。",
+  "8f2133b6403b34d6": "Xcode 缓存",
+  "fe5c70e663cd4b57": "再次打开 Xcode 时，它会重新创建临时文件。",
+  "db5d4c2afe2cd697": "Xcode 预览",
+  "16dd57d34013a0ed": "下次打开画布时，SwiftUI 会重新生成预览。",
+  "f509a4c8fd13d2cd": "Xcode 文档",
+  "596556002b8133b0": "可能需要重新下载离线文档。",
+  "531b151253eba267": "XCTest 设备",
+  "c86d393cba1463ea": "请先停止正在运行的测试。XCTest 会重新创建临时设备。",
+  "9f7865c78adca80e": "CoreSimulator 缓存",
+  "6ee7df229aff3eda": "下次启动模拟器可能需要更长时间。",
+  "67dd482cc5dff74f": "CocoaPods 缓存",
+  "5a72bdb103c390d2": "Swift Package Manager 缓存",
+  "ebeac53d94811d38": "iOS 设备支持文件",
+  "e8acb07ab732d3a6": "watchOS 设备支持文件",
+  "2a056a4f8df39f51": "tvOS 设备支持文件",
+  "776ebaa8d138f4ec": "visionOS 设备支持文件",
+  "eac6d632ab565674": "iOS 设备日志",
+  "66251ee963928287": "请保留调试时仍需使用的崩溃报告。",
+  "67103897b725c550": "Xcode 归档",
+  "3e11d3f99ae97c02": "请保留当前线上版本的归档和 dSYM 文件，以便解读崩溃报告。",
+  "dd129aac0c9dbfaa": "iPhone 或 iPad 备份",
+  "89a712cf5d670cd2": "删除此备份可能会导致设备数据的唯一副本丢失。",
+  "07d5cab7c0708ec2": "Gradle 缓存",
+  "df50e7a19dea3b58": "下次构建时，Gradle 会下载依赖项并重建本地缓存。",
+  "e65f3aa2af40b885": "Android 构建缓存",
+  "f5f13d1ad93a1abf": "下次构建 Android 项目时会重新生成这些文件。",
+  "6131ba5bce6afe2f": "Android 系统映像",
+  "23ec39abba99e4df": "重新安装此映像之前，使用它的模拟器无法启动。",
+  "da551d9fe2077b9e": "Flutter 和 Dart 的 pub 缓存",
+  "0e9feb0de0213f30": "可能需要重新安装软件包和全局启用的工具。",
+  "c94262fe5dcb2ec5": "npm 缓存",
+  "0c0f5f5fa80edbc3": "Yarn 缓存",
+  "fc08b170b75b082d": "Bun 安装缓存",
+  "b69500d68fb98426": "pnpm 存储区",
+  "6ddb137f6b974348": "多个项目共用此存储区。离线安装可能会失败，链接的文件也可能仍占用空间。",
+  "8c5e1bca48d918bf": "Cargo 注册表缓存",
+  "6fb3dd776bdf0c15": "Go 构建缓存",
+  "e70d5f24aa833b2b": "下次构建时，Go 会重新编译之前缓存的软件包。",
+  "6aca63ddc0afa6aa": "pip 缓存",
+  "bb2de7f7a49b3dcf": "uv 缓存",
+  "dba66a01424f74c6": "旧版 Claude CLI",
+  "19288187d6ba98c9": "移除未使用的二进制文件。设置和对话会保留。",
+  "1f2eccab97915d15": "模拟器运行时",
+  "e3d3935cbdc8ab49": "重新下载此运行时之前，使用它的设备将不可用。",
+  "a828456c8574d34b": "模拟器设备",
+  "a0de556147dfc68c": "永久删除该模拟器及其中的所有应用和数据。",
+  "8415a1c61c3711ca": "清理不可用的模拟器",
+  "c8e19ea7df06075f": "永久删除所有不可用的设备及其中的应用和数据。",
+  "224d6ed4abc66f0e": "Docker 构建缓存",
+  "a3addfb0de1564f0": "重新构建可能需要更长时间。Docker 会永久删除未使用的构建缓存。",
+  "8c7a57360baa0a3f": "未使用的镜像和已停止的容器",
+  "c1961ea89b962d2a": "永久删除已停止的容器及其数据，以及未使用的镜像、网络和构建缓存。",
+  "3ac6c69d33008d85": "未使用的 Docker 卷",
+  "ac1b0a29c0571fd1": "清理未使用的匿名卷可能会导致数据库和其他数据永久丢失。Docker 估算的大小可能包含命名卷。",
   "1fa5fc7da32a345d": "Open VSX 返回了格式错误的主题详情。",
   "c2e3c3c3b63ea680": "Open VSX 响应超时。",
   "027f403ccd41459f": "Open VSX 搜索当前不可用。",
