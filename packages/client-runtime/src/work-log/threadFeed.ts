@@ -365,10 +365,11 @@ function compactWorkEntryText(value: string): string {
 }
 
 function compactThoughtText(detail = ""): string {
+  const source = detail.slice(0, THOUGHT_LABEL_SOURCE_MAX_LENGTH);
   return compactWorkEntryText(
-    detail
-      .slice(0, THOUGHT_LABEL_SOURCE_MAX_LENGTH)
-      .replace(codeOrBoldPattern, (match, _fence, bold?: string) => bold ?? match),
+    source.includes("**")
+      ? source.replace(codeOrBoldPattern, (match, _fence, bold?: string) => bold ?? match)
+      : source,
   );
 }
 
