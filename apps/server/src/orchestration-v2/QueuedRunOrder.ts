@@ -50,35 +50,17 @@ export function moveQueuedRun(
   moving: OrchestrationV2Run,
   next: OrchestrationV2Run | "first" | undefined,
 ): ReadonlyArray<OrchestrationV2Run> {
-  if (next !== "first" && next?.id === moving.id) return [];
   const others = runs
     .filter((run) => run.id !== moving.id && (run.status === "queued" || run.queuePosition != null))
     .toSorted(byQueuePosition);
-  const found =
+  const index =
     next === "first"
       ? 0
       : next === undefined
         ? others.length
         : others.findIndex((run) => run.id === next.id);
-  const index = found < 0 ? others.length : found;
-  const before = others[index - 1];
-  const after = others[index];
-  const minPosition = before === undefined ? 1 : positionOf(before) + 1;
-  if (
-    next !== "first" &&
-    moving.queuePosition != null &&
-    moving.queuePosition >= minPosition &&
-    (after === undefined || moving.queuePosition < positionOf(after))
-  ) {
-    return [];
-  }
-  // Place right before `after` so ordinary steers in the gap behind `before` keep their order.
-  const target =
-    next === "first"
-      ? 1
-      : after === undefined
-        ? minPosition
-        : Math.max(minPosition, positionOf(after) - 1);
+  // Right before `next`, so a steer that is out between `next` and the run ahead of it stays ahead.
+  const target = next === "first" || next === undefined ? 0 : positionOf(next) - 1;
   let previous = 0;
   return others.toSpliced(index, 0, moving).flatMap((run) => {
     previous = Math.max(run === moving ? target : positionOf(run), previous + 1);
