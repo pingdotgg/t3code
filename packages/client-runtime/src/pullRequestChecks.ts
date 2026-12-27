@@ -39,6 +39,19 @@ export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting
   return check.status === "pending" && check.waiting !== true;
 }
 
+/**
+ * Whether pending checks have all yet to start: none runs and none needs a person. Summaries say so
+ * with `checksWaiting`; a client holding the checks themselves computes it here.
+ */
+export function pullRequestChecksWaiting(
+  checks: ReadonlyArray<Pick<PullRequestCheck, "status" | "waiting">>,
+): boolean {
+  return (
+    checks.some(isWaitingCheck) &&
+    !checks.some((check) => isRunningCheck(check) || check.status === "action-required")
+  );
+}
+
 /** Checks still running are worth a tighter poll than a settled head. */
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,

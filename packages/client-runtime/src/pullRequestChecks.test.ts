@@ -1,7 +1,7 @@
 import type { PullRequestCheck, PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
+import { pullRequestChecksWaiting, resolvePullRequestDetailChecks } from "./pullRequestChecks.ts";
 
 const detail = (overrides: Partial<PullRequestDetail> = {}): PullRequestDetail =>
   ({ title: "Cache the title", state: "open", checks: [], ...overrides }) as PullRequestDetail;
@@ -66,5 +66,18 @@ describe("resolvePullRequestDetailChecks", () => {
     ).toBe(1);
     const refreshed = detail({ observedAt: 3_000, checks: [pending] });
     expect(resolvePullRequestDetailChecks(refreshed, checks, true)).toBe(refreshed);
+  });
+});
+
+describe("pullRequestChecksWaiting", () => {
+  const waiting = { status: "pending", waiting: true } as const;
+  it.each([
+    ["only waiting checks beside finished ones", [waiting, { status: "success" }], true],
+    ["a running check beside a waiting one", [waiting, { status: "pending" }], false],
+    ["a check needing a person", [waiting, { status: "action-required" }], false],
+    ["only running checks", [{ status: "pending" }], false],
+    ["no unfinished checks", [{ status: "success" }], false],
+  ] as const)("answers for %s", (_, checks, expected) => {
+    expect(pullRequestChecksWaiting(checks)).toBe(expected);
   });
 });
