@@ -1,6 +1,5 @@
 import type { DeviceKeyboardKeys } from "@t3tools/contracts/device";
 
-const ISO_KEYBOARD_TYPE = 41;
 const ISO_KEY = 0x64;
 /** The keys of a `DeviceKeyboardKeys` level. */
 const USAGES = [
@@ -30,14 +29,12 @@ const readUchr = (bytes: Buffer) => {
   const u16 = (at: number) => bytes.readUInt16LE(at);
   const u32 = (at: number) => bytes.readUInt32LE(at);
 
-  const typeEntries = Array.from({ length: Math.min(u32(8), 64) }, (_, index) => 12 + index * 28);
-  const type =
-    typeEntries.find((at) => u32(at) <= ISO_KEYBOARD_TYPE && u32(at + 4) >= ISO_KEYBOARD_TYPE) ??
-    12;
-  const modifierTable = u32(type + 8);
-  const characterTables = u32(type + 12);
-  const stateRecords = u32(type + 16);
-  const sequences = u32(type + 24);
+  // The first keyboard type in the file, which iOS uses because the simulator's keyboard has none.
+  // Apps opened before the device hub connected keep type 202, which differs on nine layouts.
+  const modifierTable = u32(20);
+  const characterTables = u32(24);
+  const stateRecords = u32(28);
+  const sequences = u32(36);
 
   const textOf = (output: number) => {
     if (output >= 0xfffe) return "";
