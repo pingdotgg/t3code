@@ -6,10 +6,11 @@ import {
   type IssueAutoFixRule,
   type IssueAutoFixRun,
 } from "@t3tools/contracts/issueAutoFix";
+import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { PullRequestDetail, PullRequestRef } from "@t3tools/contracts/pullRequest";
 import { buildAutoFixPrompt } from "@t3tools/shared/issueAutoFix";
 import { isSameOrInsideProjectPath } from "@t3tools/shared/path";
-import { providerUnavailableReason } from "@t3tools/shared/providerFallback";
+import { providerUnavailableReason, sameModelTarget } from "@t3tools/shared/providerFallback";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +29,7 @@ import * as Watches from "../pullRequest/PullRequestWatchService.ts";
 import { resolveBranchTarget } from "../pullRequest/pullRequestTarget.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 
@@ -76,6 +78,7 @@ function pinsMergeHead(pr: PullRequestDetail, method: IssueAutoFixRule["workflow
 }
 
 export const makeWorkflow = Effect.gen(function* () {
+  const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
   const fallback = yield* Fallback.ProviderFallbackService;
   const providers = yield* Providers.ProviderRegistry;
   const threads = yield* Threads.ThreadManagementService;
@@ -97,6 +100,14 @@ export const makeWorkflow = Effect.gen(function* () {
     if (useProviderFallbackTiers) {
       const { policy, evaluation } = yield* fallback.getStatus({ projectId, deviceId });
       if (policy.enabled && policy.order.length) {
+        if (
+          fallbackModelSelection &&
+          evaluation.candidates.some(
+            (candidate) =>
+              candidate.eligible && sameModelTarget(candidate.selection, fallbackModelSelection),
+          )
+        )
+          return fallbackModelSelection;
         const first = evaluation.candidates.find((candidate) => candidate.available);
         if (policy.autoRedeem && first && !first.eligible && first.quota?.resetCreditInput) {
           const result = yield* fallback.resolveAutoTakeover({
@@ -121,6 +132,12 @@ export const makeWorkflow = Effect.gen(function* () {
         Number(b.instanceId === fallbackModelSelection?.instanceId) -
         Number(a.instanceId === fallbackModelSelection?.instanceId),
     )) {
+      if (
+        fallbackModelSelection &&
+        !useProviderFallbackTiers &&
+        provider.instanceId !== fallbackModelSelection.instanceId
+      )
+        continue;
       if (
         providerUnavailableReason(provider) !== null ||
         !(yield* threads.isProviderInstanceEnabledForProject({
@@ -168,6 +185,35 @@ export const makeWorkflow = Effect.gen(function* () {
     if (!run.threadId || !run.modelSelection)
       return yield* new IssueAutoFixError({ message: "Missing thread or model selection." });
     const { modelPolicy, workflow } = rule;
+    let runtimeMode = modelPolicy.runtimeMode;
+    if (workflow.yoloMode) {
+      const selection = run.modelSelection;
+      const supported = (yield* providers.getProviders).find(
+        (provider) => provider.instanceId === selection.instanceId,
+      )?.supportedRuntimeModes;
+      const modes: readonly RuntimeMode[] = [
+        "full-access",
+        "auto",
+        "auto-accept-edits",
+        "approval-required",
+      ];
+      const allowed = modes.find(
+        (mode) =>
+          !isRuntimeModeAbove(mode, managedPolicy?.limits?.maxRuntimeMode) &&
+          (!supported?.length || supported.includes(mode)),
+      );
+      if (!allowed)
+        return yield* new IssueAutoFixError({
+          message: "No permitted runtime mode is supported by the selected provider.",
+        });
+      runtimeMode = allowed;
+    }
+    const text = buildAutoFixPrompt(issue, workflow);
+    if (text === null)
+      return yield* new IssueAutoFixError({
+        message:
+          "The goal exceeds 4,000 characters. Shorten the extra instructions or disable goal mode.",
+      });
     const launched = yield* launcher.launch({
       commandId: CommandId.make("issue-autofix:" + run.id),
       threadId: run.threadId,
@@ -175,11 +221,11 @@ export const makeWorkflow = Effect.gen(function* () {
       title: issue.displayKey + " " + issue.title,
       titleRenamed: true,
       modelSelection: run.modelSelection,
-      runtimeMode: modelPolicy.runtimeMode,
-      interactionMode: modelPolicy.interactionMode,
+      runtimeMode,
+      interactionMode: workflow.yoloMode ? "default" : modelPolicy.interactionMode,
       workspaceStrategy: { type: "worktree", baseRef: workflow.baseBranch, branch: run.branch },
       initialMessage: {
-        text: buildAutoFixPrompt(issue, workflow),
+        text,
         attachments: [],
         ...(modelPolicy.useProviderFallbackTiers
           ? {
@@ -326,6 +372,28 @@ export const makeWorkflow = Effect.gen(function* () {
     });
   });
 
+  const pushed = Effect.fn("IssueAutoFixService.pushed")(function* (
+    run: IssueAutoFixRun,
+    cwd: string,
+    base: string,
+  ) {
+    const read = (args: string[]) =>
+      git
+        .execute({
+          cwd,
+          operation: "IssueAutoFixService.verifyPush",
+          args,
+          timeoutMs: 15000,
+          maxOutputBytes: 4096,
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const ref = "refs/heads/" + run.branch;
+    if ((yield* read(["symbolic-ref", "HEAD"])) !== ref) return false;
+    const head = yield* read(["rev-parse", "--verify", "HEAD"]);
+    if (!head || !(yield* read(["rev-list", "-1", "refs/heads/" + base + "..HEAD"]))) return false;
+    return (yield* read(["ls-remote", "--refs", "origin", ref])) === head + "\t" + ref;
+  });
+
   const observe = Effect.fn("IssueAutoFixService.observe")(function* (
     run: IssueAutoFixRun,
     rule: IssueAutoFixRule,
@@ -350,7 +418,57 @@ export const makeWorkflow = Effect.gen(function* () {
       status: failed ? ("failed" as const) : ("completed" as const),
       error: failed ? "Fix thread stopped without completing." : null,
     };
-    if (!workflow.openPr) return terminal ? finished : run;
+    const settle = workflow.settleThreadOnDone || workflow.yoloMode;
+    const cleanup = Effect.fnUntraced(function* (warnings: string[]) {
+      if (
+        (workflow.yoloMode || (workflow.openPr && workflow.deleteWorktreeOnMerge)) &&
+        thread.worktreePath
+      ) {
+        if (thread.activeRunId !== null)
+          warnings.push("the worktree is still in use by an active turn");
+        else if (
+          (yield* Effect.result(removeCheckout(run, threadId, thread.worktreePath)))._tag ===
+          "Failure"
+        )
+          warnings.push("the worktree could not be removed");
+      }
+      if (settle && !warnings.length && terminal && !failed) {
+        const closed = yield* Effect.result(
+          threads.closeThread({
+            action: "settle",
+            threadId,
+            byOwnAgent: false,
+            commandId: CommandId.make("issue-autofix-settle:" + run.id),
+          }),
+        );
+        if (closed._tag === "Failure") warnings.push("the thread could not be settled");
+      }
+    });
+    if (!workflow.openPr) {
+      if (!terminal) return run;
+      if (failed || !settle) return finished;
+      if (workflow.yoloMode) {
+        if (
+          !thread.worktreePath ||
+          thread.branch !== run.branch ||
+          !(yield* pushed(run, thread.worktreePath, workflow.baseBranch).pipe(
+            Effect.orElseSucceed(() => false),
+          ))
+        )
+          return {
+            ...finished,
+            status: "failed" as const,
+            error: "Could not verify the fix commit on the remote branch.",
+          };
+        yield* closeIssue(run);
+      }
+      const warnings: string[] = [];
+      yield* cleanup(warnings);
+      return {
+        ...finished,
+        error: warnings.length ? "Completed, but " + warnings.join(" and ") + "." : null,
+      };
+    }
     let ref: PullRequestRef | null = run.pullRequest;
     if (!ref) {
       const project = yield* prs.addressedProject(projectId);
@@ -443,7 +561,15 @@ export const makeWorkflow = Effect.gen(function* () {
       base: IssueAutoFixRun = next,
     ) {
       const warnings: string[] = [];
-      if (workflow.closeIssueOnMerge && (yield* Effect.result(closeIssue(run)))._tag === "Failure")
+      if (settle && !terminal) return base;
+      if (workflow.yoloMode) {
+        const result = yield* Effect.result(closeIssue(run));
+        if (result._tag === "Failure")
+          return { ...base, error: "Merged. Retrying issue closure before cleanup." };
+      } else if (
+        workflow.closeIssueOnMerge &&
+        (yield* Effect.result(closeIssue(run)))._tag === "Failure"
+      )
         warnings.push("the issue could not be closed");
       if (
         workflow.deleteBranchOnMerge &&
@@ -452,15 +578,7 @@ export const makeWorkflow = Effect.gen(function* () {
         const deleted = yield* Effect.result(prs.runAction({ ...ref, action: "delete-branch" }));
         if (deleted._tag === "Failure") warnings.push("the source branch could not be deleted");
       }
-      if (workflow.deleteWorktreeOnMerge && thread.worktreePath) {
-        if (thread.activeRunId !== null)
-          warnings.push("the worktree is still in use by an active turn");
-        else if (
-          (yield* Effect.result(removeCheckout(run, threadId, thread.worktreePath)))._tag ===
-          "Failure"
-        )
-          warnings.push("the worktree could not be removed");
-      }
+      yield* cleanup(warnings);
       return {
         ...base,
         status: "merged" as const,
@@ -468,7 +586,7 @@ export const makeWorkflow = Effect.gen(function* () {
       };
     });
     if (pr.state === "merged") return yield* finishMerge(pr);
-    const authorized = live.enabled && live.workflow.autoMergeOnCiPass;
+    const authorized = live.enabled && (live.workflow.autoMergeOnCiPass || live.workflow.yoloMode);
     const repair = authorized && workflow.enablePrAutoFixCi && live.workflow.enablePrAutoFixCi;
     if (!repair && run.status === "ci_watching") {
       const stopped = yield* Effect.result(stopRepair(run));
@@ -490,7 +608,12 @@ export const makeWorkflow = Effect.gen(function* () {
       return { ...next, status: "ci_watching" as const };
     }
     const method = workflow.mergeMethod;
-    if (authorized && workflow.autoMergeOnCiPass && pr.headSha && mergeReady(pr, method)) {
+    if (
+      authorized &&
+      (workflow.autoMergeOnCiPass || workflow.yoloMode) &&
+      pr.headSha &&
+      mergeReady(pr, method)
+    ) {
       if (!pinsMergeHead(pr, method))
         return {
           ...next,
@@ -543,5 +666,13 @@ export const makeWorkflow = Effect.gen(function* () {
     }
     return next;
   });
-  return { launch, chooseModel, stop, stopRepair, observe, availableBranch };
+  return {
+    launch,
+    chooseModel,
+    stop,
+    stopRepair,
+    observe,
+    availableBranch,
+    getThreadShell: orchestrator.getThreadShell,
+  };
 });

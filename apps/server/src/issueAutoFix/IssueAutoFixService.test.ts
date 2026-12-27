@@ -210,8 +210,8 @@ it.effect("retries a transient issue link failure without starting a second thre
   }).pipe(Effect.provide(f.layer));
 });
 
-it.effect.each(["clean", "dirty", "shared", "running"] as const)(
-  "confirmed merge protects bindings and files in a %s Git worktree",
+it.effect.each(["clean", "dirty", "shared", "running", "pushed", "unpushed"] as const)(
+  "checks delivery and protects bindings and files in a %s Git worktree",
   (scenario) => {
     const f = fixture({ realWorkspace: true });
     return Effect.gen(function* () {
@@ -244,11 +244,33 @@ it.effect.each(["clean", "dirty", "shared", "running"] as const)(
         title: "App",
         workspaceRoot: cwd,
       });
-      const { id: ruleId } = yield* service.upsertRule(rule);
+      const direct = scenario === "pushed" || scenario === "unpushed";
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        workflow: { openPr: !direct, yoloMode: direct },
+      });
       const { runs } = yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
       const threadId = runs[0]!.threadId!;
       const branch = runs[0]!.branch;
       yield* runGit("worktree", "add", "-b", branch, checkout);
+      if (direct) {
+        const remote = path.join(root, "remote.git");
+        yield* runGit("init", "--bare", remote);
+        yield* runGit("remote", "add", "origin", remote);
+        yield* runGit(
+          "-C",
+          checkout,
+          "-c",
+          "user.email=test@example.org",
+          "-c",
+          "user.name=Test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "fix",
+        );
+        if (scenario === "pushed") yield* runGit("-C", checkout, "push", "origin", branch);
+      }
       const now = yield* DateTime.now;
       yield* store.apply(
         threadCreatedEvent(
@@ -290,8 +312,16 @@ it.effect.each(["clean", "dirty", "shared", "running"] as const)(
       yield* TestClock.adjust("15 seconds");
       yield* service.sweep();
       const [run] = (yield* service.listRuns({ ruleId })).runs;
-      expect(run?.status).toBe("merged");
-      const clean = scenario === "clean";
+      expect(run?.status).toBe(
+        direct ? (scenario === "pushed" ? "completed" : "failed") : "merged",
+      );
+      const clean = scenario === "clean" || scenario === "pushed";
+      if (direct) {
+        expect(f.changes).toEqual(clean ? ["Done"] : []);
+        expect((yield* store.getThreadShell(threadId))?.settledOverride).toBe(
+          clean ? "settled" : null,
+        );
+      }
       expect(run?.error === null).toBe(clean);
       expect(yield* fs.exists(checkout)).toBe(!clean);
       expect((yield* store.getThreadShell(threadId))?.worktreePath).toBe(clean ? null : checkout);
@@ -705,3 +735,116 @@ it.effect(
     }).pipe(Effect.provide(f.layer));
   },
 );
+
+it.effect(
+  "decodes old SQLite rules and run snapshots and preserves opt-ins on partial updates",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const sql = yield* SqlClient.SqlClient;
+      const { id } = yield* service.upsertRule(rule);
+      yield* sql`UPDATE issue_autofix_rules SET snapshot=json_remove(snapshot,'$.defaultEnvironmentId','$.fallbackEnvironmentIds','$.workflow.goalMode','$.workflow.yoloMode','$.workflow.settleThreadOnDone')`;
+      const [legacy] = (yield* service.listRules({})).rules;
+      expect(legacy).toMatchObject({
+        defaultEnvironmentId: null,
+        fallbackEnvironmentIds: [],
+        workflow: { goalMode: true, yoloMode: false, settleThreadOnDone: false },
+      });
+      yield* service.enqueueIssues({ ruleId: id, issueKeys: [7], skipDebounce: true });
+      yield* sql`UPDATE issue_autofix_runs SET rule=(SELECT snapshot FROM issue_autofix_rules LIMIT 1)`;
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.launches[0]?.initialMessage?.text).toMatch(/^\/goal /);
+      yield* service.upsertRule({
+        ...rule,
+        id,
+        workflow: { goalMode: false, yoloMode: true, settleThreadOnDone: false },
+      });
+      expect(
+        (yield* service.upsertRule({ ...rule, id, workflow: { baseBranch: "stable" } })).workflow,
+      ).toMatchObject({ goalMode: false, yoloMode: true, settleThreadOnDone: true });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect(
+  "takes an offline host's place once and keeps ownership through a verified YOLO merge",
+  () => {
+    const f = fixture();
+    return Effect.gen(function* () {
+      const service = yield* Automation.IssueAutoFixService;
+      const { id: ruleId } = yield* service.upsertRule({
+        ...rule,
+        defaultEnvironmentId: "away",
+        fallbackEnvironmentIds: ["env-local"],
+        allowedEnvironmentIds: ["legacy"],
+        workflow: {
+          yoloMode: true,
+          enablePrAutoFixCi: false,
+          deleteWorktreeOnMerge: false,
+          closeIssueOnMerge: false,
+        },
+        dedupe: { maxConcurrentRuns: 1 },
+        modelPolicy: {
+          ...rule.modelPolicy,
+          interactionMode: "plan",
+          runtimeMode: "approval-required",
+        },
+      });
+      yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+      yield* service.triggerRuleNow({ ruleId });
+      expect(f.launches).toHaveLength(1);
+      expect(f.launches[0]).toMatchObject({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      f.peer.reachable = true;
+      expect(yield* service.peerStatus({ name: rule.name, issue: issue("7") })).toMatchObject({
+        busy: true,
+        claimed: true,
+      });
+      Object.assign(f.pr, { checks: [{ status: "success" }] });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.actions[0]).toMatchObject({ action: "merge", expectedHeadSha: f.pr.headSha });
+      expect(f.changes).toEqual([]);
+      Object.assign(f.pr, { state: "merged" });
+      yield* TestClock.adjust("15 seconds");
+      yield* service.sweep();
+      expect(f.changes).toEqual(["Done"]);
+      expect(f.removedWorktrees[0]).toMatchObject({ force: false });
+    }).pipe(Effect.provide(f.layer));
+  },
+);
+
+it.effect("yields to the default host and rechecks a busy peer's claims at dispatch", () => {
+  const f = fixture({ realWorkspace: true });
+  return Effect.gen(function* () {
+    const service = yield* Automation.IssueAutoFixService;
+    const { id: ruleId } = yield* service.upsertRule({
+      ...rule,
+      defaultEnvironmentId: "away",
+      fallbackEnvironmentIds: ["env-local"],
+    });
+    f.peer.reachable = true;
+    expect((yield* service.testMatch({ ruleId })).environmentAllowed).toBe(false);
+    expect((yield* service.triggerRuleNow({ ruleId })).runs).toHaveLength(0);
+    f.peer.busy = true;
+    expect((yield* service.triggerRuleNow({ ruleId })).runs).toHaveLength(1);
+    f.peer.claimed = true;
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    expect(f.launches).toHaveLength(0);
+    expect((yield* service.listRuns({ ruleId })).runs[0]?.status).toBe("duplicate");
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE issue_autofix_runs SET status='launching', next_check=0,
+      snapshot=json_set(snapshot,'$.status','launching','$.threadId','autofix:' || id) WHERE rule_id=${ruleId}`;
+    yield* service.sweep();
+    expect((yield* service.listRuns({ ruleId })).runs[0]?.status).toBe("duplicate");
+    expect(f.launches).toHaveLength(0);
+    f.peer.claimed = false;
+    yield* service.enqueueIssues({ ruleId, issueKeys: [7], skipDebounce: true });
+    expect(f.launches).toHaveLength(1);
+  }).pipe(Effect.provide(f.layer));
+});

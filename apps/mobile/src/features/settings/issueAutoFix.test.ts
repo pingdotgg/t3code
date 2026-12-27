@@ -13,7 +13,10 @@ import { mSource } from "gt-react-native";
 import { expect, it, vi } from "vite-plus/test";
 import { watchAutomation } from "../../../../mobile-nitro/src/features/issueAutoFix/Management";
 import { ruleDraft, ruleForm } from "../../../../mobile-nitro/src/features/issueAutoFix/form";
-import { autoFixSelection } from "../../../../mobile-nitro/src/features/issueAutoFix/selection";
+import {
+  autoFixSelection,
+  selectionOptions,
+} from "../../../../mobile-nitro/src/features/issueAutoFix/selection";
 
 const projectId = ProjectId.make("app");
 it("creates a new rule with safe workflow defaults, trimmed filters and localized numeric input", () => {
@@ -107,11 +110,18 @@ it("queues only permitted open selections and leaves just the rejected batch sel
     });
   expect(enqueue(entries, false)).toBeNull();
   expect(enqueue([{ ...first, state: { category: "closed", name: "Closed" } }])).toBeNull();
-  const workflow = { autoMergeOnCiPass: true, deleteWorktreeOnMerge: false };
-  const result = await enqueue(entries)?.start({ rule: null, workflow });
+  const { rule, ...options } = selectionOptions(null);
+  const workflow = {
+    ...options.workflow,
+    goalMode: false,
+    yoloMode: true,
+    autoMergeOnCiPass: true,
+    deleteWorktreeOnMerge: false,
+  };
+  const result = await enqueue(entries)?.start({ rule, ...options, workflow });
   expect(sent.map((input) => input.options)).toEqual([
-    { scope: "acme/app", workflow },
-    { scope: "acme/api", workflow },
+    { ...options, scope: "acme/app", workflow },
+    { ...options, scope: "acme/api", workflow },
   ]);
   expect(result).toContain("Unavailable");
   expect(selection.pending).toBe(false);

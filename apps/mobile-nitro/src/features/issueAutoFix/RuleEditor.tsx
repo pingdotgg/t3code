@@ -1,3 +1,4 @@
+import { LaunchOptions } from "./LaunchOptions.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { providerFallbackDeviceKeyAtom } from "@t3tools/client-runtime/providerFallback";
 import { runAtomCommand, atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
@@ -126,28 +127,35 @@ export function RuleEditor({
           onChange={(pollIntervalSeconds) => update({ pollIntervalSeconds })}
         />
       </Section>
-      <Section
-        title={m(msg("Target environments"))}
-        separated
-        footer={m(
-          msg`Saved on ${{ host: host?.label ?? environmentId }}. Leave all switches off to allow any environment. This rule only runs where it is saved.`,
+      <LaunchOptions
+        ui={ui}
+        m={m}
+        options={draft}
+        update={update}
+        environmentId={environmentId}
+        projectId={draft.projectId}
+        devices={targets}
+      />
+      {allowedEnvironmentIds.length > 0 &&
+        !draft.defaultEnvironmentId &&
+        !draft.fallbackEnvironmentIds.length && (
+          <Section title={m(msg("Allowed devices"))} separated>
+            {targetIds.map((id) => (
+              <Toggle
+                key={id}
+                title={targets.find((t) => t.environmentId === id)?.label ?? id}
+                value={allowedEnvironmentIds.includes(id)}
+                onChange={(on) =>
+                  update({
+                    allowedEnvironmentIds: on
+                      ? [...allowedEnvironmentIds, id]
+                      : allowedEnvironmentIds.filter((item) => item !== id),
+                  })
+                }
+              />
+            ))}
+          </Section>
         )}
-      >
-        {targetIds.map((id) => (
-          <Toggle
-            key={id}
-            title={targets.find((t) => t.environmentId === id)?.label ?? id}
-            value={allowedEnvironmentIds.includes(id)}
-            onChange={(on) =>
-              update({
-                allowedEnvironmentIds: on
-                  ? [...allowedEnvironmentIds, id]
-                  : allowedEnvironmentIds.filter((item) => item !== id),
-              })
-            }
-          />
-        ))}
-      </Section>
       <Section
         title={m(msg("Match issues"))}
         separated
@@ -234,30 +242,27 @@ export function RuleEditor({
           onChange={(maxConcurrentRuns) => duplicate({ maxConcurrentRuns })}
         />
       </Section>
-      <Section title={m(msg("Model policy"))} separated>
-        <Toggle
-          title={m(msg("Use provider fallback tiers"))}
-          value={modelPolicy.useProviderFallbackTiers}
-          onChange={(useProviderFallbackTiers) => policy({ useProviderFallbackTiers })}
-        />
-        {picker(
-          m(msg("Runtime mode")),
-          modelPolicy.runtimeMode,
-          {
-            "approval-required": m(msg("Approval required")),
-            "auto-accept-edits": m(msg("Auto-accept edits")),
-            auto: m(msg("Auto")),
-            "full-access": m(msg("Full access")),
-          },
-          (runtimeMode) => policy({ runtimeMode }),
-        )}
-        {picker(
-          m(msg("Interaction mode")),
-          modelPolicy.interactionMode,
-          { default: m(msg("Default")), plan: m(msg("Plan")) },
-          (interactionMode) => policy({ interactionMode }),
-        )}
-      </Section>
+      {!workflow.yoloMode && (
+        <Section title={m(msg("Runtime"))} separated>
+          {picker(
+            m(msg("Runtime mode")),
+            modelPolicy.runtimeMode,
+            {
+              "approval-required": m(msg("Approval required")),
+              "auto-accept-edits": m(msg("Auto-accept edits")),
+              auto: m(msg("Auto")),
+              "full-access": m(msg("Full access")),
+            },
+            (runtimeMode) => policy({ runtimeMode }),
+          )}
+          {picker(
+            m(msg("Interaction mode")),
+            modelPolicy.interactionMode,
+            { default: m(msg("Default")), plan: m(msg("Plan")) },
+            (interactionMode) => policy({ interactionMode }),
+          )}
+        </Section>
+      )}
       <Section title={m(msg("Workflow"))} separated>
         <Field
           label={m(msg("Base branch"))}
@@ -281,7 +286,8 @@ export function RuleEditor({
         />
         <Toggle
           title={m(msg("Auto-merge on CI pass"))}
-          value={workflow.autoMergeOnCiPass}
+          value={workflow.yoloMode || workflow.autoMergeOnCiPass}
+          disabled={workflow.yoloMode || !workflow.openPr}
           onChange={(autoMergeOnCiPass) => flow({ autoMergeOnCiPass })}
         />
         {picker(
@@ -297,12 +303,14 @@ export function RuleEditor({
         />
         <Toggle
           title={m(msg("Delete worktree after merge"))}
-          value={workflow.deleteWorktreeOnMerge}
+          value={workflow.yoloMode || workflow.deleteWorktreeOnMerge}
+          disabled={workflow.yoloMode || !workflow.openPr}
           onChange={(deleteWorktreeOnMerge) => flow({ deleteWorktreeOnMerge })}
         />
         <Toggle
           title={m(msg("Close issue on merge"))}
-          value={workflow.closeIssueOnMerge}
+          value={workflow.yoloMode || workflow.closeIssueOnMerge}
+          disabled={workflow.yoloMode || !workflow.openPr}
           onChange={(closeIssueOnMerge) => flow({ closeIssueOnMerge })}
         />
         <Field

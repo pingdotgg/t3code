@@ -98,6 +98,20 @@ it.live(
         "--merge-method",
         "rebase",
         "--no-tiers",
+        "--model",
+        "fast",
+        "--provider",
+        "codex",
+        "--effort",
+        "high",
+        "--default-device",
+        "host-1",
+        "--fallback-device",
+        "host-2",
+        "--fallback-device",
+        "host-3",
+        "--no-goal",
+        "--yolo",
       ]);
       yield* run(["run", "rule-1", "--issue", "7", "--issue", "9"]);
       yield* run(["run", "rule-1"]);
@@ -109,8 +123,23 @@ it.live(
             projectId: "app",
             allowedEnvironmentIds: ["host-1"],
             matcher: { titlePrefixes: ["[bug]", "fix:"], requiredLabels: ["urgent"] },
-            workflow: { autoMergeOnCiPass: true, mergeMethod: "rebase" },
-            modelPolicy: { useProviderFallbackTiers: false },
+            defaultEnvironmentId: "host-1",
+            fallbackEnvironmentIds: ["host-2", "host-3"],
+            workflow: {
+              autoMergeOnCiPass: true,
+              mergeMethod: "rebase",
+              goalMode: false,
+              yoloMode: true,
+              settleThreadOnDone: true,
+            },
+            modelPolicy: {
+              useProviderFallbackTiers: false,
+              fallbackModelSelection: {
+                instanceId: "codex",
+                model: "fast",
+                options: [{ id: "reasoningEffort", value: "high" }],
+              },
+            },
           },
         },
         {

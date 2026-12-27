@@ -18,6 +18,8 @@ describe("Issue Auto-Fix", () => {
         projectId,
         name: "Bugs",
         scope: "studio/ui",
+        defaultEnvironmentId: "laptop",
+        fallbackEnvironmentIds: ["desktop", "studio"],
         modelPolicy: { deviceId: "laptop" },
         workflow: { deleteWorktreeOnMerge: false, autoMergeOnCiPass: true },
       },

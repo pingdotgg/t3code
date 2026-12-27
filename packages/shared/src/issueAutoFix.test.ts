@@ -1,3 +1,4 @@
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import { expect, it } from "vite-plus/test";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ISSUE_AUTO_FIX_DEFAULTS } from "@t3tools/contracts/issueAutoFix";
@@ -80,4 +81,25 @@ it("makes a deterministic branch and keeps the untrusted report separate from wo
     "Closes",
   );
   expect(buildAutoFixPrompt(issue, { ...workflow, openPr: false })).toContain("Do not open");
+});
+
+it("keeps goal commands within the native limit and makes manual testing optional only in YOLO", () => {
+  const extraInstructions = "Verify all changes. ".repeat(100) + "Include the final check.";
+  const workflow = { ...ISSUE_AUTO_FIX_DEFAULTS.workflow, yoloMode: true, extraInstructions };
+  const command = parseGoalCommand({
+    text: buildAutoFixPrompt({ ...issue, body: "🌏".repeat(9000) }, workflow) ?? "",
+    attachments: [],
+  });
+  expect(command?.type).toBe("set");
+  if (command?.type !== "set") return;
+  expect(Array.from(command.objective).length).toBeLessThanOrEqual(4000);
+  expect(command.objective).toContain(issue.url);
+  expect(command.objective).toContain("physical devices");
+  expect(command.objective).toContain(extraInstructions);
+  expect(
+    buildAutoFixPrompt(issue, { ...workflow, extraInstructions: "a".repeat(4000) }),
+  ).toBeNull();
+  const plain = buildAutoFixPrompt(issue, { ...workflow, goalMode: false, yoloMode: false });
+  expect(parseGoalCommand({ text: plain ?? "", attachments: [] })).toBeNull();
+  expect(plain).not.toContain("physical devices");
 });

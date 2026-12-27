@@ -1,5 +1,6 @@
 import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
+  IssueAutoFixError,
   IssueAutoFixUpsertRuleInput,
   ISSUE_AUTO_FIX_DEFAULTS,
 } from "@t3tools/contracts/issueAutoFix";
@@ -49,6 +50,18 @@ const create = Command.make("create", {
   excludedLabels: many("exclude-label"),
   authors: many("author"),
   allowedEnvironmentIds: many("device"),
+  defaultEnvironmentId: Flag.optional(Flag.String("default-device")),
+  fallbackEnvironmentIds: many("fallback-device"),
+  provider: Flag.optional(Flag.String("provider")),
+  model: Flag.optional(Flag.String("model")),
+  effort: Flag.optional(Flag.String("effort")),
+  noGoal: Flag.Boolean("no-goal").pipe(Flag.withDefault(false)),
+  yolo: Flag.Boolean("yolo").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Skip manual testing, deliver, close the issue, clean up and settle."),
+  ),
+  settle: Flag.Boolean("settle-thread").pipe(Flag.withDefault(false)),
+  noPr: Flag.Boolean("no-pr").pipe(Flag.withDefault(false)),
   debounceSeconds: Flag.Int("debounce").pipe(
     Flag.withDefault(ISSUE_AUTO_FIX_DEFAULTS.debounceSeconds),
   ),
@@ -70,7 +83,16 @@ const create = Command.make("create", {
 }).pipe(
   Command.withHandler(
     Effect.fn("cli.autofix.create")(function* (flags) {
+      const provider = Option.getOrNull(flags.provider);
+      const model = Option.getOrNull(flags.model);
+      const effort = Option.getOrNull(flags.effort);
+      if ((provider || model || effort) && (!provider || !model))
+        return yield* new IssueAutoFixError({
+          message: "Specify --provider and --model together.",
+        });
       const input = yield* decodeRule({
+        defaultEnvironmentId: Option.getOrNull(flags.defaultEnvironmentId),
+        fallbackEnvironmentIds: flags.fallbackEnvironmentIds,
         projectId: flags.projectId,
         name: flags.name,
         allowedEnvironmentIds: flags.allowedEnvironmentIds,
@@ -85,13 +107,28 @@ const create = Command.make("create", {
           authors: flags.authors,
         },
         workflow: {
+          goalMode: !flags.noGoal,
+          yoloMode: flags.yolo,
+          settleThreadOnDone: flags.yolo || flags.settle,
+          openPr: !flags.noPr,
           baseBranch: flags.baseBranch,
           branchPrefix: flags.branchPrefix,
           autoMergeOnCiPass: flags.autoMergeOnCiPass,
           mergeMethod: flags.mergeMethod,
           deleteWorktreeOnMerge: !flags.keepWorktree,
         },
-        modelPolicy: { useProviderFallbackTiers: !flags.noTiers },
+        modelPolicy: {
+          useProviderFallbackTiers: !flags.noTiers,
+          ...(model && provider
+            ? {
+                fallbackModelSelection: {
+                  instanceId: provider,
+                  model,
+                  ...(effort ? { options: { reasoningEffort: effort } } : {}),
+                },
+              }
+            : {}),
+        },
       });
       yield* withServiceRpc(connection(flags), (client) =>
         client[WS_METHODS.issueAutoFixUpsertRule](input).pipe(Effect.flatMap(print(flags.json))),

@@ -1,5 +1,11 @@
 import { emptyIssueSelection, issueFixSelection } from "@t3tools/client-runtime/issue-fix";
-import type { createIssueAutoFixEnvironmentAtoms } from "@t3tools/client-runtime/issueAutoFix";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  autoFixTarget,
+  autoFixLaunchOptions,
+  type AutoFixLaunchOptions,
+  type createIssueAutoFixEnvironmentAtoms,
+} from "@t3tools/client-runtime/issueAutoFix";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import {
   atomCommandFailureMessage,
@@ -7,12 +13,7 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import {
-  ISSUE_AUTO_FIX_DEFAULTS,
-  type IssueAutoFixRule,
-  type IssueAutoFixWorkflow,
-  type IssueAutoFixRun,
-} from "@t3tools/contracts/issueAutoFix";
+import { type IssueAutoFixRule, type IssueAutoFixRun } from "@t3tools/contracts/issueAutoFix";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, type M } from "gt-i18n";
 
@@ -28,15 +29,10 @@ export function queueSummary(runs: readonly Pick<IssueAutoFixRun, "status">[], m
   );
 }
 
-type SelectionOptions = {
-  rule: IssueAutoFixRule | null;
-  workflow: Pick<IssueAutoFixWorkflow, "autoMergeOnCiPass" | "deleteWorktreeOnMerge">;
-};
+type SelectionOptions = AutoFixLaunchOptions & { rule: IssueAutoFixRule | null };
 
 export function selectionOptions(rule: IssueAutoFixRule | null): SelectionOptions {
-  const { autoMergeOnCiPass, deleteWorktreeOnMerge } =
-    rule?.workflow ?? ISSUE_AUTO_FIX_DEFAULTS.workflow;
-  return { rule, workflow: { autoMergeOnCiPass, deleteWorktreeOnMerge } };
+  return { rule, ...autoFixLaunchOptions(rule ?? undefined) };
 }
 
 export function autoFixBatches<
@@ -44,17 +40,16 @@ export function autoFixBatches<
     EnvironmentIssueEntry,
     "environmentId" | "projectId" | "tracker" | "host" | "scope" | "key"
   >,
->(entries: readonly T[], { rule, workflow }: SelectionOptions) {
+>(entries: readonly T[], { rule, ...launch }: SelectionOptions) {
   // The server accepts either a rule ID or inline options. Snapshot the preset for one-off overrides.
   const options = rule
     ? {
         allowedEnvironmentIds: rule.allowedEnvironmentIds,
         matcher: rule.matcher,
         dedupe: rule.dedupe,
-        modelPolicy: rule.modelPolicy,
-        workflow: { ...rule.workflow, ...workflow },
+        ...launch,
       }
-    : { workflow };
+    : launch;
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
     const { environmentId, projectId, tracker, host, scope } = entry;
@@ -87,6 +82,7 @@ export function autoFixBatches<
 
 export function autoFixSelection({
   entries,
+  projects = [],
   writable,
   selection,
   setSelection,
@@ -97,6 +93,7 @@ export function autoFixSelection({
   supported,
 }: {
   entries: readonly EnvironmentIssueEntry[];
+  projects?: readonly EnvironmentProject[];
   writable: ReadonlySet<EnvironmentId>;
   selection: Selection;
   setSelection: (selection: Selection) => void;
@@ -122,13 +119,38 @@ export function autoFixSelection({
         scope: selected.every((issue) => issue.scope === scope) ? scope : null,
       }
     : null;
+  const available = [...writable].filter(
+    (id) => supported(id) && registry.get(enqueue.permissionAtom(id)),
+  );
+  const destination = (
+    source: Pick<EnvironmentIssueEntry, "environmentId" | "projectId">,
+    launch: AutoFixLaunchOptions,
+  ) => autoFixTarget(source, launch, projects, available);
   const start = async (options: SelectionOptions) => {
     setSelection({ ...selection, pending: true });
     const runs: IssueAutoFixRun[] = [];
     const errors: string[] = [];
     const retry: EnvironmentIssueEntry[] = [];
     for (const { issues, target } of autoFixBatches(selected, options)) {
-      const result = await runAtomCommand(registry, enqueue, target, { reportFailure: false });
+      const chosen = destination(issues[0]!, options);
+      if (!chosen) {
+        errors.push(
+          m(
+            msg`No matching project on an available device for ${{ projectTitle: issues[0]!.projectTitle }}.`,
+          ),
+        );
+        retry.push(...issues);
+        continue;
+      }
+      const result = await runAtomCommand(
+        registry,
+        enqueue,
+        {
+          environmentId: chosen.environmentId,
+          input: { ...target.input, projectId: chosen.projectId },
+        },
+        { reportFailure: false },
+      );
       if (result._tag === "Success") runs.push(...result.value.runs);
       else {
         errors.push(issues[0]!.projectTitle + " · " + atomCommandFailureMessage(result, m));
@@ -142,5 +164,11 @@ export function autoFixSelection({
     issueFixSelection(retry, writable, emptyIssueSelection(), setSelection).selectAll();
     return [queueSummary(runs, m), ...errors].join("\n");
   };
-  return { count: selected.length, project, start };
+  return {
+    count: selected.length,
+    project,
+    start,
+    first: { environmentId, projectId },
+    target: (options: AutoFixLaunchOptions) => destination(selected[0]!, options),
+  };
 }

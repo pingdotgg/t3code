@@ -23,6 +23,8 @@ export function ruleDraft(
     scope: source.scope ?? "",
     enabled: source.enabled,
     allowedEnvironmentIds: source.allowedEnvironmentIds,
+    defaultEnvironmentId: source.defaultEnvironmentId,
+    fallbackEnvironmentIds: source.fallbackEnvironmentIds,
     debounceSeconds: String(source.debounceSeconds),
     pollIntervalSeconds: String(source.pollIntervalSeconds),
     matcher: {

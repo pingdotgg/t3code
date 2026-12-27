@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -46,7 +47,10 @@ export const IssueAutoFixModelPolicy = Schema.Struct({
 });
 export type IssueAutoFixModelPolicy = typeof IssueAutoFixModelPolicy.Type;
 
-export const IssueAutoFixWorkflow = Schema.Struct({
+const workflowFields = {
+  goalMode: Schema.Boolean,
+  yoloMode: Schema.Boolean,
+  settleThreadOnDone: Schema.Boolean,
   baseBranch: branch.check(Schema.isPattern(/[^./]$/)),
   branchPrefix: branch.check(Schema.isMaxLength(100)),
   openPr: Schema.Boolean,
@@ -57,12 +61,20 @@ export const IssueAutoFixWorkflow = Schema.Struct({
   deleteWorktreeOnMerge: Schema.Boolean,
   closeIssueOnMerge: Schema.Boolean,
   extraInstructions: Schema.String.check(Schema.isMaxLength(16000)),
+};
+export const IssueAutoFixWorkflow = Schema.Struct({
+  ...workflowFields,
+  goalMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  yoloMode: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  settleThreadOnDone: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 export type IssueAutoFixWorkflow = typeof IssueAutoFixWorkflow.Type;
 
 const options = {
   scope: Schema.NullOr(name),
   allowedEnvironmentIds: names,
+  defaultEnvironmentId: Schema.NullOr(name),
+  fallbackEnvironmentIds: names,
   debounceSeconds: integer(5, 600),
   pollIntervalSeconds: integer(10, 3600),
 };
@@ -72,6 +84,10 @@ export const IssueAutoFixRule = Schema.Struct({
   enabled: Schema.Boolean,
   projectId: ProjectId,
   ...options,
+  defaultEnvironmentId: options.defaultEnvironmentId.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  fallbackEnvironmentIds: names.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   matcher: IssueAutoFixMatcher,
   dedupe: IssueAutoFixDedupe,
   modelPolicy: IssueAutoFixModelPolicy,
@@ -83,6 +99,8 @@ export const ISSUE_AUTO_FIX_DEFAULTS = {
   enabled: true,
   scope: null,
   allowedEnvironmentIds: [],
+  defaultEnvironmentId: null,
+  fallbackEnvironmentIds: [],
   debounceSeconds: 15,
   pollIntervalSeconds: 30,
   matcher: {
@@ -111,6 +129,9 @@ export const ISSUE_AUTO_FIX_DEFAULTS = {
     interactionMode: "default",
   },
   workflow: {
+    goalMode: true,
+    yoloMode: false,
+    settleThreadOnDone: false,
     baseBranch: "main",
     branchPrefix: "autofix/issue-",
     openPr: true,
@@ -131,7 +152,7 @@ export const IssueAutoFixOptions = Schema.Struct({
   modelPolicy: Schema.optionalKey(
     IssueAutoFixModelPolicy.mapFields(Struct.map(Schema.optionalKey)),
   ),
-  workflow: Schema.optionalKey(IssueAutoFixWorkflow.mapFields(Struct.map(Schema.optionalKey))),
+  workflow: Schema.optionalKey(Schema.Struct(Struct.map(workflowFields, Schema.optionalKey))),
 });
 export const IssueAutoFixUpsertRuleInput = Schema.Struct({
   id: Schema.optionalKey(name),
@@ -146,6 +167,12 @@ export function resolveIssueAutoFixRule(
   id: string,
   previous: Omit<IssueAutoFixRule, "id" | "projectId" | "name"> = ISSUE_AUTO_FIX_DEFAULTS,
 ): IssueAutoFixRule {
+  const workflow = { ...previous.workflow, ...input.workflow };
+  if (workflow.yoloMode) workflow.settleThreadOnDone = true;
+  const defaultEnvironmentId =
+    input.defaultEnvironmentId === undefined
+      ? previous.defaultEnvironmentId
+      : input.defaultEnvironmentId;
   return {
     ...previous,
     ...input,
@@ -153,8 +180,24 @@ export function resolveIssueAutoFixRule(
     matcher: { ...previous.matcher, ...input.matcher },
     dedupe: { ...previous.dedupe, ...input.dedupe },
     modelPolicy: { ...previous.modelPolicy, ...input.modelPolicy },
-    workflow: { ...previous.workflow, ...input.workflow },
+    defaultEnvironmentId,
+    fallbackEnvironmentIds: [
+      ...new Set(input.fallbackEnvironmentIds ?? previous.fallbackEnvironmentIds),
+    ].filter((id) => id !== defaultEnvironmentId),
+    workflow,
   };
+}
+
+export function issueAutoFixDevices(
+  rule: Pick<
+    IssueAutoFixRule,
+    "defaultEnvironmentId" | "fallbackEnvironmentIds" | "allowedEnvironmentIds"
+  >,
+  host: string,
+) {
+  return rule.defaultEnvironmentId || rule.fallbackEnvironmentIds.length
+    ? [...new Set([rule.defaultEnvironmentId ?? host, ...rule.fallbackEnvironmentIds])]
+    : rule.allowedEnvironmentIds;
 }
 
 export const IssueAutoFixRunStatus = Schema.Literals([

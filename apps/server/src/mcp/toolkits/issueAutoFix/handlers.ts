@@ -31,6 +31,11 @@ const write = Effect.fn("IssueAutoFixToolkit.write")(function* <E, R>(
 });
 type RunsInput = typeof OrchestratorMcpIssueAutoFixRunsInput.Type;
 const handlers = {
+  t3_issue_autofix_status: McpToolAccess.reads((input) =>
+    read.pipe(
+      Effect.flatMap((service) => service.peerStatus(input).pipe(Effect.mapError(failure))),
+    ),
+  ),
   t3_issue_autofix_list: McpToolAccess.reads((input) =>
     read.pipe(Effect.flatMap((service) => service.listRules(input).pipe(Effect.mapError(failure)))),
   ),

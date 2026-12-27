@@ -1,3 +1,4 @@
+import { issueAutoFixDevices } from "@t3tools/contracts/issueAutoFix";
 import { useAtomValue } from "@effect/atom-react";
 import {
   atomCommandFailureMessage,
@@ -125,13 +126,18 @@ function RuleSummary({ rule }: { rule: IssueAutoFixRule }) {
           {gt`Provider Fallback tiers`}
         </Badge>
       )}
-      {workflow.openPr && workflow.autoMergeOnCiPass && (
+      {rule.modelPolicy.fallbackModelSelection && (
+        <Badge variant="outline">{rule.modelPolicy.fallbackModelSelection.model}</Badge>
+      )}
+      {workflow.goalMode && <Badge variant="secondary">{gt`Goal mode`}</Badge>}
+      {workflow.yoloMode && <Badge variant="warning">{gt`YOLO mode`}</Badge>}
+      {workflow.openPr && (workflow.autoMergeOnCiPass || workflow.yoloMode) && (
         <Badge variant="success">
           <PullRequestGlyph.merged />
           {gt`Auto-merge`}
         </Badge>
       )}
-      {workflow.openPr && workflow.deleteWorktreeOnMerge && (
+      {workflow.openPr && (workflow.deleteWorktreeOnMerge || workflow.yoloMode) && (
         <Badge variant="secondary">{gt`Delete worktree after merge`}</Badge>
       )}
     </div>
@@ -304,9 +310,8 @@ function RulePanel({
               </p>
             )}
             {rules.map((rule) => {
-              const allowed =
-                !rule.allowedEnvironmentIds.length ||
-                rule.allowedEnvironmentIds.includes(environmentId);
+              const ids = issueAutoFixDevices(rule, environmentId);
+              const allowed = !ids.length || ids.includes(environmentId);
               return (
                 <div key={rule.id} className="space-y-2.5 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -318,8 +323,8 @@ function RulePanel({
                       </bdi>
                     </Badge>
                     <Badge variant={allowed ? "outline" : "warning"}>
-                      {rule.allowedEnvironmentIds.length
-                        ? gt`Selected devices (${{ count: rule.allowedEnvironmentIds.length }})`
+                      {ids.length
+                        ? gt`Selected devices (${{ count: ids.length }})`
                         : gt`This device`}
                     </Badge>
                     <div className="ms-auto">

@@ -3,7 +3,12 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
-import { IssueAutoFixListRunsInput } from "./issueAutoFix.ts";
+import {
+  IssueAutoFixListRunsInput,
+  IssueAutoFixOptions,
+  IssueAutoFixTestMatchInput,
+} from "./issueAutoFix.ts";
+import { ThreadIssueKey } from "./issue.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -1622,11 +1627,27 @@ export {
   IssueAutoFixRule as OrchestratorMcpIssueAutoFixUpsertResult,
   IssueAutoFixRuleInput as OrchestratorMcpIssueAutoFixDeleteInput,
   IssueAutoFixDeleteResult as OrchestratorMcpIssueAutoFixDeleteResult,
-  IssueAutoFixTestMatchInput as OrchestratorMcpIssueAutoFixTestMatchInput,
   IssueAutoFixMatchesResult as OrchestratorMcpIssueAutoFixTestMatchResult,
   IssueAutoFixEnqueueIssuesInput as OrchestratorMcpIssueAutoFixEnqueueInput,
   IssueAutoFixRunsResult as OrchestratorMcpIssueAutoFixRunsResult,
 } from "./issueAutoFix.ts";
+// Matching never launches a thread, so keep launch and cleanup settings out of its tool schema.
+export const OrchestratorMcpIssueAutoFixTestMatchInput = Schema.Struct({
+  ...IssueAutoFixTestMatchInput.fields,
+  options: Schema.optionalKey(
+    IssueAutoFixOptions.mapFields(
+      Struct.omit(["modelPolicy", "workflow", "debounceSeconds", "pollIntervalSeconds"]),
+    ),
+  ),
+});
+export const IssueAutoFixPeerStatusInput = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  issue: Schema.optionalKey(ThreadIssueKey),
+});
+export const IssueAutoFixPeerStatus = Schema.Struct({
+  busy: Schema.Boolean,
+  claimed: Schema.Boolean,
+});
 export const OrchestratorMcpIssueAutoFixRunsInput = Schema.Struct({
   ...IssueAutoFixListRunsInput.fields,
   action: Schema.optionalKey(Schema.Literals(["list", "cancel", "retry"])),

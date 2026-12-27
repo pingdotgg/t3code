@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
 import { useNavigation, useRoute, type StackNavigationProp } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { issueAutoFix } from "../../state/server.ts";
+import { issueAutoFix, serverEnvironment } from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -21,6 +21,14 @@ import { FieldRow, Note, SettingsPage, TextBlock, ToggleRow, ValueRow } from "./
 import { settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 
 export const issueAutoFixControls: Controls = {
+  Config({ environmentId, children }) {
+    return children(useAtomValue(serverEnvironment.configValueAtom(environmentId)));
+  },
+  Confirmation: ({ children }) => (
+    <ScrollView layout={{ height: 380 }} contentInsetAdjustmentBehavior="never">
+      <ScrollViewContent layout={{ gap: 12, paddingBottom: 12 }}>{children}</ScrollViewContent>
+    </ScrollView>
+  ),
   Page: ({ children }) => <SettingsPage lazy>{children}</SettingsPage>,
   Section: GroupedSection,
   Card: ({ children }) => <View layout={{ padding: 16, gap: 12 }}>{children}</View>,

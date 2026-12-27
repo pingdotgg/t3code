@@ -306,9 +306,13 @@ The importer was inspired by [Orca](https://github.com/stablyai/orca) (MIT).
 
 <p align="center">
   <img src="./screenshots/ak-dark-issue-autofix.png" width="49%" alt="Issue Auto-Fix rules and live runs" />
-  <img src="./screenshots/ak-dark-issue-autofix-editor.png" width="49%" alt="Edit Issue Auto-Fix rule with live match preview" />
+  <img src="./screenshots/ak-dark-autofix-yolo.png" width="49%" alt="Issue Auto-Fix rule with ordered devices, model, goal mode and YOLO" />
 </p>
 
+- **Device order.** Save the same named rule and device order on each linked host. Choose an explicit default device and add fallbacks in priority order. A fallback can take work when earlier hosts are unreachable or at their concurrency limit. Leave the order empty to keep the existing device allowlist.
+- **Model and goal.** Use Provider Fallback tiers or switch them off to pin a provider, model and supported reasoning options. Goal mode starts a `/goal` by default. Persistent execution depends on the provider.
+- **YOLO mode.** Enable this only for trusted projects. It uses the most autonomous permitted runtime, skips manual device tests and merges eligible PRs after checks and required reviews. With PRs off, it verifies the pushed worktree branch on `origin`. It closes the issue, removes a clean, unshared worktree and settles the thread. You can also enable settlement independently.
+- **CLI options.** Use `--default-device` and repeat `--fallback-device` in order. Pin a model with `--no-tiers --provider <instance> --model <model>` and optionally `--effort <level>`. Use `--no-goal`, `--yolo`, `--no-pr` or `--settle-thread` to change delivery.
 - **Programmatic matching rules:** Configure title prefixes, safe RE2 title/body regex, required/excluded labels, author allowlists, debounce (`5–600s`), poll intervals (`10–3600s`), and target devices/environments under **Settings → Scheduled Tasks → Issue Auto-Fix** across Web/Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 - **Automatic deduplication:** Checks open threads (linked issues + active runs) and open issues (normalized title + Jaccard similarity) before launching, with optional duplicate comments and cooldown/concurrency caps.
 - **Provider Fallback tiers & full PR lifecycle:** Picks the best available model with quota from your **Provider Fallback** tier list, launches an isolated Git worktree on a new branch, links the issue, opens a PR to `baseBranch`, arms **PR Auto-Fix CI**, optionally auto-merges on verified green CI (with SHA pinning), closes the issue, deletes the remote branch, and safely removes the merged worktree (`deleteWorktreeOnMerge`, enabled by default).

@@ -273,6 +273,7 @@ export function IssuesScreen(
   });
   const openThread = useOpenThread();
   const autoFix = autoFixSelection({
+    projects,
     entries,
     writable,
     selection,
@@ -476,6 +477,10 @@ export function IssuesScreen(
           </View>
           <AutoFixSelected
             action={autoFix}
+            devices={connected.map((item) => ({
+              environmentId: item.environmentId,
+              label: item.environmentLabel,
+            }))}
             ui={issueAutoFixControls}
             m={messages}
             registry={appAtomRegistry}

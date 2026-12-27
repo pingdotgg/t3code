@@ -1,5 +1,5 @@
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueOperationError, IssueTrackerKind, type IssueDetail } from "@t3tools/contracts/issue";
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
@@ -11,6 +11,10 @@ import { DEFAULT_PROVIDER_FALLBACK_POLICY } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as DateTime from "effect/DateTime";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as Issues from "../issue/IssueService.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -328,9 +332,41 @@ export function fixture({ failFirstLink = false, failClose = false, realWorkspac
     ).pipe(Layer.provide(Providers.layerEmpty)),
     Instances.layerEmpty,
   ).pipe(Layer.provideMerge(base));
-  const layer = Automation.layer.pipe(Layer.provide(Fallback.layer), Layer.provideMerge(deps));
+  const peer = { reachable: false, busy: false, claimed: false };
+  const peerLayer = Layer.merge(
+    Layer.effect(
+      PeerLinks.PeerLinks,
+      Effect.map(PeerLinks.PeerLinks, (real) =>
+        PeerLinks.PeerLinks.of({
+          ...real,
+          list: Effect.sync(() => [
+            {
+              environmentId: EnvironmentId.make("away"),
+              label: "Away",
+              urls: [],
+              access: "read-only" as const,
+              linkedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(1000000),
+              lastReachedAt: null,
+              lastError: null,
+              status: peer.reachable ? ("reachable" as const) : ("unreachable" as const),
+            },
+          ]),
+        }),
+      ),
+    ),
+    Layer.succeed(PeerMcpClient.PeerMcpClient, {
+      call: ({ success }) => Schema.decodeEffect(success)(peer).pipe(Effect.orDie),
+    }),
+  );
+  const layer = Automation.layer.pipe(
+    Layer.provide(Fallback.layer),
+    Layer.provide(peerLayer),
+    Layer.provideMerge(deps),
+  );
   return {
     layer,
+    peer,
     entries,
     launches,
     linked,

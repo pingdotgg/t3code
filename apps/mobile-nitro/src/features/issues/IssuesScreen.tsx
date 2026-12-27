@@ -510,6 +510,7 @@ export function IssuesScreen() {
   const fixes = issueFixSelection(model.entries, writable, selection, setSelection);
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const autoFix = autoFixSelection({
+    projects,
     entries: model.entries,
     writable,
     selection,
@@ -834,6 +835,7 @@ export function IssuesScreen() {
             </View>
             <AutoFixSelected
               action={autoFix}
+              devices={environments.filter((item) => item.connected)}
               ui={issueAutoFixControls}
               m={m}
               registry={appAtomRegistry}
