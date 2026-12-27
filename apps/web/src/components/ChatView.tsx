@@ -2856,8 +2856,9 @@ export default function ChatView(props: ChatViewProps) {
     if (!composerOverlayElement) return;
 
     const updateHeight = () => {
-      if (isDraftHeroState) fitDraftHero(composerOverlayElement);
       publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
+      // Last, so its style writes don't force a layout for the measurements above.
+      if (isDraftHeroState) fitDraftHero(composerOverlayElement);
     };
 
     updateHeight();
@@ -2865,9 +2866,8 @@ export default function ChatView(props: ChatViewProps) {
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')
       : null;
-    const headline = stack?.querySelector<HTMLElement>("[data-draft-hero-headline]");
     const stopObserving = observeResize(
-      [composerOverlayElement, stack, headline].filter((element) => element != null),
+      stack ? [composerOverlayElement, stack] : composerOverlayElement,
       updateHeight,
     );
     return () => {
@@ -4467,7 +4467,7 @@ export default function ChatView(props: ChatViewProps) {
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:min-h-(--draft-hero-headline-room,0px) before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
