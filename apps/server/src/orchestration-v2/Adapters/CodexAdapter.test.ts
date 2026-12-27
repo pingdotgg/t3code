@@ -1949,6 +1949,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     name: string;
     platform: NodeJS.Platform;
     environment: NodeJS.ProcessEnv;
+    windowsExceptions?: string;
     added: NodeJS.ProcessEnv;
     restored?: CodexShellProxyBypass;
   }>([
@@ -1974,44 +1975,59 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     },
     { name: "no proxy on Linux", platform: "linux", environment: {}, added: {} },
     {
-      name: "the Windows registry's exceptions",
+      name: "a proxy variable on Windows",
       platform: "win32",
       environment: { HTTP_PROXY: "http://proxy:8080" },
-      added: {},
+      added: { NO_PROXY: loopback },
+      restored: { name: "NO_PROXY", value: "" },
     },
+    {
+      name: "a Windows system proxy, keeping its exceptions",
+      platform: "win32",
+      environment: {},
+      windowsExceptions: "*.corp.test;<local>",
+      added: { NO_PROXY: `corp.test,<local>,${loopback}` },
+      restored: { name: "NO_PROXY", value: "" },
+    },
+    { name: "no proxy on Windows", platform: "win32", environment: {}, added: {} },
   ])("keeps local MCP requests out of the proxy: $name", (row) => {
-    const launch = CodexAdapter.codexLoopbackProxyBypass(row.environment, row.platform);
+    const launch = CodexAdapter.codexLoopbackProxyBypass(
+      row.environment,
+      row.platform,
+      () => row.windowsExceptions,
+    );
     assert.deepEqual(launch.environment, { ...row.environment, ...row.added });
     assert.deepEqual(launch.shellProxyBypass, row.restored);
   });
 
   it.effect.each([
+    { policy: undefined, expected: "" },
     { policy: { inherit: "all" }, expected: "" },
     { policy: { set: { NO_PROXY: "internal" } }, expected: undefined },
     { policy: { exclude: ["no_*"] }, expected: undefined },
-  ])(
-    "restores the shells' proxy bypass after a failed config read, unless the config decides it: $policy",
-    (row) =>
-      Effect.gen(function* () {
-        let reads = 0;
-        const { controller } = yield* openCodexHarness({
-          shellProxyBypass: { name: "NO_PROXY", value: "" },
-          client: {
-            onRequest: (method, _params, _ctrl, fallback) =>
-              method !== "config/read"
-                ? fallback()
-                : reads++ === 0
-                  ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("busy"))
-                  : Effect.succeed({
-                      config: { shell_environment_policy: row.policy },
-                      origins: {},
-                    }),
-          },
-        });
-        const params = controller.requests().find(({ method }) => method === "thread/start")
-          ?.params as { readonly config: Record<string, unknown> };
-        assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
-      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  ])("restores the shells' proxy bypass unless the config decides it: $policy", (row) =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({
+        shellProxyBypass: { name: "NO_PROXY", value: "" },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method !== "config/read"
+              ? fallback()
+              : row.policy === undefined
+                ? Effect.fail(CodexError.CodexAppServerRequestError.internalError("unreadable"))
+                : Effect.succeed({ config: { shell_environment_policy: row.policy }, origins: {} }),
+        },
+      });
+      const requests = controller.requests();
+      const params = requests.find(({ method }) => method === "thread/start")?.params as {
+        readonly config: Record<string, unknown>;
+      };
+      assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
+      assert.lengthOf(
+        requests.filter(({ method }) => method === "config/read"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

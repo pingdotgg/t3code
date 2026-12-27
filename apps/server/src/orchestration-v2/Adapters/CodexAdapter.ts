@@ -156,6 +156,7 @@ import {
 } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
+import { readWindowsSystemProxyExceptions } from "../../process/windowsSystemProxy.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -1920,7 +1921,7 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
-  /** Restored in the thread's shells, unless the config was not read or decides it itself. */
+  /** Restored in the thread's shells, unless the config decides it itself. */
   readonly shellProxyBypass?: CodexShellProxyBypass | undefined;
 }
 
@@ -2476,12 +2477,14 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
 });
 
 /**
- * Codex's HTTP client sends requests to T3's local MCP server through a proxy, the macOS system
- * proxy included, unless the bypass list names the loopback hosts. `"*"` does not cover IP addresses.
+ * Codex's HTTP client sends requests to T3's local MCP server through a proxy, the macOS or Windows
+ * system proxy included, unless the bypass list names the loopback hosts. `"*"` does not cover IP
+ * addresses.
  */
 export function codexLoopbackProxyBypass(
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
+  readWindowsExceptions: () => string | undefined,
 ): {
   readonly environment: NodeJS.ProcessEnv;
   readonly shellProxyBypass?: CodexShellProxyBypass;
@@ -2490,22 +2493,31 @@ export function codexLoopbackProxyBypass(
     environment.NO_PROXY === undefined && environment.no_proxy !== undefined
       ? "no_proxy"
       : "NO_PROXY";
-  const bypass = environment[name]?.trim() ?? "";
+  const configured = environment[name]?.trim() ?? "";
+  // Codex reads the Windows exceptions only without a list, so the one set here includes them,
+  // converted as Codex does.
+  const windowsExceptions =
+    platform === "win32" && configured === ""
+      ? readWindowsExceptions()?.replaceAll(";", ",").replaceAll("*.", "")
+      : undefined;
   const proxied = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some(
     (key) => environment[key]?.trim() || environment[key.toLowerCase()]?.trim(),
   );
-  // An explicit list on Windows would replace the exceptions Codex reads from the registry.
-  if (platform === "win32" ? bypass === "" : !proxied && platform !== "darwin")
-    return { environment };
+  const systemProxy =
+    platform === "darwin" ||
+    (platform === "win32" && (configured !== "" || windowsExceptions !== undefined));
+  if (!proxied && !systemProxy) return { environment };
+  const bypass = configured || windowsExceptions || "";
   const hosts = bypass.split(",").map((host) => host.trim().toLowerCase());
   const missing = ["127.0.0.1", "localhost", "::1"].filter((host) => !hosts.includes(host));
   if (missing.length === 0) return { environment };
   return {
     environment: { ...environment, [name]: [bypass, ...missing].filter(Boolean).join(",") },
-    // Shell tools read "*" only when it stands alone, and on macOS a lone bypass list stops
-    // Python from looking up the system proxy.
-    ...(bypass === "*" || (platform === "darwin" && !proxied && bypass === "")
-      ? { shellProxyBypass: { name, value: bypass } }
+    // Shell tools read "*" only when it stands alone, and a lone bypass list stops Python from
+    // looking up the system proxy.
+    ...(configured === "*" ||
+    (configured === "" && (platform === "win32" || (platform === "darwin" && !proxied)))
+      ? { shellProxyBypass: { name, value: configured } }
       : {}),
   };
 }
@@ -2538,7 +2550,11 @@ export const openCodexAppServerClient: (
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-  const bypass = codexLoopbackProxyBypass(environment, yield* HostProcess.Platform);
+  const bypass = codexLoopbackProxyBypass(
+    environment,
+    yield* HostProcess.Platform,
+    readWindowsSystemProxyExceptions,
+  );
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
     args,
@@ -2962,6 +2978,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 },
               }),
             );
+        const unreadMcpServerNames: CodexMcpServerNames = {
+          ...NO_CODEX_MCP_SERVER_NAMES,
+          shellProxyBypass: client.shellProxyBypass,
+        };
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2971,13 +2991,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            // Without the config, the thread's shells would keep the launch's bypass list.
-            Effect.retry({ times: client.shellProxyBypass === undefined ? 0 : 1 }),
             Effect.map((response) => codexMcpServerNames(response.config, client.shellProxyBypass)),
             Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as(NO_CODEX_MCP_SERVER_NAMES),
-              ),
+              Effect.logDebug("Codex config read failed.").pipe(Effect.as(unreadMcpServerNames)),
             ),
             withAppServerDeadline("config/read"),
           );
@@ -3001,7 +3017,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           // Codex merges our entry into its own of that name, and one with both a command and a URL
           // fails the thread. Without its config, any name could clash.
           const clashes = (name: string) =>
-            codexServers === NO_CODEX_MCP_SERVER_NAMES || codexServers.all.includes(name);
+            codexServers === unreadMcpServerNames || codexServers.all.includes(name);
           const servers = session?.tools?.servers.map((server) =>
             clashes(server.name) ? { ...server, eager: true } : server,
           );
