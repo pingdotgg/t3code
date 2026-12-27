@@ -432,7 +432,7 @@ function followHandedOffServers(
       },
       { immediate: true },
     );
-    // A rollback restarts the old version, which the version check above never accepts.
+    // The launcher can confirm the update before the reconnected config refreshes.
     const unsubscribeOutcome =
       server.updateId === undefined
         ? () => {}
@@ -440,11 +440,9 @@ function followHandedOffServers(
             serverEnvironment.updateOutcome({ environmentId: server.environmentId, input: {} }),
             (result) => {
               const outcome = AsyncResult.getOrElse(result, () => null);
-              if (
-                outcome === null ||
-                outcome.id !== server.updateId ||
-                outcome.status === "committed"
-              ) {
+              if (outcome === null || outcome.id !== server.updateId) return;
+              if (outcome.status === "committed") {
+                if (outcome.targetVersion === server.targetVersion) settle(null);
                 return;
               }
               const error = new ServerUpdateTerminalError({
