@@ -64,7 +64,6 @@ import {
 } from "@t3tools/shared/projectSettings";
 import {
   mergeGitStatusParts,
-  parseGitRemoteRepository,
   resolveAutoFeatureBranchName,
   sanitizeBranchFragment,
   sanitizeFeatureBranchName,
@@ -453,7 +452,6 @@ interface PullRequestHeadRemoteInfo {
 }
 
 interface BranchHeadContext {
-  readonly provider?: SourceControlProvider.SourceControlProvider["Service"];
   localBranch: string;
   headBranch: string;
   headSelectors: ReadonlyArray<string>;
@@ -464,12 +462,6 @@ interface BranchHeadContext {
   headRepositoryNameWithOwner: string | null;
   headRepositoryOwnerLogin: string | null;
   isCrossRepository: boolean;
-}
-
-interface PushedHead {
-  readonly remoteName: string;
-  readonly upstreamRef: string;
-  readonly verifiedFork?: BranchHeadContext & { readonly url: string };
 }
 
 export function pullRequestRepositoryKey(value: string): string | null {
@@ -1094,21 +1086,11 @@ export const make = Effect.gen(function* () {
     branch: string | null,
     expectedBranch?: string,
   ) {
-    let pushedHead: PushedHead | undefined;
-    const push = yield* gitCore.pushCurrentBranch(cwd, branch, {
-      expectedBranch,
-      confirmForkHead: (dir, input) =>
-        confirmForkHead(dir, input, (head) => {
-          pushedHead = head;
-        }),
-    });
-    if (push.status === "pushed" && push.branch) {
-      yield* shareBranchBase(cwd, push.branch);
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
+    if (result.status === "pushed" && result.branch) {
+      yield* shareBranchBase(cwd, result.branch);
     }
-    if (push.pushRemote && push.upstreamBranch) {
-      pushedHead = { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch };
-    }
-    return { push, pushedHead };
+    return result;
   });
   /**
    * Before a push's first side effect: a caller that needs approval learns which hooks to ask
@@ -1156,12 +1138,10 @@ export const make = Effect.gen(function* () {
   ) {
     if (!status.branch) return false;
     if (!status.hasUpstream || status.aheadCount > 0) return true;
-    // The branch may track its base or push to a separate remote.
-    const target = yield* gitCore.resolvePushTarget(
-      cwd,
-      { branch: status.branch, hasUpstream: true },
-      confirmForkHead,
-    );
+    // A current upstream says nothing about a separate push remote or a branch that tracks its base.
+    const target = yield* gitCore
+      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true })
+      .pipe(Effect.orElseSucceed(() => null));
     return target?.needsPushWhenCurrent === true;
   });
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
@@ -2662,13 +2642,11 @@ export const make = Effect.gen(function* () {
       | "headRepositoryOwnerLogin"
       | "isCrossRepository"
       | "remoteName"
-      | "provider"
     >,
     ownerHeadSelector?: string,
     baseBranch?: string,
   ) {
-    const provider =
-      headContext.provider ?? (yield* branchChangeRequestProvider(cwd, headContext.remoteName));
+    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
     for (const headSelector of probe.headSelectors) {
       const pullRequests = yield* provider.listChangeRequests({
@@ -2696,115 +2674,6 @@ export const make = Effect.gen(function* () {
 
     return null;
   });
-
-  // A fork head can serve several PRs, even into different repositories with the same base.
-  const checkoutPrNumber = (head: BranchHeadContext) =>
-    head.localBranch === head.headBranch
-      ? undefined
-      : /^(?:t3code[/-])?pr-(\d+)[/-]/u.exec(head.localBranch)?.[1];
-
-  const readCheckoutPr = Effect.fnUntraced(function* (
-    cwd: string,
-    head: BranchHeadContext,
-    url: string | null,
-  ) {
-    const number = url
-      ? sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number
-      : checkoutPrNumber(head);
-    if (number === undefined) return null;
-    const provider = head.provider ?? (yield* branchChangeRequestProvider(cwd, head.remoteName));
-    const pr = toPullRequestInfo(
-      yield* provider.getChangeRequest({ cwd, reference: url ?? String(number) }),
-    );
-    if (pr.number !== Number(number) || (url && pr.url !== url)) return null;
-    return pr.state === "open" && matchesBranchHeadContext(pr, head) ? pr : null;
-  });
-
-  const forkPrLink = Effect.fnUntraced(function* (
-    cwd: string,
-    input: { readonly remoteName: string; readonly remoteUrl: string | null },
-    url: string,
-    repository: string | null,
-  ) {
-    const { remoteName, remoteUrl } = input;
-    const parsed = sourceControlDefinitions.parseChangeRequestUrl(url);
-    // Check the transport Git will use after URL rewrites, including SSH host aliases.
-    if (!parsed || !repository || !remoteUrl || !parseGitRemoteRepository(remoteUrl)) return null;
-    // Repository keys omit ports. Compare the web service before comparing the keys.
-    const webUrl = new URL(url);
-    if (/^https?:\/\//iu.test(remoteUrl) && URL.parse(remoteUrl)?.port !== webUrl.port) return null;
-    let remoteKey = sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl);
-    const { link, definition } = parsed;
-    const remote = isSshRemoteUrl(remoteUrl)
-      ? sourceControlDefinitions.recognizeRemote(remoteUrl)
-      : null;
-    const hostProvider = remote ? yield* sourceControlProviders.get(definition.kind) : null;
-    if (remote && hostProvider?.resolveRemoteWebHost) {
-      const requestedHost = link.authority ?? webUrl.host;
-      const host = yield* hostProvider.resolveRemoteWebHost({
-        cwd,
-        context: { provider: remote, remoteName, remoteUrl, requestedHost },
-        resolveContext: (request) =>
-          sourceControlProviders
-            .resolveHandle(request)
-            .pipe(Effect.map((handle) => handle.context)),
-      });
-      if (host !== null) {
-        if (host !== requestedHost) return null;
-        remoteKey = remoteKey.replace(/^[^/]+/u, () => link.host);
-      }
-    }
-    const destination = sourceControlDefinitions.canonicalRepositoryKey(remoteKey);
-    const fork = sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${repository}`);
-    return destination === fork ? link : null;
-  });
-
-  // With no push, the saved URL may predate a move to a different host.
-  const readCurrentCheckoutPr = Effect.fnUntraced(function* (cwd: string, head: BranchHeadContext) {
-    const url = yield* readConfigValueNullable(cwd, checkedOutPullRequestKey(head.localBranch));
-    if (url) {
-      if (!head.remoteName) return null;
-      const remoteUrl = yield* gitCore.effectiveFetchUrl(cwd, head.remoteName);
-      const link = yield* forkPrLink(
-        cwd,
-        { remoteName: head.remoteName, remoteUrl },
-        url,
-        head.headRepositoryNameWithOwner,
-      );
-      if (!link) return null;
-    }
-    return yield* readCheckoutPr(cwd, head, url);
-  });
-
-  // An alias or a stale checkout marker alone cannot authorize a push to a shared branch.
-  const confirmForkHead = Effect.fn("GitManager.confirmForkHead")(
-    function* (
-      cwd: string,
-      input: Parameters<GitVcsDriver.ConfirmForkHead>[1],
-      onVerified?: (head: PushedHead) => void,
-    ) {
-      const context = yield* resolveBranchHeadContext(cwd, input);
-      if (!context.isCrossRepository) return false;
-      const head = {
-        ...context,
-        provider: yield* branchChangeRequestProvider(cwd, input.remoteName),
-      };
-      const pr =
-        input.checkedOutUrl || checkoutPrNumber(head)
-          ? yield* readCheckoutPr(cwd, head, input.checkedOutUrl)
-          : yield* findOpenPr(cwd, head, head.preferredHeadSelector);
-      if (!pr?.isCrossRepository) return false;
-      const link = yield* forkPrLink(cwd, input, pr.url, resolveHeadRepositoryNameWithOwner(pr));
-      if (link?.number !== pr.number) return null;
-      onVerified?.({
-        remoteName: input.remoteName,
-        upstreamRef: input.upstreamRef,
-        verifiedFork: { ...head, url: pr.url },
-      });
-      return true;
-    },
-    Effect.orElseSucceed(() => null),
-  );
 
   // A host that targets another repository (gh's upstream) misses a pull request merged
   // inside the branch's own repository. Kept out of status so it cannot hide Create PR upstream.
@@ -3272,7 +3141,7 @@ export const make = Effect.gen(function* () {
     status: { branch: string; upstreamRef: string | null; hasUpstream: boolean },
     changeRequestLabel: string,
   ) {
-    const target = yield* gitCore.resolvePushTarget(cwd, status, confirmForkHead);
+    const target = yield* gitCore.resolvePushTarget(cwd, status);
     if (!target) return;
     const headContext = yield* resolveBranchHeadContext(cwd, {
       branch: status.branch,
@@ -3352,7 +3221,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     fallbackBranch: string | null,
     emit: GitActionProgressEmitter,
-    pushRemoteRef: PushedHead | undefined,
+    pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     requestedBase: string | undefined,
     draft: boolean,
     content: (input: {
@@ -3382,30 +3251,26 @@ export const make = Effect.gen(function* () {
         detail: "Cannot create a pull request from detached HEAD.",
       });
     }
-    const verifiedFork = pushRemoteRef?.verifiedFork;
     // A restricted fetch refspec can leave a published branch without a local upstream.
     // In that case Git's ahead count is relative to the base, so verify the actual PR head.
-    const headRef =
-      details.hasUpstream || verifiedFork
-        ? pushRemoteRef
-        : yield* verifyPublishedPrHead(
-            cwd,
-            branch,
-            pushRemoteRef
-              ? {
-                  remoteName: pushRemoteRef.remoteName,
-                  branchName: pushRemoteRef.upstreamRef.slice(pushRemoteRef.remoteName.length + 1),
-                }
-              : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
-          );
+    const headRef = details.hasUpstream
+      ? pushRemoteRef
+      : yield* verifyPublishedPrHead(
+          cwd,
+          branch,
+          pushRemoteRef
+            ? {
+                remoteName: pushRemoteRef.remoteName,
+                branchName: pushRemoteRef.upstreamRef.slice(pushRemoteRef.remoteName.length + 1),
+              }
+            : yield* gitCore.resolvePushTarget(cwd, { branch, hasUpstream: false }),
+        );
 
-    // A hook or another process can repoint the remote during the push.
-    const headContext: BranchHeadContext =
-      verifiedFork ??
-      (yield* resolveBranchHeadContext(
-        cwd,
-        headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
-      ));
+    // A separate push remote receives the commits while the branch keeps tracking its upstream.
+    const headContext = yield* resolveBranchHeadContext(
+      cwd,
+      headRef ? { branch, ...headRef } : { branch, upstreamRef: details.upstreamRef },
+    );
 
     // Returning an existing PR needs no base lookup. Cancel the speculative read on early return.
     const resolveBase =
@@ -3415,48 +3280,30 @@ export const make = Effect.gen(function* () {
             Effect.map(Fiber.join),
           )
         : Effect.succeed({ baseBranch: requestedBase, baseRef: requestedBase });
-    const openedExisting = (pr: OpenPrInfo) => ({
-      status: "opened_existing" as const,
-      url: pr.url,
-      number: pr.number,
-      baseBranch: pr.baseRefName,
-      headBranch: pr.headRefName,
-      title: pr.title,
-    });
-    // The host's duplicate check applies only in its default repository. The checkout
-    // can name a PR elsewhere, including when the branch needed no push.
-    if (headContext.isCrossRepository && (verifiedFork || !pushRemoteRef)) {
-      const checkout = yield* (
-        verifiedFork
-          ? readCheckoutPr(cwd, verifiedFork, verifiedFork.url)
-          : readCurrentCheckoutPr(cwd, headContext)
-      ).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SourceControlProviderError({
-              ...cause,
-              detail: `${verifiedFork ? "The branch is on the remote. " : ""}Could not check the saved pull request. Try again. ${cause.detail}`,
-            }),
-        ),
-      );
-      if (checkout && (requestedBase === undefined || checkout.baseRefName === requestedBase)) {
-        return openedExisting(checkout);
-      }
-    }
+    // A head can have open PRs into several bases; only one into the requested base is this PR.
     const findExisting = findOpenPr(cwd, headContext, undefined, requestedBase).pipe(
-      Effect.map((existing) => existing && openedExisting(existing)),
+      Effect.map((existing) =>
+        existing === null
+          ? null
+          : {
+              status: "opened_existing" as const,
+              url: existing.url,
+              number: existing.number,
+              baseBranch: existing.baseRefName,
+              headBranch: existing.headRefName,
+              title: existing.title,
+            },
+      ),
     );
     // A PR opened from the remote branch would leave out commits not pushed yet. The ahead
     // count is against the upstream, which a push to a separate push remote leaves behind.
-    const tracksHead = !pushRemoteRef || details.upstreamRef === pushRemoteRef.upstreamRef;
-    const hasUnpushedCommits = details.hasUpstream && tracksHead && details.aheadCount > 0;
+    const hasUnpushedCommits = details.hasUpstream && !pushRemoteRef && details.aheadCount > 0;
     // The host refuses a duplicate only for the same base, and only where it holds the head.
     const hostRefusesDuplicate =
       provider.refusesDuplicateChangeRequests === true &&
       requestedBase !== undefined &&
       !hasUnpushedCommits &&
-      (headContext.provider ?? (yield* branchChangeRequestProvider(cwd, headContext.remoteName)))
-        .kind === provider.kind;
+      (yield* branchChangeRequestProvider(cwd, headContext.remoteName)).kind === provider.kind;
     const existing = hostRefusesDuplicate ? null : yield* findExisting;
     if (existing) return existing;
 
@@ -3574,7 +3421,7 @@ export const make = Effect.gen(function* () {
     fallbackBranch: string | null,
     threadId: ThreadId | undefined,
     emit: GitActionProgressEmitter,
-    pushRemoteRef: PushedHead | undefined,
+    pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
     expectedBranch: string | undefined,
   ) =>
     openPrFromBranch(
@@ -3829,7 +3676,7 @@ export const make = Effect.gen(function* () {
       );
       yield* Fiber.join(hooks);
     }
-    const { push, pushedHead } = needsPush
+    const push = needsPush
       ? yield* pushCurrentBranch(input.cwd, status.branch, input.headBranch).pipe(
           Effect.mapError(
             (cause) =>
@@ -3843,7 +3690,7 @@ export const make = Effect.gen(function* () {
               }),
           ),
         )
-      : { push: null, pushedHead: undefined };
+      : null;
     const result = yield* Effect.gen(function* () {
       // Publishing records the upstream, which the PR step needs to find the head branch.
       if (!status.hasUpstream && push?.status === "pushed" && push.setUpstream === false) {
@@ -3858,7 +3705,9 @@ export const make = Effect.gen(function* () {
         input.cwd,
         null,
         () => Effect.void,
-        pushedHead,
+        push && "pushRemote" in push && push.pushRemote && push.upstreamBranch
+          ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
+          : undefined,
         input.baseBranch,
         input.draft === true,
         () => Effect.succeed({ title: input.title, body: input.body }),
@@ -5366,7 +5215,7 @@ export const make = Effect.gen(function* () {
         } = yield* options?.withLocalChanges ? options.withLocalChanges(prepare()) : prepare();
         const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
 
-        const { push, pushedHead } = wantsPush
+        const push = wantsPush
           ? yield* progress
               .emit({
                 kind: "phase_started",
@@ -5384,7 +5233,7 @@ export const make = Effect.gen(function* () {
                   ),
                 ),
               )
-          : { push: { status: "skipped_not_requested" as const }, pushedHead: undefined };
+          : { status: "skipped_not_requested" as const };
 
         const pr = wantsPr
           ? yield* progress
@@ -5402,7 +5251,9 @@ export const make = Effect.gen(function* () {
                     currentBranch,
                     input.threadId,
                     progress.emit,
-                    pushedHead,
+                    "pushRemote" in push && push.pushRemote && push.upstreamBranch
+                      ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
+                      : undefined,
                     // The push sent this branch, so the request must not follow a later checkout.
                     currentBranch ?? undefined,
                   ),

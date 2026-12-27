@@ -27,7 +27,6 @@ import {
   SourceControlProviderError as SourceControlProviderFailure,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 // oxlint-disable effecttsgo/node-builtin-import -- builds real git repositories on disk with synchronous writes and git child processes
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -1977,7 +1976,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("preserves a fork PR whose head is named after the default branch", () =>
+  it.effect("status preserves a fork PR whose head is named after the default branch", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -1990,66 +1989,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["push", "fork-seed", "main"]);
       yield* runGit(repoDir, ["checkout", "-b", "t3code/pr-777/main"]);
       yield* runGit(repoDir, ["branch", "--set-upstream-to", "fork-seed/main"]);
-      const forkUrl = "git@github.com-scale:contributor/codething-mvp.git";
-      yield* runGit(repoDir, ["remote", "set-url", "fork-seed", forkUrl]);
-      yield* runGit(repoDir, ["config", "remote.fork-seed.receivepack", "fork-receive-pack"]);
-      // Serve the bare repository over a fake SSH transport so Git sees the real fork URL.
-      const localSsh = Effect.provideService(HostProcess.Environment, {
-        ...(yield* HostProcess.Environment),
-        T3_TEST_FORK: forkDir,
-        GIT_SSH_VARIANT: "ssh",
-        GIT_SSH_COMMAND: `sh -c 'case "$*" in
-          *fork-receive-pack*) exec git receive-pack "$T3_TEST_FORK" ;;
-          *git-upload-pack*) exec git upload-pack "$T3_TEST_FORK" ;;
-          *) exit 1 ;;
-        esac' -`,
-      });
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork-seed",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
 
-      const forkPr: FakeChangeRequest = {
-        number: 777,
-        title: "Fork PR from main",
-        url: "https://github.com/pingdotgg/codething-mvp/pull/777",
-        baseRefName: "main",
-        headRefName: "main",
-        state: "open",
-        updatedAt: "2026-03-10T07:00:00Z",
-        isCrossRepository: true,
-        headRepositoryNameWithOwner: "contributor/codething-mvp",
-        headRepositoryOwnerLogin: "contributor",
-      };
-      // Another repository has a PR with the same number, fork head and base as origin's.
-      const checkoutUrl = "https://github.com/upstream/codething-mvp/pull/777";
-      const { service, calls: providerCalls } = createFakeSourceControlProvider({
-        headBranchProbe: ({ headSelectors }) => ({ headSelectors, limit: 100 }),
-        pullRequest: { ...forkPr, url: checkoutUrl },
-        prListByHeadSelector: {
-          "contributor:main": [
-            {
-              ...forkPr,
-              number: 778,
-              url: "https://github.com/pingdotgg/codething-mvp/pull/778",
-              baseRefName: "develop",
-              updatedAt: "2026-03-09T07:00:00Z",
-            },
-            forkPr,
-          ],
-        },
-      });
-      let redirectFork = false;
-      const { manager } = yield* makeManager({
-        sourceControlProvider: {
-          ...service,
-          resolveRemoteWebHost: ({ cwd, context }) =>
-            Effect.sync(() => {
-              if (redirectFork) {
-                runGitSyncForFakeCheckout(cwd, ["config", `url.${originDir}.insteadOf`, forkUrl]);
-              }
-              return context.remoteUrl === forkUrl ? "github.com" : null;
-            }),
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: {
+          prListByHeadSelector: {
+            "contributor:main": [
+              {
+                number: 777,
+                title: "Fork PR from main",
+                url: "https://github.com/pingdotgg/codething-mvp/pull/777",
+                baseRefName: "main",
+                headRefName: "main",
+                state: "open",
+                updatedAt: "2026-03-10T07:00:00Z",
+                isCrossRepository: true,
+                headRepositoryNameWithOwner: "contributor/codething-mvp",
+                headRepositoryOwnerLogin: "contributor",
+              },
+            ],
+          },
         },
       });
 
-      const status = yield* manager.status({ cwd: repoDir }).pipe(localSsh);
+      const status = yield* manager.status({ cwd: repoDir });
       expect(status.refName).toBe("t3code/pr-777/main");
       expect(status.pr).toEqual({
         number: 777,
@@ -2065,57 +2033,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         headSelector: "contributor:main",
         state: "all",
         limit: 100,
-      });
-
-      // GitHub and GitCafe can check out the same fork head under different local names.
-      for (const alias of ["pr-777/main", "contributor/main"]) {
-        yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork-seed/main"]);
-        const open = manager
-          .createPullRequest({
-            cwd: repoDir,
-            projectId: ProjectId.make("project-1"),
-            headBranch: alias,
-            baseBranch: "main",
-            title: "Fork PR from main",
-            body: "Body",
-          })
-          .pipe(localSsh);
-        if (alias === "pr-777/main") {
-          yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
-          // Redirect both fetch and push during host resolution. Neither may update origin.
-          const readOrigin = runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]);
-          const before = yield* readOrigin;
-          redirectFork = true;
-          expect(yield* Effect.flip(open)).toMatchObject({ reason: "push-failed" });
-          expect((yield* readOrigin).stdout).toBe(before.stdout);
-          redirectFork = false;
-          yield* runGit(repoDir, ["config", "--unset", `url.${originDir}.insteadOf`]);
-          yield* runGit(repoDir, ["config", `branch.${alias}.t3-pull-request`, checkoutUrl]);
-        }
-        const result = yield* open;
-        expect(
-          (yield* runGit(repoDir, ["ls-remote", "origin", `refs/heads/${alias}`])).stdout,
-        ).toBe("");
-        expect(result).toMatchObject({ status: "opened_existing", number: 777 });
-        if (alias === "pr-777/main") {
-          expect(result.url).toBe(checkoutUrl);
-          // With no new commits or explicit base, the first listed PR is still the wrong one.
-          const again = yield* runStackedAction(manager, {
-            cwd: repoDir,
-            action: "create_pr",
-          }).pipe(localSsh);
-          expect(again.push.status).toBe("skipped_not_requested");
-          expect(again.pr).toMatchObject({ status: "opened_existing", url: checkoutUrl });
-        }
-        const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-        expect(
-          (yield* runGit(repoDir, ["ls-remote", forkDir, "refs/heads/main"])).stdout.split("\t")[0],
-        ).toBe(head);
-        expect((yield* runGit(repoDir, ["rev-parse", "fork-seed/main"])).stdout.trim()).toBe(head);
-      }
-      expect(providerCalls).toContainEqual({
-        operation: "getChangeRequest",
-        reference: checkoutUrl,
       });
     }),
   );
@@ -4141,36 +4058,66 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
-      // Even an owner-prefixed branch tracking a fork's default branch may just have a base.
-      const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
-      yield* runGit(repoDir, ["push", "fork", "feature/unpushed:main"]);
-      yield* configureVisibleRemoteUrlWithLocalRewrite(
-        repoDir,
-        "fork",
-        "git@github.com:pingdotgg/codething-mvp.git",
-        forkDir,
-      );
-      const selected = "pingdotgg/main";
-      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "fork/main"]);
-      // Git can read duplicate remote entries but refuses to overwrite them after setting merge.
-      yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "fork"]);
+      // A branch level with a differently named upstream is published under its own name, also
+      // when it was renamed after a checkout of a same-repository PR.
+      const selected = "release-fix";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
+      yield* runGit(repoDir, [
+        "config",
+        `branch.${selected}.t3-pull-request`,
+        "https://github.com/pingdotgg/codething-mvp/pull/90",
+      ]);
+      // Git refuses to overwrite duplicate entries, so recording the new remote fails.
+      yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "origin"]);
       const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
       yield* tracked.manager.createPullRequest({
         cwd: repoDir,
         projectId: ProjectId.make("project-1"),
-        headBranch: selected,
-        baseBranch: "main",
         title: "Release fix",
         body: "Body",
       });
-      expect(created(tracked.providerCalls)).toMatchObject([
-        { headSelector: selected, baseRefName: "main" },
-      ]);
+      expect(created(tracked.providerCalls)).toMatchObject([{ headSelector: selected }]);
       expect(yield* remoteHead(selected)).toBe(yield* localHead());
       expect(
         (yield* runGit(repoDir, ["config", "--get", `branch.${selected}.merge`], true)).exitCode,
       ).toBe(1);
+
+      // A fork PR's checkout is level with the PR's own head, so its local name stays local.
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
+      yield* runGit(repoDir, ["push", "fork", "HEAD:refs/heads/topic"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "fork",
+        "git@github.com:contributor/codething-mvp.git",
+        forkDir,
+      );
+      const forkPr = {
+        number: 91,
+        title: "Fork PR",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/91",
+        baseRefName: "main",
+        headRefName: "topic",
+        state: "open" as const,
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: "contributor/codething-mvp",
+        headRepositoryOwnerLogin: "contributor",
+      };
+      for (const alias of ["t3code/pr-91/topic", "contributor/topic"]) {
+        yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork/topic"]);
+        const fork = yield* makeManager({
+          providerScenario: { prListByHeadSelector: { topic: [forkPr] } },
+        });
+        expect(
+          yield* fork.manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Fork PR",
+            body: "Body",
+          }),
+        ).toMatchObject({ status: "opened_existing", number: 91 });
+        expect(yield* remoteHead(alias)).toBe("");
+      }
       yield* runGit(repoDir, ["remote", "remove", "fork"]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 
