@@ -25,6 +25,30 @@ const readFailed = (cause: unknown) => new WrappedReadError({ cause });
 const COMPARED_FROM_MS = Date.parse(COMPARED_FROM);
 const WRAPPED_UNTIL_MS = Date.parse(WRAPPED_UNTIL);
 const LIVE_CACHE_TTL_MS = 60_000;
+const DAY_MS = 86_400_000;
+
+interface SpendTotal {
+  readonly t: number;
+  readonly m: number | undefined;
+  readonly d: string;
+  usd: number;
+}
+
+const addSpend = (totals: Map<string, SpendTotal>, key: string, item: SpendTotal) => {
+  const existing = totals.get(key);
+  if (existing) existing.usd += item.usd;
+  else totals.set(key, { ...item });
+};
+
+const spendItems = (totals: ReadonlyMap<string, SpendTotal>) =>
+  Array.from(totals.values())
+    .map(({ t, m, d, usd }) => ({
+      t,
+      ...(m === undefined ? {} : { m }),
+      d,
+      usd: Math.round(usd * 100) / 100,
+    }))
+    .filter((item) => item.usd > 0);
 
 export class WrappedService extends Context.Service<
   WrappedService,
@@ -216,20 +240,34 @@ const make = Effect.gen(function* () {
     };
 
     const turns: Array<readonly [number, number, number]> = [];
-    const spendTotals = new Map<
-      string,
-      { t: number; m: number | undefined; d: string; usd: number }
-    >();
+    const spendTotals = new Map<string, SpendTotal>();
     const dayTotals = new Map<string, { t: number; dayMs: number; usd: number }>();
     let earliestAt = Infinity;
+    const days = new Map<
+      number,
+      { at: number; counted: number; missed: number; items: Map<string, SpendTotal> }
+    >();
+    const dayAt = (endedAt: number) => {
+      const dayMs = Math.floor(endedAt / DAY_MS) * DAY_MS;
+      const day = days.get(dayMs) ?? { at: endedAt, counted: 0, missed: 0, items: new Map() };
+      day.at = Math.min(day.at, endedAt);
+      days.set(dayMs, day);
+      return day;
+    };
+    const countsFrom = new Map<string | null, number>();
+    const uncounted: Array<{ readonly ranBy: string | null; readonly endedAt: number }> = [];
 
     for (const row of turnRows) {
       const endedAt = Date.parse(row.endedAt);
       if (row.startedAt !== null && endedAt >= COMPARED_FROM_MS) {
         turns.push([thread(row.threadId), Date.parse(row.startedAt), endedAt]);
       }
-      if (rateTable === null || row.usageStatus !== "complete") continue;
-      if (row.localCommand === 1 || row.model === null) continue;
+      if (rateTable === null || row.localCommand === 1) continue;
+      if (row.usageStatus !== "complete") {
+        uncounted.push({ ranBy: row.ranBy, endedAt });
+        continue;
+      }
+      if (row.model === null) continue;
       const inputTokens = row.inputTokens ?? 0;
       const outputTokens = row.outputTokens ?? 0;
       if (inputTokens <= 0 && outputTokens <= 0) continue;
@@ -253,11 +291,14 @@ const make = Effect.gen(function* () {
       const t = thread(row.threadId);
       const m = model(row.ranBy, row.model);
       const key = `${t}:${m ?? ""}:${row.ranBy ?? ""}`;
-      const existing = spendTotals.get(key);
-      if (existing) existing.usd += usd;
-      else spendTotals.set(key, { t, m, d: row.ranBy ?? "", usd });
+      const item = { t, m, d: row.ranBy ?? "", usd };
+      addSpend(spendTotals, key, item);
       if (Number.isFinite(endedAt)) {
-        const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
+        const day = dayAt(endedAt);
+        day.counted += 1;
+        countsFrom.set(row.ranBy, Math.min(countsFrom.get(row.ranBy) ?? Infinity, endedAt));
+        addSpend(day.items, key, item);
+        const dayMs = Math.floor(endedAt / DAY_MS) * DAY_MS;
         const dayKey = `${t}:${dayMs}`;
         const existingDay = dayTotals.get(dayKey);
         if (existingDay) existingDay.usd += usd;
@@ -265,22 +306,21 @@ const make = Effect.gen(function* () {
       }
     }
 
+    // A provider with no counted turn has no start to date the period by.
+    for (const { ranBy, endedAt } of uncounted) {
+      if (endedAt < (countsFrom.get(ranBy) ?? 0)) dayAt(endedAt).missed += 1;
+    }
+
     const spend: WrappedHistory["spend"] =
       rateTable === null
         ? undefined
         : {
             since: Number.isFinite(earliestAt) ? earliestAt : 0,
-            items: Array.from(spendTotals.values())
-              .map(({ t, m, d, usd }) => ({
-                t,
-                ...(m === undefined ? {} : { m }),
-                d,
-                usd: Math.round(usd * 100) / 100,
-              }))
-              .filter((item) => item.usd > 0),
+            items: spendItems(spendTotals),
             byDay: Array.from(dayTotals.values())
               .map(({ t, dayMs, usd }) => [t, dayMs, Math.round(usd * 100) / 100] as const)
               .filter(([, , usd]) => usd > 0),
+            days: Array.from(days.values(), (day) => ({ ...day, items: spendItems(day.items) })),
           };
 
     const prompts = promptRows

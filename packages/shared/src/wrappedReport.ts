@@ -207,7 +207,7 @@ export interface WrappedReport {
   }>;
   /** API-price USD from T3 Code's own turns, only when at least $20 was priced. */
   readonly spend?: {
-    /** Earliest priced day (`YYYY-MM-DD`). */
+    /** Earliest priced day (`YYYY-MM-DD`) from when most turns were counted. */
     readonly since: string;
     /** Latest priced day. Agents can go on after the last prompt. */
     readonly until: string;
@@ -644,6 +644,55 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
   };
 }
 
+/**
+ * The histories with spend only from when T3 Code really counted it. Providers began to store
+ * counts at different times, so one early turn could date a period that lacks most of its spend.
+ * It starts on the day from which counted turns outnumber missed ones the most, on all machines
+ * together. `byDay` stays whole for the compared days.
+ */
+export function withCountedSpend(
+  histories: ReadonlyArray<WrappedHistory>,
+): ReadonlyArray<WrappedHistory> {
+  const turnsByDay = new Map<number, number>();
+  for (const { spend } of histories) {
+    if (!spend) continue;
+    // An older server does not say what it missed, and its spend cannot be cut to a period.
+    if (!spend.days) return histories;
+    for (const { at, counted, missed } of spend.days) {
+      const day = Math.floor(at / DAY_MS);
+      turnsByDay.set(day, (turnsByDay.get(day) ?? 0) + counted - missed);
+    }
+  }
+  let ahead = 0;
+  let most = 0;
+  let start = 0;
+  for (const [day, turns] of Array.from(turnsByDay).sort((a, b) => b[0] - a[0])) {
+    ahead += turns;
+    if (ahead > most) {
+      most = ahead;
+      start = day * DAY_MS;
+    }
+  }
+  return histories.map((history) => {
+    const { spend } = history;
+    if (!spend?.days || spend.since >= start) return history;
+    const days = spend.days.filter(({ at, counted }) => at >= start && counted > 0);
+    const items = new Map<string, (typeof spend.items)[number]>();
+    for (const item of days.flatMap((day) => day.items)) {
+      const key = `${item.t}\n${item.m ?? ""}\n${item.d ?? ""}`;
+      items.set(key, { ...item, usd: item.usd + (items.get(key)?.usd ?? 0) });
+    }
+    return {
+      ...history,
+      spend: {
+        ...spend,
+        since: days.length === 0 ? 0 : Math.min(...days.map(({ at }) => at)),
+        items: Array.from(items.values()),
+      },
+    };
+  });
+}
+
 /** Every machine's events in one list. A thread moved between machines can be on both. */
 function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const prompts: Sent[] = [];
@@ -790,6 +839,7 @@ function spendReport(
 
   const dailySpend = new Map<string, number>();
   for (const { dayMs, usd } of byDay) {
+    if (dayMs + DAY_MS <= sinceAt) continue;
     // UTC day start maps directly to its YYYY-MM-DD date.
     const day = DateTime.formatIsoDateUtc(DateTime.makeUnsafe(dayMs));
     dailySpend.set(day, (dailySpend.get(day) ?? 0) + usd);

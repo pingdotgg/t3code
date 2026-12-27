@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/wrappedMachines";
 import {
   buildWrappedReport,
+  withCountedSpend,
   WRAPPED_MIN_PROMPTS,
   type WrappedReport,
 } from "@t3tools/shared/wrappedReport";
@@ -189,6 +190,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
     // connection, setting and usage update of each one.
     let built: {
       readonly histories: ReadonlyArray<WrappedMachineSource["history"]>;
+      readonly counted: ReadonlyArray<WrappedMachineSource["history"]>;
       readonly report: WrappedReport;
     } | null = null;
     const buildReport = (histories: ReadonlyArray<WrappedMachineSource["history"]>) => {
@@ -196,9 +198,10 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         built?.histories.length !== histories.length ||
         histories.some((history, index) => history !== built?.histories[index])
       ) {
-        built = { histories, report: buildWrappedReport(histories, timeZone) };
+        const counted = withCountedSpend(histories);
+        built = { histories, counted, report: buildWrappedReport(counted, timeZone) };
       }
-      return built.report;
+      return built;
     };
     const patienceAtom = Atom.make(Effect.sleep(PATIENCE));
     // An answer starts a new scan, so each number of open questions has its own wait.
@@ -252,14 +255,15 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const isReading =
         environments.some(({ status }) => status === "loading") &&
         (sources.length === 0 || get(patienceAtom)._tag !== "Success");
-      const report =
+      const year =
         isReading || sources.length === 0
           ? null
           : buildReport(sources.map(({ history }) => history));
+      const report = year?.report ?? null;
       // Without a story, or a Spend slide to compare with, there is nothing to ask permission for.
       const since =
-        report?.spend && report.prompts >= WRAPPED_MIN_PROMPTS
-          ? wrappedSpendSince(sources.map(({ history }) => history))
+        year?.report.spend && year.report.prompts >= WRAPPED_MIN_PROMPTS
+          ? wrappedSpendSince(year.counted)
           : null;
       const accessPrompts: UsageAccessPrompt[] = [];
       const counting = new Set<EnvironmentId>();
@@ -298,12 +302,13 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
       const counted =
         since === null
           ? sources
-          : sources.map((source) => {
+          : sources.map((source, index) => {
               const { environmentId } = source;
               const config = get(options.server.configValueAtom(environmentId));
               const usage = readUsage(source, since);
               return {
                 ...source,
+                history: year?.counted[index] ?? source.history,
                 usage,
                 hasUnreadAgents:
                   accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||

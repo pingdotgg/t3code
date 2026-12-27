@@ -1911,7 +1911,7 @@ export function MachinesSlide({ report, vp }: SlideProps) {
           </T>
         ) : (
           <T>
-            You spent{" "}
+            You spent at least{" "}
             <b>
               <Var>{format.dollars(spend.recentUsd, locale)}</Var>
             </b>{" "}

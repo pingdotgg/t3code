@@ -24,6 +24,14 @@ export type WrappedModel = typeof WrappedModel.Type;
 const WrappedIndex = NonNegativeInt;
 const WrappedMillis = NonNegativeInt;
 
+const WrappedSpendItem = Schema.Struct({
+  t: WrappedIndex,
+  m: Schema.optionalKey(WrappedIndex),
+  /** The thread's provider, to find its share of what that provider's own history adds up to. */
+  d: Schema.optionalKey(Schema.String),
+  usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+});
+
 /**
  * When things happened on one machine in the Wrapped year. Peaks, medians and shares cannot be
  * combined from finished numbers, so machines send times and the client counts once. It holds no
@@ -65,15 +73,7 @@ export const WrappedHistory = Schema.Struct({
   spend: Schema.optionalKey(
     Schema.Struct({
       since: WrappedMillis,
-      items: Schema.Array(
-        Schema.Struct({
-          t: WrappedIndex,
-          m: Schema.optionalKey(WrappedIndex),
-          /** The thread's provider, to find its share of what that provider's own history adds up to. */
-          d: Schema.optionalKey(Schema.String),
-          usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
-        }),
-      ),
+      items: Schema.Array(WrappedSpendItem),
       /** Thread, UTC day start millis, and USD, for finding the peak spend day across machines. */
       byDay: Schema.optionalKey(
         Schema.Array(
@@ -82,6 +82,21 @@ export const WrappedHistory = Schema.Struct({
             WrappedMillis,
             Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
           ]),
+        ),
+      ),
+      /**
+       * `items` by UTC day, to leave out days from before the machine's providers stored counts.
+       * `missed` turns have no counts and ran before their provider's first counted one.
+       */
+      days: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            /** When the day's first counted or missed turn ended. */
+            at: WrappedMillis,
+            counted: NonNegativeInt,
+            missed: NonNegativeInt,
+            items: Schema.Array(WrappedSpendItem),
+          }),
         ),
       ),
     }),
