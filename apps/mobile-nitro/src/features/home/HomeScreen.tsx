@@ -848,18 +848,21 @@ function ChatsContent() {
       labelByEnvironmentId,
     ],
   );
-  // A search also matches project titles (scratch projects have none worth matching) and, with
-  // several environments, their names. Nothing is built until a search starts.
+  // A search also matches the project names rows show (scratch projects have none worth matching)
+  // and, with several environments, their names. Nothing is built until a search starts.
   const searchProjectTitleByKey = useMemo(
     () =>
       searching
         ? new Map(
             projects
               .filter((project) => !project.isScratch)
-              .map((project) => [`${project.environmentId}:${project.id}`, project.title] as const),
+              .map((project) => {
+                const key = `${project.environmentId}:${project.id}`;
+                return [key, projectDisplayNameByKey.get(key) ?? project.title] as const;
+              }),
           )
         : NO_PROJECT_TITLES,
-    [projects, searching],
+    [projectDisplayNameByKey, projects, searching],
   );
   const environmentCount = environments.length;
   const searchEnvironmentLabelById = environmentCount > 1 ? labelByEnvironmentId : undefined;

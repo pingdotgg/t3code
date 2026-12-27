@@ -999,6 +999,113 @@ it.effect("saves the last page state when stopping a recording", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a recording start that times out does not silently leave the tab recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      const capturing = Promise.withResolvers<void>();
+      const firstFrame = Promise.withResolvers<void>();
+      cdp.send.mockImplementation(async (method, input) => {
+        if (method === "Page.captureScreenshot") {
+          capturing.resolve();
+          await firstFrame.promise;
+        }
+        return send(method, input);
+      });
+      const start = yield* broker
+        .invoke<void>({ scope, tabId, operation: "recordingStart", input: {} })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Effect.promise(() => capturing.promise);
+      yield* TestClock.adjust("16 seconds");
+      const error = yield* Fiber.join(start);
+      expect(error._tag).toBe("PreviewAutomationTimeoutError");
+
+      // Queued before the late frame, so it runs right after the start settles.
+      const stop = yield* broker
+        .invoke({ scope, tabId, operation: "recordingStop", input: {} })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      firstFrame.resolve();
+      const stillRecording = Exit.isSuccess(yield* Fiber.join(stop));
+      const warned = /recording may|recording_stop/i.test(error.message);
+      expect({ stillRecording, warned }).not.toEqual({ stillRecording: true, warned: false });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a stop sent while the recording start is still queued stops that recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      const busy = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      cdp.send.mockImplementation(async (method, input) => {
+        if (
+          method === "Runtime.evaluate" &&
+          (input as { expression?: string }).expression?.includes("busy()")
+        ) {
+          busy.resolve();
+          await finish.promise;
+        }
+        return send(method, input);
+      });
+      const invoke = (operation: "evaluate" | "recordingStart" | "recordingStop", input = {}) =>
+        broker
+          .invoke({ scope, tabId, operation, input })
+          .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      const evaluate = yield* invoke("evaluate", { expression: "busy()" });
+      yield* Effect.promise(() => busy.promise);
+      const start = yield* invoke("recordingStart");
+      const stop = yield* invoke("recordingStop");
+      // Status is answered outside the queue, once the requests sent before it have arrived.
+      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+      finish.resolve();
+      yield* Fiber.join(evaluate);
+      expect(Exit.isSuccess(yield* Fiber.join(start))).toBe(true);
+      expect(Exit.isSuccess(yield* Fiber.join(stop))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  { order: ["recordingStart", "recordingStop"], succeeds: [true, true], recording: false },
+  { order: ["recordingStop", "recordingStart"], succeeds: [false, true], recording: true },
+] as const)(
+  "$order sent while the page reopens take effect in that order",
+  ({ order, succeeds, recording }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        const reopened = makeContext();
+        const newSession = reopened.newCDPSession;
+        const reopening = Promise.withResolvers<void>();
+        const finish = Promise.withResolvers<void>();
+        reopened.newCDPSession = async (target) => {
+          reopening.resolve();
+          await finish.promise;
+          return newSession(target);
+        };
+        realContextOverride = reopened as unknown as BrowserContext;
+        contexts[0]!.page.emit("crash");
+        yield* Effect.promise(() => reopening.promise);
+        const send = (operation: "recordingStart" | "recordingStop") =>
+          broker
+            .invoke({ scope, tabId, operation, input: {} })
+            .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+        const sent = yield* Effect.forEach(order, send);
+        // Status does not wait for the page, so both requests have arrived once it answers.
+        yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+        finish.resolve();
+        const answers = yield* Effect.forEach(sent, Fiber.join);
+        expect(answers.map(Exit.isSuccess)).toEqual(succeeds);
+        expect(Exit.isSuccess(yield* Fiber.join(yield* send("recordingStop")))).toBe(recording);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2266,6 +2373,58 @@ it.effect(
 );
 
 it.effect.each([
+  { leave: "release", stalled: false },
+  { leave: "disconnect", stalled: false },
+  { leave: "release", stalled: true },
+] as const)(
+  "an agent's tab drops the viewer's size on $leave, with the resize stalled: $stalled",
+  ({ leave, stalled }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const before = page.viewportSize();
+        const viewerScope = yield* Scope.fork(yield* Effect.scope);
+        const viewer = yield* browser
+          .attachViewer(viewerInput(tabId, true))
+          .pipe(Scope.provide(viewerScope));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "resize", width: 390, height: 844 });
+        expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+
+        if (stalled) {
+          // Chromium answers a resize only once an open dialog or a busy script is done.
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          const resizing = Promise.withResolvers<void>();
+          const answer = Promise.withResolvers<void>();
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              vi.useRealTimers();
+              answer.resolve();
+            }),
+          );
+          const resize = page.setViewportSize.getMockImplementation()!;
+          page.setViewportSize.mockImplementationOnce(async (size) => {
+            await resize(size);
+            resizing.resolve();
+            await answer.promise;
+          });
+          const releasing = yield* viewer
+            .input({ type: "releaseControl" })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* Effect.promise(() => resizing.promise);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
+          yield* Fiber.join(releasing);
+        } else if (leave === "release") yield* viewer.input({ type: "releaseControl" });
+        else yield* Scope.close(viewerScope, Exit.void);
+
+        expect(page.viewportSize()).toEqual(before);
+        yield* broker.invoke({ scope, tabId, operation: "evaluate", input: { expression: "1" } });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
   { kind: "viewer", lateAnswer: false },
   { kind: "viewer", lateAnswer: true },
   { kind: "recording", lateAnswer: true },
@@ -2505,6 +2664,67 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
+it.effect("the next viewer answers a dialog whose click outlived the viewer that made it", () => {
+  const answered = Promise.withResolvers<void>();
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      const { tabId } = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      const firstScope = yield* Scope.fork(yield* Effect.scope);
+      const first = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Scope.provide(firstScope));
+      const watcher = yield* browser.attachViewer(viewerInput(tabId, false));
+
+      // Chromium answers the release of a click that opens `alert()` only once the alert closes.
+      const { page, sessions } = contexts[0]!;
+      const send = sessions[1]!.send.getMockImplementation()!;
+      const held = Promise.withResolvers<void>();
+      sessions[1]!.send.mockImplementation(async (method, input) => {
+        if ((input as { type?: string } | undefined)?.type === "mouseReleased") {
+          held.resolve();
+          await answered.promise;
+        }
+        return send(method, input);
+      });
+      const mouse = { type: "mouse", x: 40, y: 50, button: "left" };
+      yield* first.input({ ...mouse, action: "down", buttons: 1 });
+      yield* first.input({ ...mouse, action: "up", buttons: 0 }).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => held.promise);
+      const accept = vi.fn(async () => answered.resolve());
+      page.emit("dialog", {
+        type: () => "alert",
+        message: () => "Saved",
+        defaultValue: () => "",
+        accept,
+      });
+      yield* Queue.clear(watcher.output);
+
+      const leaving = yield* Scope.close(firstScope, Exit.void).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const heard = yield* Queue.clear(watcher.output);
+      expect(heard, "the watcher hears that control is free").toContainEqual(
+        expect.objectContaining({ _tag: "control", controller: "unclaimed" }),
+      );
+
+      const next = yield* browser.attachViewer(viewerInput(tabId, true));
+      const control = (yield* Queue.clear(next.output)).findLast((item) => item._tag === "control");
+      expect(control).toMatchObject({ controller: "you", dialog: { message: "Saved" } });
+      yield* next.input({ type: "dialog", accept: true });
+      expect(accept).toHaveBeenCalledOnce();
+      yield* Fiber.join(leaving);
+      yield* next.input({ ...mouse, action: "down", x: 7, y: 8, buttons: 1 });
+      expect(sessions.at(-1)!.send).toHaveBeenCalledWith(
+        "Input.dispatchMouseEvent",
+        expect.objectContaining({ type: "mousePressed", x: 7, y: 8 }),
+      );
+      // A run that fails before the answer still has to let its viewers leave.
+    }).pipe(Effect.ensuring(Effect.sync(() => answered.resolve()))),
+  ).pipe(Effect.provide(layer));
+});
+
 it.effect("reports a pending dialog without evaluating the page and resolves it explicitly", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2595,7 +2815,7 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
 );
 
 it.effect(
-  "assigns a stable dialogId across reconnects for a pending JS prompt and a new dialogId for the next prompt",
+  "keeps a pending JS prompt's dialogId across reconnects, and an answer naming it never reaches the next prompt",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2631,11 +2851,27 @@ it.effect(
         expect(reconnectedId).toBe(firstId);
 
         yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: false } });
-        page.emit("dialog", openPrompt());
+        const secondDialog = openPrompt();
+        page.emit("dialog", secondDialog);
 
         const secondId = yield* readControlDialogId();
         expect(secondId).toBeTypeOf("string");
         expect(secondId).not.toBe(firstId);
+
+        yield* Effect.exit(
+          broker.invoke({
+            scope,
+            tabId,
+            operation: "dialog",
+            input: { accept: true, dialogId: firstId },
+          }),
+        );
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.input({ type: "takeControl" });
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: firstId });
+        expect(secondDialog.accept).not.toHaveBeenCalled();
+        yield* viewer.input({ type: "dialog", accept: true, dialogId: secondId });
+        expect(secondDialog.accept).toHaveBeenCalledTimes(1);
       }),
     ).pipe(Effect.provide(layer)),
 );

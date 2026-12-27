@@ -3,6 +3,7 @@ import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -594,7 +595,8 @@ const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
 
 export interface DelegatedDeliveryStartRetryPlan {
   readonly retryTaskIds: ReadonlySet<NodeId>;
-  readonly delayMs: number;
+  /** Absent once a background-work refusal has used up the timed retries. */
+  readonly delayMs?: number;
 }
 
 /** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
@@ -633,7 +635,8 @@ export function delegatedDeliveryStartRetry(
 ): DelegatedDeliveryStartRetryPlan | undefined {
   if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
   // These fail the same way however often they start.
-  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  const failure = latestRootProviderFailure(deliveryRun, projection.turnItems);
+  const failureClass = failure?.class;
   if (
     failureClass === "usage_limit" ||
     failureClass === "permission_error" ||
@@ -641,6 +644,7 @@ export function delegatedDeliveryStartRetry(
   ) {
     return;
   }
+  const blockedByBackgroundWork = failure?.code === ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE;
   const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
   for (const message of projection.messages) {
     if (message.delegatedCompletion?.parentRunId === parentRunId) {
@@ -662,15 +666,16 @@ export function delegatedDeliveryStartRetry(
     }
   }
   const retryTaskIds = new Set<NodeId>();
-  let delayMs = 0;
+  let delayMs: number | undefined;
   for (const taskId of deliveryTaskIds) {
     const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
     const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
-    if (taskDelay === undefined) continue;
+    if (taskDelay === undefined && !blockedByBackgroundWork) continue;
     retryTaskIds.add(taskId);
-    if (taskDelay > delayMs) delayMs = taskDelay;
+    if (taskDelay !== undefined) delayMs = Math.max(delayMs ?? 0, taskDelay);
   }
-  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+  if (retryTaskIds.size === 0) return;
+  return { retryTaskIds, ...(delayMs === undefined ? {} : { delayMs }) };
 }
 
 export function latestRestartContinuation(
