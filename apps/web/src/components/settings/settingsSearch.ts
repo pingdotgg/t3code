@@ -334,6 +334,7 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("Project icon"),
       msg("Checkouts"),
+      msg("Archive"),
       msg({ context: "verb, archives a project" })`Archive`,
       msg("Pin"),
       msg("Pinned projects come first in project pickers."),
