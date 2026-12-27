@@ -8085,6 +8085,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const leavePlan = Effect.fn("Orchestrator.leavePlan")(function* <
+    P extends Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+  >(
+    command: OrchestrationV2Command,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    projection: P,
+  ) {
+    if (!canLeavePlan(projection)) return projection;
+    const now = yield* DateTime.now;
+    const thread = {
+      ...projection.thread,
+      interactionMode: "default" as const,
+      updatedAt: now,
+    };
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "thread.interaction-mode-updated",
+      threadId: thread.id,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: thread,
+    });
+    return { ...projection, thread };
+  });
+
   const dispatchSteerIntoRun = Effect.fn("Orchestrator.dispatchSteerIntoRun")(function* (input: {
     readonly command: Extract<
       OrchestrationV2Command,
@@ -8124,6 +8151,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly leavesPlan?: boolean | undefined;
     readonly stopRuledOut?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
@@ -8465,6 +8493,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
+    // Steering keeps the turn's mode; only a restart starts a turn that can leave Plan.
+    const { thread } =
+      input.leavesPlan === true
+        ? yield* leavePlan(input.command, input.events, input.projection)
+        : input.projection;
     const currentAttempt = input.projection.attempts.find(
       (candidate) => candidate.id === targetRun.activeAttemptId,
     );
@@ -8765,7 +8798,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: input.modelSelection.instanceId,
         occurredAt: now,
         payload: {
-          ...input.projection.thread,
+          ...thread,
           providerInstanceId: input.modelSelection.instanceId,
           modelSelection: input.modelSelection,
           updatedAt: now,
@@ -9914,23 +9947,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
-    const leavePlan = Effect.gen(function* () {
-      if (command.leavesPlan !== true || !canLeavePlan(projection)) return;
-      const now = yield* DateTime.now;
-      const event = yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.interaction-mode-updated",
-        threadId: command.threadId,
-        providerInstanceId: projection.thread.providerInstanceId,
-        occurredAt: now,
-        payload: { ...projection.thread, interactionMode: "default", updatedAt: now },
-      });
-      projection = applyToProjection(projection, event);
-    });
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
-      if (dispatchMode.type === "restart_active") yield* leavePlan;
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
         command,
@@ -9959,6 +9976,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        leavesPlan: command.leavesPlan,
         stopRuledOut: dispatchMode.targetRunId === runWithoutStop,
       });
       return;
@@ -10510,7 +10528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return;
     }
-    yield* leavePlan;
+    if (command.leavesPlan === true) projection = yield* leavePlan(command, events, projection);
     // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
     const supersedesForkTransfer = freshContext && command.scheduledTaskId === undefined;
     const pendingForkTransfer = supersedesForkTransfer
@@ -15041,6 +15059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { idleCompaction: queuedMessage.idleCompaction }),
       ...(askingSession === undefined ? {} : { askingProviderThreadId: askingSession.id }),
       forceRestart: false,
+      leavesPlan: queuedRun.leavesPlan,
     });
   });
 

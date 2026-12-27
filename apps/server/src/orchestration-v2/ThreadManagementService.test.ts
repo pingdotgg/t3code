@@ -410,6 +410,15 @@ it.effect.each([
     active: "running",
     mode: "steer",
     sent: "plan",
+    delivery: "steered",
+  },
+  {
+    label: "leaves Plan when its attachment restarts the Plan turn",
+    active: "running",
+    mode: "steer",
+    attachment: true,
+    sent: "default",
+    delivery: "steered",
   },
   { label: "stays in Plan beside background work", active: "background", sent: "plan" },
   { label: "stays in Plan for a Plan caller", limit: "plan", sent: "plan" },
@@ -420,11 +429,13 @@ it.effect.each([
   readonly mode?: "queue" | "steer";
   readonly limit?: "plan";
   readonly scheduled?: true;
+  readonly attachment?: true;
+  readonly delivery?: "steered";
   readonly sent: "default" | "plan";
   readonly started?: "default";
 }>)(
   "an agent's send to a Plan thread $label",
-  ({ active, mode, limit, scheduled, ...expected }) => {
+  ({ active, mode, limit, scheduled, attachment, ...expected }) => {
     const projectId = ProjectId.make("project:plan-send");
     const threadId = ThreadId.make("thread:plan-send");
     return Effect.gen(function* () {
@@ -452,13 +463,36 @@ it.effect.each([
           commandId: CommandId.make(`${threadId}:${key}`),
           messageId: MessageId.make(`${threadId}:${key}`),
           text: "The plan is approved, please implement it.",
-          attachments: [],
+          attachments: attachment
+            ? [
+                {
+                  type: "file",
+                  id: "plan-send-notes",
+                  name: "notes.txt",
+                  mimeType: "text/plain",
+                  sizeBytes: 5,
+                },
+              ]
+            : [],
           mode: mode ?? "auto",
           ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("task:plan-send") } : {}),
           createdBy: "agent",
           creationSource: "mcp",
         });
       if (active === "running") yield* startRunningTurn(threadId);
+      if (mode === "steer") {
+        const { providerThreads } = yield* orchestrator.getThreadProjection(threadId);
+        yield* (yield* ProviderSessionManager.ProviderSessionManagerV2).open({
+          threadId,
+          providerSessionId: providerThreads[0]!.providerSessionId!,
+          modelSelection,
+          runtimePolicy: {
+            cwd: process.cwd(),
+            runtimeMode: "full-access",
+            interactionMode: "plan",
+          },
+        });
+      }
       if (active === "unstarted") {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -491,10 +525,8 @@ it.effect.each([
           DispatchModeLimit,
           limit === undefined ? undefined : { runtimeMode: "full-access", interactionMode: limit },
         ),
-        Effect.exit,
       );
-      // The stub has no live session to take a steer; the mode is decided before that.
-      if (mode !== "steer") expect(result._tag).toBe("Success");
+      if (expected.delivery !== undefined) expect(result.delivery).toBe(expected.delivery);
 
       const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
       expect(thread.interactionMode).toBe(expected.sent);
@@ -521,7 +553,36 @@ it.effect.each([
       const after = yield* orchestrator.getThreadProjection(threadId);
       expect(after.runs[1]?.status).toBe("starting");
       expect(after.thread.interactionMode).toBe(expected.started);
-    }).pipe(Effect.provide(makeLayer()));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        makeLayer({
+          adapters: [
+            {
+              ...makeStubAdapter(codexInstanceId),
+              openSession: ({ providerSessionId }) =>
+                Effect.map(DateTime.now, (now) => {
+                  const providerSession = makeProviderSession(providerSessionId, now);
+                  const { capabilities } = providerSession;
+                  return {
+                    instanceId: codexInstanceId,
+                    driver,
+                    providerSessionId,
+                    providerSession: {
+                      ...providerSession,
+                      capabilities: {
+                        ...capabilities,
+                        turns: { ...capabilities.turns, activeSteeringAcceptsAttachments: false },
+                      },
+                    },
+                    events: Stream.never,
+                  } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
+                }),
+            },
+          ],
+        }),
+      ),
+    );
   },
 );
 
