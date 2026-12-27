@@ -21,7 +21,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
 } from "../cloud/config.ts";
@@ -71,7 +71,12 @@ it.effect("does not install the relay client when the user declines the managed 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect unlink and status",
   (it) => {
-    const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
+    const runConnect = (
+      recordedPid: number,
+      command: "unlink" | "status" | "link" = "unlink",
+      secrets: Readonly<Record<string, string>> = {},
+      flags: ReadonlyArray<string> = [],
+    ) =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const warnings: Array<string> = [];
@@ -80,7 +85,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             const listening = NodeHttp.createServer((request, response) => {
               requests.push(`${request.method} ${request.url}`);
               response.writeHead(200, { "content-type": "application/json" });
-              response.end(JSON.stringify({ ok: true, endpointRuntimeStatus: null }));
+              response.end(
+                JSON.stringify(
+                  command === "status"
+                    ? {
+                        status: "reachable",
+                        checkedAt: "2026-12-27T00:00:00.000Z",
+                        readyConnections: 4,
+                        protocol: "quic",
+                      }
+                    : { ok: true, endpointRuntimeStatus: null },
+                ),
+              );
             });
             listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
           }),
@@ -101,29 +117,42 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           path: `${baseDir}/userdata/server-runtime.json`,
           state: { ...state, pid: recordedPid },
         });
-        if (command === "status") {
-          // Status asks the server for reachability only for a managed link.
-          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-          yield* fs.writeFileString(
-            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-            "managed",
-          );
+        const secretsDir = `${baseDir}/userdata/secrets`;
+        yield* fs.makeDirectory(secretsDir, { recursive: true });
+        const initial =
+          command === "status"
+            ? { [CLOUD_CLI_DESIRED_LINK_SECRET]: "managed", ...secrets }
+            : secrets;
+        for (const [key, value] of Object.entries(initial)) {
+          yield* fs.writeFileString(`${secretsDir}/${key}.bin`, value);
         }
 
-        yield* runCliWith(["connect", command, "--base-dir", baseDir], {
-          version: "0.0.0",
-          cloudEnabled: true,
-        }).pipe(
-          // TestConsole has no reader for Console.warn.
-          Effect.updateService(Console.Console, (console) => ({
-            ...console,
-            warn: (...args: ReadonlyArray<unknown>) => {
-              warnings.push(args.join(" "));
-            },
-          })),
+        const exit = yield* Effect.exit(
+          runCliWith(["connect", command, ...flags, "--base-dir", baseDir], {
+            version: "0.0.0",
+            cloudEnabled: true,
+          }).pipe(
+            // TestConsole has no reader for Console.warn.
+            Effect.updateService(Console.Console, (console) => ({
+              ...console,
+              warn: (...args: ReadonlyArray<unknown>) => {
+                warnings.push(args.join(" "));
+              },
+            })),
+          ),
         );
-
-        return { baseDir, requests, warnings, printed: (yield* TestConsole.logLines).join("\n") };
+        if (command !== "link" && Exit.isFailure(exit)) return yield* Effect.failCause(exit.cause);
+        const desired = yield* fs.exists(`${secretsDir}/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`);
+        const publishing = yield* fs.exists(`${secretsDir}/${PUBLISH_AGENT_ACTIVITY_SECRET}.bin`);
+        return {
+          baseDir,
+          requests,
+          warnings,
+          exit,
+          desired,
+          publishing,
+          printed: (yield* TestConsole.logLines).join("\n"),
+        };
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -177,85 +206,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     const makeAccessToken = (sub: string) =>
       `${Base64Url.encode(JSON.stringify({ alg: "none" }))}.${Base64Url.encode(JSON.stringify({ sub }))}.`;
 
-    const runWithSecrets = (input: {
-      readonly args: ReadonlyArray<string>;
-      readonly secrets: Readonly<Record<string, string>>;
-      readonly reachable?: boolean;
-      readonly recordedPid?: number;
-    }) =>
-      Effect.gen(function* () {
-        const server = yield* Effect.acquireRelease(
-          Effect.callback<NodeHttp.Server>((resume) => {
-            const listening = NodeHttp.createServer((_request, response) => {
-              response.writeHead(200, { "content-type": "application/json" });
-              response.end(
-                JSON.stringify(
-                  input.reachable
-                    ? {
-                        status: "reachable",
-                        checkedAt: "2026-12-27T00:00:00.000Z",
-                        readyConnections: 4,
-                        protocol: "quic",
-                      }
-                    : { ok: true, endpointRuntimeStatus: null },
-                ),
-              );
-            });
-            listening.listen(0, "127.0.0.1", () => resume(Effect.succeed(listening)));
-          }),
-          (listening) => Effect.sync(() => listening.close()),
-        );
-        const address = server.address();
-        if (address === null || typeof address === "string") {
-          return yield* Effect.die(new Error("Expected a TCP address"));
-        }
-
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-mismatch-test-" });
-        const secretsDir = `${baseDir}/userdata/secrets`;
-        yield* fs.makeDirectory(secretsDir, { recursive: true });
-        for (const [key, value] of Object.entries(input.secrets)) {
-          yield* fs.writeFileString(`${secretsDir}/${key}.bin`, value);
-        }
-        if (input.recordedPid !== undefined) {
-          const state = yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", devUrl: undefined },
-            port: address.port,
-          });
-          yield* persistServerRuntimeState({
-            path: `${baseDir}/userdata/server-runtime.json`,
-            state: { ...state, pid: input.recordedPid },
-          });
-        }
-
-        const exit = yield* Effect.exit(
-          runCliWith([...input.args, "--base-dir", baseDir], {
-            version: "0.0.0",
-            cloudEnabled: true,
-          }),
-        );
-        const desiredExists = yield* fs.exists(
-          `${secretsDir}/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-        );
-        return { baseDir, exit, desiredExists, printed: (yield* TestConsole.logLines).join("\n") };
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-            Layer.fresh(TestConsole.layer),
-            FetchHttpClient.layer,
-          ),
-        ),
-      );
-
     it.effect(
       "status reports an account mismatch in human and JSON output instead of reachable",
       () =>
         Effect.gen(function* () {
           const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
           const secrets = {
-            [CLOUD_ENDPOINT_RUNTIME_CONFIG]: "{}",
             [CLOUD_LINKED_USER_ID]: "user_old",
             "cloud-cli-oauth-token": JSON.stringify({
               accessToken: makeAccessToken("user_new"),
@@ -264,13 +220,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             }),
           };
 
-          const human = yield* runWithSecrets({
-            args: ["connect", "status"],
-            secrets,
-            reachable: true,
-            recordedPid: process.pid,
-          });
-          assert.isTrue(Exit.isSuccess(human.exit));
+          const human = yield* runConnect(process.pid, "status", secrets);
           assert.include(human.printed, "provisioned (different account)");
           assert.include(human.printed, "user_old");
           assert.include(human.printed, "user_new");
@@ -279,27 +229,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             "The tunnel is still connected under user_old, not user_new.",
           );
           assert.notInclude(human.printed, "Other devices can reach this machine");
-          const { command: unlinkCommand } = yield* resolveHostCliCommand("connect unlink", [
-            "--base-dir",
-            human.baseDir,
-          ]);
-          const { command: linkCommand } = yield* resolveHostCliCommand("connect link", [
-            "--base-dir",
-            human.baseDir,
-          ]);
-          const { command: publishCommand } = yield* resolveHostCliCommand("connect publish", [
-            "--base-dir",
-            human.baseDir,
-          ]);
-          assert.include(human.printed, unlinkCommand);
-          assert.include(human.printed, linkCommand);
-          assert.include(human.printed, publishCommand);
+          for (const action of ["unlink", "link", "publish"]) {
+            const { command } = yield* resolveHostCliCommand(`connect ${action}`, [
+              "--base-dir",
+              human.baseDir,
+            ]);
+            assert.include(human.printed, command);
+          }
 
-          const json = yield* runWithSecrets({
-            args: ["connect", "status", "--json"],
-            secrets,
-          });
-          assert.isTrue(Exit.isSuccess(json.exit));
+          const json = yield* runConnect(deadPid, "status", secrets, ["--json"]);
           const parsed = JSON.parse(json.printed) as {
             linked: boolean;
             revoked: boolean;
@@ -318,9 +256,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     it.effect("status does not report an account mismatch when the stored link is revoked", () =>
       Effect.gen(function* () {
         const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
-        const result = yield* runWithSecrets({
-          args: ["connect", "status", "--json"],
-          secrets: {
+        const result = yield* runConnect(
+          deadPid,
+          "status",
+          {
             [CLOUD_LINKED_USER_ID]: "user_old",
             [CLOUD_LINK_REVOKED]: "true",
             "cloud-cli-oauth-token": JSON.stringify({
@@ -330,8 +269,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               cloudUserId: "user_new",
             }),
           },
-        });
-        assert.isTrue(Exit.isSuccess(result.exit));
+          ["--json"],
+        );
         const parsed = JSON.parse(result.printed) as {
           revoked: boolean;
           accountMismatch: boolean;
@@ -346,39 +285,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       () =>
         Effect.gen(function* () {
           const expiresAtEpochMs = (yield* Clock.currentTimeMillis) + 3_600_000;
-          const result = yield* runWithSecrets({
-            args: ["connect", "link", "--publish-only", "--headless"],
-            secrets: {
-              [CLOUD_LINKED_USER_ID]: "user_old",
-              "cloud-cli-oauth-token": JSON.stringify({
-                accessToken: "opaque-token",
-                refreshToken: "refresh-token",
-                expiresAtEpochMs,
-                identity: "new@example.test",
-                cloudUserId: "user_new",
-              }),
-            },
-          });
+          const secrets = {
+            [CLOUD_LINKED_USER_ID]: "user_old",
+            "cloud-cli-oauth-token": JSON.stringify({
+              accessToken: "opaque-token",
+              refreshToken: "refresh-token",
+              expiresAtEpochMs,
+              identity: "new@example.test",
+              cloudUserId: "user_new",
+            }),
+          };
+          const result = yield* runConnect(deadPid, "link", secrets, ["--headless"]);
           if (!Exit.isFailure(result.exit)) return assert.fail("Expected connect link to fail");
-          assert.isFalse(result.desiredExists);
+          assert.isFalse(result.desired);
           const failure = String(result.exit.cause);
           assert.include(failure, "user_old");
           assert.include(failure, "new@example.test (user_new)");
-          const { command: unlinkCommand } = yield* resolveHostCliCommand("connect unlink", [
-            "--base-dir",
-            result.baseDir,
+          assert.include(failure, "connect unlink");
+          assert.include(failure, "connect link");
+
+          const publishing = yield* runConnect(deadPid, "link", secrets, [
+            "--publish-only",
+            "--headless",
           ]);
-          const { command: linkCommand } = yield* resolveHostCliCommand("connect link", [
-            "--base-dir",
-            result.baseDir,
-          ]);
-          const { command: publishCommand } = yield* resolveHostCliCommand("connect publish", [
-            "--base-dir",
-            result.baseDir,
-          ]);
-          assert.include(failure, unlinkCommand);
-          assert.include(failure, linkCommand);
-          assert.include(failure, publishCommand);
+          if (!Exit.isFailure(publishing.exit)) return assert.fail("Expected connect link to fail");
+          assert.isFalse(publishing.desired);
+          assert.isFalse(publishing.publishing);
+          assert.include(String(publishing.exit.cause), "--publish-only");
         }),
     );
   },

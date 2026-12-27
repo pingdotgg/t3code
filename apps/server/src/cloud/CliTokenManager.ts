@@ -190,25 +190,6 @@ function decodeJwtIdentityClaims(token: string | undefined) {
   return Option.getOrNull(decodeOidcIdentityClaimsJson(decoded.success));
 }
 
-function idTokenIdentity(idToken: string | undefined): string | null {
-  const claims = decodeJwtIdentityClaims(idToken);
-  if (!claims) return null;
-  for (const value of [claims.email, claims.preferred_username, claims.sub]) {
-    if (typeof value === "string" && value.length > 0) return value;
-  }
-  return null;
-}
-
-function jwtSubject(token: string | undefined): string | null {
-  const subject = decodeJwtIdentityClaims(token)?.sub;
-  return typeof subject === "string" && subject.length > 0 ? subject : null;
-}
-
-/** Falls back to the access token's `sub` claim for credentials stored before `cloudUserId` was saved. */
-export function persistedTokenCloudUserId(token: PersistedToken): string | null {
-  return token.cloudUserId ?? jwtSubject(token.accessToken);
-}
-
 export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliCredentialRemovalError>()(
   "CloudCliCredentialRemovalError",
   { cause: Schema.Defect() },
@@ -318,15 +299,16 @@ const readTokenResponse = Effect.fn("cloud.cli_token.read_token_response")(funct
 ) {
   const body = yield* HttpClientResponse.schemaBodyJson(OAuthTokenResponse)(response);
   const now = yield* Clock.currentTimeMillis;
-  const identity = idTokenIdentity(body.id_token);
-  const cloudUserId = jwtSubject(body.id_token) ?? jwtSubject(body.access_token);
+  const claims = decodeJwtIdentityClaims(body.id_token);
+  const identity = claims?.email || claims?.preferred_username || claims?.sub || null;
+  const cloudUserId = claims?.sub || decodeJwtIdentityClaims(body.access_token)?.sub;
   return {
     token: {
       accessToken: body.access_token,
       refreshToken: body.refresh_token ?? params.refresh_token ?? "",
       expiresAtEpochMs: now + body.expires_in * 1_000,
       ...(identity === null ? {} : { identity }),
-      ...(cloudUserId === null ? {} : { cloudUserId }),
+      ...(cloudUserId ? { cloudUserId } : {}),
     } satisfies PersistedToken,
     identity,
   };
@@ -516,7 +498,10 @@ export const make = Effect.gen(function* () {
   const read = Effect.fn("cloud.cli_token.read")(function* () {
     const encoded = yield* secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET);
     if (Option.isNone(encoded)) return Option.none<PersistedToken>();
-    return Option.some(yield* decodePersistedToken(bytesToString(encoded.value)));
+    const token = yield* decodePersistedToken(bytesToString(encoded.value));
+    // Older credentials may only have the account id in the access token.
+    const cloudUserId = token.cloudUserId || decodeJwtIdentityClaims(token.accessToken)?.sub;
+    return Option.some(cloudUserId ? { ...token, cloudUserId } : token);
   });
 
   const refresh = Effect.fn("cloud.cli_token.refresh")(function* (token: PersistedToken) {

@@ -135,7 +135,7 @@ export function AccessSettingsSection(props: {
           key={problem.environmentId}
           leading={<Icon name="exclamationmark.triangle" size={22} color={theme.icon} />}
           oneLine
-          title={m(msg("Tunnel not working"))}
+          title={problem.title}
           note={{ tone: "muted", text: problem.label }}
           chevron
           onPress={() => void explainProblem(problem)}
@@ -164,7 +164,7 @@ export function AccessSettingsSection(props: {
 }
 
 async function explainProblem(problem: ReturnType<typeof tunnelProblems>[number]) {
-  const pressed = await showAlert(mNow(msg("Tunnel not working")), problem.message, [
+  const pressed = await showAlert(problem.title, problem.message, [
     { title: mNow(msg("Close")), style: "cancel" },
     { title: mNow(msg("More info")), style: "default" },
   ]);

@@ -24,6 +24,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import {
+  checkConnectAccount,
   connectSubcommands,
   disconnectCloud,
   headlessFlag,
@@ -309,6 +310,14 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
+  // An app-created tunnel uses its own relay credential, independent of CLI sign-in.
+  if (
+    current.connect &&
+    Option.getOrElse(flags.connect, () => false) &&
+    (yield* CliState.readCliDesiredCloudLink)
+  ) {
+    yield* checkConnectAccount(flags.baseDir, false);
+  }
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {

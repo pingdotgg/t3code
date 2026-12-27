@@ -350,18 +350,12 @@ it.effect(
       });
       const stored = yield* manager.readExisting;
       if (Option.isNone(stored)) return assert.fail("Expected stored token");
-      assert.equal(CliTokenManager.persistedTokenCloudUserId(stored.value), "user_legacy");
+      assert.equal(stored.value.cloudUserId, "user_legacy");
       assert.equal(httpCalls, 0);
 
-      yield* manager.store({
-        accessToken: "opaque-token",
-        refreshToken: "refresh-token-1",
-        expiresAtEpochMs: 0,
-        cloudUserId: "user_saved",
-      });
       const refreshed = yield* manager.getExisting;
       if (Option.isNone(refreshed)) return assert.fail("Expected refreshed token");
-      assert.equal(refreshed.value.cloudUserId, "user_saved");
+      assert.equal(refreshed.value.cloudUserId, "user_legacy");
       assert.equal(httpCalls, 1);
     }).pipe(
       provideRefreshManager(
