@@ -70,7 +70,6 @@ import * as Persistence from "../platform/persistence.ts";
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
-const SILENT_NANOS = Duration.toNanosUnsafe(PING_TIMEOUT);
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
@@ -103,6 +102,7 @@ function withIdleOnlyClientPings(
   }
   const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
   const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
+  const silentNanos = minBigInt(timeoutNanos, Duration.toNanosUnsafe(PING_TIMEOUT));
   // A delayed first tick still needs time for a reply, but a longer idle interval
   // must not extend the silence deadline by another full interval after sleep.
   const probeReplyWindowNanos = minBigInt(intervalNanos, MAX_PING_REPLY_GRACE_NANOS);
@@ -224,7 +224,7 @@ function withIdleOnlyClientPings(
           if (firstPingSentNanos !== undefined) {
             const replyDueAt = firstPingSentNanos + probeReplyWindowNanos;
             const timeoutAt = maxBigInt(lastInboundNanos + timeoutNanos, replyDueAt);
-            const silentAt = maxBigInt(lastInboundNanos + SILENT_NANOS, replyDueAt);
+            const silentAt = maxBigInt(lastInboundNanos + silentNanos, replyDueAt);
             if (now >= timeoutAt) {
               closed = true;
               readyBatch = undefined;

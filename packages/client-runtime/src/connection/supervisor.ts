@@ -1287,15 +1287,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         replacement = connecting;
         const ready = yield* Effect.raceFirst(
           Fiber.await(connecting).pipe(
-            Effect.flatMap((exit) =>
-              Exit.isSuccess(exit) && replacement === connecting
-                ? Effect.succeed(true)
-                : Effect.never,
-            ),
+            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? Effect.succeed(true) : Effect.never)),
           ),
           awaitFrameAfter(lease, framesBefore).pipe(Effect.as(false)),
         );
-        if (ready) {
+        // The probe or a sign-out may have dropped it meanwhile.
+        if (ready && replacement === connecting) {
           replacementReady = true;
           return true;
         }
