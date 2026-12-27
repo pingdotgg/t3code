@@ -1067,6 +1067,12 @@ class AntigravityChildWorkReadError extends Schema.TaggedError<AntigravityChildW
   }
 }
 
+type DetachedInvokeLookup = (
+  profileRoot: string,
+  rootSessionId: string,
+  nativeTaskId: string,
+) => Promise<InvokeRecord | undefined>;
+
 async function resolveAntigravityInvokeRecord(
   profileRoot: string,
   input: {
@@ -1075,9 +1081,10 @@ async function resolveAntigravityInvokeRecord(
     readonly childSessionId?: string | null | undefined;
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
+    readonly detachedLookup?: DetachedInvokeLookup | undefined;
   },
 ): Promise<InvokeRecord | undefined> {
-  const detached = await findDetachedInvokeRecord(
+  const detached = await (input.detachedLookup ?? findDetachedInvokeRecord)(
     profileRoot,
     input.rootSessionId,
     input.nativeTaskId,
@@ -1135,6 +1142,7 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
     readonly launch: BatchLaunch;
     readonly siblings: ReadonlyArray<BatchLaunch & { readonly nativeTaskId: string }>;
     readonly finalize?: boolean | undefined;
+    readonly detachedLookup?: DetachedInvokeLookup | undefined;
   }): Effect.fn.Return<SubagentTranscript> {
     if (!NATIVE_ID.test(input.rootSessionId)) return { entries: [] };
     const read = async (): Promise<SubagentTranscript> => {
@@ -1197,6 +1205,22 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
     }).pipe(Effect.orElseSucceed((): SubagentTranscript => ({ entries: [] })));
   },
 );
+
+/** Shares one detached sibling-inbox scan across children finishing or adopted in the same wave. */
+export function makeAntigravitySubagentTranscriptBatch(): typeof readAntigravitySubagentTranscript {
+  let scan: ReturnType<typeof scanDetachedLaunches> | undefined;
+  const detachedLookup: DetachedInvokeLookup = async (profileRoot, rootSessionId, nativeTaskId) => {
+    const current = (scan ??= scanDetachedLaunches(profileRoot, rootSessionId));
+    const launches = await current.catch(() => undefined);
+    if (launches !== undefined) {
+      return resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
+    }
+    // A sibling's inbox can be unreadable for a moment, so the next child of the wave looks again.
+    if (scan === current) scan = undefined;
+    return undefined;
+  };
+  return (input) => readAntigravitySubagentTranscript({ ...input, detachedLookup });
+}
 
 /** Children a subagent tool call launched, proven by the parent's own session record. */
 export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(function* (input: {
@@ -1655,26 +1679,47 @@ async function readDetachedSubagent(profileRoot: string, rootSessionId: string, 
     : undefined;
 }
 
+type DetachedLaunches = ReadonlyMap<
+  string,
+  ReadonlyArray<{ readonly childId: string; readonly message: ChildMessage }>
+>;
+
 /**
  * agy 1.5 records detached children under `subagents/` instead of a SQLite `INVOKE_SUBAGENT` step;
  * the child's own inbox carries the parent's launching `invoke_subagent` tool call id.
  */
-async function findDetachedInvokeRecord(
+async function scanDetachedLaunches(
+  profileRoot: string,
+  rootSessionId: string,
+): Promise<DetachedLaunches | undefined> {
+  const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
+  if (childIds === undefined || childIds.length === 0) return undefined;
+  const launches = new Map<string, Array<{ childId: string; message: ChildMessage }>>();
+  for (const childId of childIds) {
+    const readable = await forEachInboxMessage(profileRoot, childId, (message) => {
+      const id = detachedLaunchCall(message, rootSessionId)?.id;
+      if (id === undefined) return;
+      const entries = launches.get(id);
+      if (entries === undefined) launches.set(id, [{ childId, message }]);
+      else if (entries.at(-1)?.childId !== childId) entries.push({ childId, message });
+    }).then(
+      () => true,
+      () => false,
+    );
+    // An unreadable or oversized sibling inbox could also claim an id, so uniqueness is unproven.
+    if (!readable) return undefined;
+  }
+  return launches;
+}
+
+async function resolveDetachedInvokeRecord(
   profileRoot: string,
   rootSessionId: string,
   nativeTaskId: string,
+  launches: DetachedLaunches,
 ): Promise<InvokeRecord | undefined> {
-  const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
-  if (childIds === undefined || childIds.length === 0) return undefined;
   const matches: Array<InvokeRecord & { readonly isSwarm: boolean }> = [];
-  for (const childId of childIds) {
-    const messages = await readInbox(profileRoot, childId).catch(() => undefined);
-    // An unreadable or oversized sibling inbox could also claim this id, so uniqueness is unproven.
-    if (messages === undefined) return undefined;
-    const launchMessage = messages.find(
-      (message) => detachedLaunchCall(message, rootSessionId)?.id === nativeTaskId,
-    );
-    if (launchMessage === undefined) continue;
+  for (const { childId, message: launchMessage } of launches.get(nativeTaskId) ?? []) {
     const subagent = await readDetachedSubagent(profileRoot, rootSessionId, childId);
     if (subagent === undefined) return undefined;
     const call = launchMessage.sourceMetadata?.tool?.toolCall;
@@ -1721,6 +1766,17 @@ async function findDetachedInvokeRecord(
     };
   }
   return undefined;
+}
+
+async function findDetachedInvokeRecord(
+  profileRoot: string,
+  rootSessionId: string,
+  nativeTaskId: string,
+): Promise<InvokeRecord | undefined> {
+  const launches = await scanDetachedLaunches(profileRoot, rootSessionId);
+  return launches === undefined
+    ? undefined
+    : resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
 }
 
 const PENDING_REPLY_TAIL_BYTES = 64 * 1024;
