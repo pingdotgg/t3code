@@ -159,55 +159,52 @@ function ProjectRoom({ project, close }: { project: EnvironmentProject; close: (
     lock.current = true;
     setSending(true);
     setNotice("");
-    try {
-      const results = await Promise.allSettled(
-        team.map(async ({ modelSelection }) => {
-          const createdAt = new Date().toISOString();
-          const result = await start({
-            environmentId: project.environmentId,
-            input: {
-              threadId: newThreadId(),
-              message: { messageId: newMessageId(), role: "user", text: prompt, attachments: [] },
-              modelSelection,
-              runtimeMode: "approval-required",
-              interactionMode: "default",
-              bootstrap: {
-                createThread: {
-                  projectId: project.id,
-                  title: question.trim().slice(0, 100),
-                  modelSelection,
-                  runtimeMode: "approval-required",
-                  interactionMode: "default",
-                  branch: null,
-                  worktreePath: null,
-                  createdAt,
-                },
+    const results = await Promise.allSettled(
+      team.map(async ({ modelSelection }) => {
+        const createdAt = new Date().toISOString();
+        const result = await start({
+          environmentId: project.environmentId,
+          input: {
+            threadId: newThreadId(),
+            message: { messageId: newMessageId(), role: "user", text: prompt, attachments: [] },
+            modelSelection,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            bootstrap: {
+              createThread: {
+                projectId: project.id,
+                title: question.trim().slice(0, 100),
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdAt,
               },
-              createdAt,
             },
-          });
-          return result._tag === "Success";
-        }),
-      );
-      const failed = team.filter((_, i) => {
-        const r = results[i];
-        return r?.status !== "fulfilled" || !r.value;
-      });
-      setNotice(
-        failed.length
-          ? gt`Launch unconfirmed. Inspect chats before retrying.` +
-              " " +
-              failed.map((f) => f.label).join(", ")
-          : gt`Sent. Follow the replies below or open a chat to continue.`,
-      );
-      setPicks([]);
-      setReplies([]);
-      setOffset(0);
-      setPreview(false);
-    } finally {
-      lock.current = false;
-      setSending(false);
-    }
+            createdAt,
+          },
+        });
+        return result._tag === "Success";
+      }),
+    );
+    lock.current = false;
+    setSending(false);
+    const failed = team.filter((_, i) => {
+      const r = results[i];
+      return r?.status !== "fulfilled" || !r.value;
+    });
+    setNotice(
+      failed.length
+        ? gt`Launch unconfirmed. Inspect chats before retrying.` +
+            " " +
+            failed.map((f) => f.label).join(", ")
+        : gt`Sent. Follow the replies below or open a chat to continue.`,
+    );
+    setPicks([]);
+    setReplies([]);
+    setOffset(0);
+    setPreview(false);
   }
   return (
     <div className="space-y-4 text-sm">
