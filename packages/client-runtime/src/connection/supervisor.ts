@@ -1932,11 +1932,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!awaitingApproval) backoffFailures += 1;
       if (failedProbe !== undefined) {
         replacing = failedProbe.replaceOffline;
-        // Give each newly lost route one immediate failover. Returning to a route
-        // that already stalled must still back off until a session stabilizes.
-        const newRoute = lostProbeRoutes.size > 0 && !lostProbeRoutes.has(failedProbe.routeId);
-        lostProbeRoutes.add(failedProbe.routeId);
-        if (firstLoss || newRoute) {
+        // Each route gets one immediate failover. A route that already stalled
+        // backs off until a session stabilizes.
+        if (!lostProbeRoutes.has(failedProbe.routeId)) {
+          lostProbeRoutes.add(failedProbe.routeId);
           pendingRetry = Option.none();
           yield* setState(
             connectingState(yield* Ref.get(intent), generation, failureCount + 1, latestFailure),
