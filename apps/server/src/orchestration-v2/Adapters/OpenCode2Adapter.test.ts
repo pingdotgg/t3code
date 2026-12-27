@@ -3066,7 +3066,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     () =>
       Effect.gen(function* () {
         const offered = yield* Deferred.make<string | null>();
-        const { w, turn, thread } = yield* watchedTurn([
+        const { turn, thread } = yield* watchedTurn([
           ...promptSeq(),
           execStart(),
           out("session.interrupt", { sessionID: SESSION }),
