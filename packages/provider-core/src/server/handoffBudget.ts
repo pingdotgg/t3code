@@ -395,13 +395,14 @@ export function selectHistory(input: {
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
-  // Reserve the user's instructions first. An automated thread may have only agent or task prompts.
   const isUserInstruction = (message: OrchestrationV2HistoricalMessage) =>
     !message.automatedPrompt && isInstruction(message);
-  const pinned = messages.some(isUserInstruction) ? isUserInstruction : isInstruction;
-  tryAdd(messages.findLastIndex(pinned));
+  tryAdd(messages.findLastIndex(isUserInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
-  tryAdd(messages.findIndex(pinned));
+  tryAdd(messages.findIndex(isUserInstruction));
+  // An agent or scheduled task may have written the thread's brief, so its prompts come next.
+  tryAdd(messages.findLastIndex(isInstruction));
+  tryAdd(messages.findIndex(isInstruction));
   tryAdd(
     messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
   );

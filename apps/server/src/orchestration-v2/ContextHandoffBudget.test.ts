@@ -398,6 +398,29 @@ describe("handoff budget", () => {
       assert.includeMembers(selected.messages, [first, last]);
     });
 
+    it("reserves an automated brief beside the only typed message", () => {
+      const brief = (run: number) => ({
+        ...user(run, "Migrate the export. Do not publish.\n" + "x".repeat(1_000)),
+        automatedPrompt: true,
+      });
+      for (const prompts of [
+        [brief(1), user(2, "continue")],
+        [user(1, "continue"), brief(2)],
+      ]) {
+        const selected = selectHistory({
+          messages: [
+            ...prompts,
+            ...Array.from({ length: 200 }, (_, i) => assistant(i + 3, "x".repeat(400))),
+          ],
+          coverage: "runs 1-202",
+          budget,
+        });
+        assert.isAbove(selected.omittedItems, 0);
+        assert.includeMembers(selected.messages, prompts);
+        assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+      }
+    });
+
     it("reserves the latest user slot for an instruction before a usage-limit resume", () => {
       const instruction = user(2, "Keep the public API unchanged.\n" + "x".repeat(1_000));
       const resume = { ...user(203, "Continue where you left off."), usageLimitResume: true };
