@@ -629,7 +629,7 @@ function nestedGrepWorkspaceResults(success: Record<string, unknown>): Record<st
         const lineMatches = Array.isArray(fileMatch?.matches) ? fileMatch.matches : [];
         return lineMatches.flatMap((rawLineMatch) => {
           const lineMatch = unknownRecord(rawLineMatch);
-          if (lineMatch === undefined) {
+          if (lineMatch === undefined || lineMatch.isContextLine === true) {
             return [];
           }
           const line = typeof lineMatch.content === "string" ? lineMatch.content : undefined;
