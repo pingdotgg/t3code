@@ -6,6 +6,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -25,6 +26,7 @@ function EpubPage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const bottomInset = useUnadjustedBottomInset();
   // A page that fails to load is tried once more by itself.
   const [attempt, setAttempt] = useState(0);
   const failed = attempt > 1;
@@ -56,7 +58,7 @@ function EpubPage(props: {
   const page = readerUrl.split("#", 1)[0] ?? readerUrl;
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+    <View layout={{ flex: 1, paddingBottom: bottomInset }} style={{ background: theme.screen }}>
       <WebView
         key={attempt}
         source={{ url: readerUrl }}

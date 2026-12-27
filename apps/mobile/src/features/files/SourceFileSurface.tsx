@@ -281,6 +281,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   const gt = useGT();
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
   const insets = useSafeAreaInsets();
+  const unadjustedBottomInset = usesAutomaticInsets || props.embedded ? 0 : insets.bottom;
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
   const { codeSurface, codeWordBreak, monoFontFamily } = useAppearanceCodeSurface();
@@ -408,7 +409,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       cacheEnabled={false}
       setSupportMultipleWindows={false}
       onShouldStartLoadWithRequest={(request) => request.url === "about:blank"}
-      style={{ flex: 1, backgroundColor: "transparent" }}
+      style={{ flex: 1, marginBottom: unadjustedBottomInset, backgroundColor: "transparent" }}
     />
   ) : null;
 
@@ -429,9 +430,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
       recycleItems
       contentContainerStyle={{
         minWidth: codeWordBreak ? undefined : "100%",
-        paddingBottom:
-          codeSurface.rowHeight +
-          (hasSelection ? 128 + (usesAutomaticInsets ? 0 : insets.bottom) : 0),
+        paddingBottom: codeSurface.rowHeight + unadjustedBottomInset + (hasSelection ? 128 : 0),
         paddingTop: 8,
       }}
       renderItem={renderLine}
