@@ -1,7 +1,6 @@
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   BrowserNavigationTarget,
-  OrchestratorMcpFailure,
-  ToolActivityIcon,
   PreviewAutomationActInput,
   PreviewAutomationDialogInput,
   PreviewAutomationError,
@@ -20,10 +19,13 @@ import {
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -93,7 +95,7 @@ const PreviewOpenTool = browserTool(
 const PreviewDialogTool = browserTool(
   Tool.make("preview_dialog", {
     description:
-      "Answer `preview_status` dialogs with `promptText` for prompts. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
+      "Answer `preview_status` dialogs. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
     parameters: PreviewAutomationDialogInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,

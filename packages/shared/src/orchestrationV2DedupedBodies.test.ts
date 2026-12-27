@@ -4,11 +4,13 @@ import {
   MessageId,
   NodeId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   TurnItemId,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2Subagent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -96,7 +98,14 @@ const local: OrchestrationV2TurnItem[] = [
   assistantMessage("assistant", "m-assistant", "hi there"),
   assistantMessage("stale", "m-stale", "older text"),
   userMessage("empty", "m-empty", ""),
-  checkpoint("checkpoint", "c-1", files),
+  checkpoint(
+    "checkpoint",
+    "c-1",
+    files.map((file) => ({ ...file })),
+  ),
+  checkpoint("stale-checkpoint", "c-1", [
+    { path: "src/a.ts", kind: "modified", additions: 3, deletions: 2 },
+  ]),
   checkpoint("orphan-checkpoint", "c-missing", files),
   checkpoint("no-files", "c-empty", []),
   item("task", {

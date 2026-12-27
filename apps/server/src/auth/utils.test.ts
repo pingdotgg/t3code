@@ -81,7 +81,19 @@ describe("isDirectRouteRequest", () => {
       headers: { "x-forwarded-for": "203.0.113.7" },
       direct: false,
     },
-    { route: "a LAN peer", peer: "192.168.1.20", headers: {}, direct: false },
+    {
+      route: "a local proxy that only sets Forwarded",
+      peer: "127.0.0.1",
+      headers: { forwarded: "for=203.0.113.7" },
+      direct: false,
+    },
+    { route: "a LAN peer", peer: "192.168.1.20", headers: {}, direct: true },
+    {
+      route: "a reverse proxy on the LAN",
+      peer: "192.168.1.20",
+      headers: { "x-forwarded-for": "203.0.113.7" },
+      direct: false,
+    },
     { route: "a public peer", peer: "203.0.113.7", headers: {}, direct: false },
   ])("$route is direct: $direct", ({ peer, headers, direct, tailscalePeer = false }) => {
     const request = { headers, source: { remoteAddress: peer } } as never;

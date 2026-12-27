@@ -1,4 +1,4 @@
-import type { WorkflowRunsSnapshot } from "@t3tools/contracts";
+import type { WorkflowRunsSnapshot } from "@t3tools/contracts/workflow";
 import { describe, expect, it } from "vite-plus/test";
 
 import { workflowInboxNext, workflowInboxRows } from "./workflowInbox.logic";

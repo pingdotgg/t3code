@@ -1,8 +1,6 @@
-import type {
-  OrchestrationThreadSearchMatch,
-  OrchestrationV2SearchThreadResult,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
+import type { OrchestrationThreadSearchMatch } from "@t3tools/contracts/threadSearch";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   findMessagePhrase,
@@ -251,7 +249,7 @@ export function findForMessageMatch(
   const tokens = messageSearchTokens(query);
   const long = tokens.long.toSorted((a, b) => b.length - a.length);
   const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
-  const words = findSearchTokenRanges(snippet, word);
+  const words = findSearchTokenRanges(snippet, word, true);
   const shown =
     (tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined) ??
     (together ? findMessagePhrase(snippet, query) : null) ??

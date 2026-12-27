@@ -1,7 +1,8 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -239,6 +240,42 @@ describe("readOpenCodeUsage", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps reported spend on messages that recorded no tokens", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-cost-only-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe("CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)");
+      for (const [id, cost] of [
+        ["msg-paid", 0.4],
+        ["msg-empty", 0],
+      ] as const) {
+        yield* db.unsafe("INSERT INTO message VALUES (?, ?, ?)", [
+          id,
+          "session-1",
+          JSON.stringify({
+            id,
+            sessionID: "session-1",
+            role: "assistant",
+            modelID: "claude-sonnet-4-5",
+            time: { created: 1780000000000 },
+            cost,
+            tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      }
+      const result = yield* readOpenCodeUsage(dir, 0);
+      assert.isFalse(result.error);
+      assert.deepStrictEqual(
+        result.files
+          .flatMap((file) => file.records)
+          .map((record) => [record.dedupeKey, record.reportedCostUsd]),
+        [["opencode:msg-paid", 0.4]],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("counts an OpenCode reply once across the sessions forked from it", () =>
     Effect.gen(function* () {
       const { dir, db } = yield* recordedForkDatabase(openCodeForkSessions);
@@ -282,6 +319,79 @@ describe("readOpenCodeUsage", () => {
         reasoningTokens: 0,
       });
       assert.strictEqual(records[0]?.reportedCostUsd, 0.01);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts an OpenCode 1 reply once across forks and keeps replies sent after them", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-fork1-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      // The columns OpenCode 1.19.6 gives a fork: no origin, only when each row was created.
+      yield* db.unsafe("CREATE TABLE session (id TEXT PRIMARY KEY, time_created INTEGER NOT NULL)");
+      yield* db.unsafe(
+        "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)",
+      );
+      const start = 1780000000000;
+      const session = (id: string, created: number) =>
+        db.unsafe("INSERT INTO session VALUES (?, ?)", [id, created]);
+      const reply = (id: string, sessionId: string, created: number) =>
+        db.unsafe("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
+          id,
+          sessionId,
+          created,
+          created + 500,
+          JSON.stringify({
+            role: "assistant",
+            providerID: "anthropic",
+            modelID: "claude-sonnet-4-5",
+            time: { created, completed: created + 500 },
+            cost: 0.25,
+            tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      const counted = (sinceMs: number) =>
+        readOpenCodeUsage(dir, sinceMs).pipe(
+          Effect.map((result) =>
+            result.files.flatMap((file) => file.records).map((record) => record.dedupeKey),
+          ),
+        );
+      yield* session("source", start);
+      yield* reply("msg-source", "source", start + 100);
+      // Two forks of the first turn continue in parallel with replies alike in every counted field.
+      for (const fork of ["fork-a", "fork-b"]) {
+        yield* session(fork, start + 900);
+        yield* reply(`msg-${fork}-copy`, fork, start + 100);
+        yield* reply(`msg-${fork}-new`, fork, start + 1200);
+      }
+      assert.deepStrictEqual(yield* counted(start + 900), [
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-source",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+
+      // A fork of a fork arrives while the earlier rows are answered from the row cache.
+      yield* session("fork-c", start + 2000);
+      yield* reply("msg-fork-c-copy-1", "fork-c", start + 100);
+      yield* reply("msg-fork-c-copy-2", "fork-c", start + 1200);
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-source",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
+
+      // Deleting the source session must not lose the request it paid for.
+      yield* db.unsafe("DELETE FROM message WHERE session_id = 'source'");
+      assert.deepStrictEqual(yield* counted(0), [
+        "opencode:msg-fork-a-copy",
+        "opencode:msg-fork-a-new",
+        "opencode:msg-fork-b-new",
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -682,6 +792,94 @@ describe("openCodeUsageReader", () => {
       assert.deepStrictEqual(
         records.map((record) => [record.model, record.reportedCostUsd]),
         [["big-pickle", 0]],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rescans a database whose saved snapshot counted an OpenCode 1 fork copy", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "opencode-fork1-root-" });
+      const stateDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "opencode-fork1-state-",
+      });
+      const db = new NodeSqlite.DatabaseSync(path.join(dir, "opencode.db"));
+      try {
+        db.exec("CREATE TABLE session (id TEXT PRIMARY KEY, time_created INTEGER NOT NULL)");
+        db.exec(
+          "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        const insertSession = db.prepare("INSERT INTO session VALUES (?, ?)");
+        const insertReply = db.prepare("INSERT INTO message VALUES (?, ?, ?, ?, ?)");
+        for (const [id, sessionId, sessionCreated] of [
+          ["msg-source", "source", 1780000000000],
+          ["msg-copy", "fork", 1780000000900],
+        ] as const) {
+          insertSession.run(sessionId, sessionCreated);
+          insertReply.run(
+            id,
+            sessionId,
+            1780000000100,
+            1780000000600,
+            JSON.stringify({
+              role: "assistant",
+              providerID: "anthropic",
+              modelID: "claude-sonnet-4-5",
+              time: { created: 1780000000100, completed: 1780000000600 },
+              cost: 0.25,
+              tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 0, write: 0 } },
+            }),
+          );
+        }
+      } finally {
+        db.close();
+      }
+      const scanWithFreshModule = Effect.fn(function* () {
+        vi.resetModules();
+        const usage = yield* Effect.promise(() => import("./usage.ts"));
+        if (usage.openCodeUsageReader.kind !== "scan") throw new Error("Expected a scan reader");
+        const sources = yield* usage.openCodeUsageReader
+          .scan({
+            instances: [
+              {
+                instanceId: ProviderInstanceId.make("opencode"),
+                config: undefined,
+                environment: { OPENCODE_DATA_DIR: dir },
+                configured: true,
+              },
+            ],
+            settings: DEFAULT_SERVER_SETTINGS,
+            windowStartMs: 0,
+            retentionCutoffMs: 0,
+            awaitRefresh: true,
+            stateDir,
+          })
+          .pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provideService(HostProcess.HomeDirectory, dir),
+          );
+        yield* usage.awaitOpenCodeUsageCachePersisted(stateDir);
+        return (sources[0]?.files?.[0]?.records ?? []).map((record) => record.dedupeKey);
+      });
+
+      assert.deepStrictEqual(yield* scanWithFreshModule(), ["opencode:msg-source"]);
+      // Rewrite the saved snapshot the way a server before the fix stored it: version 4, both ids.
+      const cachePath = path.join(stateDir, "usage-opencode-cache-v1.json");
+      const cache = JSON.parse(yield* fileSystem.readFileString(cachePath)) as {
+        version: number;
+        databases: Record<string, { r: unknown[][] }>;
+      };
+      cache.version = 4;
+      for (const snapshot of Object.values(cache.databases)) {
+        snapshot.r.push(snapshot.r[0]!.with(10, "opencode:msg-copy"));
+      }
+      yield* fileSystem.writeFileString(cachePath, JSON.stringify(cache));
+
+      assert.deepStrictEqual(yield* scanWithFreshModule(), ["opencode:msg-source"]);
+      assert.strictEqual(
+        (JSON.parse(yield* fileSystem.readFileString(cachePath)) as { version: number }).version,
+        5,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

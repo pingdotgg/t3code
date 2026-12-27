@@ -26,6 +26,7 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
   "Failed to fetch dynamically imported module", // Chromium
   "error loading dynamically imported module", // Firefox
   "Importing a module script failed", // Safari
+  "Unable to preload CSS for ", // Vite
 ];
 
 export function isChunkLoadError(error: unknown): boolean {
