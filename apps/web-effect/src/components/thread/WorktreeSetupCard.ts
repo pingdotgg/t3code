@@ -3,7 +3,7 @@ import * as Component from "effect/ui/Component";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import { worktreeSetupStageLabel } from "@t3tools/client-runtime/contract-labels";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WorktreeSetupSnapshot, type WorktreeSetupStage } from "@t3tools/contracts/worktreeSetup";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Effect from "effect/Effect";
@@ -45,6 +45,8 @@ export const WorktreeSetupCardEvents = UiSchema.TaggedEnum({
 });
 
 export const WorktreeSetupCardProps = Schema.Struct({
+  /** The thread's machine, whose host stamps the setup's times. */
+  environmentId: Schema.NullOr(EnvironmentId),
   threadId: ThreadId,
   snapshot: WorktreeSetupSnapshot,
   /** The folded form once the agent has started: one summary row, no Cancel. */
@@ -184,7 +186,13 @@ function line(
     );
 }
 
-function stageRow(h: H, m: M, snapshot: WorktreeSetupSnapshot, stage: Stage) {
+function stageRow(
+  h: H,
+  m: M,
+  environmentId: EnvironmentId | null,
+  snapshot: WorktreeSetupSnapshot,
+  stage: Stage,
+) {
   const label =
     stage.id === "setup-script" && snapshot.setupScript
       ? snapshot.setupScript.name
@@ -205,7 +213,10 @@ function stageRow(h: H, m: M, snapshot: WorktreeSetupSnapshot, stage: Stage) {
       : // A stage interrupted by the setup ending stops with it.
         end === null
         ? snapshot.phase === "running" && Number.isFinite(start)
-          ? LiveDuration(h, { key: `live:${stage.id}:${start}`, props: { sinceMs: start } })
+          ? LiveDuration(h, {
+              key: `live:${stage.id}:${start}`,
+              props: { environmentId, sinceMs: start },
+            })
           : null
         : elapsed(m, stage.startedAt, Date.parse(end));
   return line(h, m, { id: stage.id, status: stage.status, label, trailing: [detail, time] });
@@ -352,7 +363,7 @@ export const WorktreeSetupCard = Html.component({
                     h.div
                       .key(stage.id)
                       .children(
-                        stageRow(h, m, snapshot, stage),
+                        stageRow(h, m, h.props.environmentId, snapshot, stage),
                         stage.id === "setup-script" && showTail
                           ? outputTail(h, stage.tail, stage.status === "failed")
                           : null,

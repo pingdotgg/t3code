@@ -1,6 +1,8 @@
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
@@ -19,7 +21,11 @@ const LiveDurationMessage = UiSchema.TaggedEnum({ Ticked: { now: Schema.Number }
  */
 export const LiveDuration = Html.component({
   name: "LiveDuration",
-  props: Schema.Struct({ sinceMs: Schema.Number }),
+  props: Schema.Struct({
+    /** The machine whose host stamped `sinceMs`; null reads this device's clock. */
+    environmentId: Schema.NullOr(EnvironmentId),
+    sinceMs: Schema.Number,
+  }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: LiveDurationMessage,
   reads: { i18n: I18n },
@@ -29,9 +35,14 @@ export const LiveDuration = Html.component({
   subscriptions: ({ props }) => {
     const switchAt = props.sinceMs + TENTHS_FOR_MS;
     const ticks = (interval: "100 millis" | "1 second") =>
-      Stream.tick(interval).pipe(Stream.mapEffect(() => Clock.currentTimeMillis));
+      Stream.tick(interval).pipe(
+        Stream.mapEffect(() => Clock.currentTimeMillis),
+        Stream.map((now) =>
+          props.environmentId === null ? now : toServerClock(props.environmentId, now),
+        ),
+      );
     return [
-      Subscription.make("tick", String(props.sinceMs), () =>
+      Subscription.make("tick", `${props.environmentId}:${props.sinceMs}`, () =>
         // The first tick is immediate, so the label reads a time from the start.
         ticks("100 millis").pipe(
           Stream.takeUntil((now) => now >= switchAt),

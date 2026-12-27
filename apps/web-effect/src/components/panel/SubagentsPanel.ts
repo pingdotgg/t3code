@@ -140,7 +140,7 @@ const hoverCard = (
 const elapsed = (
   h: Html.H<SubagentsPanelMessage>,
   key: string,
-  props: AgentTiming & { readonly compact?: boolean },
+  props: AgentTiming & { readonly environmentId: EnvironmentId; readonly compact?: boolean },
 ) => AgentElapsed(h, { key, props });
 type Needs = View.Requirements<ReturnType<typeof hoverCard> | ReturnType<typeof elapsed>>;
 type Child = View.Children<SubagentsPanelMessage, Needs>[number];
@@ -375,7 +375,7 @@ export const SubagentsPanelNoDeps = Html.component({
             h.span.class("text-muted-foreground").children(
               AgentElapsed(h, {
                 key: `elapsed:${row.key}`,
-                props: { ...row.timing, compact: true },
+                props: { ...row.timing, environmentId: h.props.environmentId, compact: true },
               }),
             ),
         );
@@ -615,7 +615,11 @@ export const SubagentsPanelNoDeps = Html.component({
                       member.timing.startedAt !== null
                         ? AgentElapsed(h, {
                             key: `member-elapsed:${member.id}`,
-                            props: { ...member.timing, compact: true },
+                            props: {
+                              ...member.timing,
+                              environmentId: h.props.environmentId,
+                              compact: true,
+                            },
                           })
                         : statusLabel(member.status, m),
                     ),
@@ -801,7 +805,11 @@ export const SubagentsPanelNoDeps = Html.component({
                         h.span.class("shrink-0 tabular-nums empty:hidden").children(
                           AgentElapsed(h, {
                             key: `phase-elapsed:${phaseKey}`,
-                            props: { ...phase.timing, compact: true },
+                            props: {
+                              ...phase.timing,
+                              environmentId: h.props.environmentId,
+                              compact: true,
+                            },
                           }),
                         ),
                       ),

@@ -31,6 +31,7 @@ describe("WorktreeSetupCard", () => {
   it.effect("cancels the setup it shows and opens its script's terminal", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(WorktreeSetupCard, {
+        environmentId: null,
         threadId,
         snapshot: running,
         embedded: false,

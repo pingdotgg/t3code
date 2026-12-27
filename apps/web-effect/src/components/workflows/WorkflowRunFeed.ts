@@ -1,3 +1,4 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { textDirection } from "@t3tools/shared/textDirection";
 import type * as View from "effect/ui/View";
@@ -419,7 +420,7 @@ export const WorkflowRunFeed = Html.component({
       if (node === null) return h.div;
       const { run } = node;
       const m = messagesFor(h.reads.i18n.locale);
-      const clockMs = model.nowMs ?? appClockMs(h.reads.now);
+      const clockMs = toServerClock(h.props.environmentId, model.nowMs ?? appClockMs(h.reads.now));
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
       const parent =

@@ -547,7 +547,13 @@ function loneSection(
 
 /** apps/web BackgroundWorkStatus: the task's status, or its elapsed time while it runs. */
 /** A running item that is `waiting` (awaited by the turn) says so beside its elapsed time. */
-function backgroundWorkStatus(h: LineH, label: string, item: Entry["detail"], waiting = false) {
+function backgroundWorkStatus(
+  h: LineH,
+  environmentId: EnvironmentId,
+  label: string,
+  item: Entry["detail"],
+  waiting = false,
+) {
   const running = item?.running === true && item.startedAtMs !== null;
   return h.span
     .class("ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground")
@@ -558,7 +564,7 @@ function backgroundWorkStatus(h: LineH, label: string, item: Entry["detail"], wa
         h.span.class("min-w-14 text-right").children(
           LiveDuration(h, {
             key: `elapsed:${item.startedAtMs}`,
-            props: { sinceMs: item.startedAtMs },
+            props: { environmentId, sinceMs: item.startedAtMs },
           }),
         ),
     );
@@ -646,7 +652,7 @@ function detailSections(
           .children(
             LiveDuration(h, {
               key: `elapsed:${detail.startedAtMs}`,
-              props: { sinceMs: detail.startedAtMs },
+              props: { environmentId: props.environmentId, sinceMs: detail.startedAtMs },
             }),
           ),
     ];
@@ -757,6 +763,7 @@ function detailSections(
             const waiting = detail?.status === "waiting" || backgroundWorkHoldsCompletion([task]);
             const status = backgroundWorkStatus(
               h,
+              props.environmentId,
               waiting
                 ? m(msg({ context: "status of background work" })`Waiting`)
                 : m(msg({ context: "status of background work" })`Running`),
@@ -1188,7 +1195,10 @@ export const BackgroundWorkLine = Html.component({
                 : undefined,
             actions: [
               startedAtMs !== null &&
-                LiveDuration(h, { key: String(startedAtMs), props: { sinceMs: startedAtMs } }),
+                LiveDuration(h, {
+                  key: String(startedAtMs),
+                  props: { environmentId: h.props.environmentId, sinceMs: startedAtMs },
+                }),
               details,
               showStop &&
                 InlineButton(h, {
@@ -1400,7 +1410,11 @@ function runStopLine(
   h: NowH,
   m: M,
   stop: RunStop,
-  options: { readonly canForceStop: boolean; readonly forceStopping: boolean },
+  options: {
+    readonly environmentId: EnvironmentId;
+    readonly canForceStop: boolean;
+    readonly forceStopping: boolean;
+  },
 ) {
   const unresponsive = stop.state === "unresponsive";
   const requestedAtMs = Date.parse(stop.requestedAt);
@@ -1417,7 +1431,10 @@ function runStopLine(
       ? m(msg("It may be short on memory. Force stop kills its processes."))
       : undefined,
     actions: [
-      LiveDuration(h, { key: `stop:${stop.requestedAt}`, props: { sinceMs: requestedAtMs } }),
+      LiveDuration(h, {
+        key: `stop:${stop.requestedAt}`,
+        props: { environmentId: options.environmentId, sinceMs: requestedAtMs },
+      }),
       unresponsive &&
         options.canForceStop &&
         InlineButton(h, {
@@ -1523,6 +1540,7 @@ export const ThreadNow = Html.component({
         stop === null
           ? null
           : runStopLine(h, m, stop, {
+              environmentId: h.props.environmentId,
               canForceStop: h.props.canForceStop,
               forceStopping: model.forceStopping,
             });

@@ -1238,7 +1238,7 @@ const SideChatPaneBase = Html.component({
               deriveSubagentElapsedMs(pane.timing, 0) !== null &&
                 AgentElapsed(h, {
                   key: "pane-elapsed",
-                  props: { ...pane.timing, compact: true },
+                  props: { ...pane.timing, environmentId: h.props.environmentId, compact: true },
                 }),
             ),
         pane?.stop != null &&

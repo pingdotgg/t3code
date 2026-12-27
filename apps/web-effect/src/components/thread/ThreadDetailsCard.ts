@@ -698,6 +698,8 @@ interface Fetched {
   readonly subagentsAvailable: boolean;
   /** How a remote task's thread opens from here: on its machine, or read through the link. */
   readonly remoteOpenMode: (environmentId: EnvironmentId) => "direct" | "linked";
+  /** The thread's machine, whose host stamps its agents' times. */
+  readonly threadEnvironmentId: EnvironmentId;
   /** apps/web's defaults until client settings answer. */
   readonly itemSettings: ThreadDetailsItemSettings;
   /** The thread's whole pull request and issue lists show; kept per thread. */
@@ -790,6 +792,7 @@ const shownOf = (
   subagentsAvailable: valueOf(queries.subagents)?.available === true,
   remoteOpenMode: (environmentId) =>
     linkedThreadOpenOf(queries.linkedOpens, viaEnvironmentId, environmentId).mode,
+  threadEnvironmentId: viaEnvironmentId,
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
 });
 
@@ -2773,7 +2776,7 @@ const stopButton = (
         : LucideIcon(h, Square, { size: 12 }).attr("class", "size-3 fill-current"),
     );
 
-function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
+function workflowMemberRow(h: H, m: M, member: WorkflowMember, environmentId: EnvironmentId) {
   const threadId = member.childThreadId;
   return h.li.key(member.id).children(
     PlainButton(h, {
@@ -2793,11 +2796,12 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
           .children(member.title),
         h.span.class("sr-only").children(member.status),
         member.timing.startedAt !== null &&
-          h.span
-            .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
-            .children(
-              AgentElapsed(h, { key: `elapsed:member:${member.id}`, props: member.timing }),
-            ),
+          h.span.class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground").children(
+            AgentElapsed(h, {
+              key: `elapsed:member:${member.id}`,
+              props: { ...member.timing, environmentId },
+            }),
+          ),
       ),
   );
 }
@@ -2858,7 +2862,11 @@ function remoteLineageRow(
                 elapsed !== null
                   ? AgentElapsed(h, {
                       key: `elapsed:remote:${remote.environmentId}:${row.threadId}`,
-                      props: { ...elapsed, compact: true },
+                      props: {
+                        ...elapsed,
+                        environmentId: model.threadEnvironmentId,
+                        compact: true,
+                      },
                     })
                   : statusLabel(row.status, m),
               ),
@@ -2933,7 +2941,7 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
             .children(
               AgentElapsed(h, {
                 key: `elapsed:lineage:${row.threadId}`,
-                props: { ...elapsed, compact: true },
+                props: { ...elapsed, environmentId: model.threadEnvironmentId, compact: true },
               }),
             )
         : !isMergeTarget &&
@@ -3018,19 +3026,26 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
                         ),
                       ),
                     deriveSubagentElapsedMs(phase.timing, 0) !== null &&
-                      h.span
-                        .class("shrink-0 text-2xs font-normal tabular-nums")
-                        .children(
-                          AgentElapsed(h, { key: `elapsed:phase:${key}`, props: phase.timing }),
-                        ),
+                      h.span.class("shrink-0 text-2xs font-normal tabular-nums").children(
+                        AgentElapsed(h, {
+                          key: `elapsed:phase:${key}`,
+                          props: { ...phase.timing, environmentId: model.threadEnvironmentId },
+                        }),
+                      ),
                   ),
                 phaseOpen &&
                   h.ul
                     .class("m-0 list-none p-0")
-                    .children(phase.members.map((member) => workflowMemberRow(h, m, member))),
+                    .children(
+                      phase.members.map((member) =>
+                        workflowMemberRow(h, m, member, model.threadEnvironmentId),
+                      ),
+                    ),
               );
             }),
-            workflow.unphased.map((member) => workflowMemberRow(h, m, member)),
+            workflow.unphased.map((member) =>
+              workflowMemberRow(h, m, member, model.threadEnvironmentId),
+            ),
             workflow.phases.length === 0 &&
               workflow.unphased.length === 0 &&
               h.li
