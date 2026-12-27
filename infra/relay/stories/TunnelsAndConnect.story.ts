@@ -540,6 +540,11 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
         Story.ok({ ok: false }),
         Story.Host.registerRecovery(oldHost),
         Story.ok({ status: "ready" }),
+        // Once updated, it can say so by turning its tunnel off itself.
+        Story.Host.setTunnel(oldHost, false),
+        Story.ok({ endpointRuntime: null }),
+        Story.User.connectDirectly(alice, oldHost),
+        Story.ok({ ok: true }),
 
         // Publishing agent activity never lets devices in.
         Story.User.link(alice, activityOnly, { managedTunnelsEnabled: false }),

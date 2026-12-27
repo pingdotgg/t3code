@@ -1567,12 +1567,19 @@ export const layerDpopClientApi = HttpApiBuilder.group(
  * without a tunnel, or when the link is gone.
  */
 const turnOffEnvironmentTunnelRecord = Effect.fn("relay.api.turnOffEnvironmentTunnelRecord")(
-  function* (input: { readonly userId: string; readonly environmentId: string }) {
+  function* ({
+    fromHost = false,
+    ...input
+  }: {
+    readonly userId: string;
+    readonly environmentId: string;
+    readonly fromHost?: boolean;
+  }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
     // The link changes first: the limit stops counting its tunnel and the host cannot recover it.
     // Repeating the call finishes a teardown that failed.
-    if (!(yield* links.setTunnel({ ...input, endpoint: null }))) return false;
+    if (!(yield* links.setTunnel({ ...input, fromHost, endpoint: null }))) return false;
     if (!(yield* managedEndpointProvider.deprovision({ ...input, forceDisconnect: true }))) {
       return yield* new ManagedEndpointProvider.ManagedEndpointDeprovisioningFailed({
         ...input,
@@ -1926,7 +1933,7 @@ export const layerServerApi = HttpApiBuilder.group(
             const link = yield* links.getForUser(key);
             if (
               link?.environmentPublicKey !== principal.environmentPublicKey ||
-              !(yield* turnOffEnvironmentTunnelRecord(key))
+              !(yield* turnOffEnvironmentTunnelRecord({ ...key, fromHost: true }))
             ) {
               return yield* new HttpApiError.Unauthorized({});
             }

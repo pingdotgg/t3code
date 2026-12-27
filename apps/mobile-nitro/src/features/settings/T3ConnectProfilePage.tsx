@@ -410,7 +410,7 @@ Trace ID: ${{ traceId }}`)
   };
 
   const openActions = async (environment: RelayClientEnvironmentRecord) => {
-    if (deregisteringId !== null) return;
+    if (deregisteringId !== null || switchingId !== null) return;
     const index = await chooseOption(environment.label, [
       { title: mNow(msg("Deregister")), selected: false },
     ]);
@@ -511,7 +511,7 @@ Trace ID: ${{ traceId }}`)
                     key="tunnel"
                     accessibilityTitle={m(msg`Tunnel for ${{ machine: environment.label }}`)}
                     value={access === "tunnel"}
-                    disabled={switchingId !== null}
+                    disabled={switchingId !== null || deregisteringId !== null}
                     onChange={(enabled) => void toggleTunnel(environment, enabled)}
                   />
                 )}
@@ -519,7 +519,7 @@ Trace ID: ${{ traceId }}`)
                   key="actions"
                   onPress={() => void openActions(environment)}
                   layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
-                  style={{ opacity: deregisteringId === null ? 1 : 0.5 }}
+                  style={{ opacity: deregisteringId === null && switchingId === null ? 1 : 0.5 }}
                 >
                   <Icon name="ellipsis" size={18} color={theme.clerkForegroundMuted} />
                 </Pressable>

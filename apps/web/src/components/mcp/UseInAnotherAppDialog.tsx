@@ -321,10 +321,7 @@ function useGate(environment: EnvironmentPresentation) {
     controller.linkState.refresh();
     const latest = ok ? await readState({ target: { environmentId } }) : null;
     // At the tunnel limit the machine is linked without one, so no tunnel is on its way.
-    if (
-      latest === null ||
-      (latest._tag === "Success" && !isManagedTunnelActive(latest.value, undefined))
-    ) {
+    if (latest?._tag !== "Success" || !isManagedTunnelActive(latest.value, undefined)) {
       setConnecting(false);
     }
   };
