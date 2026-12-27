@@ -32,7 +32,7 @@ function setup() {
 }
 
 describe("NativeWebSocket", () => {
-  it("opens, then delivers text and binary frames as string and ArrayBuffer", () => {
+  it("opens, then delivers text and binary frames as string and ArrayBuffer", async () => {
     const { native, emit, socket, events, id } = setup();
     expect(native.connect).toHaveBeenCalledWith("ws://host/ws", ["t3"]);
     expect(socket.readyState).toBe(NativeWebSocket.Connection.CONNECTING);
@@ -55,6 +55,12 @@ describe("NativeWebSocket", () => {
     socket.send(bytes);
     expect(native.sendText).toHaveBeenCalledWith(id, "out");
     expect(native.sendBinary).toHaveBeenCalledWith(id, bytes);
+
+    // Effect can listen after an adopted socket opened, and would otherwise wait 15 s.
+    const late = vi.fn();
+    socket.addEventListener("open", late);
+    await Promise.resolve();
+    expect(late).toHaveBeenCalledTimes(1);
   });
 
   it("reports the server's close frame once and ignores later events", () => {
