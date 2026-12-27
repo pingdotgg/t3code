@@ -1,5 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
 import { toTsv } from "@betteroffice/xlsx/headless";
+import { isSignedNumberDisplay, isSignedNumberText } from "@t3tools/client-runtime/signed-number";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
@@ -12,10 +13,6 @@ const savedRowPositions = createPositionMemory<{
   position: number | "end";
   revealKey: string | null;
 }>();
-
-/** Signed digits and separators only, such as "-1:30" or "-1 1/2": a value, never a formula. */
-const SIGNED_NUMBER =
-  /^[-+]\p{Zs}?\p{Sc}?\p{Zs}?[.,٫]?\d+(?:[.,:'’٬٫\p{Zs}]\d+)*(?:\p{Zs}\d+\/\d+|[.,])?(?:e[-+]?\d+)?\p{Zs}?[%\p{Sc}]?\p{Zs}*$/iu;
 
 /** A drag that overshoots into empty space also ends behind the table, but over hidden text at most. */
 function selectsTextBehind(table: HTMLElement, range: Range): boolean {
@@ -41,10 +38,13 @@ function selectsTextBehind(table: HTMLElement, range: Range): boolean {
 function selectedCellsAsTsv(
   table: HTMLElement,
   range: Range,
-  props: Pick<Parameters<typeof VirtualTablePreview>[0], "columns" | "getRows" | "header">,
+  props: Pick<
+    Parameters<typeof VirtualTablePreview>[0],
+    "columns" | "getRows" | "header" | "signedNumberColumns"
+  >,
 ): string | undefined {
   if (selectsTextBehind(table, range)) return undefined;
-  let rows: { from: number; cells: string[] }[] = [];
+  let rows: { from: number; cells: { input: string; isFormula: boolean }[] }[] = [];
   let lastIndex = -1;
   let selected = 0;
   for (const row of table.querySelectorAll<HTMLElement>('[role="row"]')) {
@@ -101,21 +101,21 @@ function selectedCellsAsTsv(
     selected += columns.length;
     rows.push({
       from,
-      cells: Array.from({ length: to + 1 }, (_, i) =>
-        i < from ? "" : (partial.get(i) ?? data[i] ?? ""),
-      ),
+      cells: Array.from({ length: to + 1 }, (_, i) => {
+        const input = i < from ? "" : (partial.get(i) ?? data[i] ?? "");
+        return {
+          input,
+          isFormula: props.signedNumberColumns
+            ? (props.signedNumberColumns[index]?.includes(i) ?? false) &&
+              isSignedNumberDisplay(input)
+            : isSignedNumberText(input),
+        };
+      }),
     });
   }
   if (selected < 2) return undefined;
   const left = Math.min(...rows.map((row) => row.from));
-  return toTsv(
-    rows.map((row) =>
-      row.cells.slice(left).map((input) => ({
-        input,
-        isFormula: SIGNED_NUMBER.test(input),
-      })),
-    ),
-  );
+  return toTsv(rows.map((row) => row.cells.slice(left)));
 }
 
 export default function VirtualTablePreview(props: {
@@ -129,6 +129,8 @@ export default function VirtualTablePreview(props: {
   readonly header?: readonly string[] | undefined;
   readonly rowIndexes?: readonly number[] | undefined;
   readonly columnIndexes?: readonly number[] | undefined;
+  /** Columns with signed numeric cells by row, from a file that types its cells. */
+  readonly signedNumberColumns?: Partial<Record<number, readonly number[]>>;
   readonly source?: boolean;
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
