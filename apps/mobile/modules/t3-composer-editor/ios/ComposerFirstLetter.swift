@@ -13,7 +13,7 @@ protocol ComposerParagraphRange {
 // The caret has already collapsed by textViewDidChange. Net length misses replacements.
 final class ComposerEdit: NSObject, NSTextStorageDelegate {
   private(set) var range = NSRange()
-  private var replacedText = false
+  private var replacedLength = 0
 
   func proseDirection(
     _ resolved: NSWritingDirection?, in paragraphs: [some ComposerParagraphRange],
@@ -27,7 +27,11 @@ final class ComposerEdit: NSObject, NSTextStorageDelegate {
         // A replacement or a new line above the opening fence can inherit its stale offset.
         let continuation = index > 0 && paragraphs[index - 1].block == "body"
         if continuation || lineStart != range.location || offset > paragraph.start { return nil }
-        if resolved == nil && !replacedText { return nil }
+        if resolved == nil {
+          guard range.length > 0, replacedLength >= paragraph.end - paragraph.start else { return nil }
+          let inserted = (textView.textStorage.string as NSString).substring(with: range).trimmingCharacters(in: .whitespaces)
+          if inserted.hasPrefix("```") || inserted.hasPrefix("~~~") || inserted.hasPrefix("$$") { return nil }
+        }
       }
     }
     if let resolved { return resolved }
@@ -46,7 +50,7 @@ final class ComposerEdit: NSObject, NSTextStorageDelegate {
   ) {
     guard editedMask.contains(.editedCharacters) else { return }
     range = editedRange
-    replacedText = editedRange.length > delta
+    replacedLength = editedRange.length - delta
   }
 }
 

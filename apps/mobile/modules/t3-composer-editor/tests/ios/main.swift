@@ -128,6 +128,17 @@ do {
     check((caret.minX > view.bounds.midX) == closed, "Only a closed fence should release the next paragraph")
   }
 
+  for marker in ["```", "~~~", "$$"] {
+    let text = "שלום\n " + marker
+    let end = text.utf16.count
+    let opening = paragraphEditor(text, caret: 6, ranges: [
+      hebrew, ["start": 5, "end": end, "direction": "ltr", "block": "body"],
+    ])
+    opening.editor.deleteBackward()
+    let openerStyle = opening.editor.textStorage.attribute(.paragraphStyle, at: 5, effectiveRange: nil) as? NSParagraphStyle
+    check(openerStyle?.baseWritingDirection == .leftToRight, "Removing indentation changed a block's direction")
+  }
+
   let afterCode = paragraphEditor("שלום\n```\na\n```\n", caret: 15, ranges: [
     hebrew, ["start": 5, "end": 9, "direction": "ltr", "block": "body"],
     ["start": 9, "end": 11, "direction": "ltr", "block": "body"],
