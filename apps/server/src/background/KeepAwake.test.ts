@@ -259,8 +259,7 @@ it.effect("an agent with an open request works until everything in it is quiet",
         /** Pi, Muse and OpenCode run subagents with no thread of their own. */
         subagent?: "with-thread" | "without-thread";
         subagentStatus?: string;
-        /** The checkpoint of the last run is still being captured. */
-        capturing?: boolean;
+        effect?: "checkpoint.capture" | "provider-runtime.continue";
         tasks?: ReadonlyArray<object>;
       },
     ) {
@@ -295,11 +294,11 @@ it.effect("an agent with an open request works until everything in it is quiet",
         ) VALUES (${`secret-${thread}`}, ${thread}, ${`run-${thread}`}, 1, 'secret_request',
           'waiting', ${quiet}, '{}')`;
       }
-      if (options.capturing) {
+      if (options.effect !== undefined) {
         yield* sql`INSERT INTO orchestration_v2_effect_outbox (
           effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
           created_at, updated_at
-        ) VALUES (${`capture-${thread}`}, ${`command-${thread}`}, ${thread}, 'checkpoint.capture',
+        ) VALUES (${`effect-${thread}`}, ${`command-${thread}`}, ${thread}, ${options.effect},
           '{}', 'pending', ${quiet}, ${quiet}, ${quiet})`;
       }
       yield* sql`INSERT INTO orchestration_v2_projection_provider_threads (
@@ -334,7 +333,8 @@ it.effect("an agent with an open request works until everything in it is quiet",
       // Without an open request, a command can be silent for any time.
       silent: [{ run: "running" }],
       "question-answered-by-message": [{ run: "running", asks: "here", answeredByMessage: true }],
-      "between-two-runs": [{ run: "queued", capturing: true }],
+      "between-two-runs": [{ run: "queued", effect: "checkpoint.capture" }],
+      "restart-retry": [{ run: "failed", effect: "provider-runtime.continue" }],
       "subagent-without-thread": [{ subagent: "without-thread" }],
       "sign-in-and-command": [
         { tasks: [signIn, { kind: "command", taskId: "tests", awaited: true }] },

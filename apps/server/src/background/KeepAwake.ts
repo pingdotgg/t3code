@@ -275,6 +275,10 @@ export const agentWork = Effect.gen(function* () {
             )
           ))
         UNION
+        -- After a restart or a failed start, the server continues the thread by itself.
+        SELECT thread_id, 0 FROM orchestration_v2_effect_outbox
+        WHERE status IN ('pending', 'running') AND effect_type = 'provider-runtime.continue'
+        UNION
         SELECT thread_id, 0 FROM subagent
         UNION
         SELECT child_thread_id, 0 FROM subagent WHERE child_thread_id IS NOT NULL

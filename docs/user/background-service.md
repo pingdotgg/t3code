@@ -27,7 +27,7 @@ The desktop app does not need this service to finish what is already running. Wh
 - **Finish in background** hides the app and shows an icon in the menu bar or system tray. When no agent is working anymore, you get a notification and the app quits. Work you start from your phone in the meantime is finished too. Open T3 Code again, from the icon or as usual, to bring the app back and keep it running.
 - **Stop and quit** stops the agents. Pressing the quit shortcut again does the same.
 
-Agents waiting for your approval or an answer do not keep the app running. Neither do dev servers, open terminals, watched pull requests, or agents on your other machines. On Linux, **Finish in background** needs a desktop with a system tray.
+Agents that only wait for your approval or an answer stop counting after five quiet minutes. These never count: dev servers, open terminals, watched pull requests, and agents on your other machines. On Linux, **Finish in background** needs a desktop with a system tray.
 
 With [**Keep running in tray**](./remote-access.md) on, closing the window never asks, because the app keeps running. Quitting still asks, and **Finish in background** still quits the app when the agents are done.
 
