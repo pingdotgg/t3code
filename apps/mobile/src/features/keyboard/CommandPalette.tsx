@@ -116,6 +116,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   agents: "person.2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
+  "git.commitAndPush": "arrow.up.circle",
   copyThreadReference: "link",
 };
 
@@ -513,6 +514,7 @@ export function CommandPalette(props: {
         ["agents", gt`Agents`, ["subagents", "agents", "workers"]],
         ["terminal", gt`Open terminal`, ["shell", "console"]],
         ["review", gt`Review changes`, ["diff", "git", "pull request", "merge request"]],
+        ["git.commitAndPush", gt`Commit and push`, ["git", "commit", "push"]],
         ["copyThreadReference", gt`Copy PR link or thread`, ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(

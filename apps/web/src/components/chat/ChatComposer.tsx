@@ -1,3 +1,6 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { cycleModel } from "@t3tools/client-runtime/composer-cycling";
+import { useEnvironmentModelPreferences } from "~/hooks/useSettings";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -475,6 +478,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
+  cycleModel: (direction: 1 | -1) => void;
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
@@ -1414,6 +1418,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedModel,
     selectedModelOptionsForDispatch,
   );
+  const { favorites } = useEnvironmentModelPreferences(environmentId);
   const selectedModelForPicker = selectedModel;
   const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
   for (const entry of providerInstanceEntries) {
@@ -3206,9 +3211,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
   }, [submitComposerStable]);
+  const finishDictationOnEnter = (event: KeyboardEvent) => {
+    if (
+      !voiceInputActive ||
+      speechInput.preparing ||
+      speechInput.rawAudio ||
+      event.key !== "Enter" ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey
+    )
+      return false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) {
+      if (settings.voiceAutoSendOnEnter) submitComposer();
+      else void speechInput.stop();
+    }
+    return true;
+  };
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     onKeyDown: (event) => {
+      if (finishDictationOnEnter(event)) return;
       const intent = composerSubmissionIntentForKey({
         event,
         keybindings,
@@ -3365,6 +3393,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem?: boolean) => {
+    if (!composerMenuItemsRef.current.length && finishDictationOnEnter(event)) return true;
     if (key === "Escape" && composerSendHeld && !event.isComposing) {
       cancelHeldSend();
       return true;
@@ -4730,6 +4759,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       openModelPicker: openModelPickerStable,
+      cycleModel: (direction) => {
+        if (
+          noProviderAvailable ||
+          pendingUserInputs.length ||
+          isEditingQueuedMessage ||
+          multipleModelSelections !== null ||
+          isSendBusy ||
+          providerCatalogPending
+        )
+          return;
+        const entry = providerInstanceEntries.find((e) => e.instanceId === selectedInstanceId);
+        if (!entry) return;
+        const options = getAppModelOptionsForInstance(settings, entry)
+          .filter((o) => !o.isUnavailable && !getModelDisabledReason(selectedInstanceId, o.slug))
+          .map((o) => ({ selection: { instanceId: selectedInstanceId, model: o.slug } }));
+        const next = cycleModel(options, selectedModelSelection, favorites, direction);
+        if (next) onProviderModelSelect(selectedInstanceId, next.selection.model);
+      },
       stepReasoningEffort: (direction) => {
         if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
           return;
@@ -4979,6 +5026,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedModel,
       selectedInstanceId,
       reportedModelSelection,
+      favorites,
+      providerInstanceEntries,
+      settings,
+      getModelDisabledReason,
+      isSendBusy,
+      providerCatalogPending,
+      onProviderModelSelect,
       selectedModelSelection,
       multipleModelSelections,
       setMultipleModelSelections,

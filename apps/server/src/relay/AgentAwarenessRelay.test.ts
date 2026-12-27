@@ -787,6 +787,41 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("publishes separate parent and subagent milestones once for the same run", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const latestRunId = RunId.make("parent");
+      yield* Ref.set(currentShell, shell({ latestRunId }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("1 second");
+      const completed = shell({
+        status: "completed",
+        latestRunId,
+        latestRunCompletedAt: yield* DateTime.now,
+      });
+      yield* Ref.set(currentShell, {
+        ...completed,
+        pendingBackgroundTasks: [
+          { taskId: "child", kind: "subagent", childThreadId: CHILD_THREAD_ID },
+        ],
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, completed);
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.map(({ state }) => [state?.phase, state?.completionStage]),
+        [
+          ["running", undefined],
+          ["running", "parent"],
+          ["completed", "subagents"],
+        ],
+      );
+    }),
+  );
+
   it.effect("holds a completion through a continuation gap, then publishes it once", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();

@@ -1,3 +1,6 @@
+import { nextAttentionThread } from "@t3tools/client-runtime/composer-cycling";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
@@ -82,6 +85,7 @@ export function HardwareKeyboardCommandProvider() {
     if (paletteOpen) return PALETTE_HARDWARE_COMMANDS;
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
+    commands.add("chat.attention.next");
     commands.add("newTask");
     if (
       activeRoute.name !== "Chats" &&
@@ -119,6 +123,16 @@ export function HardwareKeyboardCommandProvider() {
       }
       if (dispatchHardwareKeyboardCommand(command)) return;
 
+      if (command === "chat.attention.next") {
+        const next = nextAttentionThread(
+          appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom),
+          activeThreadRef ? `${activeThreadRef.environmentId}:${activeThreadRef.threadId}` : null,
+          (t) => `${t.environmentId}:${t.id}`,
+        );
+        if (next)
+          openAppLink({ kind: "thread", environmentId: next.environmentId, threadId: next.id });
+        return;
+      }
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
         copyText(copyTarget.value);

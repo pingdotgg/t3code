@@ -1,3 +1,12 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { cycleModel, cycleEffort } from "@t3tools/client-runtime/composer-cycling";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import {
+  rememberModelOptions,
+  withRememberedModelOptions,
+} from "../../state/use-model-option-memory";
+import { useOptionalNewTaskFlow } from "./new-task-flow-provider";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -9,7 +18,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { saveMobilePreferences } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -641,6 +650,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     messages,
     voiceInput.rawAudio,
   );
+  const voicePreferences = useAtomValue(mobilePreferencesAtom);
+  const autoSend =
+    !AsyncResult.isSuccess(voicePreferences) ||
+    voicePreferences.value.voiceAutoSendOnEnter !== false;
   const isRecordingDictation = voiceInput.state.phase === "recording";
   const showDictationLevel =
     isRecordingDictation ||
@@ -872,6 +885,52 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.instanceId === currentModelSelection.instanceId &&
         option.selection.model === currentModelSelection.model,
     ) ?? null;
+  const draftFlow = useOptionalNewTaskFlow();
+  useHardwareKeyboardCommand(
+    isFocused
+      ? ["model.next", "model.previous", "model.effort.next"]
+      : ["model.next", "model.previous"],
+    (command) => {
+      if (!navigation.isFocused() || !props.canOperateThread || composerLocked || queuedEdit)
+        return false;
+      const effort = command === "model.effort.next";
+      const step = effort
+        ? cycleEffort(
+            currentModelSelection,
+            currentModelOption?.capabilities ?? null,
+            draftMessage,
+            props.reportedModelSelection,
+          )
+        : null;
+      const option = effort
+        ? null
+        : cycleModel(
+            modelOptions.filter((o) => !o.isHidden && !o.isUnavailable && !o.isRetired),
+            currentModelSelection,
+            workspaceConfig?.settings.favorites,
+            command === "model.next" ? 1 : -1,
+          );
+      const selection =
+        step?.selection ?? (option ? withRememberedModelOptions(option.selection) : null);
+      if (!selection) return false;
+      if (step && step.prompt !== draftMessage) setComposerDraftText(composerDraftKey, step.prompt);
+      if (props.isDraft) {
+        if (option) draftFlow?.setSelectedModelKey(option.key, selection.options);
+        else draftFlow?.setSelectedModelOptions(selection.options);
+      } else {
+        rememberModelOptions(selection);
+        selectThreadModel(
+          {
+            environmentId: props.environmentId,
+            threadId: props.selectedThread.id,
+            draftKey: composerDraftKey,
+          },
+          selection,
+          messages,
+        );
+      }
+    },
+  );
   const openSettings = () => {
     settingsSheetPresentation.open();
   };
@@ -1301,12 +1360,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   placeholderHint={editorPlaceholderHint}
                   onFocus={handleFocus}
                   onBlur={handleBlur}
+                  {...(isRecordingDictation && !voiceInput.rawAudio
+                    ? { enterBehavior: "send" as const }
+                    : {})}
                   onSubmit={(alternate) =>
-                    void submitDraft(
-                      alternate && sendPresentation.alternate !== null
-                        ? sendPresentation.alternate
-                        : undefined,
-                    )
+                    isRecordingDictation && !voiceInput.rawAudio && !alternate && !autoSend
+                      ? voiceInput.stop()
+                      : void submitDraft(
+                          alternate && sendPresentation.alternate !== null
+                            ? sendPresentation.alternate
+                            : undefined,
+                        )
                   }
                   submitTitle={sendPresentation.label}
                   alternateSubmitTitle={

@@ -75,6 +75,33 @@ describe("shared agent activity policy", () => {
     );
   });
 
+  it("alerts each device once at its chosen completion, without ending the live activity early", () => {
+    const early = { ...preferences, notifyAfterSubagentsFinish: false };
+    const parent = { ...state, completionStage: "parent" as const };
+    const finished = {
+      ...state,
+      phase: "completed" as const,
+      completionStage: "subagents" as const,
+    };
+    const alerts = (
+      previous: RelayAgentActivityState,
+      next: RelayAgentActivityState,
+      prefs: typeof preferences,
+    ) =>
+      terminalTransitionRows({
+        previousAggregate: aggregate([previous]),
+        nextAggregate: aggregate([next]),
+        preferences: prefs,
+        nowMs: 0,
+      });
+    expect(alerts(state, parent, preferences)).toHaveLength(0);
+    expect(alerts(state, parent, early)).toHaveLength(1);
+    expect(alerts(parent, parent, early)).toHaveLength(0);
+    expect(alerts(parent, finished, early)).toHaveLength(0);
+    expect(alerts(parent, finished, preferences)).toHaveLength(1);
+    expect(shouldAlertForActivity({ ...parent, preferences: early, nowMs: 0 })).toBe(true);
+    expect(shouldAlertForActivity({ ...finished, preferences: early, nowMs: 0 })).toBe(false);
+  });
   it("checks current permission, event preferences, and freshness together", () => {
     const input = { ...state, phase: "completed" as const, preferences, nowMs: 0 };
     expect(shouldAlertForActivity(input)).toBe(true);

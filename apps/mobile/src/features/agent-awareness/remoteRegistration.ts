@@ -385,6 +385,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.preferences.liveActivitiesEnabled,
     body.preferences.notifyOnApproval,
     body.preferences.notifyOnInput,
+    body.preferences.notifyAfterSubagentsFinish ?? true,
     body.preferences.notifyOnCompletion,
     body.preferences.notifyOnFailure,
   ].join("|");

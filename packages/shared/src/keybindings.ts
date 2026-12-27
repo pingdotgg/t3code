@@ -1,3 +1,4 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { canonicalJsonDigest } from "@t3tools/contracts/canonicalDigest";
 import {
   type KeybindingRule,
@@ -96,7 +97,29 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+p", command: "filePicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+f", command: "projectSearch.toggle", when: "!terminalFocus" },
   { key: "mod+u", command: "usage.open", when: "!terminalFocus" },
-  { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
+  { key: "mod+alt+t", command: "theme.select", when: "!terminalFocus" },
+  { key: "mod+alt+a", command: "chat.attention.next", when: "!terminalFocus && !previewFocus" },
+  { key: "shift+tab", command: "model.effort.next", when: "composerFocus" },
+  {
+    key: "alt+]",
+    command: "model.next",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
+  {
+    key: "alt+[",
+    command: "model.previous",
+    when: "!terminalFocus && !previewFocus && (!editableFocus || composerFocus)",
+  },
+  {
+    key: "ctrl+alt+p",
+    command: "git.commitAndPush",
+    when: "!terminalFocus && !previewFocus && !isMac",
+  },
+  {
+    key: "meta+ctrl+p",
+    command: "git.commitAndPush",
+    when: "!terminalFocus && !previewFocus && isMac",
+  },
   { key: "mod+alt+shift+a", command: "appearance.cycle", when: "!terminalFocus" },
   { key: "mod+alt+shift+t", command: "themeEditor.toggle" },
   { key: "mod+s", command: "composer.stash", when: "!terminalFocus" },

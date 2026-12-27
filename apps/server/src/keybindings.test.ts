@@ -271,7 +271,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       yield* keybindings.syncDefaultKeybindingsOnStartup;
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       assert.deepEqual(
-        persisted.filter((rule) => rule.key.endsWith("+tab")),
+        persisted.filter((rule) => rule.key.startsWith("ctrl+") && rule.key.endsWith("+tab")),
         [
           { key: "ctrl+tab", command: "thread.next", when: "isDesktop" },
           { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
@@ -305,7 +305,9 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const tabRulesAfterSync = Effect.gen(function* () {
         yield* keybindings.syncDefaultKeybindingsOnStartup;
         const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
-        return persisted.filter((rule) => rule.key.endsWith("+tab"));
+        return persisted.filter(
+          (rule) => rule.key.startsWith("ctrl+") && rule.key.endsWith("+tab"),
+        );
       });
       const tabRulesAfterUpgrade = Effect.fnUntraced(function* (rules: readonly KeybindingRule[]) {
         yield* writeKeybindingsConfig(keybindingsConfigPath, rules);

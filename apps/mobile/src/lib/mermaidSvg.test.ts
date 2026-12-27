@@ -1,7 +1,7 @@
 import { render } from "pele";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mermaidSvgForNative, withDiagramBackground } from "./mermaidSvg";
+import { mermaidSvgForNative, withDiagramBackground } from "@t3tools/client-runtime/native-mermaid";
 
 describe("mermaidSvgForNative", () => {
   it("turns Pele's CSS variables and styles into attributes react-native-svg draws", () => {

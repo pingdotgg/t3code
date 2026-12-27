@@ -1,3 +1,6 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { cycleModel, cycleEffort } from "@t3tools/client-runtime/composer-cycling";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -93,7 +96,13 @@ import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
 
-import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
+import {
+  applyThreadModelPick,
+  restoreModelPick,
+  openModelPicker,
+  useModelSummary,
+  useThreadPicks,
+} from "../modelPicker/ModelPicker.tsx";
 import {
   buildModelOptions,
   findModelOption,
@@ -704,8 +713,13 @@ export const Composer = memo(function Composer(props: {
   const [handingOff, setHandingOff] = useState(false);
   const [sendInFlight, setSendInFlight] = useState(false);
   const sendInFlightRef = useRef(false);
-  const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
-    useAtomValue(preferencesAtom);
+  const {
+    followUpBehavior,
+    composerEnterBehavior,
+    voiceAutoSendOnEnter,
+    rawAudioEnabled,
+    dictationEnabled,
+  } = useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
@@ -1059,6 +1073,34 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
+  const [editorFocused, setEditorFocused] = useState(false);
+  useHardwareKeyboardCommand(
+    editorFocused
+      ? ["model.next", "model.previous", "model.effort.next"]
+      : ["model.next", "model.previous"],
+    (command) => {
+      if (!canEdit || queuedEdit || !picks.selection) return false;
+      if (command === "model.effort.next") {
+        const step = cycleEffort(
+          picks.selection,
+          picks.current?.capabilities ?? null,
+          draftRef.current,
+        );
+        if (!step) return false;
+        if (step.prompt !== draftRef.current) showDraft(step.prompt);
+        applyThreadModelPick(props.threadRef, step.selection);
+      } else {
+        const option = cycleModel(
+          picks.options,
+          picks.selection,
+          picks.config?.settings.favorites,
+          command === "model.next" ? 1 : -1,
+        );
+        if (!option) return false;
+        applyThreadModelPick(props.threadRef, restoreModelPick(option, picks.stored));
+      }
+    },
+  );
   const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
@@ -2084,7 +2126,7 @@ export const Composer = memo(function Composer(props: {
                 contentInsetVertical={TEXT_INSET}
                 editable={editable}
                 scrollEnabled={editorScrolls}
-                enterBehavior={composerEnterBehavior}
+                enterBehavior={recording && !dictation.rawAudio ? "send" : composerEnterBehavior}
                 submitTitle={presentation.label}
                 alternateSubmitTitle={
                   presentation.alternate === null
@@ -2093,9 +2135,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(focused) => {
+                  setEditorFocused(focused);
+                  props.onFocusChange?.(focused);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2137,11 +2180,13 @@ export const Composer = memo(function Composer(props: {
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
                 }
                 onSubmit={(alternate) =>
-                  void (dictating ? sendDictation : send)(
-                    alternate && presentation.alternate !== null
-                      ? presentation.alternate
-                      : undefined,
-                  )
+                  recording && !dictation.rawAudio && !alternate && !voiceAutoSendOnEnter
+                    ? dictation.stop()
+                    : void (dictating ? sendDictation : send)(
+                        alternate && presentation.alternate !== null
+                          ? presentation.alternate
+                          : undefined,
+                      )
                 }
                 onPasteImages={(fileURLs, loading, providerFailed) => {
                   if (

@@ -1976,6 +1976,9 @@ importers:
       lucide:
         specifier: 0.564.0
         version: 0.564.0
+      pele:
+        specifier: 'catalog:'
+        version: 1.8.0
       three:
         specifier: 0.180.0
         version: 0.180.0

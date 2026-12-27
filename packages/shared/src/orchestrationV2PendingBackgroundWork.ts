@@ -90,6 +90,23 @@ export function hasPendingBackgroundSubagent(
   );
 }
 
+/** A finished parent may alert early only if no other awaited work remains. */
+export function onlySubagentsHoldCompletion(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "status" | "activityRunStatus" | "pendingBackgroundTasks" | "latestRunBackgroundWake"
+  >,
+) {
+  const tasks = thread.pendingBackgroundTasks ?? [];
+  return (
+    thread.status === "completed" &&
+    thread.activityRunStatus == null &&
+    tasks.some((task) => task.kind === "subagent") &&
+    !backgroundWorkHoldsCompletion(tasks.filter((task) => task.kind !== "subagent")) &&
+    !monitorHoldsWakeCompletion(thread)
+  );
+}
+
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {

@@ -188,6 +188,8 @@ export interface Preferences {
   readonly language?: string;
   readonly microphones?: ReadonlyArray<MicrophoneEntry>;
   readonly dictationEnabled?: boolean;
+  readonly notifyAfterSubagentsFinish?: boolean;
+  readonly voiceAutoSendOnEnter?: boolean;
   readonly rawAudioEnabled?: boolean;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
@@ -315,6 +317,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     resizeImageAttachments?: boolean;
     language?: string;
     microphones?: ReadonlyArray<MicrophoneEntry>;
+    voiceAutoSendOnEnter?: boolean;
+    notifyAfterSubagentsFinish?: boolean;
     dictationEnabled?: boolean;
     rawAudioEnabled?: boolean;
     projectGroupingEnabled?: boolean;
@@ -497,6 +501,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.resizeImageAttachments = parsed.resizeImageAttachments;
   }
   if (typeof parsed.language === "string") preferences.language = parsed.language;
+  if (typeof parsed.voiceAutoSendOnEnter === "boolean")
+    preferences.voiceAutoSendOnEnter = parsed.voiceAutoSendOnEnter;
+  if (typeof parsed.notifyAfterSubagentsFinish === "boolean")
+    preferences.notifyAfterSubagentsFinish = parsed.notifyAfterSubagentsFinish;
   if (typeof parsed.dictationEnabled === "boolean") {
     preferences.dictationEnabled = parsed.dictationEnabled;
   }

@@ -22,6 +22,7 @@ import { isHeicImageFile } from "../../lib/imageCompression";
 import type { EditedImage, ImageAnnotationTarget } from "./ImageAnnotationOverlay";
 
 export interface ExpandedImageItem {
+  mermaidSource?: string;
   src: string | null;
   name: string;
   mimeType?: string;

@@ -1,3 +1,4 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
@@ -7,6 +8,9 @@ import type { ChatShortcutCommands, ChatShortcutHandler } from "./useChatShortcu
 
 const COMPOSER_SHORTCUT_KEYS = [
   "modelPicker.toggle",
+  "model.effort.next",
+  "model.next",
+  "model.previous",
   "composer.increaseEffort",
   "composer.decreaseEffort",
   "composer.host",
@@ -37,6 +41,15 @@ export function composerShortcutCommands(
       if (event.repeat || !composerRef.current) return;
       if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
       composerRef.current.toggleModelPicker();
+    },
+    "model.effort.next": ({ event }) => {
+      if (!event.repeat) composerRef.current?.stepReasoningEffort(1);
+    },
+    "model.next": ({ event }) => {
+      if (!event.repeat) composerRef.current?.cycleModel(1);
+    },
+    "model.previous": ({ event }) => {
+      if (!event.repeat) composerRef.current?.cycleModel(-1);
     },
     "composer.increaseEffort": ({ event }) => {
       if (!event.repeat) composerRef.current?.stepReasoningEffort(1);

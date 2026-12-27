@@ -340,6 +340,12 @@ export interface MarkdownImage {
 
 /** `line` is where the part starts in the document, which keys it. */
 export type MarkdownPart =
+  | {
+      readonly kind: "mermaid";
+      readonly line: number;
+      readonly text: string;
+      readonly source: string;
+    }
   | { readonly kind: "markdown"; readonly line: number; readonly text: string }
   | {
       readonly kind: "image";
@@ -815,7 +821,7 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
  */
 export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
-  if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
+  if (!markdown.includes("![") && !/<img\b|mermaid/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
   const rawLines = markdown.split(/\r?\n/);
@@ -835,6 +841,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
+  let diagramStart: number | null = null;
   let fence: OpenFence | null = null;
   const flush = () => {
     const text = lines.join("\n");
@@ -848,9 +855,22 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     if (fence !== null) {
       if (marker !== undefined) {
         fence = null;
+        if (diagramStart !== null) {
+          const diagram = lines.splice(diagramStart - start);
+          flush();
+          parts.push({
+            kind: "mermaid",
+            line: diagramStart,
+            text: [...diagram, line].join("\n"),
+            source: diagram.slice(1).join("\n"),
+          });
+          diagramStart = null;
+          continue;
+        }
       }
     } else if (marker !== undefined) {
       fence = marker;
+      diagramStart = /^ {0,3}(?:`{3,}|~{3,})[ \t]*mermaid(?:\s|$)/i.test(line) ? index : null;
     } else {
       const split = splitParagraphLineImages(scanLines[index]!, definitions);
       if (split !== null) {

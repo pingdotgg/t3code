@@ -1,3 +1,7 @@
+import { nextAttentionThread } from "@t3tools/client-runtime/composer-cycling";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadShells } from "../../state/threads";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -114,6 +118,7 @@ export function HardwareKeyboardCommandProvider({
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
+    commands.add("chat.attention.next");
     commands.add("commandPalette");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
       for (const command of commands) {
@@ -165,6 +170,23 @@ export function HardwareKeyboardCommandProvider({
         return;
       }
 
+      if (command === "chat.attention.next") {
+        const next = nextAttentionThread(
+          appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom),
+          activeThreadRef
+            ? scopedThreadKey(activeThreadRef.environmentId, activeThreadRef.threadId)
+            : null,
+          (thread) => scopedThreadKey(thread.environmentId, thread.id),
+        );
+        if (next)
+          navigation.dispatch(
+            selectWorkspaceDetail({
+              name: "Thread",
+              params: { environmentId: next.environmentId, threadId: next.id },
+            }),
+          );
+        return;
+      }
       if (command === "newTask") {
         navigation.dispatch(selectWorkspaceDetail({ name: "Thread", params: { draft: {} } }));
         return;
@@ -196,7 +218,7 @@ export function HardwareKeyboardCommandProvider({
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [messages, copyTarget, navigation, pathname, showCopyFeedback],
+    [activeThreadRef, messages, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
   const palette = useMemo(
@@ -209,7 +231,10 @@ export function HardwareKeyboardCommandProvider({
 
   return (
     <CommandPaletteContext value={palette}>
-      <T3KeyboardCommands enabledCommands={enabledCommands} onCommand={onCommand}>
+      <T3KeyboardCommands
+        enabledCommands={paletteOpen ? [] : enabledCommands}
+        onCommand={onCommand}
+      >
         {children}
       </T3KeyboardCommands>
       <GitActionProgressOverlay progress={copyFeedback} onDismiss={dismissCopyFeedback} />

@@ -23,6 +23,16 @@ import {
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
+it("expands only closed Mermaid fences, leaving nested examples and streaming text intact", () => {
+  const example = "~~~~md\n```mermaid\nA-->B\n```\n~~~~";
+  const diagram = "```mermaid\nflowchart LR\nA-->B\n```";
+  const unfinished = "~~~mermaid\nflowchart";
+  expect(markdownParts([example, diagram, unfinished].join("\n"))).toEqual([
+    { kind: "markdown", line: 0, text: example },
+    { kind: "mermaid", line: 5, text: diagram, source: "flowchart LR\nA-->B" },
+    { kind: "markdown", line: 9, text: unfinished },
+  ]);
+});
 it("locates the selected copy of repeated text across an image", () => {
   const parts = markdownParts("same\n\n![](https://example.com/a.png)\n\nsame");
   const range = markdownCitationRange(parts, 2, () => "same", 0, 4);

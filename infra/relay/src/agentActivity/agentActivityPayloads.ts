@@ -115,7 +115,8 @@ export function notificationForActivity(
   const activity = sanitizeAgentActivityAggregateRow(row);
   return sanitizeApnsNotificationPayload({
     title: activity.threadTitle,
-    body: `${activity.status}: ${activity.projectTitle}`,
+    body: `${activity.completionStage === "parent" ? "Agent finished" : activity.status}: ${activity.projectTitle}`,
+    ...(activity.completionStage ? { completionStage: activity.completionStage } : {}),
     environmentId: activity.environmentId,
     threadId: activity.threadId,
     deepLink: activity.deepLink,

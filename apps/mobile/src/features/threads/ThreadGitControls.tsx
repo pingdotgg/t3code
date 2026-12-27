@@ -1,3 +1,5 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { mSource, useGT, useMessages, select } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -244,6 +246,23 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
     await onRunAction(input);
   };
 
+  useHardwareKeyboardCommand("git.commitAndPush", () => {
+    if (!navigation.isFocused()) return false;
+    if (
+      !busy &&
+      canWriteSourceControl &&
+      gitStatus?.isRepo &&
+      gitStatus.refName &&
+      hasPrimaryRemote &&
+      (gitStatus.hasWorkingTreeChanges || gitStatus.aheadCount > 0)
+    ) {
+      void runActionWithPrompt({ action: "commit_push", expectedBranch: gitStatus.refName });
+    } else
+      Dialog.alert(
+        gt`Commit and push unavailable`,
+        gt`Check your branch, remote, pending changes and write access.`,
+      );
+  });
   const runQuickAction = async () => {
     if (quickAction.disabled) return;
     if (quickAction.kind === "open_pr") {

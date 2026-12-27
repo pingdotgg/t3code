@@ -36,9 +36,11 @@ export function rowPhasesChanged(
 ): boolean {
   if (previousAggregate.activities.length !== nextAggregate.activities.length) return true;
   const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
+    previousAggregate.activities.map((row) => [rowKey(row), row.completionStage ?? row.phase]),
   );
-  return nextAggregate.activities.some((row) => previousPhases.get(rowKey(row)) !== row.phase);
+  return nextAggregate.activities.some(
+    (row) => previousPhases.get(rowKey(row)) !== (row.completionStage ?? row.phase),
+  );
 }
 
 function isAttentionPhase(phase: string): boolean {
@@ -78,17 +80,30 @@ export function attentionTransitionRows(input: TransitionInput) {
   );
 }
 
+function notificationPhase(
+  row: Pick<RelayAgentActivityAggregateRow, "phase" | "completionStage">,
+  preferences: RelayAgentAwarenessPreferences | null,
+) {
+  if (preferences?.notifyAfterSubagentsFinish === false) {
+    if (row.phase === "running" && row.completionStage === "parent") return "completed";
+    if (row.phase === "completed" && row.completionStage === "subagents") return null;
+  }
+  return row.phase;
+}
+
 function newlyTerminalRows(
   previousAggregate: TransitionInput["previousAggregate"],
   nextAggregate: RelayAgentActivityAggregateState,
+  preferences: RelayAgentAwarenessPreferences | null,
   includeUnobserved = false,
 ): ReadonlyArray<RelayAgentActivityAggregateRow> {
   if (previousAggregate === null) return [];
   const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
+    previousAggregate.activities.map((row) => [rowKey(row), notificationPhase(row, preferences)]),
   );
   return nextAggregate.activities.filter((row) => {
-    if (row.phase !== "completed" && row.phase !== "failed") return false;
+    const phase = notificationPhase(row, preferences);
+    if (phase !== "completed" && phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
     return (
       (includeUnobserved || previousPhase !== undefined) &&
@@ -104,10 +119,11 @@ export function terminalTransitionRows(
   return newlyTerminalRows(
     input.previousAggregate,
     input.nextAggregate,
+    input.preferences,
     input.includeUnobserved,
   ).filter((row) => {
     return (
-      alertAllowedForPhase(input.preferences, row.phase) &&
+      alertAllowedForPhase(input.preferences, notificationPhase(row, input.preferences) ?? "") &&
       isFreshTerminalNotification(row.updatedAt, input.nowMs)
     );
   });
@@ -119,7 +135,10 @@ export function alertForActivityRows(
   const first = rows[0];
   if (!first) return null;
   if (rows.length === 1) {
-    return { title: first.threadTitle, body: `${first.status}: ${first.projectTitle}` };
+    return {
+      title: first.threadTitle,
+      body: `${first.completionStage === "parent" ? "Agent finished" : first.status}: ${first.projectTitle}`,
+    };
   }
   return {
     title: `${rows.length} agents ${isAttentionPhase(first.phase) ? "need attention" : "finished"}`,
@@ -165,19 +184,24 @@ export function alertForTerminalAggregate(input: {
 }): AgentActivityAlert | null {
   const row = input.aggregate?.activities[0];
   if (!row || (row.phase !== "completed" && row.phase !== "failed")) return null;
-  return alertAllowedForPhase(input.preferences, row.phase) ? alertForActivityRows([row]) : null;
+  return alertAllowedForPhase(input.preferences, notificationPhase(row, input.preferences) ?? "")
+    ? alertForActivityRows([row])
+    : null;
 }
 
 export function shouldAlertForActivity(input: {
+  readonly completionStage?: RelayAgentActivityAggregateRow["completionStage"];
   readonly phase: RelayAgentActivityAggregateRow["phase"];
   readonly updatedAt: string;
   readonly preferences: RelayAgentAwarenessPreferences | null;
   readonly nowMs: number;
 }): boolean {
+  const phase = notificationPhase(input, input.preferences);
   return (
     input.preferences?.notificationsEnabled === true &&
-    alertAllowedForPhase(input.preferences, input.phase) &&
-    ((input.phase !== "completed" && input.phase !== "failed") ||
+    phase !== null &&
+    alertAllowedForPhase(input.preferences, phase) &&
+    ((phase !== "completed" && phase !== "failed") ||
       isFreshTerminalNotification(input.updatedAt, input.nowMs))
   );
 }

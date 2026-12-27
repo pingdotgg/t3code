@@ -1,3 +1,6 @@
+import { flushSync } from "react-dom";
+import ThreadGitActionsControl from "./GitActionsControl";
+import { registerCommitAndPush } from "./chat/commitAndPush";
 import {
   composerRequiresModifier,
   composerShortcutEmpty,
@@ -3449,7 +3452,8 @@ export default function ChatView(props: ChatViewProps) {
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
       composerFocus:
-        activeElement?.getAttribute("data-testid") === "composer-editor" &&
+        (activeElement?.getAttribute("data-testid") === "composer-editor" ||
+          activeElement?.matches('[data-composer-shortcut~="composer.effort"]') === true) &&
         isInSideChatPane(activeElement) === embedded,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running" || phase === "connecting",
@@ -3489,6 +3493,27 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
+  const commitShortcutRef = useRef<(() => void) | null>(null);
+  const [commitRequest, setCommitRequest] = useState<{ key: string; cwd: string } | null>(null);
+  const commitAndPush = useStableCallback(() => {
+    if (!activeThreadKey || !gitStatusCwd || !isServerThread || backgroundThread) return;
+    if (commitRequest || !canWriteSourceControl) return;
+    flushSync(() => setCommitRequest({ key: activeThreadKey, cwd: gitStatusCwd }));
+    if (commitShortcutRef.current) commitShortcutRef.current();
+    else setCommitRequest(null);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes palette actions to the visible checkout
+  useEffect(() => {
+    if (!activeThreadKey || embedded || backgroundThread || poppedOut || !isServerThread) return;
+    return registerCommitAndPush(activeThreadKey, commitAndPush);
+  }, [activeThreadKey, embedded, backgroundThread, poppedOut, isServerThread, commitAndPush]);
+  if (
+    commitRequest &&
+    (commitRequest.key !== activeThreadKey ||
+      commitRequest.cwd !== gitStatusCwd ||
+      backgroundThread)
+  )
+    setCommitRequest(null);
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
@@ -3511,6 +3536,9 @@ export default function ChatView(props: ChatViewProps) {
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
+      },
+      "git.commitAndPush": ({ event }) => {
+        if (!event.repeat && !event.isComposing) commitAndPush();
       },
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
@@ -4279,6 +4307,20 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
+      {commitRequest &&
+      commitRequest.key === activeThreadKey &&
+      commitRequest.cwd === gitStatusCwd &&
+      !backgroundThread ? (
+        <ThreadGitActionsControl
+          gitCwd={gitStatusCwd}
+          name={activeProject?.title ?? ""}
+          activeThreadRef={activeThreadRef}
+          showActions={false}
+          showChanges={false}
+          shortcutRef={commitShortcutRef}
+          onShortcutDone={() => setCommitRequest(null)}
+        />
+      ) : null}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(

@@ -825,6 +825,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-auto-send-on-enter",
+    title: msg("Send dictation on Enter"),
+    to: "/settings/voice",
+    searchTerms: [msg("voice finish transcription auto send")],
+  },
+  {
     id: "voice-raw-audio",
     title: msg("Raw audio"),
     to: "/settings/voice",
@@ -929,6 +935,12 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification sound alert completion input approval desktop")],
+  },
+  {
+    id: "wait-for-subagents",
+    title: msg("Wait for subagents before notifying"),
+    to: "/settings/general",
+    searchTerms: [msg("notifications background agents completion")],
   },
   {
     id: "notifications-only-when-needed",

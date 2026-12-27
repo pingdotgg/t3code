@@ -1076,6 +1076,10 @@ export function NewTaskFlowProvider(
   );
 }
 
+export function useOptionalNewTaskFlow() {
+  return React.use(NewTaskFlowContext);
+}
+
 export function useNewTaskFlow() {
   const value = React.use(NewTaskFlowContext);
   if (value === null) {

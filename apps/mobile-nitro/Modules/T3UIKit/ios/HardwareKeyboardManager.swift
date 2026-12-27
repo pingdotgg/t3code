@@ -64,6 +64,11 @@ public final class T3HardwareKeyboardManager {
     add("copyThreadReference", "c", [.command, .shift], "Copy PR Link or Thread")
     add("toggleSidebar", "\\", .command, "Toggle Sidebar")
     add("toggleInspector", "i", [.command, .alternate], "Toggle Inspector")
+    add("git.commitAndPush", "p", [.command, .control], "Commit and Push")
+    add("chat.attention.next", "a", [.command, .alternate], "Next Thread Needing Attention")
+    add("model.next", "]", .alternate, "Next Model")
+    add("model.previous", "[", .alternate, "Previous Model")
+    add("model.effort.next", "\t", .shift, "Cycle Reasoning Effort")
     add("cycleHost", "h", [.command, .shift], "Next Machine")
     for index in 1...9 {
       add("thread.jump.\(index)", String(index), .command, "Go to Thread \(index)")

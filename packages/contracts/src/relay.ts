@@ -50,6 +50,7 @@ export const RelayAgentAwarenessPreferences = Schema.Struct({
   notificationsEnabled: Schema.Boolean,
   notifyOnApproval: Schema.Boolean,
   notifyOnInput: Schema.Boolean,
+  notifyAfterSubagentsFinish: Schema.optional(Schema.Boolean),
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
 });
@@ -131,12 +132,14 @@ export const RelayDeviceUnregistrationParams = Schema.Struct({
 });
 export type RelayDeviceUnregistrationParams = typeof RelayDeviceUnregistrationParams.Type;
 
+export const RelayCompletionStage = Schema.Literals(["parent", "subagents"]);
 export const RelayAgentActivityState = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   projectTitle: TrimmedNonEmptyString,
   threadTitle: TrimmedNonEmptyString,
   phase: RelayAgentAwarenessPhase,
+  completionStage: Schema.optional(RelayCompletionStage),
   headline: TrimmedNonEmptyString,
   detail: Schema.optional(TrimmedNonEmptyString),
   modelTitle: TrimmedNonEmptyString,
@@ -152,6 +155,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   threadTitle: TrimmedNonEmptyString,
   modelTitle: TrimmedNonEmptyString,
   phase: RelayAgentAwarenessPhase,
+  completionStage: Schema.optional(RelayCompletionStage),
   status: TrimmedNonEmptyString,
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,

@@ -2308,7 +2308,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
           isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
           onExpand={(src) =>
             expandMedia({
-              images: [{ src, name: gt`Mermaid diagram`, mimeType: "image/svg+xml" }],
+              images: [
+                {
+                  src,
+                  name: gt`Mermaid diagram`,
+                  mimeType: "image/svg+xml",
+                  mermaidSource: codeBlock.code,
+                },
+              ],
               index: 0,
             })
           }

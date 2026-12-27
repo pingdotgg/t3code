@@ -32,7 +32,17 @@ export default function MermaidViewer(props: { readonly text: string }) {
       <MermaidDiagram source={props.text} onExpand={setExpanded} />
       {expanded ? (
         <ExpandedImageDialog
-          preview={{ images: [{ src: expanded, name: gt`Mermaid diagram` }], index: 0 }}
+          preview={{
+            images: [
+              {
+                src: expanded,
+                name: gt`Mermaid diagram`,
+                mermaidSource: props.text,
+                mimeType: "image/svg+xml",
+              },
+            ],
+            index: 0,
+          }}
           onClose={() => setExpanded(null)}
         />
       ) : null}

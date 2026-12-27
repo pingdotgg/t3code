@@ -531,6 +531,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt`Thread notifications`]
       : []),
+    ...(settings.notifyAfterSubagentsFinish !== DEFAULT_UNIFIED_SETTINGS.notifyAfterSubagentsFinish
+      ? [gt`Wait for subagents before notifying`]
+      : []),
     ...(settings.notificationsOnlyWhenNeeded !==
     DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
       ? [gt`Only when a thread needs you`]
@@ -746,6 +749,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      notifyAfterSubagentsFinish: DEFAULT_UNIFIED_SETTINGS.notifyAfterSubagentsFinish,
       notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
@@ -902,6 +906,20 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
+        <SettingsRow
+          {...setting("wait-for-subagents")}
+          devicePreference
+          description={gt`Delay completion alerts until the thread’s subagents finish.`}
+          control={
+            <Switch
+              aria-label={gt`Wait for subagents before notifying`}
+              checked={settings.notifyAfterSubagentsFinish}
+              onCheckedChange={(checked) =>
+                void updateSettings({ notifyAfterSubagentsFinish: checked })
+              }
+            />
+          }
+        />
         <SettingsRow
           {...setting("notifications-only-when-needed")}
           description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}

@@ -297,6 +297,16 @@ export function SettingsVoiceRouteScreen() {
             disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
             onValueChange={(dictationEnabled) => void savePreferences({ dictationEnabled })}
           />
+          <SettingsSwitchRow
+            label={gt`Send dictation on Enter`}
+            subtitle={gt`Turn this off to review the transcript before sending.`}
+            value={
+              !AsyncResult.isSuccess(preferences) ||
+              preferences.value.voiceAutoSendOnEnter !== false
+            }
+            disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+            onValueChange={(voiceAutoSendOnEnter) => void savePreferences({ voiceAutoSendOnEnter })}
+          />
         </SettingsSection>
         <SettingsSection title={gt`Transcribe on`}>
           <ListChoiceRow

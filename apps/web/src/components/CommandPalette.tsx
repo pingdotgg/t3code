@@ -1,3 +1,4 @@
+import { requestCommitAndPush } from "./chat/commitAndPush";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -1640,6 +1641,21 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (
+    activeThreadKey !== null &&
+    activeThread &&
+    readEnvironmentScope(activeThread.environmentId, AuthSourceControlWriteScope)
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:commit-and-push",
+      searchTerms: ["git", "commit", "push"],
+      title: gt`Commit and push`,
+      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "git.commitAndPush",
+      run: async () => requestCommitAndPush(activeThreadKey),
+    });
+  }
   if (activeThreadKey !== null && supportsThreadFind) {
     actionItems.push({
       kind: "action",

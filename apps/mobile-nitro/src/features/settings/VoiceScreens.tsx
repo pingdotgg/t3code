@@ -718,6 +718,7 @@ function useGrantEnvironment() {
 
 export function VoiceScreen() {
   const m = useMessages();
+  const autoSend = useAtomValue(preferencesAtom, (prefs) => prefs.voiceAutoSendOnEnter);
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
@@ -729,14 +730,22 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  async function saveToggle(
+    key: "dictationEnabled" | "rawAudioEnabled" | "voiceAutoSendOnEnter",
+    value: boolean,
+  ) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message:
+          key === "voiceAutoSendOnEnter"
+            ? m(msg("Send dictation on Enter"))
+            : key === "dictationEnabled"
+              ? m(msg("Enable dictation"))
+              : m(msg("Raw audio")),
         confirmTitle: m(msg("Retry")),
       });
       if (retry && readPreferences()[key] === value) void saveToggle(key, value);
@@ -751,6 +760,13 @@ export function VoiceScreen() {
           value={dictationEnabled}
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("dictationEnabled", value)}
+        />
+        <ToggleRow
+          title={m(msg("Send dictation on Enter"))}
+          description={m(msg("Turn this off to review the transcript before sending."))}
+          value={autoSend}
+          disabled={!preferencesLoaded}
+          onChange={(value) => void saveToggle("voiceAutoSendOnEnter", value)}
         />
       </GroupedSection>
       <GroupedSection title={m(msg("Transcribe on"))}>

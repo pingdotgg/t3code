@@ -1682,6 +1682,17 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     )
 
     private fun hardwareCommandFor(event: KeyEvent): String? {
+      if (!event.isCtrlPressed && !event.isMetaPressed) {
+        if (event.isShiftPressed && !event.isAltPressed && event.keyCode == KeyEvent.KEYCODE_TAB) return "model.effort.next"
+        if (event.isAltPressed && !event.isShiftPressed) {
+          if (event.keyCode == KeyEvent.KEYCODE_LEFT_BRACKET) return "model.previous"
+          if (event.keyCode == KeyEvent.KEYCODE_RIGHT_BRACKET) return "model.next"
+        }
+      }
+      if (event.isCtrlPressed && !event.isMetaPressed && event.isAltPressed && !event.isShiftPressed) {
+        if (event.keyCode == KeyEvent.KEYCODE_P) return "git.commitAndPush"
+        if (event.keyCode == KeyEvent.KEYCODE_A) return "chat.attention.next"
+      }
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_DPAD_DOWN -> "paletteNext"

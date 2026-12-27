@@ -50,6 +50,9 @@ export function makeRelayDeviceRegistrationRequest(
     preferences: {
       liveActivitiesEnabled,
       notificationsEnabled: pushAvailable && input.notificationsEnabled,
+      ...(input.preferences.notifyAfterSubagentsFinish === false
+        ? { notifyAfterSubagentsFinish: false }
+        : {}),
       ...resolveThreadAlertKinds(input.preferences.notificationsOnlyWhenNeeded === true),
     },
   };

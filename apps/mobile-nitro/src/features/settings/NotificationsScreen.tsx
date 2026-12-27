@@ -157,11 +157,14 @@ export function NotificationsScreen() {
     );
   };
 
-  const onOnlyWhenNeededChange = async (notificationsOnlyWhenNeeded: boolean) => {
+  const changeAlertTiming = async (patch: {
+    notificationsOnlyWhenNeeded?: boolean;
+    notifyAfterSubagentsFinish?: boolean;
+  }) => {
     setSavingOnlyWhenNeeded(true);
     try {
       // The switch reads memory, so the relay follows it even if the file write fails.
-      await savePreferences({ notificationsOnlyWhenNeeded }).catch(() => undefined);
+      await savePreferences(patch).catch(() => undefined);
       if (!(await refreshPushRegistration())) {
         void showAlert(
           mNow(msg("Couldn't update notifications")),
@@ -306,7 +309,14 @@ export function NotificationsScreen() {
           description={m(msg("Approvals, questions and failures. Finished turns stay quiet."))}
           value={preferencesLoaded ? preferences.notificationsOnlyWhenNeeded : null}
           disabled={savingOnlyWhenNeeded}
-          onChange={(value) => void onOnlyWhenNeededChange(value)}
+          onChange={(value) => void changeAlertTiming({ notificationsOnlyWhenNeeded: value })}
+        />
+        <ToggleRow
+          title={m(msg("Wait for subagents before notifying"))}
+          description={m(msg("Delay completion alerts until the thread’s subagents finish."))}
+          value={preferencesLoaded ? preferences.notifyAfterSubagentsFinish : null}
+          disabled={savingOnlyWhenNeeded || preferences.notificationsOnlyWhenNeeded}
+          onChange={(value) => void changeAlertTiming({ notifyAfterSubagentsFinish: value })}
         />
         <ToggleRow
           title={liveActivityTitle}

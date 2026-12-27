@@ -115,6 +115,12 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "theme.select:mod+alt+t",
+    match: { key: "mod+alt+a", command: "theme.select", when: "!terminalFocus" },
+    onlyStock: true,
+    replaceWith: defaultKeybinding("theme.select", "mod+alt+t"),
+  },
+  {
     id: "thread.next:ctrl+tab",
     match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
     replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),

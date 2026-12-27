@@ -469,6 +469,8 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
   inAppNotificationsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  voiceAutoSendOnEnter: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  notifyAfterSubagentsFinish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

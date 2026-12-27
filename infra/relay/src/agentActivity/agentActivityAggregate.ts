@@ -39,6 +39,7 @@ function aggregateRowForState(state: RelayAgentActivityState) {
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
+    ...(state.completionStage ? { completionStage: state.completionStage } : {}),
     phase: state.phase,
     status: statusForPhase(state.phase),
     updatedAt: state.updatedAt,

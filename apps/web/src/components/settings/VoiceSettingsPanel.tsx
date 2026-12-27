@@ -1864,6 +1864,20 @@ export function VoiceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...setting("voice-auto-send-on-enter")}
+          devicePreference
+          description={gt`Press Enter while recording to finish transcription and send the message. Turn this off to review the text first.`}
+          control={
+            <Switch
+              aria-label={gt`Send dictation on Enter`}
+              checked={settings.voiceAutoSendOnEnter}
+              onCheckedChange={(checked) =>
+                void updateClientSettings({ voiceAutoSendOnEnter: checked })
+              }
+            />
+          }
+        />
+        <SettingsRow
           {...setting("voice-raw-audio")}
           devicePreference
           description={gt`Attach a recording instead of transcribing it when the model supports audio.`}

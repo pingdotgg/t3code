@@ -1,3 +1,5 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { useImperativeHandle, type Ref } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
@@ -158,6 +160,8 @@ export interface GitActionsBranchFollower {
 }
 
 interface GitActionsViewProps {
+  shortcutRef?: Ref<() => void>;
+  onShortcutDone?: () => void;
   compact?: boolean;
   showActions?: boolean;
   showChanges?: boolean;
@@ -1028,6 +1032,8 @@ function CheckoutGitActionsControl({
   quietUntilWork = false,
   changesBaseRef = null,
   compact = false,
+  shortcutRef,
+  onShortcutDone,
   showActions = true,
   showChanges = true,
   onOpenChanges,
@@ -1400,6 +1406,38 @@ function CheckoutGitActionsControl({
     return true;
   }
 
+  useImperativeHandle(shortcutRef, () => () => {
+    if (!onShortcutDone) return;
+    if (
+      !canWriteSourceControl ||
+      !gitStatus?.isRepo ||
+      !gitStatus.refName ||
+      gitStatusError ||
+      isGitActionRunning ||
+      !hasPrimaryRemote ||
+      (!gitStatus.hasWorkingTreeChanges && gitStatus.aheadCount === 0)
+    ) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Commit and push unavailable`,
+          description:
+            quickActionDisabledReason ??
+            gt`Check your branch, remote, pending changes and write access.`,
+        }),
+      );
+      onShortcutDone();
+      return;
+    }
+    const confirmed = requiresDefaultBranchConfirmation("commit_push", gitStatus.isDefaultRef);
+    void runGitActionWithToast({ action: "commit_push", expectedBranch: gitStatus.refName }).then(
+      (success) => {
+        if (success)
+          toastManager.add(stackedThreadToast({ type: "success", title: gt`Changes pushed` }));
+        if (!confirmed) onShortcutDone();
+      },
+    );
+  });
   const continuePendingDefaultBranchAction = (featureBranch: boolean) => {
     if (!pendingDefaultBranchAction || !canWriteSourceControl) return;
     if (featureBranch && (!canCreateFeatureBranch || featureBranchUnavailableReason !== null))
@@ -1415,6 +1453,11 @@ function CheckoutGitActionsControl({
       featureBranch,
       skipDefaultBranchPrompt: true,
       expectedBranch: branchName,
+    }).then((success) => {
+      if (!onShortcutDone) return;
+      if (success)
+        toastManager.add(stackedThreadToast({ type: "success", title: gt`Changes pushed` }));
+      onShortcutDone();
     });
   };
 
@@ -2185,7 +2228,10 @@ function CheckoutGitActionsControl({
       <Dialog
         open={pendingDefaultBranchAction !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingDefaultBranchAction(null);
+          if (!open) {
+            setPendingDefaultBranchAction(null);
+            onShortcutDone?.();
+          }
         }}
       >
         <DialogPopup className="max-w-xl">
@@ -2203,7 +2249,10 @@ function CheckoutGitActionsControl({
               className="w-full sm:mr-auto sm:w-auto"
               variant="outline"
               size="sm"
-              onClick={() => setPendingDefaultBranchAction(null)}
+              onClick={() => {
+                setPendingDefaultBranchAction(null);
+                onShortcutDone?.();
+              }}
             >
               <T>Abort</T>
             </Button>

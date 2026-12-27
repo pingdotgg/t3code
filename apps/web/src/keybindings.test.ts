@@ -483,6 +483,29 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
+  it("scopes effort, models, attention and checkout actions to the right focus and platform", () => {
+    const resolve = (
+      key: string,
+      modifiers: Partial<ShortcutEventLike>,
+      platform = "Linux",
+      context = {},
+    ) =>
+      resolveShortcutCommand(event({ key, ...modifiers }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context,
+      });
+    assert.equal(
+      resolve("Tab", { shiftKey: true }, "Linux", { composerFocus: true }),
+      "model.effort.next",
+    );
+    assert.isNull(resolve("Tab", { shiftKey: true }));
+    assert.equal(resolve("]", { altKey: true }), "model.next");
+    assert.equal(resolve("[", { altKey: true }), "model.previous");
+    assert.equal(resolve("a", { ctrlKey: true, altKey: true }), "chat.attention.next");
+    assert.equal(resolve("p", { ctrlKey: true, altKey: true }), "git.commitAndPush");
+    assert.equal(resolve("p", { ctrlKey: true, metaKey: true }, "MacIntel"), "git.commitAndPush");
+    assert.isNull(resolve("p", { ctrlKey: true, altKey: true }, "Linux", { terminalFocus: true }));
+  });
   it("keeps the two effort shortcuts distinct on French AZERTY and Dvorak", () => {
     const resolve = (code: string, key: string) =>
       resolveShortcutCommand(

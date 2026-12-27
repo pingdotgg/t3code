@@ -164,6 +164,23 @@ export function useThreadPicks(ref: ThreadRef | null) {
       (draftProjectId ? defaultNewThreadRuntimeMode(config, project) : "full-access"),
   };
 }
+export function applyThreadModelPick(ref: ThreadRef, next: ModelSelection) {
+  rememberModelPick(ref.threadId, next);
+  selectThreadModel(ref, next);
+}
+
+export function restoreModelPick(
+  { selection: pick, driver, capabilities }: ModelOption,
+  stored: ModelSelection | null,
+) {
+  const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
+  return normalizeSelectionOptions(
+    stored ? withStoredModelOptions(remembered, stored) : remembered,
+    driver,
+    capabilities,
+  );
+}
+
 const lastModelSelectionOf = (preferences: Preferences) => preferences.lastModelSelection;
 const NO_SHELL = Atom.make(null);
 const NO_PROJECT = Atom.make(null);
@@ -775,18 +792,8 @@ function ModelPickerContent() {
         appAtomRegistry.set(targetAtom, { ...target, selection: next });
         target.onSelectModel(next);
       } else {
-        rememberModelPick(target.threadId, next);
-        selectThreadModel(target, next);
+        applyThreadModelPick(target, next);
       }
-    };
-    const restoreOptions = ({ selection: pick, driver, capabilities }: ModelOption) => {
-      const remembered = withRememberedModelOptions(readPreferences().modelOptionMemory, pick);
-      const { stored } = threadPicks;
-      return normalizeSelectionOptions(
-        stored ? withStoredModelOptions(remembered, stored) : remembered,
-        driver,
-        capabilities,
-      );
     };
     actionsRef.current = {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
@@ -794,7 +801,9 @@ function ModelPickerContent() {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
         if (key !== current?.key) {
-          applySelection(isDraftTarget(target) ? option.selection : restoreOptions(option));
+          applySelection(
+            isDraftTarget(target) ? option.selection : restoreModelPick(option, threadPicks.stored),
+          );
         }
         uikit().dismissSheet();
       },

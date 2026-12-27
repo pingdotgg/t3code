@@ -1,3 +1,6 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { stepEffortLadderIndex } from "@t3tools/client-runtime/effort-bars";
+import { useEffortWheelStep } from "./useEffortWheelStep";
 import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
@@ -160,12 +163,20 @@ export function describeComposerEffort(
           size === "sm" && "-ms-0.5",
         )}
       >
-        {word ? (
+        {reasoning?.type === "select" && (word || glyph) ? (
+          <WheelEffort traits={traits}>
+            {word ? (
+              <span data-composer-control-label className="max-w-24 truncate">
+                {word}
+              </span>
+            ) : glyph ? (
+              <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
+            ) : null}
+          </WheelEffort>
+        ) : word ? (
           <span data-composer-control-label className="max-w-24 truncate">
             {word}
           </span>
-        ) : glyph ? (
-          <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
         ) : null}
         {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
@@ -184,6 +195,33 @@ export function describeComposerEffort(
       </span>
     ),
   };
+}
+
+function WheelEffort({
+  traits: input,
+  children,
+}: {
+  traits: TraitsSelectionInput;
+  children: ReactNode;
+}) {
+  const traits = useTraitsSelection(input);
+  const descriptor = traits.selectDescriptors.find(isReasoningControl);
+  const ref = useEffortWheelStep<HTMLSpanElement>({
+    disabled: traits.modelIsUnavailable || traits.ultrathinkInBodyText,
+    onStep(direction) {
+      if (!descriptor) return;
+      const choices = selectableProviderOptionChoices(descriptor);
+      const index = choices.findIndex((o) => o.id === traits.selectValue(descriptor));
+      const next = stepEffortLadderIndex(index, direction, choices.length);
+      if (next !== null && next !== index && choices[next])
+        traits.changeSelect(descriptor, choices[next].id);
+    },
+  });
+  return (
+    <span ref={ref} className="inline-flex items-center">
+      {children}
+    </span>
+  );
 }
 
 const COLUMN_ROW =

@@ -132,6 +132,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   files: "doc.text",
   terminal: "terminal",
   review: "doc.plaintext",
+  "git.commitAndPush": "arrow.up.circle",
   copyThreadReference: "link",
   shareWithGuest: "person.badge.plus",
   moveWorkspace: "folder",
@@ -598,6 +599,7 @@ function OpenCommandPaletteContent() {
         ["files", m(msg("Go to file")), ["open", "files", "browse", "search"]],
         ["terminal", m(msg("Open terminal")), ["shell", "console"]],
         ["review", m(msg("Review changes")), ["diff", "git", "pull request", "merge request"]],
+        ["git.commitAndPush", m(msg("Commit and push")), ["git", "commit", "push"]],
         ["copyThreadReference", m(msg("Copy PR link or thread")), ["mr", "reference", "clipboard"]],
       ] as const;
       actions.push(

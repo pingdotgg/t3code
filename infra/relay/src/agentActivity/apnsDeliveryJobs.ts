@@ -1,3 +1,4 @@
+import { RelayCompletionStage } from "@t3tools/contracts/relay";
 import {
   RelayAgentActivityAggregateState,
   RelayAgentAwarenessPhase,
@@ -35,6 +36,7 @@ export const ApnsNotificationPayload = Schema.Struct({
   environmentId: Schema.String,
   threadId: Schema.String,
   deepLink: Schema.String,
+  completionStage: Schema.optional(RelayCompletionStage),
   phase: Schema.optional(RelayAgentAwarenessPhase),
   updatedAt: Schema.optional(Schema.String),
 });

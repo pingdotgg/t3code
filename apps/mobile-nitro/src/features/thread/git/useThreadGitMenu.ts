@@ -1,3 +1,5 @@
+// Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
+import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBranchLabel, resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -181,6 +183,27 @@ export function useThreadGitMenu(input: {
       : action;
   })();
 
+  useHardwareKeyboardCommand("git.commitAndPush", () => {
+    if (
+      !busy &&
+      git.canWrite &&
+      target &&
+      status?.isRepo &&
+      status.refName &&
+      status.hasPrimaryRemote &&
+      (status.hasWorkingTreeChanges || status.aheadCount > 0)
+    ) {
+      void runThreadGitActionWithPrompt(
+        navigation,
+        { target, status, canWrite: git.canWrite, canChangeBranch: git.canChangeBranch },
+        { action: "commit_push", expectedBranch: status.refName },
+      );
+    } else
+      void showAlert(
+        m(msg("Commit and push unavailable")),
+        m(msg("Check your branch, remote, pending changes and write access.")),
+      );
+  });
   const runQuickAction = () => {
     if (quickAction.disabled || target === null) return;
     if (quickAction.kind === "open_pr") openExistingPullRequest(navigation, target, status);

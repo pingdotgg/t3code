@@ -1,3 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { MermaidBlock } from "./MermaidBlock.tsx";
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
 import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
@@ -141,6 +143,7 @@ export function prewarmMarkdown(
 export type { MarkdownImage };
 
 export interface MarkdownProps {
+  readonly diagramEnvironmentId?: EnvironmentId;
   readonly text: string;
   readonly mathScrollKey?: string | undefined;
   readonly streaming?: boolean;
@@ -195,7 +198,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     group.parts = parts ?? [];
     group.cite = cite;
   }, [group, parts, cite]);
-  if (parts === null || parts.length === 1) {
+  if (parts === null || (parts.length === 1 && parts[0]?.kind !== "mermaid")) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
       props.renderImage!(only.image, 0)
@@ -227,6 +230,13 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
           <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
             {props.renderImage!(part.image, imageIndex++)}
           </View>
+        ) : part.kind === "mermaid" && props.diagramEnvironmentId ? (
+          <MermaidBlock
+            key={`diagram:${part.line}`}
+            environmentId={props.diagramEnvironmentId}
+            source={part.source}
+            fallback={<MarkdownText text={part.text} variant={props.variant} />}
+          />
         ) : (
           <MarkdownText
             key={`md:${part.line}`}

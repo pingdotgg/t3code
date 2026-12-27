@@ -78,9 +78,21 @@ class T3KeyboardCommandsView(
   }
 
   private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) {
       return null
     }
+    if (!event.isCtrlPressed && !event.isMetaPressed) {
+      if (event.isShiftPressed && !event.isAltPressed && event.keyCode == KeyEvent.KEYCODE_TAB) return "model.effort.next"
+      if (event.isAltPressed && !event.isShiftPressed) {
+        if (event.keyCode == KeyEvent.KEYCODE_LEFT_BRACKET) return "model.previous"
+        if (event.keyCode == KeyEvent.KEYCODE_RIGHT_BRACKET) return "model.next"
+      }
+    }
+    if (event.isCtrlPressed && !event.isMetaPressed && event.isAltPressed && !event.isShiftPressed) {
+      if (event.keyCode == KeyEvent.KEYCODE_P) return "git.commitAndPush"
+      if (event.keyCode == KeyEvent.KEYCODE_A) return "chat.attention.next"
+    }
+    if (!event.isCtrlPressed) return null
     return when {
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"

@@ -312,12 +312,15 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     );
   };
 
-  const handleOnlyWhenNeededChange = async (value: boolean) => {
+  const changeAlertTiming = async (patch: {
+    notificationsOnlyWhenNeeded?: boolean;
+    notifyAfterSubagentsFinish?: boolean;
+  }) => {
     setSavingOnlyWhenNeeded(true);
-    const saved = await savePreferences({ notificationsOnlyWhenNeeded: value });
+    const saved = await savePreferences(patch);
     if (saved._tag === "Success") {
       const registered = await runtime.runPromiseExit(
-        updateAgentAwarenessRegistrationPreferences({ notificationsOnlyWhenNeeded: value }),
+        updateAgentAwarenessRegistrationPreferences(patch),
       );
       if (Exit.isFailure(registered) && !Cause.hasInterruptsOnly(registered.cause)) {
         Dialog.alert(
@@ -602,7 +605,20 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               savingOnlyWhenNeeded
             }
             value={notificationsOnlyWhenNeeded}
-            onValueChange={(value) => void handleOnlyWhenNeededChange(value)}
+            onValueChange={(value) =>
+              void changeAlertTiming({ notificationsOnlyWhenNeeded: value })
+            }
+          />
+          <SettingsSwitchRow
+            icon="clock"
+            label={gt`Wait for subagents before notifying`}
+            subtitle={gt`Delay completion alerts until the thread’s subagents finish.`}
+            disabled={!preferencesReady || savingOnlyWhenNeeded || notificationsOnlyWhenNeeded}
+            value={
+              !AsyncResult.isSuccess(preferencesResult) ||
+              preferencesResult.value.notifyAfterSubagentsFinish !== false
+            }
+            onValueChange={(value) => void changeAlertTiming({ notifyAfterSubagentsFinish: value })}
           />
           <SettingsSwitchRow
             disabled={

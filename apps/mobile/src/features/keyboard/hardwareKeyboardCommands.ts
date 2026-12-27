@@ -19,6 +19,11 @@ export type HardwareKeyboardCommand =
   | "review"
   | "copyThreadReference"
   | "toggleSidebar"
+  | "git.commitAndPush"
+  | "chat.attention.next"
+  | "model.next"
+  | "model.previous"
+  | "model.effort.next"
   | "cycleHost"
   // Native key capture reports the jump modifier held alone, and let go.
   | "threadJumpHold"

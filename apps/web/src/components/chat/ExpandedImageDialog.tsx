@@ -1,3 +1,4 @@
+import { MermaidDiagramViewer } from "./MermaidDiagramViewer";
 import { memo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useGT } from "gt-react";
@@ -436,6 +437,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 </p>
                 {openOriginalLink}
               </ExpandedMediaFailure>
+            ) : item.mermaidSource !== undefined ? (
+              <MermaidDiagramViewer key={item.src} src={item.src} source={item.mermaidSource} />
             ) : (
               <ZoomableImage
                 ref={zoomableImageRef}

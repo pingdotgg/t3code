@@ -872,6 +872,7 @@ function InlineResolvedMarkdown(props: {
         />
       ))}
       <Markdown
+        diagramEnvironmentId={props.environmentId}
         text={rewrittenText}
         mathScrollKey={props.mathScrollKey}
         streaming={props.streaming}
@@ -1209,6 +1210,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
 
   return (
     <Markdown
+      diagramEnvironmentId={threadRef.environmentId}
       mathScrollKey={mathScrollKey}
       text={videoLinks?.text ?? text}
       streaming={props.streaming}

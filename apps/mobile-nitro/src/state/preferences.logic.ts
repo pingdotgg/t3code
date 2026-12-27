@@ -308,6 +308,8 @@ const Preferences = Schema.Struct({
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
+  voiceAutoSendOnEnter: Schema.Boolean,
+  notifyAfterSubagentsFinish: Schema.Boolean,
   dictationEnabled: Schema.Boolean,
   rawAudioEnabled: Schema.NullOr(Schema.Boolean),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
@@ -378,6 +380,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewPrompt: null,
   connectDevicesSeenThrough: {},
   microphones: [],
+  voiceAutoSendOnEnter: true,
+  notifyAfterSubagentsFinish: true,
   dictationEnabled: true,
   rawAudioEnabled: null,
   liveActivitiesEnabled: true,
@@ -638,6 +642,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.microphones) && record.microphones.length > 0
         ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
         : DEFAULT_PREFERENCES.microphones,
+    voiceAutoSendOnEnter: boolOr(
+      record.voiceAutoSendOnEnter,
+      DEFAULT_PREFERENCES.voiceAutoSendOnEnter,
+    ),
+    notifyAfterSubagentsFinish: boolOr(
+      record.notifyAfterSubagentsFinish,
+      DEFAULT_PREFERENCES.notifyAfterSubagentsFinish,
+    ),
     dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
     rawAudioEnabled:
       record.rawAudioEnabled === null || typeof record.rawAudioEnabled === "boolean"

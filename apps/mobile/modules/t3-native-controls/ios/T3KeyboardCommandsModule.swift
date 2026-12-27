@@ -58,6 +58,11 @@ public final class T3KeyboardCommandsView: ExpoView {
         title: "Copy PR Link or Thread"
       ),
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
+      enabledCommand("git.commitAndPush", input: "p", modifiers: [.command, .control], action: #selector(commitAndPush), title: "Commit and Push"),
+      enabledCommand("chat.attention.next", input: "a", modifiers: [.command, .alternate], action: #selector(nextAttention), title: "Next Thread Needing Attention"),
+      enabledCommand("model.next", input: "]", modifiers: .alternate, action: #selector(nextModel), title: "Next Model"),
+      enabledCommand("model.previous", input: "[", modifiers: .alternate, action: #selector(previousModel), title: "Previous Model"),
+      enabledCommand("model.effort.next", input: "\t", modifiers: .shift, action: #selector(nextEffort), title: "Cycle Reasoning Effort"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
     ].compactMap { $0 }
     if isPad {
@@ -164,6 +169,11 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openReview() { emit("review") }
   @objc private func copyThreadReference() { emit("copyThreadReference") }
   @objc private func handleToggleSidebar() { emit("toggleSidebar") }
+  @objc private func commitAndPush() { emit("git.commitAndPush") }
+  @objc private func nextAttention() { emit("chat.attention.next") }
+  @objc private func nextModel() { emit("model.next") }
+  @objc private func previousModel() { emit("model.previous") }
+  @objc private func nextEffort() { emit("model.effort.next") }
   @objc private func cycleHost() { emit("cycleHost") }
 
   private func jumpModifierChanged(_ held: Bool) {
