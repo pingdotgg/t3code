@@ -396,6 +396,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     }
   });
 
+  // Called under tokenLock. The account can change while the store writes.
+  const persistToken = Effect.fnUntraced(function* (
+    token: TokenStore.RemoteDpopAccessToken,
+    identity: ClientCapabilities.CloudSessionIdentity,
+  ) {
+    yield* tokenStore
+      .put(token)
+      .pipe(Effect.withSpan("environment.authorization.accessToken.persist"));
+    const current = yield* cloudSession.identity;
+    if (Option.isNone(current) || current.value !== identity) {
+      yield* removeRejectedToken(token.environmentId, token.accessToken);
+      return yield* sessionChanged();
+    }
+    tokenCacheVersions.set(token.environmentId, ++tokenCacheVersion);
+    tokenOwners.set(token.environmentId, { accessToken: token.accessToken, identity });
+  });
+
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
     environmentId: EnvironmentId,
     identity: ClientCapabilities.CloudSessionIdentity,
@@ -578,19 +595,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                 ) {
                   return issued;
                 }
-                yield* tokenStore
-                  .put(token)
-                  .pipe(Effect.withSpan("environment.authorization.accessToken.persist"));
-                const current = yield* cloudSession.identity;
-                if (Option.isNone(current) || current.value !== identity) {
-                  yield* removeRejectedToken(input.expectedEnvironmentId, token.accessToken);
-                  return yield* sessionChanged();
-                }
-                tokenCacheVersions.set(token.environmentId, ++tokenCacheVersion);
-                tokenOwners.set(input.expectedEnvironmentId, {
-                  accessToken: token.accessToken,
-                  identity,
-                });
+                yield* persistToken(token, identity);
                 return issued;
               }),
             ),
@@ -844,11 +849,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       tokenLock
         .withPermits(1)(removeRejectedToken(input.expectedEnvironmentId, accessToken))
         .pipe(Effect.uninterruptible);
+    let renewedTicketFailed = false;
     const openRenewed = Effect.fnUntraced(function* (
       selected: Effect.Success<ReturnType<typeof getDpopToken>>,
     ) {
       const socket = yield* openSocket(selected);
       if (Result.isFailure(socket)) {
+        renewedTicketFailed = true;
         if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
           yield* evict(selected.token.accessToken);
         }
@@ -868,7 +875,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       Effect.flatMap(Effect.fromResult),
       Effect.tapError((error) => {
         // Once the cached route fails, the next retry needs this renewal even if setup expires.
-        renewalRequired = error._tag !== "ConnectionBlockedError" || error === staleRelayDescriptor;
+        // A failed descriptor read is transient here: the token's ticket already succeeded.
+        renewalRequired =
+          (error._tag !== "ConnectionBlockedError" && error._tag !== "ConnectionTransientError") ||
+          error === staleRelayDescriptor;
         return error._tag === "EnvironmentAuthInvalidError" || error === staleRelayDescriptor
           ? evict(initial.token.accessToken)
           : Effect.void;
@@ -910,6 +920,17 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const cached = yield* Fiber.join(cachedRequest);
     if (Result.isSuccess(cached)) {
       yield* assertSession(initial.identity);
+      // The failed replacement overwrote this working token before it was evicted.
+      if (renewedTicketFailed) {
+        yield* tokenLock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const stored = yield* tokenStore.get(input.expectedEnvironmentId);
+              if (Option.isNone(stored)) yield* persistToken(initial.token, initial.identity);
+            }),
+          )
+          .pipe(Effect.uninterruptible);
+      }
       return cached.success;
     }
     // A failed direct route says nothing about the token on the tunnel.
