@@ -699,6 +699,51 @@ it.layer(
   );
 
   it.effect.skipIf(!symlinksSupported)(
+    "updates the npm global behind an NVM for Windows proxy shim",
+    () =>
+      Effect.gen(function* () {
+        const nvmHome = yield* makeTempDir("t3-nvm-windows-capabilities");
+        const prefix = NodePath.join(nvmHome, "installs", "v26.13.1");
+        const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+        NodeFS.mkdirSync(packageDir, { recursive: true });
+        NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+        for (const name of ["package-tool.cmd", "npm.cmd"]) {
+          NodeFS.writeFileSync(NodePath.join(prefix, name), "@echo off\r\n");
+        }
+        // NVM hardlinks every shim to one proxy.exe and links .nodejs to .shim.
+        const proxy = NodePath.join(nvmHome, "proxy.exe");
+        writeExecutable(proxy);
+        const shimDir = NodePath.join(nvmHome, ".shim");
+        NodeFS.mkdirSync(shimDir);
+        for (const name of ["package-tool.exe", "npm.exe"]) {
+          NodeFS.linkSync(proxy, NodePath.join(shimDir, name));
+        }
+        const nodejsDir = NodePath.join(nvmHome, ".nodejs");
+        NodeFS.symlinkSync(shimDir, nodejsDir, "junction");
+
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          packageToolUpdate,
+          {
+            binaryPath: NodePath.join(nodejsDir, "package-tool.exe"),
+            env: { PATH: nodejsDir, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+          },
+        ).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          // `npm prefix -g` through the proxy names the active Node version's install.
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner(() => `${prefix}\n`),
+          ),
+        );
+
+        expect(capabilities.update).toMatchObject({
+          executable: "npm",
+          args: expect.arrayContaining(["--prefix", prefix, "@example/package-tool@latest"]),
+        });
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
     "switches to pnpm updates when the real path lives in pnpm's global store",
     () =>
       Effect.gen(function* () {
