@@ -26,6 +26,7 @@ import type {
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 
+import { readAppleSpeechLocales, supportsAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
@@ -192,8 +193,11 @@ export function createAppleSpeechVoiceInputPlatform(input: {
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     if (!appleSpeech) throw new Error("Apple Speech is not available.");
     signal.throwIfAborted();
-    const preferred = speechLanguage === "auto" ? system : [speechLanguage, ...system];
-    // Only `prepare` knows every model a language has; the helper's list covers one of them.
+    // Settings shows a saved language outside the helper's list as unavailable and uses Auto instead.
+    // Auto asks `prepare` for each system language, since that list covers only one of Apple's models.
+    const preferred = supportsAppleSpeechLocale(readAppleSpeechLocales(), speechLanguage)
+      ? [speechLanguage]
+      : system;
     const locale = await prepareFirstSupportedLocale(
       new Set(preferred.length > 0 ? preferred : [navigator.language]),
       async (language) => {

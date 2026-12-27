@@ -10,7 +10,7 @@ const listeners = new Set<() => void>();
 // Apple Speech exists only on macOS, so other hosts never ask the desktop app for it.
 const isMacHost = () => isMacPlatform(navigator.platform);
 
-function readAppleSpeechLocales() {
+export function readAppleSpeechLocales() {
   return locales;
 }
 
