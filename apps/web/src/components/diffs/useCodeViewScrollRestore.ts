@@ -1,5 +1,5 @@
 import type { CodeViewScrollTarget } from "@pierre/diffs";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 // StyledDiffCodeView's diffHeaderHeight.
 const STICKY_HEADER_HEIGHT = 32;
@@ -79,6 +79,8 @@ export function createCodeViewScrollRestore() {
   let loadMore: (() => void) | null = null;
   let loadPlaceholder: ((id: string) => boolean) | null = null;
   let viewer: Viewer | undefined;
+  // A scope change renders, and moves `scopeKey`, before the viewer it replaces detaches.
+  let viewerScopeKey: string | null = null;
   let handle: ScrollRestoreHandle | null = null;
   let pending: SavedPosition | null = null;
   // The user scrolled first: the saved position still loads its files but no longer moves them.
@@ -111,6 +113,14 @@ export function createCodeViewScrollRestore() {
     pending = null;
     handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
   };
+  const saveTopLine = () => {
+    const saved = viewerScopeKey === null ? undefined : positionByScopeKey.get(viewerScopeKey);
+    // Development mounts detach once mid-restore, at another offset.
+    if (viewerScopeKey === null || !saved || !viewer || viewer.getScrollTop() !== saved.scrollTop)
+      return;
+    const line = topLine(viewer);
+    if (line !== null) positionByScopeKey.set(viewerScopeKey, { ...saved, line });
+  };
   return {
     update(
       nextScopeKey: string | null,
@@ -125,30 +135,27 @@ export function createCodeViewScrollRestore() {
     },
     attach(next: ScrollRestoreHandle | null) {
       handle = next;
-      const instance = next?.getInstance();
+      if (next === null) {
+        // React clears the viewer's ref before it removes the rows the user left.
+        saveTopLine();
+        return;
+      }
+      const instance = next.getInstance();
       if (instance && instance !== viewer) {
         viewer = instance;
+        viewerScopeKey = scopeKey;
         pending = scopeKey === null ? null : (positionByScopeKey.get(scopeKey) ?? null);
         userScrolled = false;
       }
       flush();
     },
     onScroll(scrollTop: number, source: object) {
-      if (source !== viewer || scopeKey === null) return;
+      if (source !== viewer || viewerScopeKey === null) return;
       // A remounted viewer reports the top before anyone scrolls; only later events are the user's.
       if (pending !== null && !userScrolled && scrollTop === 0) return;
       if (pending !== null) userScrolled = true;
-      if (scrollTop === 0) positionByScopeKey.delete(scopeKey);
-      else positionByScopeKey.set(scopeKey, { scrollTop, line: null });
-    },
-    /** Before the viewer unmounts, while the rows the user left are still laid out. */
-    leave() {
-      const saved = scopeKey === null ? undefined : positionByScopeKey.get(scopeKey);
-      // Development mounts run this cleanup once mid-restore, at another offset.
-      if (scopeKey === null || !saved || !viewer || viewer.getScrollTop() !== saved.scrollTop)
-        return;
-      const line = topLine(viewer);
-      if (line !== null) positionByScopeKey.set(scopeKey, { ...saved, line });
+      if (scrollTop === 0) positionByScopeKey.delete(viewerScopeKey);
+      else positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
@@ -176,8 +183,5 @@ export function useCodeViewScrollRestore(
   restore.update(scopeKey, settled, loadMore, loadPlaceholder);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a loaded batch can leave the viewer's rendered items alone, so no ref or post-render call re-checks the pending position
   useEffect(() => restore.flush());
-  // A layout cleanup runs before the DOM is removed and before the child viewer tears down.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the line on screen as the viewer unmounts
-  useLayoutEffect(() => () => restore.leave(), [restore]);
   return restore;
 }

@@ -2190,6 +2190,7 @@ function PullRequestCodeTab({
         >
           {/* The viewer must own its scroll element to position virtual rows within it. */}
           <StyledDiffCodeView<ReviewAnnotationGroup>
+            key={scopeKey}
             className="@container h-full overflow-auto [scrollbar-gutter:stable]"
             containerRef={(node) => {
               // Pierre sets tabIndex -1 on this root and forwards no data attributes.
