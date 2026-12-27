@@ -17,7 +17,7 @@ import { usersQuery } from "../lib/queries";
 const COLUMNS = ["User", "Instance role", "Status", "Active sessions", "Organizations", ""];
 const route = getRouteApi("/users");
 const OPEN_CONNECTIONS =
-  "Connections open to someone else's environment end immediately, or when that machine is next online. Turns and processes already running there are not stopped.";
+  "Connections open to any environment end immediately, or when that machine is next online. Turns and processes already running there are not stopped.";
 
 function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
   const isSelf = user.id === useAdmin().userId;

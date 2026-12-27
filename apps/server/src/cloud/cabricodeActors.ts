@@ -18,6 +18,7 @@ import {
 import {
   CABRICODE_ACTOR_SUBJECT_PREFIX,
   type CabriCodeGrantAccessLevel,
+  isCabriCodeGranteeSubject,
 } from "@t3tools/contracts/cabricodeEnvironment";
 import type { RelayCloudMintCredentialProofPayload } from "@t3tools/contracts/relay";
 import * as Effect from "effect/Effect";
@@ -89,27 +90,28 @@ export const classifyCloudActor = (
 };
 
 export const ALL_GRANTEES = { subject: CABRICODE_ACTOR_SUBJECT_PREFIX, match: "prefix" } as const;
+export const LINK_OWNER = {
+  subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+  match: "exact",
+} as const;
 
 /** Whose access a revocation ends. Nobody named means every grantee, never the owner. */
 export const revocationTarget = (proof: {
   readonly sub: string;
   readonly actorUserId?: string;
+  readonly keepAwaitingApproval?: true;
 }): Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["revokeCloudActor"]>[0] =>
   proof.actorUserId === undefined
-    ? ALL_GRANTEES
-    : {
-        subject:
-          proof.actorUserId === proof.sub
-            ? EnvironmentAuth.CLOUD_CONNECT_SUBJECT
-            : granteeSubject(proof.actorUserId),
-        match: "exact",
-      };
+    ? { ...ALL_GRANTEES, ...(proof.keepAwaitingApproval && { keepAwaitingApproval: true }) }
+    : proof.actorUserId === proof.sub
+      ? LINK_OWNER
+      : { subject: granteeSubject(proof.actorUserId), match: "exact" };
 
 /** The cloud account behind a session, or null for one paired without the cloud. */
 export const sessionUserId = Effect.fn("cabricodeActors.sessionUserId")(function* (
   subject: string,
 ) {
-  if (subject.startsWith(CABRICODE_ACTOR_SUBJECT_PREFIX)) {
+  if (isCabriCodeGranteeSubject(subject)) {
     return subject.slice(CABRICODE_ACTOR_SUBJECT_PREFIX.length) || null;
   }
   if (subject !== EnvironmentAuth.CLOUD_CONNECT_SUBJECT) return null;

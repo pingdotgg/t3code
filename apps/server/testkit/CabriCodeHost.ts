@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts/environment";
 import type { RelayEnvironmentLinkResponse } from "@t3tools/contracts/relay";
 import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { SPEECH_STREAM_PATH } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -94,7 +95,7 @@ export const startSecureCloud = async () => {
 };
 export type SecureCloud = Awaited<ReturnType<typeof startSecureCloud>>;
 
-const TICKET_PATH = "/api/auth/websocket-ticket/rpc";
+const ticketPath = (use: "rpc" | "media") => `/api/auth/websocket-ticket/${use}`;
 const socketPath = (wsTicket: string, dpop?: string) =>
   `/ws?${new URLSearchParams({
     [ORCHESTRATION_PROTOCOL_QUERY_PARAM]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -187,6 +188,7 @@ export const startHost = async ({ publicOrigin, directory, certPath }: SecureClo
     "orchestration:operate",
     "settings:write",
     "access:write",
+    "relay:write",
     "relay:configure",
   ].flatMap((scope) => ["--scope", scope]);
   const issued = await execFile(
@@ -246,7 +248,7 @@ export const startHost = async ({ publicOrigin, directory, certPath }: SecureClo
 
   /** The app on the machine itself, which no cloud account is behind. */
   const openLocalRpc = async () => {
-    const { ticket } = await asLocalUser("POST", TICKET_PATH);
+    const { ticket } = await asLocalUser("POST", ticketPath("rpc"));
     return connectRpc(() => new WebSocket(`ws://127.0.0.1:${port}${socketPath(ticket)}`));
   };
 
@@ -289,15 +291,25 @@ export const makeBrowser = (cloud: Cloud, publicOrigin: string) => {
         },
       });
 
-    const openRpc = async (token: string) => {
-      const issued = await request("POST", TICKET_PATH, { token });
+    const getTicket = async (token: string, use: "rpc" | "media") => {
+      const issued = await request("POST", ticketPath(use), { token });
       if (issued.status !== 200) throw new Error(`No ticket: ${issued.status} ${issued.text}`);
-      const { ticket } = issued.json as { ticket: string };
+      return (issued.json as { ticket: string }).ticket;
+    };
+    const openRpc = async (token: string) => {
+      const ticket = await getTicket(token, "rpc");
       return connectRpc(() =>
         cloud.openSocket(host, socketPath(ticket, key.proof("GET", "/ws", ticket, origin))),
       );
     };
-    return { request, redeem, openRpc };
+    /** The socket that dictation streams its audio over. */
+    const openVoice = async (token: string) => {
+      const wsTicket = await getTicket(token, "media");
+      const dpop = key.proof("GET", SPEECH_STREAM_PATH, wsTicket, origin);
+      const query = new URLSearchParams({ wsTicket, dpop });
+      return cloud.openSocket(host, `${SPEECH_STREAM_PATH}?${query}`);
+    };
+    return { request, redeem, openRpc, openVoice };
   };
   return { key, dial };
 };

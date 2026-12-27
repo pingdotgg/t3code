@@ -829,6 +829,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     );
   });
 
+  /** The owner's too: on a machine someone else links next, they would pass for the new owner. */
+  const endCloudSessions = Effect.forEach(
+    [CabricodeActors.LINK_OWNER, CabricodeActors.ALL_GRANTEES],
+    environmentAuth.revokeCloudActor,
+    { discard: true },
+  ).pipe(Effect.catch(internalError("revoke-actor")));
+
   const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(function* (
     payload: RelayEnvironmentConfigRequest,
     options?: {
@@ -853,6 +860,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           },
         });
       }
+      const linkedUserId = yield* secrets.get(CLOUD_LINKED_USER_ID);
       // Only an explicit link replaces a revoked one: a clock-skew 401 can mark a live link revoked.
       if (options?.replaceRevokedLink === true) {
         const [revoked, previousUserId] = yield* Effect.all([
@@ -909,6 +917,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+      }
+      // A revoked link, or one the CLI cleared, never went through `unlink`.
+      if (
+        Option.isNone(linkedUserId) ||
+        bytesToString(linkedUserId.value) !== payload.cloudUserId
+      ) {
+        yield* endCloudSessions;
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
@@ -1579,9 +1594,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           ).pipe(Effect.ensuring(forgetAwarenessLink));
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
           // After the link is gone, so nobody can be let in again behind the sweep.
-          yield* environmentAuth
-            .revokeCloudActor(CabricodeActors.ALL_GRANTEES)
-            .pipe(Effect.catch(internalError("revoke-actor")));
+          yield* endCloudSessions;
           return {
             hostRequest,
             result: {

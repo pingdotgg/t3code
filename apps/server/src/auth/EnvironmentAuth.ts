@@ -31,7 +31,7 @@ import {
   EnvironmentAuthCredentialFailureReason,
   type EnvironmentAuthCredentialFailureReason as EnvironmentAuthCredentialFailureReasonType,
 } from "@t3tools/contracts/environmentHttp";
-import { CABRICODE_ACTOR_SUBJECT_PREFIX } from "@t3tools/contracts/cabricodeEnvironment";
+import { isCabriCodeGranteeSubject } from "@t3tools/contracts/cabricodeEnvironment";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Context from "effect/Context";
@@ -72,7 +72,7 @@ export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
 
 /** The link owner's sessions and links, or those of someone the owner's cloud gave access. */
 export const isCloudConnectSubject = (subject: string): boolean =>
-  subject === CLOUD_CONNECT_SUBJECT || subject.startsWith(CABRICODE_ACTOR_SUBJECT_PREFIX);
+  subject === CLOUD_CONNECT_SUBJECT || isCabriCodeGranteeSubject(subject);
 
 export interface IssuedPairingLink {
   readonly id: string;
@@ -595,6 +595,8 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeCloudActor: (input: {
       readonly subject: string;
       readonly match: "exact" | "prefix";
+      /** Leaves requests that nobody approved yet, which open nothing until someone does. */
+      readonly keepAwaitingApproval?: boolean;
     }) => Effect.Effect<
       { readonly revokedSessions: number; readonly revokedLinks: number },
       ServerAuthInternalError

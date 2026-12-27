@@ -1,10 +1,17 @@
-import { CREDENTIAL_URL, JWT, TOKEN_PREFIX } from "./telemetryScrub.ts";
+import { TOKEN_PREFIX } from "./telemetryScrub.ts";
 
 const REDACTED = "[redacted]";
 
 // Prose has no unbroken runs this long, and the patterns take quadratic time on them. Only these
 // characters do that, so a paragraph of Japanese, which has no spaces either, is left alone.
-const LONG_RUN = /[\w.+-]{2049,}/gu;
+// The lookbehind keeps a run that is just too short from being tried again at each character.
+const LONG_RUN = /(?<![\w.+-])[\w.+-]{513,}/gu;
+
+// Not telemetry's copies of these two, which take quadratic time on text made to slow them down.
+// The scheme is optional, so one longer than its bound still leaves no credentials behind.
+const CREDENTIAL_URL = /(?:\b[a-z][a-z0-9+.-]{0,30})?:\/\/[^\s/@]+@\S+/giu;
+// Tried once for each part between dots, and only where two more parts follow.
+const JWT = /(?<![\w-])(?=[\w-]+\.[\w-]+\.[\w-])([\w-]*?)eyJ[\w-]+\.[\w-]+\.[\w-]+/gu;
 
 // A block that was cut short is redacted to the end of the text.
 const PRIVATE_KEY =
@@ -57,7 +64,7 @@ export const sanitizeSharedText = (input: string): string =>
     .replaceAll(CREDENTIAL_URL, REDACTED)
     .replaceAll(TOKEN_PREFIX, REDACTED)
     .replaceAll(CABRICODE_TOKEN, REDACTED)
-    .replaceAll(JWT, REDACTED)
+    .replaceAll(JWT, `$1${REDACTED}`)
     .replaceAll(BEARER, `$1${REDACTED}`)
     .replaceAll(ENV_ASSIGNMENT, `$1${REDACTED}`)
     .replaceAll(SECRET_ASSIGNMENT, `$1${REDACTED}`)

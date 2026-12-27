@@ -117,6 +117,7 @@ export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.T
 export const RevokeUnspentBySubjectInput = Schema.Struct({
   subject: Schema.String,
   match: Schema.Literals(["exact", "prefix"]),
+  keepAwaitingApproval: Schema.optionalKey(Schema.Boolean),
   revokedAt: Schema.DateTimeUtcFromString,
 });
 export type RevokeUnspentBySubjectInput = typeof RevokeUnspentBySubjectInput.Type;
@@ -542,7 +543,7 @@ export const make = Effect.gen(function* () {
   const revokeUnspentBySubjectRows = SqlSchema.findAll({
     Request: RevokeUnspentBySubjectInput,
     Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ subject, match, revokedAt }) =>
+    execute: ({ subject, match, keepAwaitingApproval, revokedAt }) =>
       sql`
         -- Leaves connect_denied alone: the person lost access, nobody refused their device.
         UPDATE auth_pairing_links
@@ -552,6 +553,11 @@ export const make = Effect.gen(function* () {
           AND (
             subject = ${subject}
             OR (${match === "prefix" ? 1 : 0} = 1 AND substr(subject, 1, length(${subject})) = ${subject})
+          )
+          AND NOT (
+            ${keepAwaitingApproval === true ? 1 : 0} = 1
+            AND requires_connect_approval = 1
+            AND proof_key_thumbprint NOT IN (SELECT proof_key_thumbprint FROM auth_connect_devices)
           )
         RETURNING id AS "id"
       `,

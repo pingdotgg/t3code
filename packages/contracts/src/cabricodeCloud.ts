@@ -363,6 +363,7 @@ export type CabriCodeIssueStreamEvent = typeof CabriCodeIssueStreamEvent.Type;
 /** Of a whole create request, so of the content and everything sent beside it. */
 export const SHARED_THREAD_MAX_BYTES = 2 * 1024 * 1024;
 export const SHARED_THREAD_TITLE_MAX_LENGTH = 512;
+const SHARED_THREAD_ID_MAX_LENGTH = 191;
 
 /** `org`: every member of the org. `link`: whoever holds the secret link. */
 export const CabriCodeSharedThreadVisibility = Schema.Literals(["org", "link"]);
@@ -423,9 +424,16 @@ export const CabriCodeSharedThreadDetail = Schema.Struct({
 });
 export type CabriCodeSharedThreadDetail = typeof CabriCodeSharedThreadDetail.Type;
 
+/** The row outlives the content, so nothing in it may be large. Postgres refuses a NUL. */
+const isStorableId = [
+  Schema.isMaxLength(SHARED_THREAD_ID_MAX_LENGTH),
+  Schema.isPattern(/^[^\x00-\x1f\x7f]+$/),
+] as const;
+
 export const CabriCodeSharedThreadCreateInput = Schema.Struct({
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
+  /** Not checked against the org's machines: one that is not linked can share as well. */
+  environmentId: EnvironmentId.check(...isStorableId),
+  threadId: ThreadId.check(...isStorableId),
   title: SharedThreadTitle,
   projectTitle: SharedThreadTitle,
   visibility: CabriCodeSharedThreadVisibility,

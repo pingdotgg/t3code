@@ -19,6 +19,8 @@ export type CabriCodeGrantAccessLevel = typeof CabriCodeGrantAccessLevel.Type;
 
 /** The subject of a grantee's session on the machine is this followed by their cloud user id. */
 export const CABRICODE_ACTOR_SUBJECT_PREFIX = "cabricode-actor:";
+export const isCabriCodeGranteeSubject = (subject: string): boolean =>
+  subject.startsWith(CABRICODE_ACTOR_SUBJECT_PREFIX);
 
 // Revoking a grantee
 
@@ -40,6 +42,8 @@ export const RelayCloudRevokeActorProofPayload = Schema.Struct({
    * sessions the cloud gave the owner.
    */
   actorUserId: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Set when a machine reconnects, which is no reason to cancel devices awaiting approval. */
+  keepAwaitingApproval: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RelayCloudRevokeActorProofPayload = typeof RelayCloudRevokeActorProofPayload.Type;
 

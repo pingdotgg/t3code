@@ -545,7 +545,7 @@ it.effect("ends exactly the access a signed revocation names, once", () =>
   ),
 );
 
-it.effect("ends every grantee's access when the environment is unlinked", () =>
+it.effect("ends all access the cloud gave, the owner's too, when the environment is unlinked", () =>
   withService({ onHttpRequest: () => Effect.die("unused") }, ({ link, auth }) =>
     Effect.gen(function* () {
       yield* connectAs(link, auth, "owner-key", {});
@@ -553,10 +553,35 @@ it.effect("ends every grantee's access when the environment is unlinked", () =>
         actorUserId: "cloud-user-2",
         grantAccessLevel: "admin",
       });
+      assert.lengthOf(yield* activeSubjects(auth), 2);
       yield* link.unlink();
-      assert.deepEqual(yield* activeSubjects(auth), ["cloud-connect"]);
+      assert.deepEqual(yield* activeSubjects(auth), []);
     }),
   ),
+);
+
+it.effect(
+  "ends the old owner's access when someone else links a machine that was not unlinked",
+  () =>
+    withService({ onHttpRequest: () => Effect.die("unused") }, ({ link, auth, secrets }) =>
+      Effect.gen(function* () {
+        yield* connectAs(link, auth, "owner-key", {});
+        const linkTo = (cloudUserId: string) =>
+          link.applyRelayConfig({
+            relayUrl: "https://relay.test",
+            cloudUserId,
+            environmentCredential: "t3env_new_credential",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+            endpointRuntime: null,
+          });
+        yield* linkTo("cloud-user-1");
+        assert.deepEqual(yield* activeSubjects(auth), ["cloud-connect"]);
+        // As `t3 connect` leaves it when it clears the link.
+        yield* secrets.remove(CLOUD_LINKED_USER_ID);
+        yield* linkTo("cloud-user-2");
+        assert.deepEqual(yield* activeSubjects(auth), []);
+      }),
+    ),
 );
 
 it.effect("unlinks on startup and refuses to link when the policy turns Connect off", () =>

@@ -378,9 +378,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         );
         expect(yield* secondDevice.isClosed).toBe(false);
 
+        // A machine that reconnects ends sessions and unspent credentials, not a waiting request.
+        yield* secondDevice.mint(false);
+        const everyGrantee = { subject: "cabricode-actor:", match: "prefix" } as const;
         expect(
-          yield* serverAuth.revokeCloudActor({ subject: "cabricode-actor:", match: "prefix" }),
+          yield* serverAuth.revokeCloudActor({ ...everyGrantee, keepAwaitingApproval: true }),
         ).toEqual({ revokedSessions: 1, revokedLinks: 1 });
+        expect((yield* firstDevice.exchange(askedAgain, newKey).pipe(Effect.flip))._tag).toBe(
+          "ServerAuthConnectApprovalPendingError",
+        );
+        expect(yield* serverAuth.revokeCloudActor(everyGrantee)).toEqual({
+          revokedSessions: 0,
+          revokedLinks: 1,
+        });
         yield* Fiber.join(secondDevice.socket);
         expect(yield* ownerDevice.isClosed).toBe(false);
 

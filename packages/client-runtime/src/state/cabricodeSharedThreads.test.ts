@@ -174,7 +174,7 @@ describe("createSharedThreadSnapshot", () => {
   const input = {
     environmentId: EnvironmentId.make("env-1"),
     threadId: ThreadId.make("thread-1"),
-    title: `Use ghp_abcdefghijklmnop ${"x".repeat(600)}`,
+    title: `Use ghp_abcdefghijklmnop ${"x ".repeat(300)}`,
     projectTitle: "/home/jane/app",
     visibility: "link",
     expiresInDays: 7,
@@ -206,7 +206,7 @@ describe("createSharedThreadSnapshot", () => {
       expect(request?.headers.authorization).toBe("Bearer jwt-1");
       const body = request?.body._tag === "Uint8Array" ? request.body.body : new Uint8Array();
       const sent = JSON.parse(new TextDecoder().decode(body));
-      expect(sent.title).toBe(`Use [redacted] ${"x".repeat(600)}`.slice(0, 512));
+      expect(sent.title).toBe(`Use [redacted] ${"x ".repeat(300)}`.slice(0, 512));
       expect(sent.projectTitle).toBe("~/app");
     }),
   );

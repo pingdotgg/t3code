@@ -63,7 +63,11 @@ model.
   alone: `filesystem:read` would add every file the server's OS user can read. The host signs the
   person and level back to the cloud, which refuses the credential otherwise, because a host from
   before these sessions would have issued the owner's access. When a grant ends, the cloud's signed
-  `revoke-actor` request ends that person's sessions here, open sockets included. See
+  `revoke-actor` request ends that person's sessions here, open sockets included, so a new kind of
+  socket must race `SessionStore.awaitInvalidation`. `orchestration:read` was the owner's when most
+  RPCs were written: a read that reaches past this environment, or answers with the owner's own
+  accounts, needs an entry in `GRANTEE_REQUIRED_SCOPES`
+  ([RpcAuthorization](../../apps/server/src/auth/RpcAuthorization.ts)). See
   [TRD.md](../../TRD.md).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client

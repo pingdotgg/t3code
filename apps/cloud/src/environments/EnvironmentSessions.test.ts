@@ -106,6 +106,7 @@ describe("a machine that connects", () => {
       }),
     ]);
     expect(revokedOn(fresh.host)).toEqual([ALL_GRANTEES]);
+    expect(fresh.host.revocations[0]).toMatchObject({ keepAwaitingApproval: true });
     // Reconnecting is routine: it is on record only when it ended something.
     expect(await auditOf(fresh.machine)).toEqual([]);
     fresh.host.disconnect();
@@ -167,7 +168,28 @@ describe("the end of a grant", () => {
     host.onRevoke = { status: 404 };
     await owner.api("DELETE", await grant("user", guest.id));
     expect([...tunnel.pendingRevocations]).toEqual([]);
-    expect((await auditOf()).at(-1)).toMatchObject({ revoked: 0, delivered: true });
+    expect((await auditOf()).at(-1)).toMatchObject({
+      revoked: 0,
+      delivered: false,
+      unsupported: true,
+    });
+  });
+
+  it("while the machine is offline is told by name when it connects", async () => {
+    const away = makeMachine();
+    const linked = await cloud.link(owner, away);
+    const reply = await owner.api("POST", grantsPath(away), {
+      subjectType: "user",
+      subjectId: guest.id,
+      accessLevel: "connect",
+    });
+    await owner.api("DELETE", `${grantsPath(away)}/${reply.json.id}`);
+    for (const expected of [[ALL_GRANTEES, guest.id], [ALL_GRANTEES]]) {
+      const back = cloud.connectHost(away, linked.environmentCredential, linked.endpointRuntime!);
+      await vi.waitFor(() => expect(revokedOn(back)).toEqual(expected));
+      back.disconnect();
+      await back.closed;
+    }
   });
 
   it("reaches the machine even when the administrator hangs up and it does not answer", async () => {
@@ -213,6 +235,18 @@ describe("a change to a person", () => {
     expect(revokedOn(host)).toEqual([target.id]);
     // They had none here, which is nothing to tell the machine's org.
     expect(await auditOf()).toHaveLength(before);
+  });
+
+  it("who is signed out everywhere loses their sessions on their own machines too", async () => {
+    const target = await cloud.signUp("Sue");
+    const own = await onlineMachine(target);
+    own.host.onRevoke = { ended: 1 };
+    await root.api("POST", `/v1/admin/users/${target.id}/revoke-sessions`);
+    expect(revokedOn(own.host)).toEqual([ALL_GRANTEES, target.id]);
+    expect(await auditOf(own.machine)).toMatchObject([
+      { actorUserId: target.id, revoked: 1, delivered: true },
+    ]);
+    own.host.disconnect();
   });
 
   it.each(["removed", "banned"])(

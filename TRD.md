@@ -163,7 +163,9 @@ A snapshot is a cleaned copy a person chose to publish. Clients build it with `b
 
 - `POST /v1/orgs/:orgId/shared-threads` (`visibility: "org" | "link"`, `expiresInDays: 1 | 7 | 30 | null`; a link must expire), `GET /v1/orgs/:orgId/shared-threads` (metadata only, cursor pages), `DELETE /v1/orgs/:orgId/shared-threads/:snapshotId`. `CabriCodeSessionAuth` guards all three: a session JWT only, so an agent holding an API key or a `t3env_` machine credential cannot publish, list, or revoke conversations.
 - `GET /v1/shared-threads/:snapshotId`: `Authorization: Bearer` with an org member's session JWT, or with the link's `cabshare_` secret. Every refusal is the same `404`. A read through a link omits `orgId`, `environmentId`, and `threadId`.
-- The cloud accepts request bodies up to 1 MiB, and up to 2 MiB (`SHARED_THREAD_MAX_BYTES`) for creating a snapshot.
+- The cloud accepts request bodies up to 1 MiB, and up to 2 MiB (`SHARED_THREAD_MAX_BYTES`) for creating a snapshot. `environmentId` and `threadId` are at most 191 characters without control characters. A person may have 200 active snapshots and create 20 a minute; past either the answer is `400`. The cloud checks both before it cleans the text, and every cleaning pattern takes near-linear time.
+- `environmentId` is not checked against the org's linked machines, because a machine that is not linked can share too. It is a label, and grants nothing.
+- A link opens only while its creator could still make it, and only if they have been a member of the org without a break since they made it.
 
 ### 5. Admin API (`packages/contracts/src/cabricodeAdmin.ts`)
 
@@ -179,7 +181,7 @@ A snapshot is a cleaned copy a person chose to publish. Clients build it with `b
 
 ### 6. Cloud to host, and attribution (`packages/contracts/src/cabricodeEnvironment.ts`, Phase 3)
 
-- `POST /api/cabricode/cloud/revoke-actor` on `apps/server`: ends the sessions and unredeemed pairing links of the account the proof names, or of every grantee when it names nobody. Its only authorization is a proof signed by the pinned mint key (`typ: cabricode-cloud-revoke+jwt`, `scope: ["environment:revoke-actor"]`). Naming the link's owner ends the owner's `cloud-connect` sessions; a proof that names nobody never does. Devices paired without the cloud are never touched. The cloud today names grantees only.
+- `POST /api/cabricode/cloud/revoke-actor` on `apps/server`: ends the sessions and unredeemed pairing links of the account the proof names, or of every grantee when it names nobody. Its only authorization is a proof signed by the pinned mint key (`typ: cabricode-cloud-revoke+jwt`, `scope: ["environment:revoke-actor"]`). Naming the link's owner ends the owner's `cloud-connect` sessions, which the cloud asks for when a superadmin signs that person out everywhere; a proof that names nobody never does. With `keepAwaitingApproval`, sent only when a tunnel attaches, pairing links whose device still awaits approval stay. Devices paired without the cloud are never touched.
 - `cabricode.subscribeThreadAuthors` (WebSocket RPC, `orchestration:read`): a snapshot of who sent each message of a thread, then one event per new message. Offered only where the environment has the `cabricodeThreadAuthors` capability.
 
 ## Data model
@@ -232,7 +234,12 @@ Every org-owned root table carries `org_id` from day 1. Instance-wide or pre-org
 
 - The host accepts three shapes of mint request and rejects every other: no `actorUserId`, or the owner's own, without a level (the owner); and someone else's `actorUserId` with a level (a grantee).
 - The cloud signs the grantee and level into the mint request, and the host signs both back. The cloud refuses to hand out a credential whose response lacks them or differs, because a host from before Phase 3 ignores the request's fields and answers with an owner-level credential.
-- When a grant ends, the cloud sends the host a signed `revoke-actor`. A host that was offline would miss it, so the cloud also sends the form that covers every grantee each time the machine's tunnel attaches; whoever still has a grant connects again.
+- When a grant ends, the cloud sends the host a signed `revoke-actor`. A host that was offline would miss it, so the cloud also sends the form that covers every grantee each time the machine's tunnel attaches; whoever still has a grant connects again. Visitors get through a new tunnel only once the host answered that request, or after 3 seconds without an answer. Requests by name that a host missed are kept in memory and sent as well, because the form for everyone spares devices awaiting approval.
+- A host that answers `404` is too old for the route. The audit log then says `delivered: false, unsupported: true`, and the cloud does not ask again on that tunnel.
+- `POST /v1/admin/users/:userId/revoke-sessions` ends the person's sessions as a grantee on every machine, and their own `cloud-connect` sessions on the machines they own. Tunnels stay up. A machine that is offline hears it when it connects, unless `apps/cloud` restarted in between; those sessions end within 1 hour.
+- Unlinking a machine ends every session and credential the cloud gave on it, the owner's included, and so does linking it to another account.
+- A grantee cannot read threads of environments linked to the shared one (`peerLinks.*Thread*`), whatever their level: the linked environment sees this one's credential and never evaluates their grant. Looking up repositories with the owner's account, listing the folders agents ran in, and listing where a thread can move take `orchestration:operate` from a grantee.
+- Known limit: when the owner requires approval for new devices, an approval belongs to the browser's key, not to the account. A second account in an approved browser skips the prompt, but still needs a grant of its own and gets no more than its level. `auth_connect_devices` is upstream's table with the key as its primary key, so changing this needs a change to upstream's migrations.
 - The proofs carry the grantee's display name and never their email address.
 
 ### Session model per client
@@ -354,6 +361,9 @@ Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 - `2026-12-27` — `operate` allows working on the machine (turns, terminals, files, previews, source control) and `admin` adds its settings, providers, maintenance, and diagnostics, but neither any `access:*` or `relay:*` scope — those would let a grantee outlive the grant or change the owner's link — rejected giving `admin` everything the owner has.
 - `2026-12-27` — The host signs the grantee and access level back, and the cloud fails closed without them — an old host would otherwise hand a grantee the owner's access — rejected trusting a version number or capability flag, which the host does not sign for this credential.
 - `2026-12-27` — End a grantee's access with `POST /api/cabricode/cloud/revoke-actor`, repeated for all grantees when the tunnel attaches — the host's sessions outlive the grant and an offline host misses the first call — rejected waiting out the session's lifetime and dropping the tunnel for everyone.
+- `2026-12-27` — "Revoke sessions" also ends the person's sessions on their own online machines — a superadmin uses it for a stolen laptop, which would otherwise keep the owner's access for up to 1 hour — rejected closing the machines' tunnels, which cuts off everyone else.
+- `2026-12-27` — Visitors wait for a new tunnel's first `revoke-actor` to settle, for at most 3 seconds — a session that ended while the host was offline must not work again for a moment — rejected waiting for success without a limit, which would shut the owner out of a host that cannot answer.
+- `2026-12-27` — No grant reaches environments linked to the shared machine — the owner shared one machine, and the other cannot tell who asks — rejected documenting it as part of a grant.
 - `2026-12-27` — Attribution lives in a private `<stateDir>/cabricode-attribution.sqlite`, streamed by `cabricode.subscribeThreadAuthors` — `statev2.sqlite` and `orchestration-v2/` stay pure upstream — rejected author columns on upstream's messages and events.
 
 ## Open questions

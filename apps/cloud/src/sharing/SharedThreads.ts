@@ -31,6 +31,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,12 +44,13 @@ import * as IdentityProvider from "../auth/IdentityProvider.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as IssueAccess from "../issues/IssueAccess.ts";
-import { user } from "../persistence/auth-schema.ts";
+import { member, user } from "../persistence/auth-schema.ts";
 import { decodeCursor, encodeCursor, InstantCursor, Uuid } from "../persistence/paging.ts";
 import { sharedThreadSnapshots } from "../persistence/schema.ts";
 
 const LINK_TOKEN_PREFIX = "cabshare_";
 const MAX_ACTIVE_PER_CREATOR = 200;
+const MAX_CREATES_PER_MINUTE = 20;
 const DEFAULT_PAGE_SIZE = 50;
 
 type OrgError = CabriCodeNotFoundError | CloudDb.CloudDbError;
@@ -123,6 +125,14 @@ const toSummary = (row: Metadata): CabriCodeSharedThreadSummary => ({
   expiresAt: row.expiresAt?.toISOString() ?? null,
   revokedAt: row.revokedAt?.toISOString() ?? null,
 });
+
+const hasRoom = async (db: CloudDb.CloudDatabase, userId: string) => {
+  const [active] = await db
+    .select({ total: count() })
+    .from(sharedThreadSnapshots)
+    .where(and(eq(sharedThreadSnapshots.createdByUserId, userId), isActive));
+  return active!.total < MAX_ACTIVE_PER_CREATOR;
+};
 
 /** The active ones that match, newest first. */
 export const listActive = Effect.fn("SharedThreads.listActive")(function* (
@@ -216,6 +226,28 @@ export const layer = Layer.effect(
     const { webOrigins, publicOrigin } = yield* CloudConfig.CloudConfig;
     const readerBase = `${webOrigins[0] ?? publicOrigin}/shared`;
 
+    // shortcut: held in memory, so the limit is for each cloud process; move it to the database
+    // before running a second one.
+    const creates = new Map<string, number>();
+    let minute = 0;
+    /** Cleaning takes the whole process, so one person may not ask for it without end. */
+    const countCreate = Effect.fnUntraced(function* (userId: string) {
+      const now = Math.floor((yield* Clock.currentTimeMillis) / 60_000);
+      if (now !== minute) creates.clear();
+      minute = now;
+      const total = (creates.get(userId) ?? 0) + 1;
+      creates.set(userId, total);
+      if (total > MAX_CREATES_PER_MINUTE) {
+        return yield* new CabriCodeValidationError({
+          detail: "You are sharing conversations too quickly. Try again in a minute.",
+        });
+      }
+    });
+    const noRoom = () =>
+      new CabriCodeValidationError({
+        detail: `You can share ${MAX_ACTIVE_PER_CREATOR} conversations at a time. Revoke one first.`,
+      });
+
     /** Whether the header opens it: a member's session, or the secret of a link still vouched for. */
     const opens = Effect.fnUntraced(function* (row: Metadata, authorization: string | undefined) {
       const credential = /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1];
@@ -237,7 +269,15 @@ export const layer = Layer.effect(
         row.orgId,
         "write",
       );
-      return true;
+      // Nor does it come back with a creator who left and joined again.
+      const { createdByUserId, orgId } = row;
+      const [membership] = yield* db.run("find-link-creator", (tx) =>
+        tx
+          .select({ since: member.createdAt })
+          .from(member)
+          .where(and(eq(member.userId, createdByUserId), eq(member.organizationId, orgId))),
+      );
+      return membership !== undefined && row.createdAt >= membership.since;
     });
 
     return SharedThreads.of({
@@ -246,6 +286,11 @@ export const layer = Layer.effect(
         yield* access.requireOrg(caller, orgId, "write");
         if (visibility === "link" && expiresInDays === null) {
           return yield* new CabriCodeValidationError({ detail: "A shared link must expire." });
+        }
+        yield* countCreate(caller.userId);
+        // Before cleaning, which is the expensive part. The transaction below decides.
+        if (!(yield* db.run("count-shared-threads", (tx) => hasRoom(tx, caller.userId)))) {
+          return yield* noRoom();
         }
         const content = cleanContent(input.content);
         // Again after cleaning, which can make text longer.
@@ -263,11 +308,7 @@ export const layer = Layer.effect(
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtextextended(${caller.userId}, 5))`,
           );
-          const [active] = await tx
-            .select({ total: count() })
-            .from(sharedThreadSnapshots)
-            .where(and(eq(sharedThreadSnapshots.createdByUserId, caller.userId), isActive));
-          if (active!.total >= MAX_ACTIVE_PER_CREATOR) return null;
+          if (!(await hasRoom(tx, caller.userId))) return null;
           const [inserted] = await tx
             .insert(sharedThreadSnapshots)
             .values({
@@ -296,11 +337,7 @@ export const layer = Layer.effect(
           });
           return snapshot;
         });
-        if (created === null) {
-          return yield* new CabriCodeValidationError({
-            detail: `You can share ${MAX_ACTIVE_PER_CREATOR} conversations at a time. Revoke one first.`,
-          });
-        }
+        if (created === null) return yield* noRoom();
         return {
           snapshot: created,
           url: `${readerBase}/${created.id}${token === null ? "" : `#${token}`}`,

@@ -73,7 +73,12 @@ describe("cabricodeActors", () => {
   });
 
   it("revokes the owner only when the proof names them", () => {
-    expect(revocationTarget({ sub })).toEqual({ subject: "cabricode-actor:", match: "prefix" });
+    const everyGrantee = { subject: "cabricode-actor:", match: "prefix" };
+    expect(revocationTarget({ sub })).toEqual(everyGrantee);
+    expect(revocationTarget({ sub, keepAwaitingApproval: true })).toEqual({
+      ...everyGrantee,
+      keepAwaitingApproval: true,
+    });
     expect(revocationTarget({ sub, actorUserId: sub })).toEqual({
       subject: "cloud-connect",
       match: "exact",

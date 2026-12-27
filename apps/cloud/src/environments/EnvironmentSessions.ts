@@ -18,7 +18,7 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import { environmentLinks } from "../persistence/schema.ts";
-import { ALL_GRANTEES, type Tunnel } from "../tunnel/Tunnel.ts";
+import { ALL_GRANTEES, RECONNECTED, type Tunnel } from "../tunnel/Tunnel.ts";
 import * as TunnelRegistry from "../tunnel/TunnelRegistry.ts";
 import { diagnoseEndpointFailure } from "./endpointFailure.ts";
 import { managedEndpoint } from "./TunnelAllocations.ts";
@@ -39,6 +39,11 @@ export const sessionHostColumns = {
   endpointKey: environmentLinks.endpointKey,
   ownerUserId: environmentLinks.ownerUserId,
 };
+
+/** The machine runs a version without the route. Older ones never had grantees, a downgraded one may. */
+const UNSUPPORTED = "unsupported";
+type Outcome = number | typeof UNSUPPORTED | null;
+const endedSome = (outcome: Outcome) => typeof outcome === "number" && outcome > 0;
 
 interface EndedBy {
   readonly endedByUserId: string;
@@ -67,9 +72,14 @@ export class EnvironmentSessions extends Context.Service<
         readonly actorUserId?: string;
       },
     ) => Effect.Effect<void>;
-    /** On every machine that is online now, in one org or in all. */
+    /** On every machine, in one org or in all. Those that are offline hear it when they connect. */
     readonly endActorSessionsEverywhere: (
-      input: EndedBy & { readonly actorUserId: string; readonly orgId?: string },
+      input: EndedBy & {
+        readonly actorUserId: string;
+        readonly orgId?: string;
+        /** Also on the machines they own, where it ends the sessions the cloud gave them. */
+        readonly ownMachines?: boolean;
+      },
     ) => Effect.Effect<void, CloudDb.CloudDbError>;
     /** Sends what the machine has not confirmed yet. */
     readonly retryPending: (host: SessionHost, tunnel: Tunnel) => Effect.Effect<void>;
@@ -85,6 +95,14 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const httpClient = yield* HttpClient.HttpClient;
     const tunnels = yield* TunnelRegistry.TunnelRegistry;
+
+    /**
+     * What machines missed while they were offline, by endpoint key. The sweep on connecting ends
+     * sessions, but not a request that awaits approval, which this does.
+     * shortcut: held in memory, so a restart forgets it; such a request lasts 10 minutes, and
+     * storing it takes a table.
+     */
+    const missed = new Map<string, Set<string>>();
 
     /** How many sessions and pairing links ended, or null when the machine did not confirm. */
     const ask = Effect.fn("EnvironmentSessions.ask")(function* (host: SessionHost, actor: string) {
@@ -105,7 +123,11 @@ export const layer = Layer.effect(
             environmentId: host.environmentId as RelayCloudRevokeActorProofPayload["environmentId"],
             nonce: yield* uuid,
             scope: ["environment:revoke-actor"],
-            ...(actor === ALL_GRANTEES ? {} : { actorUserId: actor }),
+            ...(actor === RECONNECTED
+              ? { keepAwaitingApproval: true }
+              : actor === ALL_GRANTEES
+                ? {}
+                : { actorUserId: actor }),
           } satisfies RelayCloudRevokeActorProofPayload,
         })
         .pipe(Effect.orDie);
@@ -114,9 +136,11 @@ export const layer = Layer.effect(
       }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       return yield* client.connect.cabricodeRevokeActor({ payload: { proof } }).pipe(
         Effect.map(({ revokedSessions, revokedLinks }) => revokedSessions + revokedLinks),
-        // A host without the route is too old to have been given a grantee's credential.
+        // Asking a host without the route again would not help.
         Effect.catch((cause) =>
-          Effect.succeed(diagnoseEndpointFailure(cause).endpointStatus === 404 ? 0 : null),
+          Effect.succeed<Outcome>(
+            diagnoseEndpointFailure(cause).endpointStatus === 404 ? UNSUPPORTED : null,
+          ),
         ),
         Effect.timeoutOrElse({
           duration: REVOKE_TIMEOUT,
@@ -126,7 +150,7 @@ export const layer = Layer.effect(
     });
 
     /** Never fails: the access has ended already, and the caller still has tunnels to close. */
-    const record = (host: SessionHost, actor: string, revoked: number | null, by: EndedBy | null) =>
+    const record = (host: SessionHost, actor: string, outcome: Outcome, by: EndedBy | null) =>
       db
         .run("audit-revoked-sessions", (tx) =>
           recordAudit(tx, {
@@ -136,20 +160,28 @@ export const layer = Layer.effect(
             targetType: "environment",
             targetId: host.environmentId,
             metadata: {
-              actorUserId: actor === ALL_GRANTEES ? null : actor,
-              revoked: revoked ?? 0,
-              delivered: revoked !== null,
+              actorUserId: actor === ALL_GRANTEES || actor === RECONNECTED ? null : actor,
+              revoked: typeof outcome === "number" ? outcome : 0,
+              delivered: typeof outcome === "number",
+              ...(outcome === UNSUPPORTED && { unsupported: true }),
             },
             headers: by?.headers,
           }),
         )
         .pipe(Effect.catch((error) => Effect.logError("Audit entry was not written", error)));
 
+    /** On the tunnel that is up by now, or for the one that attaches later. */
+    const queue = ({ endpointKey }: SessionHost, actor: string) => {
+      const pending =
+        tunnels.get(endpointKey)?.pendingRevocations ?? missed.get(endpointKey) ?? new Set();
+      pending.add(actor);
+      if (tunnels.get(endpointKey) === undefined) missed.set(endpointKey, pending);
+    };
+
     const askOrQueue = Effect.fnUntraced(function* (host: SessionHost, actor: string) {
-      const revoked = yield* ask(host, actor);
-      // On the tunnel that is up by now. One that attaches later ends every grantee's sessions.
-      if (revoked === null) tunnels.get(host.endpointKey)?.pendingRevocations.add(actor);
-      return revoked;
+      const outcome = yield* ask(host, actor);
+      if (outcome === null) queue(host, actor);
+      return outcome;
     });
 
     return EnvironmentSessions.of({
@@ -159,13 +191,13 @@ export const layer = Layer.effect(
             hosts,
             (host) =>
               askOrQueue(host, actorUserId).pipe(
-                Effect.flatMap((revoked) => record(host, actorUserId, revoked, by)),
+                Effect.flatMap((outcome) => record(host, actorUserId, outcome, by)),
               ),
             { concurrency: MAX_CONCURRENT_MACHINES, discard: true },
           ),
       ),
       endActorSessionsEverywhere: Effect.fn("EnvironmentSessions.endActorSessionsEverywhere")(
-        function* ({ actorUserId, orgId, ...by }) {
+        function* ({ actorUserId, orgId, ownMachines = false, ...by }) {
           const linked = yield* db.run("list-session-hosts", (tx) =>
             tx
               .select(sessionHostColumns)
@@ -174,18 +206,22 @@ export const layer = Layer.effect(
                 and(
                   isNull(environmentLinks.revokedAt),
                   // Its owner is never a grantee.
-                  ne(environmentLinks.ownerUserId, actorUserId),
+                  ownMachines ? undefined : ne(environmentLinks.ownerUserId, actorUserId),
                   orgId === undefined ? undefined : eq(environmentLinks.orgId, orgId),
                 ),
               ),
           );
+          const isOnline = ({ endpointKey }: SessionHost) => tunnels.get(endpointKey) !== undefined;
+          for (const host of linked) if (!isOnline(host)) queue(host, actorUserId);
           yield* Effect.forEach(
-            linked.filter(({ endpointKey }) => tunnels.get(endpointKey) !== undefined),
+            linked.filter(isOnline),
             (host) =>
               askOrQueue(host, actorUserId).pipe(
                 // Most of these machines, and their orgs' logs, never knew this person.
-                Effect.flatMap((revoked) =>
-                  revoked ? record(host, actorUserId, revoked, by) : Effect.void,
+                Effect.flatMap((outcome) =>
+                  host.ownerUserId === actorUserId || endedSome(outcome)
+                    ? record(host, actorUserId, outcome, by)
+                    : Effect.void,
                 ),
               ),
             { concurrency: MAX_CONCURRENT_MACHINES, discard: true },
@@ -194,15 +230,16 @@ export const layer = Layer.effect(
       ),
       retryPending: Effect.fn("EnvironmentSessions.retryPending")(function* (host, tunnel) {
         const { pendingRevocations: pending } = tunnel;
-        const actors = pending.has(ALL_GRANTEES) ? [ALL_GRANTEES] : [...pending];
+        const actors = new Set([...pending, ...(missed.get(host.endpointKey) ?? [])]);
+        missed.delete(host.endpointKey);
         // Before asking: one added meanwhile may be about a session the machine issued since.
         pending.clear();
         yield* Effect.forEach(
           actors,
           (actor) =>
             askOrQueue(host, actor).pipe(
-              Effect.flatMap((revoked) =>
-                revoked ? record(host, actor, revoked, null) : Effect.void,
+              Effect.flatMap((outcome) =>
+                endedSome(outcome) ? record(host, actor, outcome, null) : Effect.void,
               ),
             ),
           { concurrency: MAX_CONCURRENT_MACHINES, discard: true },

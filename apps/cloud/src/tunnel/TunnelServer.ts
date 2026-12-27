@@ -144,6 +144,8 @@ export const layer = Layer.effect(
       while (socket.readyState === socket.OPEN) {
         tunnel.send({ type: "ping" });
         yield* sessions.retryPending(link, tunnel);
+        // After the first answer, or its timeout: a machine that never confirms stays reachable.
+        tunnel.admitVisitors();
         yield* Effect.sleep(HEARTBEAT);
         if (!tunnel.checkAlive()) return tunnel.terminate();
         // Bans, suspensions and removed memberships end a tunnel here.

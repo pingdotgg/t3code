@@ -1092,7 +1092,11 @@ export const layer = Layer.effect(
           return undefined;
         });
         yield* streams.closeStreamsOf(userId);
-        yield* sessions.endActorSessionsEverywhere({ actorUserId: userId, ...by(caller) });
+        yield* sessions.endActorSessionsEverywhere({
+          actorUserId: userId,
+          ownMachines: true,
+          ...by(caller),
+        });
       }, EnvironmentSessions.finishAfterHangup),
 
       listEnvironments: Effect.fn("AdminService.listEnvironments")(function* (caller, query) {

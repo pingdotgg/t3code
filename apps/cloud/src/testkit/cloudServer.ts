@@ -177,6 +177,8 @@ export type Machine = ReturnType<typeof makeMachine>;
 /** Far longer than any frame takes, so a missing one fails its test by name. */
 const FRAME_TIMEOUT_MS = 5_000;
 
+type RevokeAnswer = { readonly ended: number } | { readonly status: number } | "silence";
+
 /** The machine's end of a tunnel. Tests read and write its frames themselves. */
 export class HostConnection {
   /** The HTTP status of a refused handshake, or the close code. */
@@ -185,9 +187,9 @@ export class HostConnection {
   readonly revocations: Array<RelayCloudRevokeActorProofPayload> = [];
   /**
    * How it answers those, which no test reads as frames: a number of sessions it ended, an HTTP
-   * status, or not at all.
+   * status, or not at all. A promise answers once it settles.
    */
-  onRevoke: { readonly ended: number } | { readonly status: number } | "silence" = { ended: 0 };
+  onRevoke: RevokeAnswer | Promise<RevokeAnswer> = { ended: 0 };
   readonly #revokeStreams = new Set<number>();
   readonly #socket: WebSocket;
   readonly #frames: Array<CabriCodeTunnelFrame> = [];
@@ -221,16 +223,20 @@ export class HostConnection {
     const { streamId } = frame;
     if (frame.type === "http.chunk") {
       this.revocations.push(decodeJwt(JSON.parse(Buffer.from(frame.data).toString()).proof));
-    } else if (frame.type === "http.end" && this.onRevoke !== "silence") {
-      if ("status" in this.onRevoke) {
-        this.send({ type: "http.response", streamId, status: this.onRevoke.status, headers: [] });
-        this.send({ type: "http.end", streamId });
-      } else {
-        const body = { ok: true, revokedSessions: this.onRevoke.ended, revokedLinks: 0 };
-        this.respond(streamId, JSON.stringify(body), [["content-type", "application/json"]]);
-      }
-    }
+    } else if (frame.type === "http.end") void this.#answerRevocation(streamId);
     return true;
+  }
+
+  async #answerRevocation(streamId: number): Promise<void> {
+    const answer = await this.onRevoke;
+    if (answer === "silence") return;
+    if ("status" in answer) {
+      this.send({ type: "http.response", streamId, status: answer.status, headers: [] });
+      this.send({ type: "http.end", streamId });
+      return;
+    }
+    const body = { ok: true, revokedSessions: answer.ended, revokedLinks: 0 };
+    this.respond(streamId, JSON.stringify(body), [["content-type", "application/json"]]);
   }
 
   send(frame: CabriCodeTunnelFrame): void {
