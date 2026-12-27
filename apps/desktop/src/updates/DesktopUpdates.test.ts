@@ -20,7 +20,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+import { flushCallbacks, makeHarness, type UpdatesHarnessOptions } from "./updatesTestHarness.ts";
 
 const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
 
@@ -50,9 +50,9 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
+  it.effect("updates dpkg-owned Linux installs but leaves repackaged copies off", () =>
     Effect.gen(function* () {
-      const linuxState = (packageType: string | undefined) =>
+      const linuxState = (options: UpdatesHarnessOptions) =>
         Effect.scoped(
           Effect.gen(function* () {
             const updates = yield* DesktopUpdates.DesktopUpdates;
@@ -63,13 +63,27 @@ describe("DesktopUpdates", () => {
               canInstallUpdates: yield* Ref.get(desktopState.canInstallUpdates),
             };
           }),
-        ).pipe(Effect.provide(makeHarness({ platform: "linux", packageType }).layer));
+        ).pipe(Effect.provide(makeHarness({ platform: "linux", ...options }).layer));
 
-      const deb = yield* linuxState("deb\n");
+      const listed = yield* linuxState({
+        packageType: "deb\n",
+        dpkgFileList: "/usr/share/doc/t3code\n/opt/T3 Code/t3code\n",
+      });
+      assert.equal(listed.state.status, "idle");
+      assert.isTrue(listed.canInstallUpdates);
+
+      const deb = yield* linuxState({ packageType: "deb\n", dpkgSearchFinds: true });
       assert.equal(deb.state.status, "idle");
       assert.isTrue(deb.canInstallUpdates);
 
-      const unmarked = yield* linuxState(undefined);
+      const repackaged = yield* linuxState({
+        packageType: "deb\n",
+        dpkgFileList: "/opt/T3 Code (Nightly)/t3code\n",
+      });
+      assert.equal(repackaged.state.status, "disabled");
+      assert.isFalse(repackaged.canInstallUpdates);
+
+      const unmarked = yield* linuxState({ dpkgSearchFinds: true });
       assert.equal(unmarked.state.status, "disabled");
       assert.isFalse(unmarked.canInstallUpdates);
     }),
@@ -850,7 +864,7 @@ describe("DesktopUpdates", () => {
   // regression: #20103 Squirrel.Mac renamed the app on a channel switch and could not relaunch it
   it.effect("keeps the installed macOS app name when installing an update", () => {
     const harness = makeHarness();
-    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/com.t3tools.t3code.ShipIt/ShipItState.plist`;
+    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/com.akcode.desktop.ShipIt/ShipItState.plist`;
     const staged = {
       targetBundleURL: "file:///Applications/T3%20Code%20(Nightly).app/",
       launchAfterInstallation: false,

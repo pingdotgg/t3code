@@ -546,6 +546,12 @@ const migrationEntries = [
   [191, "ScheduledTaskWatchGate", () => import("./Migrations/191_ScheduledTaskWatchGate.ts")],
   [192, "Swarms", () => import("./Migrations/192_Swarms.ts")],
   [193, "IssueAutoFix", () => import("./Migrations/193_IssueAutoFix.ts")],
+  [
+    194,
+    "SharedSessionSubagentIndexes",
+    () => import("./Migrations/194_SharedSessionSubagentIndexes.ts"),
+  ],
+  [195, "LaunchNotices", () => import("./Migrations/195_LaunchNotices.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
