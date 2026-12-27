@@ -35,6 +35,11 @@ describe("appendTerminalOutput", () => {
     ["right-aligned status", "test\u001b[8Gok\u001b[2Cend", "test   ok  end"],
     ["spinner cleared at the end", "⠋ working\r\u001b[K", ""],
     ["spinner that backs up", "10%\b\b\b20%\b\b\b30%", "30%"],
+    ["wide text padded over a longer line", "downloading\r下载完成   \n", "下载完成   \n"],
+    ["shorter line over wide text", "下载完成\rdone    ", "done    "],
+    ["wide spinner that backs up", "a 完\b\b了\b\b\u001b[Kok", "a ok"],
+    ["wide character cut in half", "下载\rx\n载入\u001b[3D\u001b[K", "x 载\n "],
+    ["accent on redrawn text", "cafes\rcafe\u0301", "cafe\u0301s"],
     ["CRLF", "one\r\ntwo\r\n", "one\ntwo\n"],
     [
       "title, link and mode sequences",
