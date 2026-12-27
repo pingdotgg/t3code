@@ -55,6 +55,9 @@
     ["port"],
     "). Pokud ho přes SSH spustila aplikace T3 Code na jiném počítači, bude ho spouštět znovu: odeberte nebo odpojte tam toto prostředí SSH, nebo tu aplikaci ukončete. Pak zastavte server a znovu otevřete T3 Code. Můžete také nastavit samostatný T3CODE_HOME a spárovat se s běžícím serverem."
   ],
+  "98f22d2462790e6b": "Vypnout místní prostředí?",
+  "d477df43f982cd14": "Služba na pozadí už běží, takže T3 Code nemůže spustit vlastní server. Služba poběží dál a připojit se k ní můžete v části Nastavení → Prostředí.",
+  "ef38662af2745542": "Vypnout a otevřít",
   "8d0e24a49eef1cd1": "Zkontrolujte vývojový server a zkuste to znovu.",
   "84da4a267b180590": "Sestavte webovou aplikaci do této složky. Jakmile se objeví index.html, okno se načte znovu.",
   "248cca9d2ff58753": "Vlastní frontend není dostupný",
@@ -134,6 +137,7 @@
   "ed6261c81e85b1be": "Skrýt ostatní",
   "683ee862a8f20cb3": "Zobrazit vše",
   "3b81d07d6c446645": ["Ukončit ", ["appName"]],
+  "e7526290d42a763c": ["Otevřít ", ["appName"]],
   "0d91c5bf1f88e860": "Soubor",
   "3d4f5cfdfbc1ee83": "Zavřít vývojářské nástroje",
   "2fc9e196cf9b50a6": "Zavřít okno",
