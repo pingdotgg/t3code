@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3uikit
 
 import android.content.Context
 import android.graphics.Color
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.FrameLayout
 import androidx.annotation.OptIn
@@ -13,7 +14,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -22,6 +26,7 @@ import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import com.margelo.nitroui.runtime.R
 
 class HybridVideoPlayerView
 private constructor(
@@ -81,11 +86,7 @@ private constructor(
 @OptIn(UnstableApi::class)
 private class VideoPlayerHostView(context: Context) : FrameLayout(context), Player.Listener {
   private val playerView =
-    PlayerView(context).apply {
-      setShowPreviousButton(false)
-      setShowNextButton(false)
-      controllerShowTimeoutMs = CONTROLS_TIMEOUT_MS
-    }
+    LayoutInflater.from(context).inflate(R.layout.t3_video_player, this, false) as PlayerView
   private var player: ExoPlayer? = null
   private var attached = false
   private var url = ""
@@ -153,7 +154,12 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
 
   private fun open() {
     if (player != null || url.isBlank()) return
-    val next = ExoPlayer.Builder(context).build()
+    // VideoView followed a redirect from http to https; Media3 refuses one unless told to.
+    val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+    val next =
+      ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        .build()
     player = next
     reportedReady = false
     applyAudio(next)
@@ -225,8 +231,6 @@ private class VideoPlayerHostView(context: Context) : FrameLayout(context), Play
   }
 
   private companion object {
-    /** MediaController's, which this replaced. */
-    const val CONTROLS_TIMEOUT_MS = 3_000
     val MOVIE_AUDIO: AudioAttributes =
       AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)

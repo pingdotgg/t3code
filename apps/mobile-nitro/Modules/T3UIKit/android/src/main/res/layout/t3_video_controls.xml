@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Media3's own layout drops the seek buttons, the times and the scrubber's thumb in a frame up to
+  148dp tall, and a message's only video can be 48dp. This bar keeps them all at any height: it has
+  none of the views (exo_center_controls, exo_bottom_bar) that Media3 sizes that cutoff from.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:app="http://schemas.android.com/apk/res-auto"
+  android:layout_width="match_parent"
+  android:layout_height="wrap_content"
+  android:layout_gravity="bottom"
+  android:background="#99000000"
+  android:layoutDirection="ltr"
+  android:orientation="vertical">
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="32dp"
+    android:gravity="center"
+    android:orientation="horizontal">
+
+    <ImageButton
+      android:id="@id/exo_rew"
+      android:layout_width="48dp"
+      android:layout_height="match_parent"
+      android:background="?android:attr/selectableItemBackgroundBorderless"
+      android:contentDescription="@string/exo_controls_rewind_description"
+      android:padding="4dp"
+      android:scaleType="fitCenter" />
+
+    <ImageButton
+      android:id="@id/exo_play_pause"
+      android:layout_width="48dp"
+      android:layout_height="match_parent"
+      android:background="?android:attr/selectableItemBackgroundBorderless"
+      android:contentDescription="@string/exo_controls_play_description"
+      android:padding="4dp"
+      android:scaleType="fitCenter" />
+
+    <ImageButton
+      android:id="@id/exo_ffwd"
+      android:layout_width="48dp"
+      android:layout_height="match_parent"
+      android:background="?android:attr/selectableItemBackgroundBorderless"
+      android:contentDescription="@string/exo_controls_fastforward_description"
+      android:padding="4dp"
+      android:scaleType="fitCenter" />
+  </LinearLayout>
+
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="24dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <TextView
+      android:id="@id/exo_position"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:includeFontPadding="false"
+      android:paddingLeft="8dp"
+      android:paddingRight="4dp"
+      android:textColor="#FFFFFFFF"
+      android:textSize="12sp" />
+
+    <androidx.media3.ui.DefaultTimeBar
+      android:id="@id/exo_progress"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="1"
+      app:touch_target_height="24dp" />
+
+    <TextView
+      android:id="@id/exo_duration"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:includeFontPadding="false"
+      android:paddingLeft="4dp"
+      android:paddingRight="8dp"
+      android:textColor="#FFFFFFFF"
+      android:textSize="12sp" />
+  </LinearLayout>
+</LinearLayout>
