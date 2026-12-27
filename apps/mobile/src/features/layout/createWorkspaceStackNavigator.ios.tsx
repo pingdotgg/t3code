@@ -309,6 +309,9 @@ function WorkspaceColumns(
   };
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
+  // After an edge swipe, UIKit prefers the sidebar docked and shows it on a later layout change. The
+  // split only applies our mode again when a mode prop changes, so repeat it as the portrait one.
+  const [repeatsDisplayMode, setRepeatsDisplayMode] = useState(false);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
@@ -358,6 +361,15 @@ function WorkspaceColumns(
   const primary = props.descriptors[props.primary.key];
   if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
+  const preferredDisplayMode = sidebarByOrientation
+    ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
+    : sidebarDisplayMode(
+        // UIKit applies the mode as a collapsed split expands, before the new width reaches
+        // JS, so a collapsed split already carries the sidebar the expanded one will show.
+        (layout.usesSplitView ? panes.primarySidebarVisible : panes.primarySidebarWhenExpanded) ||
+          (!layout.usesSplitView && !activeDetailKey),
+        layout.variant === "medium",
+      );
   return (
     <Split.Host
       ref={hostRef}
@@ -367,7 +379,11 @@ function WorkspaceColumns(
       }
       portraitPreferredSplitBehavior={sidebarByOrientation ? "overlay" : undefined}
       portraitPreferredDisplayMode={
-        sidebarByOrientation ? sidebarDisplayMode(sidebarByOrientation.portrait, true) : undefined
+        sidebarByOrientation
+          ? sidebarDisplayMode(sidebarByOrientation.portrait, true)
+          : repeatsDisplayMode
+            ? preferredDisplayMode
+            : undefined
       }
       primaryBackgroundStyle={deviceType === "pad" ? "none" : "default"}
       topColumnForCollapsing={compactColumn}
@@ -384,35 +400,23 @@ function WorkspaceColumns(
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
         openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
-      preferredDisplayMode={
-        sidebarByOrientation
-          ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
-          : sidebarDisplayMode(
-              // UIKit applies the mode as a collapsed split expands, before the new width reaches
-              // JS, so a collapsed split already carries the sidebar the expanded one will show.
-              (layout.usesSplitView
-                ? panes.primarySidebarVisible
-                : panes.primarySidebarWhenExpanded) ||
-                (!layout.usesSplitView && !activeDetailKey),
-              layout.variant === "medium",
-            )
-      }
+      preferredDisplayMode={preferredDisplayMode}
       onDisplayModeWillChange={({ nativeEvent: { currentDisplayMode, nextDisplayMode } }) => {
-        const medium = layout.variant === "medium";
-        // Rotating the Duo changes the mode too, before its new variant arrives.
-        if (sidebarByOrientation && !medium) return;
-        // UIKit docks a swiped-in sidebar on a later prop update or in the background, so the
-        // swipe has to count as showing it. Collapsing and expanding never pass through oneOver.
-        if (nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (
-          nextDisplayMode === "secondaryOnly" &&
-          (medium || currentDisplayMode === "oneOverSecondary")
+        if (layout.variant === "medium") {
+          if (nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
+          else if (nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+          return;
+        }
+        // Rotating the Duo changes the mode too.
+        if (
+          !sidebarByOrientation &&
+          currentDisplayMode === "oneOverSecondary" &&
+          !panes.primarySidebarVisible
         )
-          setPrimarySidebarVisible(false);
+          setRepeatsDisplayMode((repeats) => !repeats);
       }}
       displayModeButtonVisibility="never"
-      // Closing the inspector to make room would cancel the swipe halfway; the button can do both.
-      presentsWithGesture={!panes.primarySidebarNeedsAuxiliaryRoom}
+      presentsWithGesture
       showInspector={showInspector}
       onInspectorHide={hideInspector}
       columnMetrics={{
