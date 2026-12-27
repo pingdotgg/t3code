@@ -15,11 +15,9 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import {
-  sendingTelemetryTier,
-  type ManagedPolicyDocument,
-  type ServerSettings as Settings,
-} from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import { sendingTelemetryTier } from "@t3tools/contracts/server";
+import type { ServerSettings as Settings } from "@t3tools/contracts/settings";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";

@@ -12,32 +12,33 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@t3tools/contracts";
+import {
+  resolvePullRequestAuthorFilter,
+  type PullRequestAction,
+  type PullRequestActor,
+  type PullRequestReferenceCandidate,
+  type PullRequestReferenceSigil,
+  type PullRequestCheck,
+  type PullRequestComment,
+  type PullRequestCommit,
+  type PullRequestInvolvement,
+  type PullRequestLabel,
+  type PullRequestLabelCandidateList,
+  type PullRequestListFilters,
+  type PullRequestListState,
+  type PullRequestMergeMethod,
+  type PullRequestMergeQueueEntry,
+  type PullRequestOmittedFileStat,
+  type PullRequestReaction,
+  type PullRequestReactionContent,
+  type PullRequestReviewCommentDraft,
+  type PullRequestReviewPosition,
+  type PullRequestConversationThread,
+  type PullRequestReviewVerdict,
+  type PullRequestReviewerCandidateList,
+} from "@t3tools/contracts/pullRequest";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
-import type {
-  PullRequestAction,
-  PullRequestActor,
-  PullRequestReferenceCandidate,
-  PullRequestReferenceSigil,
-  PullRequestCheck,
-  PullRequestComment,
-  PullRequestCommit,
-  PullRequestInvolvement,
-  PullRequestLabel,
-  PullRequestLabelCandidateList,
-  PullRequestListFilters,
-  PullRequestListState,
-  PullRequestMergeMethod,
-  PullRequestMergeQueueEntry,
-  PullRequestOmittedFileStat,
-  PullRequestReaction,
-  PullRequestReactionContent,
-  PullRequestReviewCommentDraft,
-  PullRequestReviewPosition,
-  PullRequestConversationThread,
-  PullRequestReviewVerdict,
-  PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import {
@@ -54,6 +55,7 @@ import {
   decodeLabelNameJson,
   decodeLabelPermissionJson,
   decodeMergeMessagesJson,
+  decodeMergeBlockerJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
   decodeMergeRequestChangesJson,
@@ -257,6 +259,8 @@ export class GitLabMutationRefusedError extends Schema.TaggedError<GitLabMutatio
     cwd: Schema.String,
     operation: Schema.String,
     reasons: Schema.Array(Schema.String),
+    /** Absent when GitLab answered with the reasons itself, or nothing was sent. */
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   get detail(): string {
@@ -434,6 +438,8 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly downstreamChecks?: boolean;
       /** `false` skips a fork's maintainer edits permission read, for views that never show it. */
       readonly maintainerEdits?: boolean;
+      /** Waits a few seconds for GitLab to work out conflicts, for answers that are then held. */
+      readonly settleMergeability?: boolean;
     }) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
 
     readonly readCheckLogs: (
@@ -991,6 +997,8 @@ function hostSearchParams(search: string | undefined): ReadonlyArray<readonly [s
 
 const REFERENCE_PAGE_SIZE = 20;
 
+const MERGEABILITY_RECHECK_DELAYS = ["500 millis", "1 second", "2 seconds"] as const;
+
 /**
  * Recently updated issues and merge requests, by title for text. Issue and MR search cannot match
  * a number, so a numeric query also asks for that iid of each.
@@ -1448,6 +1456,38 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  /** GitLab answers a merge its rules block with a bare 405, so the merge request says which rule. */
+  const explainMergeRefusal = Effect.fn("GitLabPullRequestCli.explainMergeRefusal")(function* (
+    input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    },
+    error: GitLabCli.GitLabCliCommandError,
+  ) {
+    // Without an exit, such as after a timeout, GitLab may not have refused anything.
+    if (!isVcsProcessExitError(error.cause)) return yield* error;
+    const blocker = yield* api({
+      cwd: input.cwd,
+      host: input.host,
+      path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
+    }).pipe(
+      Effect.map((result) =>
+        Result.getOrElse(decodeMergeBlockerJson(result.stdout.trim()), () => null),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    if (blocker === null) return yield* error;
+    return yield* new GitLabMutationRefusedError({
+      command: "glab",
+      cwd: input.cwd,
+      operation: "runMergeRequestAction",
+      reasons: [blocker],
+      cause: error,
+    });
+  });
+
   /** GitLab reverts a fast-forward merge without squash only when it landed as one commit. */
   const soleCommitSha = (input: {
     readonly cwd: string;
@@ -1656,6 +1696,23 @@ export const make = Effect.gen(function* () {
             );
       }),
     );
+
+  // Reading a merge request is what makes GitLab work out its conflicts, so the first answer can
+  // come before the result. GitLab can leave it unchecked for someone who cannot merge, so only a
+  // viewer who can waits. A failed recheck keeps the answer already read.
+  const settledMergeRequestDetail = Effect.fnUntraced(function* (
+    input: Parameters<typeof mergeRequestDetail>[0],
+  ) {
+    let detail = yield* mergeRequestDetail(input);
+    for (const delay of MERGEABILITY_RECHECK_DELAYS) {
+      if (!detail.mergeabilityPending || !detail.viewerCanMerge) break;
+      yield* Effect.sleep(delay);
+      const next = yield* Effect.option(mergeRequestDetail(input));
+      if (Option.isNone(next)) break;
+      detail = next.value;
+    }
+    return detail;
+  });
 
   // Best-effort: an unanswered trigger job read, or a full page that may have left out the one
   // whose pipeline failed, adds no rows and leaves the detail as it was.
@@ -2394,7 +2451,12 @@ export const make = Effect.gen(function* () {
     getMergeRequestDetail: Effect.fn("GitLabPullRequestCli.getMergeRequestDetail")(
       function* (input) {
         const [read, extras] = yield* Effect.all(
-          [mergeRequestDetail(input), labelPermission(input)],
+          [
+            input.settleMergeability === true
+              ? settledMergeRequestDetail(input)
+              : mergeRequestDetail(input),
+            labelPermission(input),
+          ],
           { concurrency: 2 },
         );
         const labeled = { ...read, labels: colourLabels(read.labels, extras.labels) };
@@ -3033,7 +3095,14 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        yield* executeMr(subcommand!, ...flags);
+        const executed = executeMr(subcommand!, ...flags);
+        yield* input.action === "merge" && input.mergeTrainsEnabled !== true
+          ? executed.pipe(
+              Effect.catchTags({
+                GitLabCliCommandError: (error) => explainMergeRefusal(input, error),
+              }),
+            )
+          : executed;
       },
     ),
 

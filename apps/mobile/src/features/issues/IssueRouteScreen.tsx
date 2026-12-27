@@ -14,8 +14,8 @@ import type {
   IssueReaction,
   IssueState,
   IssueSummary,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/issue";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
@@ -36,11 +36,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
-import {
-  closedAgo,
-  formatCompactRelativeTime,
-  openedAgo,
-} from "@t3tools/client-runtime/relative-time";
+import { closedAgo, openedAgo } from "@t3tools/client-runtime/relative-time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -365,7 +361,6 @@ function IssueCommentCard(props: {
   readonly canReact: boolean;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const { comment } = props;
   return (
     <View
@@ -386,7 +381,7 @@ function IssueCommentCard(props: {
           </Text>
         ) : null}
         <Text className="text-2xs text-foreground-tertiary">
-          {formatCompactRelativeTime(comment.createdAt, messages)}
+          <RelativeTime timestamp={comment.createdAt} />
         </Text>
       </View>
       <PullRequestMarkdown markdown={comment.body} />
@@ -468,7 +463,7 @@ function IssueEventRow({
         )}
       </Text>
       <Text className="text-2xs text-foreground-tertiary">
-        {formatCompactRelativeTime(event.createdAt, messages)}
+        <RelativeTime timestamp={event.createdAt} />
       </Text>
     </View>
   );

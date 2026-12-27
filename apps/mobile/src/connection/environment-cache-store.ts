@@ -11,12 +11,9 @@ import {
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
-import {
-  type EnvironmentId,
-  ServerConfig,
-  ServerProviders,
-  VcsListRefsResult,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { VcsListRefsResult } from "@t3tools/contracts/git";
+import { ServerConfig, ServerProviders } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -267,10 +264,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
           .loadCache(environmentId, "thread", threadId)
           .pipe(Effect.mapError(mapDatabaseError("save-thread")));
         // This app is the store's only writer, and `wanted` rules out its own readers.
-        if (
-          !wanted() ||
-          !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot.snapshotSequence)
-        )
+        if (!wanted() || !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot))
           return false;
         yield* database
           .saveCache(
