@@ -70,6 +70,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
+import { recordListServerPaths, recordServerPath } from "./repositoryServerPaths.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { sameData } from "./sameData.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
@@ -1426,7 +1427,11 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       idleTtlMs: LINKED_PULL_REQUEST_IDLE_TTL_MS,
       refreshTrigger: refRefreshTrigger,
       isFinal: (summary) => summary.state === "merged",
-      ...(onAnswer === undefined ? {} : { onAnswer }),
+      onRestore: recordServerPath,
+      onAnswer: (target, value, registry) =>
+        recordServerPath(target, value, registry).pipe(
+          Effect.andThen(() => onAnswer?.(target, value, registry) ?? Effect.void),
+        ),
     }),
     {
       label,
@@ -1612,6 +1617,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
         refreshIntervalMs: 65_000,
         refreshTrigger: refRefreshTrigger,
+        onRestore: recordServerPath,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {
             // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
@@ -1623,7 +1629,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               if (typeof node !== "string")
                 detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
             }
-          }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
+          }).pipe(
+            Effect.andThen(recordServerPath(target, value, registry)),
+            Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void),
+          ),
       }),
       {
         label: detailLabel,
@@ -1709,6 +1718,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
           staleTimeMs: 60_000,
           refreshTrigger: refRefreshTrigger,
+          onRestore: recordServerPath,
+          onAnswer: recordServerPath,
         }),
         {
           label,
@@ -1969,7 +1980,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         staleTimeMs: 30_000,
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? listRefreshTrigger({ environmentId, input }) : undefined,
-        ...(onAnswer.list === undefined ? {} : { onAnswer: onAnswer.list }),
+        onRestore: recordListServerPaths,
+        onAnswer: (target, value, registry) =>
+          recordListServerPaths(target, value, registry).pipe(
+            Effect.andThen(() => onAnswer.list?.(target, value, registry) ?? Effect.void),
+          ),
       }),
       {
         label: listLabel,
