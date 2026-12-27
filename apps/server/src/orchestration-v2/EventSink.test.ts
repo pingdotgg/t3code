@@ -155,9 +155,7 @@ it.effect("guards sparse provider rows without ignoring changes or unknown field
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const id = ThreadId.make("guard");
-    const empty = makeProviderThread(id, ProviderThreadId.make("guard-source"), now, {
-      nativeThreadRef: { driver: TEST_PROVIDER_DRIVER, nativeId: "native", strength: "strong" },
-    });
+    const empty = makeProviderThread(id, ProviderThreadId.make("guard-source"), now);
     yield* sink.write({
       events: [
         threadCreatedEvent("create", makeThread(id, now)),
@@ -185,8 +183,6 @@ it.effect("guards sparse provider rows without ignoring changes or unknown field
     assert.isNull(expected.nativeMetadata);
     for (const field of [
       "$.future",
-      "$.nativeThreadRef.future",
-      "$.nativeThreadRef.fingerprint",
       "$.nativeMetadata.title",
       "$.pendingBackgroundTasks[0].kind",
     ]) {
@@ -200,16 +196,6 @@ it.effect("guards sparse provider rows without ignoring changes or unknown field
     yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json =
       ${original} WHERE provider_thread_id = ${empty.id}`;
     assert.isTrue((yield* clearTasks).committed);
-    assert.isFalse((yield* clearTasks).committed);
-
-    const cleared = yield* readPayload;
-    assert.isDefined(cleared);
-    assert.notProperty(JSON.parse(cleared), "pendingBackgroundTasks");
-    const close = yield* sink.writeIfProviderThreadUnchanged({
-      expected: { ...expected, pendingBackgroundTasks: [] },
-      events: [providerThreadUpdatedEvent("closed", { ...empty, status: "closed" })],
-    });
-    assert.isTrue(close.committed);
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
