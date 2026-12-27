@@ -2,6 +2,7 @@ package com.margelo.nitro.app.t3uikit
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -37,9 +39,9 @@ private constructor(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var loadedUrl = ""
   private var appliedPassword = ""
-  private var loadGeneration = 0L
+  @Volatile private var loadGeneration = 0L
   private var cachedFile: File? = null
-  private var tempFile: File? = null
+  @Volatile private var tempFile: File? = null
   private var onLoadEndListener: Callback<(pageCount: Double) -> Unit>? = null
   private var onPasswordRequiredListener: Callback<(incorrect: Boolean) -> Unit>? = null
   private var onErrorListener: Callback<(message: String) -> Unit>? = null
@@ -51,6 +53,7 @@ private constructor(
 
   override fun setOnLoadEnd(listener: Callback<(pageCount: Double) -> Unit>?) {
     onLoadEndListener = listener
+    if (listener == null) releaseIfClosed()
   }
 
   override fun setOnPasswordRequired(listener: Callback<(incorrect: Boolean) -> Unit>?) {
@@ -109,6 +112,7 @@ private constructor(
             FileOutputStream(dest).use { output -> input.copyTo(output) }
           }
           tempFile = dest
+          if (loadGeneration != gen) dest.delete()
           dest
         }
         if (loadGeneration != gen) return@execute
@@ -212,8 +216,33 @@ private constructor(
     }
   }
 
+  /**
+   * Stops drawing and frees the pages once the PDF is closed. JS can keep a closed view alive for
+   * long, and does not know how much memory the pages take.
+   * PdfView.tsx clears the listener when React removes the view. Detaching alone is not a close: a
+   * recreated Activity attaches the view again.
+   */
+  private fun releaseIfClosed() {
+    mainHandler.post {
+      if (onLoadEndListener != null || scrollView.isAttachedToWindow) return@post
+      loadGeneration++
+      tempFile?.delete()
+      for (i in 0 until container.childCount) {
+        ((container.getChildAt(i) as ImageView).drawable as BitmapDrawable).bitmap.recycle()
+      }
+      container.removeAllViews()
+    }
+  }
+
   init {
     nativeState.bind(this)
+    scrollView.addOnAttachStateChangeListener(
+      object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) = releaseIfClosed()
+      },
+    )
   }
 
   companion object : HybridPdfViewSpec.Companion {
