@@ -119,6 +119,19 @@ export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnava
   }
 }
 
+export class TailscaleStoppedError extends Schema.TaggedError<TailscaleStoppedError>()(
+  "TailscaleStoppedError",
+  {},
+) {
+  override get message(): string {
+    return "Tailscale is stopped. Run `tailscale up`, then run this command again.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
 export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMissingError>()(
   "MagicDnsNameMissingError",
   {},
@@ -440,6 +453,9 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
     const status = yield* readTailscaleStatus.pipe(
       Effect.mapError((cause) => new TailscaleUnavailableError({ cause })),
     );
+    if (status.stopped) {
+      return yield* new TailscaleStoppedError();
+    }
     if (status.magicDnsName === null) {
       return yield* new MagicDnsNameMissingError();
     }
