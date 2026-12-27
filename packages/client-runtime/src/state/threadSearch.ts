@@ -177,6 +177,17 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
+export function isFoundUnderParent(thread: {
+  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride"]?:
+    | EnvironmentThreadShell[Key]
+    | undefined;
+}): boolean {
+  return (
+    thread.delegatedFrom != null &&
+    (thread.parentMoved !== true || thread.settledOverride === "settled")
+  );
+}
+
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
@@ -195,8 +206,7 @@ export function filterSearchableThreads<
     (thread) =>
       thread.archivedAt === null &&
       thread.handoff?.state !== "departed" &&
-      (thread.delegatedFrom == null ||
-        (thread.parentMoved === true && thread.settledOverride !== "settled")) &&
+      !isFoundUnderParent(thread) &&
       isListedThreadLineage(thread.lineage),
   );
 }
