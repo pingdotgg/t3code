@@ -39,7 +39,7 @@ it.effect("cleans a long dictation the same way in pieces as in one go", () =>
     // Every length moves the point where older sentences settle.
     for (let count = 28; count <= 56; count++)
       for (const text of [
-        `Intro ${filler(count)} Tell Bob the wrong plan. Delete the last sentence. Then ${filler(60)}`,
+        `Intro ${filler(count)} Tell Bob the wrong plan. Scratch that. Then ${filler(60)}`,
         `Send the report to Bob. Scratch that. Then ${filler(count + 20)} More ${filler(count)}`,
         `Open it. Then ${filler(20)} And ${filler(20)} After that ${filler(count)} Scratch that.`,
         `${filler(20)} ${filler(count)} Check the last commit. Actually no. The last five commits, not just one. Then ${filler(60)}`,
@@ -70,5 +70,16 @@ it.effect("keeps settled words settled when a filler is dropped from the moving 
       committed: "Hi there. ",
       tentative: "so",
     });
+  }),
+);
+
+it.effect("a run of cancels reaches a sentence that had already settled", () =>
+  Effect.gen(function* () {
+    const kept = `${filler(20)} ${filler(20)}`;
+    const { shown, final } = yield* dictate(
+      `${kept} First ${filler(35)} Second ${filler(20)} Third ${filler(20)} Scratch that. Scratch that. Scratch that.`,
+    );
+    expect(final).toBe(kept);
+    expect(shown).toBe(kept);
   }),
 );

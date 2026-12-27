@@ -214,7 +214,7 @@ const CLI_SUBCOMMANDS = [
 const PROSE_SENTENCE_CLOSERS = ',?!;:"”)]';
 
 /** CLI words that stay lowercase at a sentence start ("npm install", "git status"). */
-function preservesLowercaseSentenceStart(word: string, next: string | undefined): boolean {
+export function preservesLowercaseSentenceStart(word: string, next: string | undefined): boolean {
   const rest = trimEndChars(trimStartChars(word, "([{\"'“‘«"), PROSE_SENTENCE_CLOSERS);
   const stem = rest.endsWith(".") ? rest.slice(0, -1) : undefined;
   const core = stem !== undefined && !stem.includes(".") ? stem : rest;

@@ -19,7 +19,6 @@ import type { Asr } from "./config.ts";
 import { parseConfig } from "./config.ts";
 import {
   type CleanupTagger,
-  FINAL_BUDGET_MS,
   LOADING_BUDGET_MS,
   loadCleanupTagger,
   MODEL,
@@ -67,8 +66,8 @@ export class SpeechCleanupTagger extends Context.Service<
       readonly text: string;
       readonly asr: Asr;
       readonly terms: ReadonlyArray<string>;
-      /** Answer only from a model that is already loaded. */
-      readonly live?: boolean;
+      /** When a final text is due. A live update has none and only a loaded model answers it. */
+      readonly deadline?: number;
     }) => Effect.Effect<string | undefined>;
     /** Begin warming an installed model without waiting for inference or starting a download. */
     readonly prepare: Effect.Effect<void>;
@@ -267,7 +266,8 @@ const make = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => release);
 
   const clean: SpeechCleanupTagger["Service"]["clean"] = Effect.fn("SpeechCleanupTagger.clean")(
-    function* ({ text, asr, terms, live }) {
+    function* ({ text, asr, terms, deadline }) {
+      const live = deadline === undefined;
       if (live && !loaded) {
         yield* prepare;
         return undefined;
@@ -277,23 +277,24 @@ const make = Effect.gen(function* () {
         return undefined;
       }
       if (!loaded && now() < retryAt) return undefined;
-      const warm = loaded !== undefined;
-      const started = now();
+      // A model still loading gets the load and its answer within one second. The load keeps going
+      // for the next dictation.
+      const until = live || loaded ? deadline : Math.min(deadline, now() + LOADING_BUDGET_MS);
+      const remaining = until === undefined ? LOADING_BUDGET_MS : until - now();
+      if (remaining <= 0) return undefined;
       return yield* Effect.promise(() =>
         acquire()
           .then((tagger) =>
             tagger.clean(text, {
               asr,
               terms,
-              live: live === true,
-              ...(warm ? {} : { deadline: started + LOADING_BUDGET_MS }),
+              live,
+              ...(until === undefined ? {} : { deadline: until }),
             }),
           )
           .catch(() => undefined),
       ).pipe(
-        // A model still loading gets the load and its answer within one second; a warm one
-        // enforces its own per-window deadline. The load keeps going for the next dictation.
-        Effect.timeoutOption(warm && !live ? FINAL_BUDGET_MS : LOADING_BUDGET_MS),
+        Effect.timeoutOption(remaining),
         Effect.map((result) => (result._tag === "Some" ? result.value : undefined)),
       );
     },

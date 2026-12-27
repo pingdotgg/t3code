@@ -202,6 +202,32 @@ it("replaces partial dictation in place without saving it over typed text or und
   expect(editor.getText()).toBe("");
 });
 
+it("keeps the dictation preview in place when the draft is redrawn from outside", async () => {
+  const mounted = (value: string) => (
+    <ComposerPromptEditor
+      editorRef={createRef()}
+      value={value}
+      cursor={5}
+      richTextEnabled
+      contextRecords={new Map()}
+      skills={[]}
+      disabled={false}
+      dictationPreview={{ committed: "and", tentative: "" }}
+      placeholder=""
+      onChange={() => {}}
+      onPaste={() => {}}
+      onCommandKeyDown={() => false}
+    />
+  );
+  await using screen = await render(mounted("Alpha beta"));
+  const text = () => editorIn(screen.container).view.dom.textContent;
+  await expect.poll(text).toBe("Alpha and beta");
+  await screen.rerender(mounted("Alpha beta gamma"));
+  await expect.poll(text).toBe("Alpha and beta gamma");
+  await screen.rerender(mounted("Now Alpha beta gamma"));
+  await expect.poll(text).toBe("Now Alpha and beta gamma");
+});
+
 async function replaceDomText(editor: Editor, text: string, isComposing = false) {
   await act(async () => {
     const node = editor.view.dom.querySelector("p")?.firstChild;

@@ -1,3 +1,4 @@
+import { preservesLowercaseSentenceStart } from "./decode.ts";
 import { number } from "./itn.ts";
 import { ProtectedTerms } from "./safety.ts";
 
@@ -280,20 +281,15 @@ function reviseCount(text: string, terms: ProtectedTerms) {
   );
 }
 
-// Apply explicit edits to this utterance only. Require a pause before a command
-// and a boundary after it so requests like "delete the last word in foo" stay literal.
-const editCommand =
-  /[,;.!?—–]\s+(?:(?:scratch|scrap|strike) that|(?:delete|remove|erase) (?:the )?last (?:(one|two|three|four|five|six|seven|eight|nine|ten|10|[1-9]) )?(words?|sentence))(?=$|[,;.!?—–](?:\s|$))/gi;
-const counts = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+// Cancels the sentence before it. Require a pause on both sides, so "scratch that itch" stays
+// literal. Spoken "delete the last word" is left alone: in a prompt it is work for the agent.
+const cancelCommand = /[,;.!?—–]\s+(?:scratch|scrap|strike) that(?=$|[,;.!?—–](?:\s|$))/gi;
 
-function applyEdits(text: string, terms: ProtectedTerms) {
+function applyCancels(text: string, terms: ProtectedTerms) {
   let result = "";
   let from = 0;
-  for (const match of text.matchAll(editCommand)) {
+  for (const match of text.matchAll(cancelCommand)) {
     const left = result + text.slice(from, match.index);
-    const command = match[0].slice(1).trim();
-    const unit = match[2]?.toLowerCase();
-    const count = match[1]?.toLowerCase();
     const clause = left
       .slice(
         Math.max(
@@ -310,21 +306,21 @@ function applyEdits(text: string, terms: ProtectedTerms) {
       /\b(?:say|write|type|phrase|command|called|example|literal|explain)\b/i.test(clause)
     )
       continue;
-    if ((clause + " " + command).split(/\s+/).some((word) => terms.contains(word))) continue;
-    let keep = left.slice(0, -clause.length);
-    if (unit?.startsWith("word")) {
-      if (!count && unit === "words") continue;
-      const n = count ? Number(count) || counts.indexOf(count) : 1;
-      const words = [...clause.matchAll(/\S+/g)];
-      if (words.length < n) continue;
-      keep += clause.slice(0, words[words.length - n]!.index);
-    } else if (count) continue;
+    if ((clause + " " + match[0].slice(1).trim()).split(/\s+/).some((word) => terms.contains(word)))
+      continue;
     from = match.index + match[0].length;
     const separator = text[from];
     if (separator) from++;
-    result = keep.trimEnd();
+    result = left.slice(0, -clause.length).trimEnd();
     if (result && separator && /[.!?]/.test(separator) && !/[.!?]$/.test(result))
       result += separator;
+    // What follows takes over the start of the cancelled sentence.
+    const next = text.slice(from).match(/^\s*(\p{Ll}[\p{Ll}'’]*)(?![\p{L}\p{N}_.-])(?:\s+(\S+))?/u);
+    if (next && /^\p{Lu}/u.test(clause) && !preservesLowercaseSentenceStart(next[1]!, next[2])) {
+      const at = from + next[0].indexOf(next[1]!);
+      result += text.slice(from, at) + text[at]!.toUpperCase();
+      from = at + 1;
+    }
   }
   return from ? (result + text.slice(from)).trim() : text;
 }
@@ -372,14 +368,11 @@ function prepareSpokenRepairs(text: string, terms: readonly string[]) {
   const original = text;
   const markers = new RegExp(cue);
   const hasCue = markers.test(text);
-  if (
-    !hasCue &&
-    !/\b(?:get commit|docker file|scratch|scrap|strike|delete|remove|erase)/i.test(text)
-  )
+  if (!hasCue && !/\b(?:get commit|docker file|scratch|scrap|strike)/i.test(text))
     return { text, literal: false };
   if (quoted.test(text) || refusal.test(text)) return { text, literal: hasCue };
   const protectedTerms = new ProtectedTerms(terms);
-  text = applyEdits(text, protectedTerms);
+  text = applyCancels(text, protectedTerms);
   text = contextualSpellings(text, protectedTerms);
   if (
     !protectedTerms.contains("night") &&

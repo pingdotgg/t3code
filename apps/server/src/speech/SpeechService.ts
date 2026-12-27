@@ -40,6 +40,7 @@ import {
   speechParts,
 } from "./cleanup/spokenRepairs.ts";
 import { makeLivePreview } from "./cleanup/livePreview.ts";
+import { FINAL_BUDGET_MS } from "./cleanup/runtime.ts";
 import { capitalizePronoun, removeSpeechFillerWords } from "./fillerWords.ts";
 import {
   DEFAULT_SPEECH_MODEL_ID,
@@ -658,17 +659,23 @@ const make = Effect.gen(function* () {
   // else keeps the word-list filler removal. A live update never waits for the tagger to load.
   const cleanEnglish = Effect.fnUntraced(function* (
     heard: string,
-    input: { modelId: string; cue: string; terms: ReadonlyArray<string>; live: boolean },
+    // Every part of a final text shares one deadline; a live update has none.
+    input: { modelId: string; cue: string; terms: ReadonlyArray<string>; deadline?: number },
   ) {
     const text = capitalizePronoun(heard);
-    const { cue, terms, live } = input;
+    const { cue, terms, deadline } = input;
     const asr = /parakeet/i.test(input.modelId) ? "parakeet" : "qwen3";
     // The correction cue is kept for the separately consented cleanup pass.
     const parts = countCue(text, cue) > 0 ? [{ text, literal: false }] : speechParts(text, terms);
     const cleaned: string[] = [];
     let complete = true;
     for (const part of parts) {
-      const result = yield* cleanupTagger.clean({ text: part.text, asr, terms, live });
+      const result = yield* cleanupTagger.clean({
+        text: part.text,
+        asr,
+        terms,
+        ...(deadline === undefined ? {} : { deadline }),
+      });
       if (result === undefined) complete = false;
       if (part.literal)
         cleaned.push(
@@ -699,7 +706,7 @@ const make = Effect.gen(function* () {
         modelId,
         cue,
         terms: [...(options.speechHints ?? []), ...terms, cue],
-        live: false,
+        deadline: now() + FINAL_BUDGET_MS,
       })).text;
     return removeSpeechFillerWords(text, language, options.speechCorrectionWord).trim();
   });
@@ -901,6 +908,7 @@ const make = Effect.gen(function* () {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, lifetime.signal]);
     let finished = false;
+    let finalBy: number | undefined;
     let closed = false;
     let started = false;
     let loaded: LoadedModel | undefined;
@@ -1048,7 +1056,7 @@ const make = Effect.gen(function* () {
               modelId: definition.id,
               cue,
               terms: [...(options.speechHints ?? []), ...customWords, cue],
-              live: !finished,
+              ...(finalBy === undefined ? {} : { deadline: finalBy }),
             }),
           )
         : undefined;
@@ -1164,6 +1172,7 @@ const make = Effect.gen(function* () {
         }
         received.length = 0;
         finished = true;
+        finalBy = now() + FINAL_BUDGET_MS;
         return correct(text);
       }).pipe(
         Effect.flatMap((text) =>

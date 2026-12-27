@@ -1,12 +1,24 @@
 import type { SpeechStreamText } from "@t3tools/contracts/speech";
 import { Extension, type Editor } from "@tiptap/core";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
+import type { Node } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 type Preview = { anchor: number; text: SpeechStreamText };
 const key = new PluginKey<Preview | null>("composer-dictation");
 const NOTHING: SpeechStreamText = { committed: "", tentative: "" };
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// A draft redrawn from outside replaces the whole document. Only its text shows what changed.
+function keepPlace(before: Node, after: Node, at: number) {
+  const start = before.content.findDiffStart(after.content);
+  const end = before.content.findDiffEnd(after.content);
+  if (start === null || !end || at < start) return at;
+  // Repeated text can match from both sides; count it once.
+  const twice = Math.max(0, start - Math.min(end.a, end.b));
+  const moved = at >= end.a + twice ? at + end.b - end.a : end.b + twice;
+  return Selection.near(after.resolve(moved), -1).to;
+}
 
 // A widget follows edits without entering the saved draft, clipboard or undo history.
 // The voice controller alone commits the final transcript.
@@ -18,13 +30,16 @@ export const ComposerDictation = Extension.create({
         key,
         state: {
           init: () => null,
-          apply(tr, previous, _, state) {
+          apply(tr, previous, before, state) {
             const text: SpeechStreamText | null | undefined = tr.getMeta(key);
             if (text === null || (!previous && text === undefined)) return null;
             if (previous && !tr.docChanged && text === undefined) return previous;
             const { doc, selection } = state;
-            const anchor = previous
-              ? tr.mapping.map(previous.anchor)
+            const mapped = previous && tr.mapping.mapResult(previous.anchor);
+            const anchor = mapped
+              ? mapped.deletedAcross
+                ? keepPlace(before.doc, doc, previous.anchor)
+                : mapped.pos
               : selection.from <= Selection.atStart(doc).from &&
                   selection.to >= Selection.atEnd(doc).to
                 ? Selection.atEnd(doc).to

@@ -72,11 +72,14 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     }),
   );
   // The cleanup tagger downloads a model; these tests cover the word-list fallback.
+  const clean = vi.fn<SpeechCleanupTagger.SpeechCleanupTagger["Service"]["clean"]>(
+    () => Effect.undefined,
+  );
   const cleanupTagger = Layer.succeed(
     SpeechCleanupTagger.SpeechCleanupTagger,
     SpeechCleanupTagger.SpeechCleanupTagger.of({
       prepare: Effect.void,
-      clean: () => Effect.undefined,
+      clean,
       release: Effect.void,
     }),
   );
@@ -91,7 +94,7 @@ const makeHarness = (initialModelId = PRIMARY_MODEL_ID) => {
     Layer.provideMerge(ServerSettings.layerTest({ speechModelId: initialModelId })),
     Layer.provide(NodeServices.layer),
   );
-  return { native, loadNative, download, readyModels, layer };
+  return { native, loadNative, download, readyModels, clean, layer };
 };
 
 const pcm = () => new Uint8Array(new Float32Array([0.25]).buffer);
@@ -515,9 +518,9 @@ it.effect.each([
     "I am ready at 3:13:22 p.m. I am, I am sure.",
   ],
   ["Send the report to Alice", " sorry to Bob", "Send the report to Bob"],
-  ["Use the red box,", " delete the last two words, blue box", "Use the blue box"],
-  ["Keep this. Cancel it,", " scratch that, send it", "Keep this. send it"],
-  ["Can you delete the last word", " in this file?", "Can you delete the last word in this file?"],
+  ["Keep this. Cancel it,", " scratch that, send it", "Keep this. Send it"],
+  ["Use yarn,", " scratch that, npm install", "npm install"],
+  ["Open notes.md.", " Delete the last sentence.", "Open notes.md. Delete the last sentence."],
   ["Do not deploy,", " scratch that, deploy", "Do not deploy, scratch that, deploy"],
   ["Deploy now.", " Scratch that.", ""],
 ] as const)(
@@ -535,6 +538,25 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
+
+it.effect("every part of a final text shares one cleanup deadline", () => {
+  const { native, clean, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const stream = yield* speech.startStream(DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    clean.mockImplementation(({ text }) => TestClock.adjust(100).pipe(Effect.as(text)));
+    native.finish.mockResolvedValueOnce(
+      "I said no, no. Send it now. They said no, sorry. Then go.",
+    );
+    yield* stream.feed(pcm());
+    clean.mockClear();
+    yield* stream.finish;
+    const deadlines = clean.mock.calls.map(([input]) => input.deadline);
+    expect(deadlines.length).toBeGreaterThan(1);
+    expect(deadlines[0]).toBeTypeOf("number");
+    expect(new Set(deadlines).size).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
 it.effect("decodes negotiated PCM16 and leaves out partial text the client declined", () => {
   const { native, layer } = makeHarness();
