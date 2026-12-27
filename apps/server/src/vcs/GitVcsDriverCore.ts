@@ -6714,13 +6714,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       const mergeKey = `branch.${branch}.merge`;
       const mergeRef = `refs/heads/${publishBranch}`;
-      // Without a prior upstream, Git ignores a merge ref with no remote, so losing the second
-      // write leaves none rather than a wrong one. With one, clear the ref so the old remote
-      // is not paired with the new branch.
+      // On a partial write, don't pair a new ref with the old remote or delete an existing ref.
+      const changedMerge = replacesUpstream && (yield* readConfigValue(cwd, mergeKey)) !== mergeRef;
       yield* writeConfigValue({ cwd, key: mergeKey, value: mergeRef });
       yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName }).pipe(
         Effect.tapError(() =>
-          replacesUpstream
+          changedMerge
             ? executeGitWithStableDiagnostics(
                 "GitVcsDriver.pushCurrentBranch.clearPartialUpstream",
                 cwd,
