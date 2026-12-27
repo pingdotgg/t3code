@@ -153,7 +153,10 @@ export function AccessClientsSettings(props: {
   const [openKey, setOpenKey] = useState<string | null>(null);
   // A link opens for sharing as soon as the environment lists it. One that this client may not list
   // opens at once, from what the page knows, because its code is shown nowhere else.
-  const [sharedKey, setSharedKey] = useState<string | null>(null);
+  const [shared, setShared] = useState<{
+    readonly key: string;
+    readonly unlisted: boolean;
+  } | null>(null);
   const newest = props.sharing?.newestLink ?? null;
   const newestKey =
     newest === null || props.environmentId === null
@@ -164,15 +167,17 @@ export function AccessClientsSettings(props: {
       ? undefined
       : environments.find(
           ({ environmentId, read }) =>
-            read === "denied" &&
+            // Offline, no environment says what this client may see, so the open link stays.
+            (read === "denied" ||
+              (read !== "ready" && shared?.key === newestKey && shared?.unlisted === true)) &&
             Date.parse(newest.expiresAt) > toServerClock(environmentId, access.nowMs),
         );
   if (
     newestKey !== null &&
-    newestKey !== sharedKey &&
+    newestKey !== shared?.key &&
     (unlistedIn !== undefined || rows.some(({ key }) => key === newestKey))
   ) {
-    setSharedKey(newestKey);
+    setShared({ key: newestKey, unlisted: unlistedIn !== undefined });
     setOpenKey(newestKey);
   }
   const columns = accessColumns(environments);
@@ -300,7 +305,7 @@ export function AccessClientsSettings(props: {
               environment={unlistedIn}
               link={newest}
               sharing={props.sharing}
-              onRevoked={() => setOpenKey(null)}
+              onRevoked={() => setOpenKey((current) => (current === openKey ? null : current))}
             />
           ) : (
             <ClientDetails
