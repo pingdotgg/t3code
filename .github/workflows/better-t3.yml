@@ -70,6 +70,10 @@ jobs:
         with:
           node-version-file: package.json
           run-install: false
+      # frontendPublish.ts packs with macOS's tar, which is bsdtar.
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools
+          sudo ln -sf bsdtar /usr/bin/tar
       - run: |
           set -eu
           vp i --frozen-lockfile
