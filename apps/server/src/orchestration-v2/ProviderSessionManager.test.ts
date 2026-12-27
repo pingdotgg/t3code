@@ -281,6 +281,23 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
     }),
   ).pipe(Layer.provide(layerTestStores));
 
+const layerUnreadableThreadProjectionStore = (unreadable: Ref.Ref<boolean>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.gen(function* () {
+      const delegate = yield* ProjectionStore.ProjectionStoreV2;
+      return ProjectionStore.ProjectionStoreV2.of({
+        ...delegate,
+        getThread: (threadId) =>
+          Effect.flatMap(Ref.get(unreadable), (fails) =>
+            fails
+              ? Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }))
+              : delegate.getThread(threadId),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(layerTestStores));
+
 const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
@@ -750,6 +767,7 @@ function layerTest(input: {
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
+  readonly threadsUnreadable?: Ref.Ref<boolean>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
   readonly fileSystemLayer?: Layer.Layer<FileSystem.FileSystem>;
 }) {
@@ -893,6 +911,9 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.threadsUnreadable === undefined
+            ? []
+            : [layerUnreadableThreadProjectionStore(input.threadsUnreadable)]),
           ...(input.fileSystemLayer === undefined ? [] : [input.fileSystemLayer]),
         ),
       ),
@@ -1722,6 +1743,47 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
         }),
       ),
     );
+  }),
+);
+
+it.effect("starts no agent whose role cannot be read", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const threadsUnreadable = yield* Ref.make(false);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const create = Effect.fnUntraced(function* (name: string) {
+        const threadId = ThreadId.make(`thread-unreadable-role-${name}`);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        return { threadId, providerSessionId, modelSelection, runtimePolicy };
+      });
+      const shared = yield* manager.open(yield* create("shared"));
+      const captain = yield* create("captain");
+
+      yield* Ref.set(threadsUnreadable, true);
+      const opened = yield* manager.open(captain).pipe(Effect.flip);
+      assert.equal(opened._tag, "ProviderSessionOpenError");
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      const attached = yield* shared
+        .ensureThread({ threadId: captain.threadId, modelSelection, runtimePolicy })
+        .pipe(Effect.flip);
+      assert.equal(attached._tag, "ProviderAdapterEnsureThreadError");
+      assert.isUndefined(yield* mcpSessions.read(captain.threadId));
+
+      yield* Ref.set(threadsUnreadable, false);
+      yield* manager.open(captain);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, threadsUnreadable })));
   }),
 );
 
