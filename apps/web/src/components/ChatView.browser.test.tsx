@@ -1955,3 +1955,41 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
+
+it("dragging over a reply in an inactive window selects its text on the first try", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("first-drag", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  const reply = page.getByText("ran the tests");
+  const frame = window.frameElement?.getBoundingClientRect();
+  const scale = frame === undefined ? 1 : frame.width / window.innerWidth;
+  const box = reply.element().getBoundingClientRect();
+  const y = (frame?.top ?? 0) + (box.top + box.height / 2) * scale;
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: (frame?.left ?? 0) + x * scale,
+      y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+
+  {
+    using _timers = fakeTimers();
+    // The press that starts the drag also activates the window.
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await mouse("mousePressed", box.left + 1);
+    await act(() => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+    });
+    await mouse("mouseMoved", box.left + 60);
+    await mouse("mouseReleased", box.left + 60);
+  }
+
+  expect(document.getSelection()?.toString()).not.toBe("");
+});
