@@ -963,7 +963,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }),
   );
 
-  it.effect("stops macOS jobs by the session of the shell that started them", () =>
+  it.effect("stops macOS jobs in a recorded shell's session that hold the CLI's record", () =>
     Effect.gen(function* () {
       const rows = [
         processRow(800, 1, 10),
@@ -973,8 +973,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         processRow(830, 1, 10),
         processRow(831, 830, 10),
         processRow(840, 1, 10),
-        // An unrelated process now runs under a pid that one of this CLI's shells had.
-        processRow(700, 1, 10),
+        // Another CLI's shell took the pid of one of this CLI's shells, started 701 and exited.
         processRow(701, 1, 10),
       ];
       const sessions = new Map([
@@ -983,7 +982,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         [820, 500],
         [830, 500],
         [840, 999],
-        [700, 700],
         [701, 700],
       ]);
       const asked: Array<ReadonlyArray<number>> = [];
@@ -992,18 +990,26 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
           asked.push(pids);
           return Effect.succeed(sessions);
         },
+        holders: (pids) => {
+          asked.push(pids);
+          return Effect.succeed(new Set([800, 801, 820, 830, 831]));
+        },
         executables: () =>
           Effect.succeed(
             " 800 /bin/sleep\n 820 /Applications/My App.app/Contents/MacOS/My App\n 830 /bin/sh",
           ),
         listeners: () => Effect.succeed(new Set([831])),
       });
-      // 810 carries the marker, 820 is an app, 830's tree listens, 840 is another session's.
+      // 810 carries the marker, 820 is an app, 830's tree listens, 840 is another session's, and
+      // 701 does not hold this CLI's record.
       assert.deepStrictEqual(
         jobs.map((row) => row.pid),
         [800, 801],
       );
-      assert.deepStrictEqual(asked, [[800, 820, 830, 840, 700, 701]]);
+      assert.deepStrictEqual(asked, [
+        [800, 820, 830, 840, 701],
+        [800, 801, 820, 830, 831, 701],
+      ]);
     }),
   );
 
@@ -1020,7 +1026,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     assert.deepStrictEqual(probe(null), [800, 801]);
   });
 
-  it.effect("records a shell only in its own CLI's file when CLIs nest", () =>
+  it.effect("a shell records in, and holds open, only its own CLI's file when CLIs nest", () =>
     Effect.gen(function* () {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-claude-shells-"));
       yield* Effect.addFinalizer(() =>
@@ -1030,20 +1036,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const inner = NodePath.join(dir, "inner.sh");
       NodeFS.writeFileSync(outer, claudeShellRecordScript(""));
       NodeFS.writeFileSync(inner, claudeShellRecordScript(outer));
-      // The inner CLI inherited the outer CLI's script, which its own script still runs.
-      const shell = NodeChildProcess.spawnSync("/bin/sh", ["-c", `. "$0"; echo $$`, inner], {
-        env: { T3CODE_CLAUDE_SHELLS: NodePath.join(dir, "inner-record") },
-        encoding: "utf8",
-      });
+      const records = ["inner-record", "outer-record"].map((name) => NodePath.join(dir, name));
+      for (const record of records) NodeFS.writeFileSync(record, "");
+      // The inner CLI inherited the outer CLI's script, which its own script still runs. What
+      // the shell starts inherits the open record.
+      const shell = NodeChildProcess.spawnSync(
+        "/bin/sh",
+        ["-c", `. "$0"; echo $$; /bin/sh -c 'echo held >&9'`, inner],
+        { env: { T3CODE_CLAUDE_SHELLS: records[0] }, encoding: "utf8" },
+      );
       const pid = shell.stdout.trim();
-      assert.deepStrictEqual(NodeFS.readdirSync(dir).toSorted(), [
-        "inner-record",
-        "inner.sh",
-        "outer's.sh",
-      ]);
       assert.deepStrictEqual(
-        NodeFS.readFileSync(NodePath.join(dir, "inner-record"), "utf8").split("\n"),
-        [pid, pid, ""],
+        records.map((record) => NodeFS.readFileSync(record, "utf8").split("\n")),
+        [[pid, pid, "held", ""], [""]],
       );
     }),
   );

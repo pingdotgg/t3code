@@ -516,8 +516,8 @@ const CLAUDE_DESCENDANT_POLL = "1 second";
 // Names one CLI in the environment of every process it starts, so a detached job is found by it.
 const CLAUDE_CLI_MARKER_ENV = "T3CODE_CLAUDE_CLI";
 // macOS hides the launch environment of Apple's own executables (`/bin/sleep`, the shells), so
-// the marker cannot find their jobs. A job keeps the session of the Bash shell that started it,
-// and each shell leads its own, so every shell appends its pid to the file this names.
+// the marker cannot find their jobs. Each Bash shell leads its own session, so it appends its
+// pid to the file this names and leaves the file open for the jobs it starts to inherit.
 const CLAUDE_SHELL_RECORD_ENV = "T3CODE_CLAUDE_SHELLS";
 const CLAUDE_FORKED_SKILL_TRANSCRIPT_POLL = "1 second";
 // Claude Code's refusal of bypassPermissions as root, which it explains only on stderr.
@@ -627,7 +627,8 @@ export function spawnClaudeProcessGroup(
  */
 export function claudeShellRecordScript(previous: string | undefined): string {
   return [
-    `if [ -n "\${${CLAUDE_SHELL_RECORD_ENV}-}" ]; then { echo $$ >> "$${CLAUDE_SHELL_RECORD_ENV}"; } 2>/dev/null; fi`,
+    // Guarded: a failed redirection on `exec` ends a POSIX shell.
+    `if [ -w "\${${CLAUDE_SHELL_RECORD_ENV}-}" ]; then exec 9>>"$${CLAUDE_SHELL_RECORD_ENV}" && echo $$ >&9; fi 2>/dev/null`,
     ...(previous
       ? [
           `if [ -r '${previous.replaceAll("'", "'\\''")}' ]; then . '${previous.replaceAll("'", "'\\''")}'; fi`,
@@ -756,9 +757,10 @@ function spareMacOsApps(
 }
 
 /**
- * Selects unmarked macOS jobs under a launchd-adopted root whose session is one of `recorded`.
- * An unmarked row under a recorded pid took it after that leader exited, so its session is not
- * trusted. Spares `.app` bundles, and a tree holding a TCP listener: idle release cannot see it.
+ * Selects unmarked macOS jobs under a launchd-adopted root whose session is one of `recorded`
+ * and that hold the CLI's record open. A session id is reused once its session ends, so the
+ * session only narrows what is probed. Spares `.app` bundles, and a tree holding a TCP listener:
+ * idle release cannot see it.
  */
 export const selectMacOsSessionJobs = Effect.fnUntraced(function* (
   rows: ReadonlyArray<ClaudeProcessRow>,
@@ -766,13 +768,12 @@ export const selectMacOsSessionJobs = Effect.fnUntraced(function* (
   recorded: ReadonlySet<number>,
   read: {
     readonly sessions: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, number>>;
+    readonly holders: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlySet<number>>;
     readonly executables: (pids: ReadonlyArray<number>) => Effect.Effect<string>;
     readonly listeners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlySet<number>>;
   },
 ) {
-  const sessions = new Set(recorded);
-  for (const row of rows) if (!marked.has(row.pid)) sessions.delete(row.pid);
-  if (sessions.size === 0) return [];
+  if (recorded.size === 0) return [];
   const byPid = new Map(rows.map((row) => [row.pid, row] as const));
   const rootOf = new Map<number, number>();
   for (const row of rows) {
@@ -781,17 +782,25 @@ export const selectMacOsSessionJobs = Effect.fnUntraced(function* (
     if (root.ppid === 1) rootOf.set(row.pid, root.pid);
   }
   const rootSessions = yield* read.sessions([...new Set(rootOf.values())]);
-  const inSession = (pid: number) => sessions.has(rootSessions.get(rootOf.get(pid) ?? 0) ?? 0);
-  const jobs = yield* spareMacOsApps(
-    rows,
-    new Set([...rootOf.keys()].filter(inSession)),
-    read.executables,
-  );
+  const inSession = (pid: number) => recorded.has(rootSessions.get(rootOf.get(pid) ?? 0) ?? 0);
+  const candidates = [...rootOf.keys()].filter(inSession);
+  if (candidates.length === 0) return [];
+  const jobs = yield* spareMacOsApps(rows, yield* read.holders(candidates), read.executables);
   if (jobs.length === 0) return jobs;
   const listening = yield* read.listeners(jobs.map((row) => row.pid));
   const serving = new Set([...listening].map((pid) => rootOf.get(pid)));
   return jobs.filter((row) => !serving.has(rootOf.get(row.pid)));
 });
+
+/** The processes `lsof -Fp` lists. */
+function parseLsofPids(stdout: string): ReadonlySet<number> {
+  return new Set(
+    stdout.split("\n").flatMap((line) => {
+      const pid = Number(line.slice(1));
+      return line.startsWith("p") && Number.isSafeInteger(pid) ? [pid] : [];
+    }),
+  );
+}
 
 /**
  * Which of `pids` hold a TCP listener, from `lsof -Fp`. lsof exits 1 in silence when none does.
@@ -804,12 +813,7 @@ export function parseMacOsListenerProbe(
   if (result.code !== 0 && (result.code !== 1 || result.stderr.trim() !== "")) {
     return new Set(pids);
   }
-  return new Set(
-    result.stdout.split("\n").flatMap((line) => {
-      const pid = Number(line.slice(1));
-      return line.startsWith("p") && Number.isSafeInteger(pid) ? [pid] : [];
-    }),
-  );
+  return parseLsofPids(result.stdout);
 }
 
 function indexClaudeProcessTable(rows: ReadonlyArray<ClaudeProcessRow>) {
@@ -2033,48 +2037,31 @@ export const makeClaudeQueryRunner = (
         Effect.ignore(fileSystem.remove(shellRecordDirectory, { recursive: true, force: true })),
       );
     }
-    // One script per inherited CLAUDE_ENV_FILE, which the provider environments configure.
-    const shellRecordScripts = new Map<string, string>();
     /** The environment that makes a CLI's Bash shells record themselves, and where they do. */
     const prepareShellRecord = (cliId: string, env: NodeJS.ProcessEnv) => {
       // The PowerShell tool takes hook variables only while every env file is plain assignments.
       if (shellRecordsFailed || env.CLAUDE_CODE_USE_POWERSHELL_TOOL) return undefined;
-      const previous = env.CLAUDE_ENV_FILE ?? "";
-      let script = shellRecordScripts.get(previous);
-      if (script === undefined) {
-        script = path.join(shellRecordDirectory, `env-${NodeCrypto.randomUUID()}.sh`);
-        shellRecordScripts.set(previous, script);
-        writeShellRecordFile(script, claudeShellRecordScript(previous));
-      }
+      // Hooks and commands may append to CLAUDE_ENV_FILE, so each CLI has a script of its own.
+      const script = path.join(shellRecordDirectory, `${cliId}.sh`);
+      writeShellRecordFile(script, claudeShellRecordScript(env.CLAUDE_ENV_FILE));
       const file = path.join(shellRecordDirectory, cliId);
-      // zsh with NO_CLOBBER refuses to append to a file that does not exist.
+      // The script records only into a file that exists.
       writeShellRecordFile(file, "");
       return { script, file };
     };
+    // The server's PATH may leave out /usr/sbin. Node raises RLIMIT_NOFILE and macOS lsof closes
+    // every fd up to it.
+    const runLsof = (args: ReadonlyArray<string>) =>
+      processRunner.run({
+        command: "/bin/sh",
+        args: ["-c", 'ulimit -n 256 2>/dev/null; exec /usr/sbin/lsof "$@"', "lsof", ...args],
+        timeout: "5 seconds",
+      });
     const readListeners = (pids: ReadonlyArray<number>) =>
-      processRunner
-        .run({
-          command: "/bin/sh",
-          // Node raises RLIMIT_NOFILE and macOS lsof closes every fd up to it. The server's PATH
-          // may leave out /usr/sbin.
-          args: [
-            "-c",
-            'ulimit -n 256 2>/dev/null; exec /usr/sbin/lsof "$@"',
-            "lsof",
-            "-nP",
-            "-iTCP",
-            "-sTCP:LISTEN",
-            "-a",
-            "-p",
-            pids.join(","),
-            "-Fp",
-          ],
-          timeout: "5 seconds",
-        })
-        .pipe(
-          Effect.map((result) => parseMacOsListenerProbe(result, pids)),
-          Effect.orElseSucceed(() => new Set(pids)),
-        );
+      runLsof(["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", pids.join(","), "-Fp"]).pipe(
+        Effect.map((result) => parseMacOsListenerProbe(result, pids)),
+        Effect.orElseSucceed(() => new Set(pids)),
+      );
     // Each read is a synchronous call, so a long list is read in parts between other work.
     const readSessions = Effect.fnUntraced(function* (pids: ReadonlyArray<number>) {
       const sessions = new Map<number, number>();
@@ -2085,31 +2072,49 @@ export const makeClaudeQueryRunner = (
       }
       return sessions;
     });
-    const trackDescendants = (cliPid: number, marker: string, shellRecord?: string) => {
+    const trackDescendants = (
+      cliPid: number,
+      marker: string,
+      shellRecord?: { readonly script: string; readonly file: string },
+    ) => {
       const tracker = descendantPoll.track(cliPid);
-      // MCP helpers lead their own sessions too, and their pids are known from the spawn.
-      const helpers = new Set<number>();
       const inRecordedSessions = Effect.fnUntraced(function* (
         rows: ReadonlyArray<ClaudeProcessRow>,
         marked: ReadonlyArray<ClaudeProcessRow>,
       ) {
-        if (platform !== "darwin") return marked;
-        const recorded = new Set(helpers);
-        if (shellRecord !== undefined) {
-          const shells = yield* fileSystem
-            .readFileString(shellRecord)
-            .pipe(Effect.orElseSucceed(() => ""));
-          yield* Effect.ignore(fileSystem.remove(shellRecord, { force: true }));
-          for (const line of shells.split("\n")) {
+        if (shellRecord === undefined) return marked;
+        const { file, script } = shellRecord;
+        const shells = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+        const recorded = new Set(
+          shells.split("\n").flatMap((line) => {
             const pid = Number(line);
-            if (Number.isSafeInteger(pid) && pid > 1) recorded.add(pid);
-          }
-        }
+            return Number.isSafeInteger(pid) && pid > 1 ? [pid] : [];
+          }),
+        );
         const jobs = yield* selectMacOsSessionJobs(
           rows,
           new Set(marked.map((row) => row.pid)),
           recorded,
-          { sessions: readSessions, executables: readExecutables, listeners: readListeners },
+          {
+            sessions: readSessions,
+            // Only what lsof lists as holding the record is stopped, so a failed probe stops nothing.
+            holders: (pids) =>
+              runLsof(["-nP", "-Fp", "-a", "-p", pids.join(","), file]).pipe(
+                Effect.map((result) => parseLsofPids(result.stdout)),
+                Effect.orElseSucceed(() => new Set<number>()),
+              ),
+            executables: readExecutables,
+            listeners: readListeners,
+          },
+        ).pipe(
+          // lsof finds the record by its path, so the files go only after the probe.
+          Effect.ensuring(
+            Effect.forEach(
+              [file, script],
+              (name) => Effect.ignore(fileSystem.remove(name, { force: true })),
+              { discard: true },
+            ),
+          ),
         );
         return [...marked, ...jobs];
       });
@@ -2136,7 +2141,6 @@ export const makeClaudeQueryRunner = (
         retire: tracker.retire,
         stop,
         commands: tracker.commands,
-        helpers,
       };
     };
 
@@ -2310,7 +2314,7 @@ export const makeClaudeQueryRunner = (
                 const tracker = trackDescendants(
                   pid,
                   `${CLAUDE_CLI_MARKER_ENV}=${cliId}`,
-                  shellRecord?.file,
+                  shellRecord,
                 );
                 descendants = tracker;
               };
@@ -2366,7 +2370,6 @@ export const makeClaudeQueryRunner = (
                 if (unit && platform === "win32") runFork(agentScope.hold(unit, pid));
                 const unregister = agentScope.processes?.register(pid, "claude", input.threadId);
                 descendants?.commands.add(pid);
-                if (platform === "darwin") descendants?.helpers.add(pid);
                 return () => {
                   descendants?.commands.delete(pid);
                   unregister?.();
