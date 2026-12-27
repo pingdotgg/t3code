@@ -6569,6 +6569,8 @@ interface ActiveClaudeTurnContext {
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
   readonly steerBackgroundMoves: Map<string, Deferred.Deferred<void>>;
+  /** Calls T3 asked Claude to move for a steer; the agent was waiting on their results. */
+  readonly movedForSteer: Set<string>;
   // Top-level tool uses without a result yet, in arrival order, keyed to their assistant message id.
   readonly unresolvedToolUseBatches: Map<string, string>;
   // Calls Claude Code blocked, by notice: a retry shares its row. One stands until Claude gets past
@@ -11990,7 +11992,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ) {
                 return;
               }
+              // Claude can list the moved command before it answers this request.
+              context.movedForSteer.add(toolUseId);
               const moved = yield* live.query.backgroundTasks(toolUseId);
+              if (!moved) context.movedForSteer.delete(toolUseId);
               if (moved && isForeground()) yield* onMoved;
               return moved;
             });
@@ -13398,6 +13403,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             yield* replacePendingBackgroundTasks(input.nativeThreadId, nextTasks);
+            const movedForSteer = input.activeContext?.movedForSteer;
+            yield* addTaskIdsToNativeThreadSet(
+              awaitedBackgroundTasksByNativeThread,
+              input.nativeThreadId,
+              nextTasks.flatMap((task) =>
+                task.nativeItemId !== undefined &&
+                movedForSteer?.has(task.nativeItemId) === true &&
+                !current.has(task.taskId)
+                  ? [task.taskId]
+                  : [],
+              ),
+            );
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_started") {
             if (!isClaudeNonSubagentTask(message)) {
@@ -17902,6 +17919,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pendingSteers: new Map(),
               steerUuids: new Set(),
               steerBackgroundMoves: new Map(),
+              movedForSteer: new Set(),
               unresolvedToolUseBatches: new Map(),
               blockedToolCalls: new Map(),
               heldResult: undefined,
