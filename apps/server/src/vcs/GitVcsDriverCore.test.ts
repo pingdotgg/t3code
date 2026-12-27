@@ -5705,6 +5705,34 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews UTF-16 text through its configured textconv driver", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const writeUtf16 = (text: string) =>
+          fileSystem.writeFile(
+            NodePath.join(cwd, "example.txt"),
+            Buffer.from(`\ufeff${text}`, "utf16le"),
+          );
+        yield* writeTextFile(cwd, ".gitattributes", "*.txt diff=utf16\n");
+        yield* git(cwd, ["config", "diff.utf16.textconv", "iconv -f UTF-16 -t UTF-8"]);
+        yield* writeUtf16("One\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add UTF-16 text"]);
+        yield* writeUtf16("One\nTwo\nThree\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree")!;
+        assert.include(source.diff, "@@ -1 +1,3 @@\n One\n+Two\n+Three\n");
+        assert.deepStrictEqual(
+          source.files?.map((file) => [file.path, file.additions, file.deletions]),
+          [["example.txt", 2, 0]],
+        );
+      }),
+    );
+
     it.effect("reviews untracked files outside the sparse-checkout cone", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
