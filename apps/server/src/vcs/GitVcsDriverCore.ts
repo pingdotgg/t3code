@@ -6962,18 +6962,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hostEnv = yield* HostProcess.Environment;
     const env = gitConfigEnv(hostEnv, `url.${pushUrl}.insteadOf`, id, hostPlatform);
     const { remoteName, branchName, upstreamRef } = upstream;
-    // Since Git 2.46 an empty URL resets earlier entries. Keep the remote's transport
-    // settings and hook name, overriding only the URLs for this one push.
-    if (!remoteName.includes("=") && (yield* gitAtLeast(cwd, 46))) {
-      const config = ["url", "pushurl"].flatMap((key) => {
-        const option = `remote.${remoteName}.${key}=`;
-        return ["-c", option, "-c", option + id];
-      });
-      return { args: [...config, "push", "--", remoteName, refspec], env };
-    }
-
-    // Older Git appends URLs, and -c splits at the first '='. Use a one-command remote
-    // with the same transport settings and tracking ref in those cases.
+    // Git appends fetch refspecs. A command-local remote pins the tracking ref even if
+    // the fork's mapping changes, and keeps mirror mode out of this single-branch push.
     const keys = ["receivepack", "proxy", "proxyauthmethod"];
     const operation = "GitVcsDriver.pushCurrentBranch.forkTransport";
     const query = ["config", "--null", "--get-regexp", `^remote\\..+\\.(${keys.join("|")})$`];
