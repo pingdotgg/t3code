@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 
 const CONFIG_PATH = "apps/mobile/app.config.ts";
-const VERSION_LINE = /^( {2}version: repoEnv\.T3CODE_MOBILE_VERSION \?\? ")[^"]+(".*)$/m;
+const VERSION_LINE = /^( {2}version: repoEnv\.T3CODE_MOBILE_VERSION \?\? ")([^"]+)(".*)$/m;
 
 // Replaces one string literal, so the result needs no formatter.
 function setMobileVersion(source, version) {
@@ -11,7 +11,7 @@ function setMobileVersion(source, version) {
     );
   }
   if (!VERSION_LINE.test(source)) throw new Error("Could not update app version");
-  return source.replace(VERSION_LINE, `$1${version}$2`);
+  return source.replace(VERSION_LINE, `$1${version}$3`);
 }
 
 if (require.main === module) {
@@ -27,4 +27,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { setMobileVersion };
+module.exports = { CONFIG_PATH, VERSION_LINE, setMobileVersion };

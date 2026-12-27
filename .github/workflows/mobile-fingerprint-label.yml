@@ -108,7 +108,7 @@ jobs:
               name: "📱 Native Change",
               color: "d93f0b",
               description:
-                "Changes the native fingerprint; merging blocks production OTAs until a new store build ships.",
+                "Changes the native fingerprint; ships with the next store build, not OTAs (JS included).",
             };
             const nativeChanged = (process.env.CHANGED_PLATFORMS ?? "").trim() !== "";
             const issueNumber = Number(process.env.PR_NUMBER);
