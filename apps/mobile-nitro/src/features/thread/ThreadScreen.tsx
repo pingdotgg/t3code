@@ -574,7 +574,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const focused = useIsFocused();
   const foreground = useAppForeground();
   const failed = useAtomValue(
-    threadEnvironment.titleFailureAtom(
+    environmentThreadShells.titleFailureAtom(
       focused && foreground && canOperate && !inspectorPreview ? threadRef : null,
     ),
   );

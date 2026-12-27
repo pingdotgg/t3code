@@ -960,6 +960,34 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
+  const titleFailure = Atom.family((key: string | null) =>
+    Atom.make<EnvironmentThreadShell | null>((get) => {
+      if (!key) return null;
+      const { environmentId } = parseThreadKey(key);
+      if (get(input.connectionPhaseAtom(environmentId)) !== "connected") return null;
+      const shell = threadShellAtomFamily(key);
+      let previous = get.once(shell);
+      get.subscribe(shell, (thread) => {
+        const before = previous;
+        previous = thread;
+        if (!thread || thread.title !== before?.title || thread.titleRegeneration)
+          return get.setSelf(null);
+        const row = thread.source;
+        if (row.archivedAt || row.deletedAt || row.latestRunStopRequested) return get.setSelf(null);
+        if (row.status === "interrupted" || row.status === "cancelled") return get.setSelf(null);
+        // Manual failures carry a message and already have their own toast.
+        const last = row.lastTitleRegeneration;
+        if (!before.titleRegeneration || last?.status !== "failed" || last.message !== undefined)
+          return;
+        get.setSelf(thread);
+        // oxlint-disable-next-line effecttsgo/global-timers -- the client toast expires with this subscription
+        const timer = setTimeout(() => get.setSelf(null), 10_000);
+        get.addFinalizer(() => clearTimeout(timer));
+      });
+      return null;
+    }).pipe(Atom.setIdleTTL(0)),
+  );
+
   // Keeps the previous shell while only recorded opens or (during a run) streaming
   // ticks changed; anything that needs live opens or counts reads threadShellAtom.
   const quietThreadShellAtomFamily = Atom.family((key: string) => {
@@ -1446,6 +1474,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
+    titleFailureAtom: (ref: ScopedThreadRef | null) => titleFailure(ref && threadKey(ref)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     threadWorkspaceAtom: (ref: ScopedThreadRef) => threadWorkspaceAtomFamily(threadKey(ref)),

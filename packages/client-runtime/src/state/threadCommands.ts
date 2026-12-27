@@ -4,7 +4,6 @@ import {
   type ThreadId,
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
@@ -17,9 +16,6 @@ import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
-import { threadKey } from "./entities.ts";
-import { selectThreadShell } from "./threadShell.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -378,30 +374,8 @@ export function createThreadEnvironmentAtoms<R, E>(
         }),
     }),
   };
-  // The sender can open or return to the thread during the 45-second initial title job.
-  type TitleRequest = { id: CommandId; title: string; ref: ScopedThreadRef };
-  const consumed = new WeakSet<TitleRequest>();
-  const initial = Atom.family((_key: string) =>
-    Atom.make<TitleRequest | null>(null).pipe(Atom.setIdleTTL("1 minute")),
-  );
   const commands = {
     ...sent,
-    startTurn: {
-      ...sent.startTurn,
-      run(registry, target) {
-        const { environmentId, input } = target;
-        const { titleSeed: title, threadId } = input;
-        const ref = { environmentId, threadId };
-        if (!title) return sent.startTurn.run(registry, target);
-        const row = selectThreadShell(registry.get(snapshotAtom(environmentId)), ref)?.source;
-        if (row?.latestUserMessageAt) return sent.startTurn.run(registry, target);
-        const onSent = (id: CommandId) => {
-          input.onSent?.(id);
-          registry.set(initial(threadKey(ref)), { id, title, ref });
-        };
-        return sent.startTurn.run(registry, { environmentId, input: { ...input, onSent } });
-      },
-    } satisfies typeof sent.startTurn,
     delete: rowAction(sent.delete),
     archive: rowAction(sent.archive),
     unarchive: rowAction(sent.unarchive),
@@ -483,44 +457,8 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
-  const titleFailure = Atom.family((key: string | null) =>
-    Atom.make<EnvironmentThreadShell | null>((get) => {
-      if (!key) return null;
-      const pending = initial(key);
-      const request = get(pending);
-      if (!request || consumed.has(request)) return null;
-      const { ref, id, title } = request;
-      const dismiss = () => get.set(pending, null);
-      const offline = disconnectedAtom(ref.environmentId);
-      if (get(offline)) return null;
-      get.subscribe(commandHistoryAtom(ref.environmentId), dismiss);
-      const shell = snapshotAtom(ref.environmentId);
-      const check = () => {
-        const thread = selectThreadShell(get.once(shell), ref);
-        const row = thread?.source;
-        if (!row) return consumed.has(request) ? dismiss() : undefined;
-        if (!row.latestUserMessageAt) return;
-        if (row.title !== title || row.archivedAt || row.deletedAt || row.latestRunStopRequested)
-          return dismiss();
-        if (row.status === "cancelled" || row.status === "interrupted") return dismiss();
-        if (row.titleRegeneration?.requestId === id) return;
-        const last = row.lastTitleRegeneration;
-        if (row.titleRegeneration || last?.requestId !== id || last.status !== "failed")
-          return dismiss();
-        if (consumed.has(request)) return;
-        consumed.add(request);
-        get.setSelf(thread);
-        // oxlint-disable-next-line effecttsgo/global-timers -- the in-app toast expires with this atom
-        const timer = setTimeout(dismiss, 10_000);
-        get.addFinalizer(() => clearTimeout(timer));
-      };
-      get.subscribe(shell, check, { immediate: true });
-      return null;
-    }).pipe(Atom.setIdleTTL(0)),
-  );
   return {
     ...commands,
-    titleFailureAtom: (ref: ScopedThreadRef | null) => titleFailure(ref && threadKey(ref)),
     regenerateTitle,
     rowActionsAtom,
     mcpSignedInAtom,

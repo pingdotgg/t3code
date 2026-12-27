@@ -40,7 +40,6 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
-import { initialMessageCommandId } from "@t3tools/contracts/threadTitle";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -245,7 +244,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
    */
   readonly waitForSession?: boolean;
   /** Called when the message leaves. Until then only this client has its text. */
-  readonly onSent?: (messageCommandId: CommandId) => void;
+  readonly onSent?: () => void;
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
@@ -910,14 +909,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
+  input.onSent?.();
   const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
-  input.onSent?.(
-    bootstrap === undefined && prepareWorktree !== undefined
-      ? initialMessageCommandId(commandId)
-      : commandId,
-  );
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
     const thread =
       bootstrap ??

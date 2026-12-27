@@ -3868,7 +3868,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [toast, setToast] = useState<{ message: string; until: number } | null>(null);
   const active = useAppActive();
   const failed = useAtomValue(
-    threadEnvironment.titleFailureAtom(focused && active ? props.detailRef : null),
+    environmentThreadShells.titleFailureAtom(focused && active ? props.detailRef : null),
   );
   const { regenerateThreadTitle } = useThreadListActions();
   const toastExpired = useDeadlinePassed(toast?.until ?? null);

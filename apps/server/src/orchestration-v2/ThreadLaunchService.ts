@@ -15,7 +15,6 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { initialMessageCommandId } from "@t3tools/contracts/threadTitle";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -478,6 +477,9 @@ const make = Effect.gen(function* () {
     receipts
       .getByCommandId(commandId)
       .pipe(Effect.mapError(mapError(input, "read-receipt", input.threadId)));
+
+  const initialMessageCommandId = (commandId: CommandId) =>
+    CommandId.make(`${commandId}:initial-message`);
 
   const validateReusableThread = Effect.fn("ThreadLaunchService.validateReusableThread")(function* (
     input: ThreadLaunchInput,

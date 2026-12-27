@@ -36,7 +36,7 @@ import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
 import { useProjectIconFallbacks } from "../../state/projects";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -251,7 +251,7 @@ export const ChatHeader = memo(function ChatHeader({
   });
   const hidden = use(HiddenThreadContext);
   const failed = useAtomValue(
-    threadEnvironment.titleFailureAtom(
+    environmentThreadShells.titleFailureAtom(
       isServerThread && canOperateThread && !hidden ? activeThreadRef : null,
     ),
   );
