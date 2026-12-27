@@ -1,16 +1,21 @@
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { threadMcpServerList } from "@t3tools/client-runtime/tools-settings";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon } from "lucide-react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { McpServerIcon } from "../McpServerIcon";
 import { Button } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
 import { WorkLogRow } from "./WorkLog";
+
+const selectProjectId = (shell: EnvironmentThreadShell | null) => shell?.projectId ?? null;
 
 /**
  * The sign-in that finishes a server an agent just added for the user: a card with the server's
@@ -36,9 +41,17 @@ export function McpSignInCard({
   const signedInHere = useAtomValue(
     threadEnvironment.mcpSignedInAtom(environmentId, { threadId, server, noticeAt }),
   );
+  const projectId = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId)),
+    selectProjectId,
+  );
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   // The icon and address Settings → Tools shows; absent for a server only the agent configures.
   const gateway = useEnvironmentQuery(
-    serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
+    serverEnvironment.mcpGatewayServers({
+      environmentId,
+      input: threadMcpServerList(settings, projectId, server),
+    }),
     m,
   ).data;
   const listed = gateway?.servers.find((candidate) => candidate.name === server);

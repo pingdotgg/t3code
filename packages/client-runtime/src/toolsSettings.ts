@@ -8,7 +8,11 @@ import {
 } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
-import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
+import type {
+  McpGatewayServer,
+  McpGatewayServersInput,
+  McpGatewaySignOutInput,
+} from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
@@ -67,6 +71,16 @@ export function projectMcpServerConfigs(
     ),
   );
 }
+
+/** The list holding the server a thread reaches by this name: its project's own one comes first. */
+export const threadMcpServerList = (
+  settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
+  projectId: ProjectId | null,
+  name: string,
+): McpGatewayServersInput =>
+  projectId !== null && configOf(projectMcpServerConfigs(settings, projectId), name) !== undefined
+    ? { projectId }
+    : {};
 
 /** Saves one server: a project's own, or the environment's without `projectId`. */
 export const saveMcpServerPatch = (
