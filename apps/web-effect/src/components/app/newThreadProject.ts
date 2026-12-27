@@ -3,6 +3,7 @@ import {
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 
@@ -122,4 +123,18 @@ export const newThreadFallbacks = (state: Readiness): ReadonlyArray<ProviderFall
     });
   if (!unchanged) lastFallbacks = next;
   return lastFallbacks;
+};
+
+let lastThreadedProjects: ReadonlyArray<string> = [];
+
+/** The scoped keys of projects with threads, kept while unchanged as `newThreadFallbacks` is. */
+export const threadedProjects = (
+  threads: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>,
+): ReadonlyArray<string> => {
+  const next = [...new Set(threads.map((thread) => projectKey(thread)))].sort();
+  const unchanged =
+    next.length === lastThreadedProjects.length &&
+    next.every((key, index) => key === lastThreadedProjects[index]);
+  if (!unchanged) lastThreadedProjects = next;
+  return lastThreadedProjects;
 };

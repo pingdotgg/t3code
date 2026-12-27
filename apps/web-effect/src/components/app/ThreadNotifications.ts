@@ -1,3 +1,4 @@
+import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import * as Subscription from "effect/ui/Subscription";
@@ -146,7 +147,15 @@ export const notificationKindOf = (
     // A run parked on awaited background work is not done yet, as apps/web's coordinator hears it.
     thread.status !== "waiting" &&
     !thread.hasPendingApproval;
-  return completed ? "completion" : null;
+  if (!completed) return null;
+  // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
+  return hasUnseenPermissionDenial({
+    source: thread,
+    latestRun: { completedAt: thread.latestRunCompletedAt },
+    lastVisitedAt: thread.lastVisitedAt,
+  })
+    ? "input"
+    : "completion";
 };
 
 type ThreadNotificationsMessage = typeof ThreadNotificationsMessage.Type;

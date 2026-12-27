@@ -44,7 +44,11 @@ import {
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { WorktreeLayoutCommand } from "@t3tools/contracts/workspaceFolders";
 import { KeybindingCommand } from "@t3tools/contracts/keybindings";
-import { T3_PROJECT_FILE_NAME, type T3ProjectFileScript } from "@t3tools/contracts/t3ProjectFile";
+import {
+  T3_PROJECT_FILE_NAME,
+  type T3ProjectFile,
+  type T3ProjectFileScript,
+} from "@t3tools/contracts/t3ProjectFile";
 import { type OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
@@ -683,6 +687,8 @@ export class SettingsDataApi extends Context.Service<
         cwd: string,
         project?: ScopedProjectRef,
       ) => Effect.Effect<DataT3FileScripts, DataError>;
+      /** The checkout's t3.json; null when it has none or it is unreadable or invalid. */
+      readonly projectFile: (cwd: string) => Effect.Effect<T3ProjectFile | null>;
       readonly keybindings: Stream.Stream<ReadonlyArray<DataKeybinding>>;
       readonly setScriptShortcut: (input: {
         readonly scriptId: string;
@@ -1259,15 +1265,19 @@ const make = Effect.gen(function* () {
     return result.entries.map((entry) => entry.path);
   });
 
+  const readProjectFile = (cwd: string) =>
+    Effect.flatMap(getClient, (client) =>
+      client[WS_METHODS.projectsReadFile]({
+        cwd,
+        relativePath: T3_PROJECT_FILE_NAME,
+        allowMissing: true,
+      }),
+    );
+
   const projectFileScripts = Effect.fn("SettingsDataApi.projectFileScripts")(function* (
     cwd: string,
   ) {
-    const client = yield* getClient;
-    const file = yield* client[WS_METHODS.projectsReadFile]({
-      cwd,
-      relativePath: T3_PROJECT_FILE_NAME,
-      allowMissing: true,
-    }).pipe(
+    const file = yield* readProjectFile(cwd).pipe(
       Effect.mapError(
         (cause) =>
           new SettingsDataRequestError({ operation: "projectFileScripts", cwd: cwd, cause }),
@@ -1278,6 +1288,12 @@ const make = Effect.gen(function* () {
     return parsed === null
       ? ({ status: "invalid", scripts: [] } as const)
       : ({ status: "valid", scripts: (parsed.scripts ?? []).map(dataFileScript) } as const);
+  });
+
+  const projectFile = Effect.fn("SettingsDataApi.projectFile")(function* (cwd: string) {
+    const file = yield* readProjectFile(cwd).pipe(Effect.option);
+    if (Option.isNone(file) || file.value.exists === false || file.value.truncated) return null;
+    return parseT3ProjectFile(file.value.contents);
   });
 
   const keybindings = configState.pipe(
@@ -1647,6 +1663,7 @@ const make = Effect.gen(function* () {
     listBranches,
     searchImages,
     projectFileScripts,
+    projectFile,
     keybindings,
     setScriptShortcut,
     layoutCommands,

@@ -339,6 +339,74 @@ it.effect(
     ),
 );
 
+const workspaceProps = {
+  projects: [
+    {
+      id: ProjectId.make("proj-1"),
+      environmentId: PRIMARY_ENVIRONMENT_ID,
+      title: "codething-mvp",
+      workspaceRoot: "/workspace/codething-mvp",
+      defaultProvider: ProviderInstanceId.make("devReplay"),
+      defaultModel: "showcase",
+    },
+  ],
+  modelOptions,
+  primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
+};
+const workspaceShows = (label: string) =>
+  Locator.inside(HtmlLocator.role("button", { name: "Workspace" }), Locator.text(label));
+
+it.effect(
+  "a new thread starts in Settings → New thread mode and follows a changed default until a workspace is picked, as apps/web (#65766)",
+  () =>
+    Effect.gen(function* () {
+      const { host } = (yield* PlayServers).primary;
+      const setDefault = (defaultThreadEnvMode: "local" | "worktree") => {
+        const settings = { ...host.serverConfig.settings, defaultThreadEnvMode };
+        host.serverConfig = { ...host.serverConfig, settings };
+        host.pushServerConfig({ version: 1, type: "settingsUpdated", payload: { settings } });
+      };
+      const play = yield* HtmlPlay.make(HostedNewThreadView, workspaceProps);
+      yield* play.expect(workspaceShows("New worktree")).toExist();
+      setDefault("local");
+      yield* play.expect(workspaceShows("Current checkout")).toExist();
+      // A workspace the user picks stays put.
+      yield* play.click(HtmlLocator.role("button", { name: "Workspace" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Current checkout" }));
+      setDefault("worktree");
+      yield* play.expect(workspaceShows("Current checkout")).toExist();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/new",
+          primary: {
+            sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            serverConfig: {
+              settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("a new thread starts in the workspace the project's t3.json names, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedNewThreadView, workspaceProps);
+    yield* play.expect(workspaceShows("New worktree")).toExist();
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/new",
+        primary: {
+          sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+          workspace: { files: { "t3.json": JSON.stringify({ defaultThreadEnvMode: "worktree" }) } },
+        },
+      }),
+    ),
+  ),
+);
+
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () =>
   Effect.gen(function* () {
     const server = (yield* PlayServers).primary;

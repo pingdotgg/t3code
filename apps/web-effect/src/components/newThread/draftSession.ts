@@ -39,7 +39,8 @@ export const DraftSession = Schema.Struct({
   interactionMode: InteractionMode,
   /** Null follows the project's default permissions. */
   runtimeMode: Schema.NullOr(RuntimeModeValue),
-  envMode: EnvMode,
+  /** Null follows the workspace default, as apps/web's draft without `workspaceExplicit`. */
+  envMode: Schema.NullOr(EnvMode),
   selectedBranch: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A branch checked out in another worktree moved the draft into that worktree. */

@@ -1246,7 +1246,7 @@ const LinkDialog = (
             Dialog.Description(h, dialog).children(
               m(
                 msg(
-                  "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.",
+                  "Agents here can then launch, message and wait on threads there. It appears under Clients in that environment's Sharing & access, where it can be revoked.",
                 ),
               ),
             ),
@@ -1323,7 +1323,7 @@ const LinkDialog = (
                         .class("block text-xs text-muted-foreground")
                         .children(
                           m(
-                            msg`Create a link on ${{ label: machine.label }}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.`,
+                            msg`Create a link on ${{ label: machine.label }}: Settings → Sharing & access → Clients → Create link, then paste its code here.`,
                           ),
                         ),
                 ),

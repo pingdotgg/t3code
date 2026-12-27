@@ -58,7 +58,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Authorized clients", { exact: false }));
+      yield* play.click(Locator.text("Clients", { exact: true }));
       yield* play.expect(Locator.text("Living room iPad", { exact: false })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Create link" }));
       yield* play.click(
@@ -128,7 +128,7 @@ it.effect(
 it.effect("while broadcasting, other clients' names are hidden and can't be revoked", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Authorized clients", { exact: false }));
+    yield* play.click(Locator.text("Clients", { exact: true }));
     yield* play
       .expect(HtmlLocator.role("button", { name: "Revoke Living room iPad" }))
       .toBeDisabled();
@@ -201,21 +201,12 @@ function layerApp(saved: ReadonlyArray<PlayHost>) {
   );
 }
 
-const openClients = (play: Pick<HtmlPlay.HtmlPlay<unknown, unknown, unknown>, "click">) =>
-  play.click(
-    Locator.inside(
-      Locator.attr("aria-label", "Show access by"),
-      Locator.text("Clients", { exact: false }),
-    ),
-  );
-
 it.effect(
   "the clients view lists each client once across the environments, and names the offline one",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* openClients(play);
-      const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+      const table = HtmlLocator.role("table", { name: "Clients" });
       yield* play
         .expect(Locator.inside(table, Locator.text("Build box", { exact: false })))
         .toExist();
@@ -235,11 +226,31 @@ it.effect(
 );
 
 it.effect(
+  "Sharing & access follows the settings filter: every client on all environments, one environment's own page when picked, as apps/web (#64329)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const table = HtmlLocator.role("table", { name: "Clients" });
+      const picker = HtmlLocator.role("combobox", { name: "Environment" });
+      yield* play.expect(picker).toHaveText(/All environments/);
+      yield* play.expect(table).toExist();
+      yield* play.click(picker);
+      yield* play.click(HtmlLocator.role("option", { name: /^Build box/ }));
+      // One environment's page: its own Clients section, and not the table of every client.
+      yield* play.expect(picker).toHaveText(/Build box/);
+      yield* play.expect(table).toHaveCount(0);
+      yield* play.expect(Locator.text("Clients", { exact: true })).toExist();
+      yield* play.click(picker);
+      yield* play.click(HtmlLocator.role("option", { name: "All environments" }));
+      yield* play.expect(table).toExist();
+    }).pipe(Effect.provide(clientsApp)),
+);
+
+it.effect(
   "a client's details say what each environment knows, and revoking it there writes to each",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* openClients(play);
       yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
       const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
       yield* play.expect(Locator.inside(dialog, Locator.text("Local", { exact: false }))).toExist();
@@ -264,8 +275,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* openClients(play);
-      const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+      const table = HtmlLocator.role("table", { name: "Clients" });
       yield* play
         .expect(Locator.inside(table, Locator.text("Lobby kiosk", { exact: false })))
         .toExist();
@@ -285,7 +295,6 @@ it.effect(
 it.effect("a session without a device key is revoked on its own environment", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     yield* play.click(HtmlLocator.role("button", { name: "Lobby kiosk" }));
     yield* play.click(HtmlLocator.role("button", { name: "Revoke on Local" }));
     yield* play.expect(Locator.text("Revoke this session on Local?", { exact: false })).toExist();
@@ -306,7 +315,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* play.click(Locator.text("Authorized clients", { exact: false }));
+      yield* play.click(Locator.text("Clients", { exact: true }));
       yield* play.click(HtmlLocator.role("button", { name: "Sign out all other clients" }));
       yield* play.click(
         Locator.inside(
@@ -381,10 +390,9 @@ it.effect(
 it.effect("an environment whose access read failed offers Try again, which reads it again", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     const unread = Locator.text("Couldn't check who has access", { exact: false });
     yield* play.expect(unread).toExist();
-    const table = HtmlLocator.role("table", { name: "Clients on every environment" });
+    const table = HtmlLocator.role("table", { name: "Clients" });
     yield* play
       .expect(Locator.inside(table, Locator.text("CI runner", { exact: false })))
       .toHaveCount(0);
@@ -409,7 +417,6 @@ it.effect("an environment whose access read failed offers Try again, which reads
 it.effect("a device waiting for approval opens its environment, where it can be approved", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     yield* play.click(HtmlLocator.role("button", { name: "Hall phone" }));
     yield* play.expect(Locator.text("Waiting for approval · ", { exact: false })).toExist();
     yield* play.expect(Locator.text("XYZ-789", { exact: false })).toExist();
@@ -433,7 +440,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* openClients(play);
       yield* play.click(HtmlLocator.role("button", { name: "Living room iPad" }));
       const dialog = HtmlLocator.role("dialog", { name: "Living room iPad" });
       yield* play
@@ -458,7 +464,7 @@ it.effect(
 it.effect("a pairing link's expiry is read against the server's clock", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* play.click(Locator.text("Authorized clients", { exact: false }));
+    yield* play.click(Locator.text("Clients", { exact: true }));
     yield* play.expect(Locator.text("Old phone", { exact: false })).toExist();
     // The server runs ahead of this browser: by its clock two hours are left, not a year.
     yield* play.expect(Locator.text("Expires in 2h", { exact: false })).toExist();
@@ -512,7 +518,6 @@ const previewSwitch = (checked: boolean) =>
 it.effect("a Sharing & access switch changes every environment in scope, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     yield* play.click(previewSwitch(true));
     yield* play.expect(previewSwitch(false)).toExist();
     const servers = yield* PlayServers;
@@ -524,7 +529,6 @@ it.effect("a Sharing & access switch changes every environment in scope, as apps
 it.effect("a switch whose environments differ says which, and turns it on everywhere", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     yield* play.expect(Locator.text("Mixed · off on Build box", { exact: false })).toExist();
     // Off while they differ, so the first tap turns it on everywhere.
     yield* play.click(previewSwitch(false));
@@ -566,7 +570,6 @@ it.effect(
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const servers = yield* PlayServers;
-      yield* openClients(play);
       const confirm = HtmlLocator.role("alertdialog", { name: "Turn off the managed tunnel?" });
       yield* play.click(tunnelSwitch(true));
       yield* play
@@ -595,7 +598,6 @@ it.effect(
 it.effect("a tunnel other devices can't get through gets its own row saying how to fix it", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    yield* openClients(play);
     const row = Locator.inside(
       settingsSection,
       Locator.text("Tunnel not working", { exact: false }),
@@ -682,7 +684,6 @@ it.effect("a save that failed on one environment offers Try again, which saves i
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const servers = yield* PlayServers;
-    yield* openClients(play);
     servers.get(BUILD_BOX).settings.failWrites(1);
     yield* play.click(previewSwitch(true));
     // A closed toast stays in the DOM, ending, until its exit plays.
@@ -730,7 +731,6 @@ it.effect("a switch still saving after a moment shows a spinner, and is busy unt
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const servers = yield* PlayServers;
-    yield* openClients(play);
     const spinner = Locator.inside(
       settingsSection,
       HtmlLocator.role("status", { name: "Loading" }),
@@ -757,7 +757,6 @@ it.effect("an environment whose T3 Connect link can't be read says so and offers
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const servers = yield* PlayServers;
-    yield* openClients(play);
     const row = Locator.inside(
       settingsSection,
       Locator.text("Couldn't check T3 Connect", { exact: false }),
@@ -889,7 +888,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      yield* openClients(play);
       yield* play.expect(Locator.text("Not shown while offline:", { exact: false })).toExist();
       yield* play
         .expect(

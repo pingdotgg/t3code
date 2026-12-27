@@ -169,9 +169,16 @@ export const AccessClientsSettings = Html.component({
       const unread = environments.filter(({ failure }) => failure !== null);
       const emptyNote = rows.length > 0 ? null : emptyAccessNote(environments);
       const empty = emptyNote === null ? null : m(emptyNote);
-      const notes = [offlineAccessNote(environments), hiddenAccessNote(environments)]
-        .flatMap((note) => (note === null ? [] : [m(note)]))
-        .filter((note) => note !== empty);
+      const notes = [
+        ...[offlineAccessNote(environments), hiddenAccessNote(environments)]
+          .flatMap((note) => (note === null ? [] : [m(note)]))
+          .filter((note) => note !== empty),
+        m(
+          msg(
+            "Pick one environment above to change its own settings, such as network access and T3 Connect.",
+          ),
+        ),
+      ];
       const loading = AsyncResult.isInitial(h.queries.access);
       return h.div.class("contents").children(
         Settings.Section(h, {
@@ -260,7 +267,7 @@ const ClientsTable = (
     .children(
       Table.Root(h)
         .class("table-fixed min-w-(--table-min-width)")
-        .attr("aria-label", m(msg("Clients on every environment")))
+        .attr("aria-label", m(msg("Clients")))
         .children(
           h.colgroup.children(
             h.col.class("w-40 sm:w-72"),

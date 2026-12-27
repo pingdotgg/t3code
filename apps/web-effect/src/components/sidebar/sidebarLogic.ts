@@ -7,6 +7,7 @@ import {
 import {
   canSnooze,
   effectiveSnoozed,
+  hasUnseenPermissionDenial,
   type ThreadSnoozeShell,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
@@ -92,6 +93,8 @@ export const SidebarThread = Schema.Struct({
     Schema.NullOr(Schema.Literals(["approval", "user_input"])),
   ),
   pendingGuestMessageCount: Schema.optional(Schema.Number),
+  /** The latest run ended on tool calls the provider blocked. */
+  latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   lastErrorClass: Schema.optional(Schema.NullOr(Schema.String)),
   titleRegenerating: Schema.optional(Schema.Boolean),
   goalActive: Schema.optional(Schema.Boolean),
@@ -300,7 +303,15 @@ export function resolveThreadStatus(thread: ThreadState): SidebarThreadStatus {
     if (!Number.isNaN(completed) && !Number.isNaN(visited) && visited >= completed) return "ready";
     return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
-  return "ready";
+  // client-runtime's resolveThreadListRowStatus: a run that ended on blocked tool calls, not
+  // opened since, asks for the user.
+  return hasUnseenPermissionDenial({
+    source: thread,
+    latestRun: { completedAt: thread.latestRunCompletedAt ?? null },
+    lastVisitedAt: thread.lastVisitedAt,
+  })
+    ? "action"
+    : "ready";
 }
 
 export type TopStatusIcon =
@@ -892,6 +903,7 @@ export function resolveFolderDot(
 const HEADING_STATUS_RANK: Partial<Record<SidebarThreadStatus, number>> = {
   input: 0,
   approval: 1,
+  action: 2,
   request: 2,
   limited: 2,
   failed: 3,

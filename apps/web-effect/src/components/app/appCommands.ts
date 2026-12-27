@@ -103,7 +103,7 @@ export class OpenAskDraft extends Command.Service<OpenAskDraft>()("t3/OpenAskDra
             extraModels: [],
             interactionMode: "default",
             runtimeMode: null,
-            envMode: "local",
+            envMode: null,
             selectedBranch: null,
             startFromOrigin: false,
             worktreePath: null,

@@ -48,7 +48,7 @@ import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
-import { newThreadFallbacks } from "./newThreadProject.ts";
+import { newThreadFallbacks, threadedProjects } from "./newThreadProject.ts";
 import {
   type AppState,
   groupedShells,
@@ -1505,6 +1505,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         primaryEnvironmentId: primary,
         noPrimary: primaryId === null,
         providerFallbacks: newThreadFallbacks(model),
+        threadedProjects: threadedProjects(model.threads),
         environments: page.draftEnvironments,
         draftRouting: true,
         theme: model.theme,

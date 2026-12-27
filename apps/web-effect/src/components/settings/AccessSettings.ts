@@ -1525,7 +1525,7 @@ const AuthorizedClients = (
                     ? "shrink-0 text-muted-foreground transition-transform duration-150 rotate-90"
                     : "shrink-0 text-muted-foreground transition-transform duration-150",
                 ),
-                h.span.class("shrink-0 text-sm font-medium").children(m(msg("Authorized clients"))),
+                h.span.class("shrink-0 text-sm font-medium").children(m(msg("Clients"))),
                 // apps/web: Loading until the access list arrives, never "0 clients" meanwhile.
                 value || AsyncResult.isInitial(access) || access.waiting
                   ? h.span

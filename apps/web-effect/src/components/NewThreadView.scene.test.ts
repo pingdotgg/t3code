@@ -69,6 +69,7 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
         environmentId: remote,
         serverVersion: null,
       })
+      .loaded("projectFile", null)
       .loaded("repositories", { choices: [], tracksGitRepositories: false })
       .keepPending("status")
       .expectExact(MintDraftThread)
