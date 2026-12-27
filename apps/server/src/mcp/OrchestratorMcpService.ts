@@ -2106,7 +2106,7 @@ const make = Effect.gen(function* () {
 
   /** Warns without blocking: a reading can lag a reset. */
   const usageWarning = Effect.fn("OrchestratorMcpService.usageWarning")(function* (
-    task: Pick<OrchestrationV2Subagent, "providerInstanceId" | "model">,
+    task: Pick<OrchestratorMcpDelegateTaskResult, "providerInstanceId" | "model">,
   ) {
     const visible = yield* serverSettings.getSettings.pipe(
       Effect.map((settings) => settings.agentUsageLimitsVisible),
@@ -3833,8 +3833,7 @@ const make = Effect.gen(function* () {
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
           if (isTerminalTaskStatus(task.status)) return task;
-          // A retry replays the accepted task, whose account can differ from `target`.
-          return { ...task, ...(yield* usageWarning(taskEvent.event.payload)) };
+          return { ...task, ...(yield* usageWarning(task)) };
         }),
       );
     }),

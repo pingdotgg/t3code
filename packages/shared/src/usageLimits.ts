@@ -80,7 +80,7 @@ export function exhaustedUsageWindow(
   now: number,
   model?: string | null,
 ) {
-  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
+  const windows = provider?.usageLimits?.windows ?? [];
   const exhausted = currentUsageWindows(provider, now).filter(
     (window) =>
       window.overageAllowed !== true &&
@@ -101,12 +101,10 @@ export function exhaustedUsageWindow(
       case "claudeAgent":
         return limits.find(({ id }) => !id.startsWith("seven_day_"));
       case "cursor":
-        if (
-          !windows.some(({ id }) => id === "apiPercentUsed") ||
-          !windows.some(({ id }) => id === "autoPercentUsed")
-        )
-          return limits.find(({ id }) => id === "totalPercentUsed");
-        return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
+        return (
+          limits.find(({ id }) => id === "totalPercentUsed") ??
+          limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1]
+        );
       case "antigravity": {
         const requiredPools =
           windows.some(({ id }) => id.startsWith("gemini-")) &&

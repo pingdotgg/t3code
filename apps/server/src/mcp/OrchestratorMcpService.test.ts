@@ -3066,7 +3066,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     Effect.succeed(
                       threadId === parentThreadId
                         ? parentProjection(delegated ? [task] : [])
-                        : childProjection,
+                        : {
+                            ...childProjection,
+                            thread: {
+                              ...childProjection.thread,
+                              modelSelection: { instanceId: altInstanceId, model: "gpt-5.4" },
+                            },
+                          },
                     ),
                   isProviderInstanceEnabledForProject: ({ instanceId }) =>
                     Effect.succeed(instanceId !== codexInstanceId),
