@@ -111,7 +111,7 @@ const openCode2Model = (providerID: string, id: string, name: string) => ({
 });
 // Serves one machine catalog everywhere plus extra models for the project directory.
 const makeOpenCode2ProjectInstance = (
-  projectCatalog: "listed" | "models-unavailable" | "providers-unavailable",
+  projectCatalog: "listed" | "models-unavailable" | "providers-unavailable" | "plugins-hung",
 ) =>
   Effect.gen(function* () {
     const machineModels = [openCode2Model("opencode", "big-pickle", "Big Pickle")];
@@ -126,13 +126,29 @@ const makeOpenCode2ProjectInstance = (
     );
     const server = HttpClient.make((request) => {
       const pathname = new URL(request.url).pathname;
-      if (pathname !== "/api/model" && pathname !== "/api/provider") {
-        return replay.execute(request);
-      }
       const directory = Option.getOrUndefined(
         UrlParams.getFirst(request.urlParams, "location[directory]"),
       );
       const isProject = directory === openCode2Project;
+      // The catalog watch only rereads while the event stream stays open.
+      if (projectCatalog === "plugins-hung" && pathname === "/api/event") {
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(new ReadableStream(), {
+              headers: { "content-type": "text/event-stream" },
+            }),
+          ),
+        );
+      }
+      if (projectCatalog === "plugins-hung" && isProject && pathname === "/api/plugin") {
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, Response.json({ location: { directory }, data: [] })),
+        );
+      }
+      if (pathname !== "/api/model" && pathname !== "/api/provider") {
+        return replay.execute(request);
+      }
       const data = pathname === "/api/provider" ? [] : isProject ? projectModels : machineModels;
       const unavailable =
         isProject &&
@@ -165,12 +181,13 @@ const makeOpenCode2ProjectInstance = (
     yield* TestClock.adjust("5 seconds");
     yield* Fiber.join(ready);
     // Catalog reads repeat until two agree, so let them settle on the test clock.
-    return (cwd: string) =>
+    const snapshotFor = (cwd: string) =>
       Effect.gen(function* () {
         const read = yield* Effect.forkChild(instance.snapshotForCwd!(cwd));
         yield* TestClock.adjust("5 seconds");
         return yield* Fiber.join(read);
       });
+    return { instance, snapshotFor };
   });
 
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
@@ -481,7 +498,7 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
 
   it.effect("lists a project's own opencode.jsonc models in that project's snapshot", () =>
     Effect.gen(function* () {
-      const snapshotFor = yield* makeOpenCode2ProjectInstance("listed");
+      const { snapshotFor } = yield* makeOpenCode2ProjectInstance("listed");
 
       const projectSnapshot = yield* snapshotFor(openCode2Project);
       assert.deepStrictEqual(projectSnapshot.models.map((entry) => entry.slug).toSorted(), [
@@ -496,6 +513,27 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
       );
       assert.strictEqual(otherSnapshot.workspaceModels, undefined);
       assert.strictEqual(otherSnapshot.workspaceModelsPending, undefined);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  // regression: #66526 a plugin that never loads outlasts the 5 second project read
+  it.effect("lists a project's models on the rescan after giving up on a hung plugin", () =>
+    Effect.gen(function* () {
+      const { instance } = yield* makeOpenCode2ProjectInstance("plugins-hung");
+      const rescan = yield* Effect.forkChild(Stream.runHead(instance.workspaceRescans!));
+
+      const first = yield* Effect.forkChild(instance.snapshotForCwd!(openCode2Project));
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual((yield* Fiber.join(first)).workspaceModelsPending, true);
+      yield* TestClock.adjust("20 seconds");
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(rescan)), openCode2Project);
+
+      const second = yield* Effect.forkChild(instance.snapshotForCwd!(openCode2Project));
+      yield* TestClock.adjust("5 seconds");
+      assert.deepStrictEqual(
+        (yield* Fiber.join(second)).workspaceModels?.map((entry) => entry.slug).toSorted(),
+        ["opencode/big-pickle", "uni/large-gpt", "uni/medium-gpt"],
+      );
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 

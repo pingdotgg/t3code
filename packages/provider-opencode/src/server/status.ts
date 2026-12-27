@@ -658,8 +658,8 @@ export const readSettledOpenCode2Catalog = <E>(
 const WATCHED_DIRECTORIES = 16;
 
 interface WatchedCatalog {
-  readonly read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>;
-  previous: string | undefined;
+  read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>;
+  listed: ReadonlyArray<OpenCode2Model> | undefined;
 }
 
 /**
@@ -693,8 +693,13 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     read.pipe(
       Effect.flatMap((catalog) => {
         const fingerprint = catalog.length > 0 ? catalogFingerprint(catalog) : undefined;
-        if (fingerprint === undefined || fingerprint === watched.previous) return Effect.void;
-        watched.previous = fingerprint;
+        if (
+          fingerprint === undefined ||
+          (watched.listed && fingerprint === catalogFingerprint(watched.listed))
+        ) {
+          return Effect.void;
+        }
+        watched.listed = catalog;
         return changed(catalog);
       }),
       // A stopped server fails every read; that must not discard the catalog it had listed.
@@ -711,6 +716,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     /**
      * Call beside each catalog read. `read` must not borrow the server. A `directory` read
      * reports the catalog its scan settled on, if any, and is rescanned once that changes.
+     * It returns that catalog, or else the last one listed for the directory on this server.
      */
     follow: <E, SE>(
       server: string,
@@ -724,21 +730,24 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
           ? { server, machine: undefined, directories: new Map<string, WatchedCatalog>() }
           : following!;
         following = watching;
+        let known: ReadonlyArray<OpenCode2Model> | undefined;
         if (directory === undefined) {
-          watching.machine = { read, previous: watching.machine?.previous };
+          watching.machine = { read, listed: watching.machine?.listed };
         } else {
           const { cwd, settled } = directory;
-          const previous = settled?.length
-            ? catalogFingerprint(settled)
-            : watching.directories.get(cwd)?.previous;
+          // Updated in place, so a reread already running still records what it lists.
+          const watched = watching.directories.get(cwd) ?? { read, listed: undefined };
+          watched.read = read;
+          if (settled?.length) watched.listed = settled;
+          known = watched.listed;
           watching.directories.delete(cwd);
-          watching.directories.set(cwd, { read, previous });
+          watching.directories.set(cwd, watched);
           for (const oldest of watching.directories.keys()) {
             if (watching.directories.size <= WATCHED_DIRECTORIES) break;
             watching.directories.delete(oldest);
           }
         }
-        const requested = Queue.offer(reads, undefined).pipe(Effect.asVoid);
+        const requested = Queue.offer(reads, undefined).pipe(Effect.as(known));
         if (!started) return requested;
         const rereadAll = Effect.suspend(() =>
           Effect.forEach(
@@ -788,7 +797,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             }),
           ),
         );
-        return requested.pipe(Effect.andThen(Effect.forkIn(watch, scope)), Effect.asVoid);
+        return requested.pipe(Effect.tap(() => Effect.forkIn(watch, scope)));
       }),
   };
 });
