@@ -456,11 +456,7 @@ export function SnapShotSettings() {
                             void save({ snapShotCaptureArea: value });
                         }}
                       >
-                        <SelectTrigger
-                          size="sm"
-                          className="w-full min-w-0"
-                          aria-label={gt`Capture area`}
-                        >
+                        <SelectTrigger size="sm" aria-label={gt`Capture area`}>
                           <SelectValue>
                             {regionCapture ? regionAreaLabel : windowAreaLabel}
                           </SelectValue>
