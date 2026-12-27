@@ -447,6 +447,7 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
     {
       text: "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
       executedModel: "gpt-5.4-mini",
+      substitutedModel: "gpt-5.4-mini",
     },
   );
 });

@@ -2109,31 +2109,26 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * A steered run's attempt starts no provider turn and names the one it joined. Every other
-   * run has a turn of its own among `providerTurns`, and nothing more is read for it.
+   * A steered run's attempt starts no provider turn and names the one it joined. Only the newest
+   * finished run is resolved, the one a linked task's follower reads its answer from, and only
+   * when it has no turn of its own: every other read loads nothing more.
    */
-  const withJoinedTurns = Effect.fn("OrchestratorMcpService.withJoinedTurns")(function* (
+  const withJoinedTurn = Effect.fn("OrchestratorMcpService.withJoinedTurn")(function* (
     input: { readonly projectId: ProjectId; readonly threadId: ThreadId },
-    runs: ReadonlyArray<OrchestrationV2Run>,
+    run: OrchestrationV2Run | undefined,
     providerTurns: OrchestrationV2ThreadProjection["providerTurns"],
   ) {
-    const owned = new Set(providerTurns.map((turn) => turn.runAttemptId));
-    const attemptIds = runs.flatMap((run) =>
-      run.activeAttemptId === null || owned.has(run.activeAttemptId) ? [] : [run.activeAttemptId],
-    );
-    if (attemptIds.length === 0) return { providerTurns };
+    const attemptId = run?.completedAt == null ? null : run.activeAttemptId;
+    if (attemptId === null || providerTurns.some((turn) => turn.runAttemptId === attemptId))
+      return { providerTurns };
     const { attempts } = yield* threadManagement.getProjectThreadRecords(input, ["attempts"], {
-      attemptIds,
+      attemptIds: [attemptId],
     });
-    const loaded = new Set(providerTurns.map((turn) => turn.id));
-    const providerTurnIds = attempts.flatMap((attempt) =>
-      attempt.providerTurnId == null || loaded.has(attempt.providerTurnId)
-        ? []
-        : [attempt.providerTurnId],
-    );
-    if (providerTurnIds.length === 0) return { providerTurns, attempts };
+    const turnId = attempts[0]?.providerTurnId;
+    if (turnId == null || providerTurns.some((turn) => turn.id === turnId))
+      return { providerTurns, attempts };
     const joined = yield* threadManagement.getProjectThreadRecords(input, ["providerTurns"], {
-      providerTurnIds,
+      providerTurnIds: [turnId],
     });
     return { providerTurns: [...providerTurns, ...joined.providerTurns], attempts };
   }, Effect.mapError(threadManagementFailure));
@@ -4580,9 +4575,9 @@ const make = Effect.gen(function* () {
           : target.runs
               .toSorted((left, right) => right.ordinal - left.ordinal)
               .slice(0, effectiveRunLimit);
-      const runTurns = yield* withJoinedTurns(
+      const runTurns = yield* withJoinedTurn(
         { projectId: shell.projectId, threadId: shell.id },
-        shownRuns,
+        shownRuns[0],
         target.providerTurns,
       );
       const recentRuns = shownRuns.map((run) => threadRun(runTurns, run));

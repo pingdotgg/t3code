@@ -17,8 +17,8 @@ import {
 } from "./subagentRuntime.ts";
 import {
   resolveSubagentMetadata,
-  subagentModelNoticeLabel,
-  withoutSubagentModelNotice,
+  subagentRowModelLabel,
+  withoutExecutedModelNote,
 } from "./subagentDisplay.ts";
 import { formatSubagentEffort } from "./threadExecution.ts";
 
@@ -180,11 +180,14 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     ).toBe("Auto");
   });
 
-  it("names the model a result's note reports and leaves the result without the note", () => {
-    const result = `Requested model router/auto; the provider reported running anthropic/claude-haiku-5-5.\n\nDone.`;
-    expect(subagentModelNoticeLabel(result)).toBe("anthropic/Claude Haiku 5.5");
-    expect(withoutSubagentModelNotice(result)).toBe("Done.");
-    expect(subagentModelNoticeLabel("Done.")).toBeNull();
+  it("labels a row with the short model name and strips only the note for that model", () => {
+    const model = "claude-code/claude-sonnet-5-5";
+    expect(subagentRowModelLabel(model)).toBe("Claude Sonnet 5.5");
+    const note = `Requested model router/auto; the provider reported running ${model}.`;
+    expect(withoutExecutedModelNote(`${note}\n\nDone.`, model)).toBe("Done.");
+    // A reply that quotes such a sentence about another model is the delegate's own text.
+    const quoted = `Requested model router/auto; the provider reported running gpt-5.4.\n\nDone.`;
+    expect(withoutExecutedModelNote(quoted, model)).toBe(quoted);
   });
 
   it.each(["completed"] as const)(

@@ -33,11 +33,12 @@ import {
   type HandoffTimelineRun,
   resolveModelSwitchLabel,
 } from "@t3tools/client-runtime/handoff";
+import { differingExecutedModel } from "@t3tools/shared/model";
 import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
-  subagentModelNoticeLabel,
-  withoutSubagentModelNotice,
+  subagentRowModelLabel,
+  withoutExecutedModelNote,
 } from "@t3tools/client-runtime/state/subagent-display";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -448,6 +449,10 @@ export function SubagentNotificationLink(props: {
       driver={agent.driver}
       title={formatSubagentDisplayTitle(agent.title ?? gt`Subagent`)}
       result={agent.result}
+      substitutedModel={differingExecutedModel(
+        agent.modelSelection?.model ?? agent.model,
+        agent.executedModel,
+      )}
       progress={agent.progress}
       startedAt={agent.startedAt}
       completedAt={agent.completedAt}
@@ -493,6 +498,7 @@ export function SubagentTurnItemLink({
       driver={item.driver}
       title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
       result={item.result}
+      substitutedModel={item.substitutedModel}
       progress={item.progress}
       startedAt={item.startedAt}
       completedAt={item.completedAt}
@@ -521,6 +527,8 @@ function SubagentTimelineLink(props: {
   readonly driver: ProviderDriverKind;
   readonly title: string;
   readonly result: string | null;
+  /** The model that ran in place of the requested one. */
+  readonly substitutedModel?: string | undefined;
   readonly progress: string | undefined;
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
@@ -565,9 +573,12 @@ function SubagentTimelineLink(props: {
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const reported = (agent?.result ?? props.result)?.trim();
-  // The row is too narrow for the note that leads the result, so the model it names sits beside the title.
-  const modelLabel = subagentModelNoticeLabel(reported);
-  const result = modelLabel && reported ? withoutSubagentModelNotice(reported) : reported;
+  // The row is too narrow for the note that leads the result, so the model sits beside the title.
+  const modelLabel = subagentRowModelLabel(props.substitutedModel);
+  const result =
+    props.substitutedModel && reported
+      ? withoutExecutedModelNote(reported, props.substitutedModel)
+      : reported;
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
   const rawDetail = settled ? result || progress : progress || result;

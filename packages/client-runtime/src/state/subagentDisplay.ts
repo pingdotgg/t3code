@@ -7,6 +7,7 @@ import type {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   differingExecutedModel,
+  executedModelNote,
   formatModelSlugName,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
@@ -245,21 +246,23 @@ function markdownText(markdown: string): string {
   );
 }
 
-const MODEL_NOTICE =
-  /^Requested model [^;\n]+;\s*the provider reported running ([^\n]+?)\.(?=\s|$)\s*/i;
-
-/** A result without the note that leads it when the provider reported running another model. */
-export function withoutSubagentModelNotice(result: string): string {
-  return result.replace(MODEL_NOTICE, "");
+/**
+ * A timeline row's label for the model that ran in place of the requested one. Rows are narrow,
+ * so the provider path is left to the task's details.
+ */
+export function subagentRowModelLabel(model: string | null | undefined): string | null {
+  const name = model?.trim();
+  return name ? formatModelSlugName(name.slice(name.lastIndexOf("/") + 1)) : null;
 }
 
-/**
- * The model a result's leading note names, for a timeline row: it has no room for the note
- * and shows the model beside the title instead.
- */
-export function subagentModelNoticeLabel(result: string | null | undefined): string | null {
-  const model = result ? MODEL_NOTICE.exec(result)?.[1] : undefined;
-  return model ? formatModelSlugName(model) : null;
+/** `result` without the note that leads it when `model` ran in place of the requested one. */
+export function withoutExecutedModelNote(result: string, model: string): string {
+  const end = result.indexOf("\n");
+  const line = end === -1 ? result : result.slice(0, end);
+  const requested = line.slice("Requested model ".length, line.indexOf(";"));
+  return line === executedModelNote(requested, model)
+    ? result.slice(line.length).trimStart()
+    : result;
 }
 
 export function subagentCardDetail(detail: string | null | undefined): string | null {

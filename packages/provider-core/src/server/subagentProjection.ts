@@ -1,5 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import { differingExecutedModel } from "@t3tools/shared/model";
+import { differingExecutedModel, executedModelNote } from "@t3tools/shared/model";
 
 import type {
   EventId,
@@ -196,9 +196,7 @@ export function withExecutedModelNote(
   executedModel: string | null | undefined,
 ): string {
   const model = differingExecutedModel(requestedModel, executedModel);
-  return model === undefined
-    ? result
-    : `Requested model ${requestedModel}; the provider reported running ${model}.\n\n${result}`;
+  return model === undefined ? result : `${executedModelNote(requestedModel, model)}\n\n${result}`;
 }
 
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
@@ -374,6 +372,8 @@ function resultOfRun(
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
   /** The model the provider reported for the run's turn, whether or not it was the one asked for. */
   readonly executedModel: string | undefined;
+  /** `executedModel` when it is not the model the run asked for, as the result's note says. */
+  readonly substitutedModel: string | undefined;
 } {
   const turnItem =
     projection.turnItems
@@ -432,6 +432,7 @@ function resultOfRun(
     messageId: failure === undefined ? (message?.id ?? turnItem?.messageId ?? null) : null,
     turnItemId: failure?.id ?? turnItem?.id ?? null,
     executedModel,
+    substitutedModel: differingExecutedModel(run.modelSelection.model, executedModel),
   };
 }
 

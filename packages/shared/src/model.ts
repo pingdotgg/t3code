@@ -413,6 +413,11 @@ export function differingExecutedModel(
     : model;
 }
 
+/** The sentence that leads a delegated result when `model` ran instead of `requestedModel`. */
+export function executedModelNote(requestedModel: string, model: string): string {
+  return `Requested model ${requestedModel}; the provider reported running ${model}.`;
+}
+
 export function formatModelSlugName(slug: string): string {
   const separator = slug.lastIndexOf("/") + 1;
   const prefix = slug.slice(0, separator);
