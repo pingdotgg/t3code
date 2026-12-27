@@ -2616,6 +2616,7 @@ export const layerServerConfigWsRpc = (options: {
                   : providerRegistry.refresh();
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
+              let refreshFailure: ProviderSetupError | undefined;
               for (const instance of instances) {
                 if (
                   !instance.refreshModels ||
@@ -2628,18 +2629,25 @@ export const layerServerConfigWsRpc = (options: {
                   )
                 )
                   continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
+                const failure = yield* instance.refreshModels().pipe(
+                  Effect.match({
+                    onSuccess: () => undefined,
+                    onFailure: (error) =>
                       new ProviderSetupError({
                         instanceId: instance.instanceId,
                         operation: "refresh-models",
                         detail: error.detail,
                       }),
-                  ),
+                  }),
                 );
+                if (failure) {
+                  // One account's failure must not leave the others stale.
+                  refreshFailure ??= failure;
+                  continue;
+                }
                 providers = yield* providerRegistry.refreshInstance(instance.instanceId);
               }
+              if (refreshFailure) return yield* refreshFailure;
             }
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
