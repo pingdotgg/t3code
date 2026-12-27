@@ -521,8 +521,10 @@ const QuotaSourceCard = memo(function QuotaSourceCard(props: {
   );
 });
 
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
 const ExternalUsageLinkCard = memo(function ExternalUsageLinkCard(props: {
-  readonly link: ReturnType<typeof collectExternalUsageLinks>[number];
+  readonly link: ExternalUsageLink;
 }) {
   const { link } = props;
   const theme = useTheme();
@@ -672,13 +674,16 @@ export function useUsageLimitBlocks(props: {
         node: <LimitPoolCard pool={pool} now={now} environmentIds={environmentIds} />,
       });
     }
-    for (const link of externalLinks) {
+    // Same order as web: a link without a provider card goes below the quota sources.
+    const hasPool = (link: ExternalUsageLink) => pools.some((pool) => pool.driver === link.driver);
+    const pushLink = (link: ExternalUsageLink) => {
       blocks.push({
         key: `limits:link:${link.driver}:${link.url}`,
         signature: JSON.stringify(link),
         node: <ExternalUsageLinkCard link={link} />,
       });
-    }
+    };
+    externalLinks.filter(hasPool).forEach(pushLink);
     for (const source of quotaSources) {
       blocks.push({
         key: `limits:quota:${source.key}`,
@@ -686,6 +691,7 @@ export function useUsageLimitBlocks(props: {
         node: <QuotaSourceCard source={source} now={now} />,
       });
     }
+    externalLinks.filter((link) => !hasPool(link)).forEach(pushLink);
     if (notices.length > 0 || failedLabels.length > 0) {
       blocks.push({
         key: "limits:notices",
