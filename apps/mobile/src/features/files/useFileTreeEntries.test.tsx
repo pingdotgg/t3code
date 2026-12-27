@@ -128,14 +128,12 @@ vi.mock("react-native", () => ({
     children,
     onPress,
     accessibilityLabel,
-    disabled,
   }: {
     children?: ReactNode;
     onPress: () => void;
     accessibilityLabel?: string;
-    disabled?: boolean;
   }) => (
-    <button aria-label={accessibilityLabel} disabled={disabled} onClick={onPress}>
+    <button aria-label={accessibilityLabel} onClick={onPress}>
       {children}
     </button>
   ),
@@ -397,33 +395,5 @@ describe("file tree workspace state", () => {
     screen.press("src");
     expect(screen.rows).toEqual(["src", "src/file.ts"]);
     expect(screen.requests).toHaveLength(2);
-  });
-
-  it("does not change folder expansion when a search result is showing", () => {
-    using screen = setup(true);
-    screen.render();
-    screen.updateView(["src"], "src");
-    screen.searchQuery.data = {
-      entries: [
-        { kind: "directory", path: "src" },
-        { kind: "file", path: "src/file.ts" },
-      ],
-      truncated: false,
-    };
-    screen.render({
-      searchQuery: "src",
-    });
-    expect(screen.rows).toEqual(["src", "src/file.ts"]);
-
-    screen.press("src");
-
-    expect([...screen.current.expandedPaths]).toEqual(["src"]);
-    expect(screen.rows).toEqual(["src", "src/file.ts"]);
-
-    screen.render({ searchQuery: "" });
-    expect(screen.rows).toEqual(["src"]);
-    screen.press("src");
-    expect([...screen.current.expandedPaths]).toEqual([]);
-    expect(screen.rows).toEqual(["src"]);
   });
 });

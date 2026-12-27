@@ -50,7 +50,6 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   readonly selected: boolean;
   readonly expanded: boolean;
   readonly loading: boolean;
-  readonly searchResult: boolean;
   readonly handlers: FileTreeRowHandlers;
 }) {
   const { path, name, kind, handlers } = props;
@@ -58,7 +57,6 @@ const FileTreeRow = memo(function FileTreeRow(props: {
 
   return (
     <Pressable
-      disabled={kind === "directory" && props.searchResult}
       accessibilityRole="button"
       accessibilityLabel={path}
       accessibilityState={{ selected: props.selected }}
@@ -189,6 +187,8 @@ export function FileTreeBrowser(props: {
   );
 
   const toggleDirectory = (path: string, expand: boolean) => {
+    // Results always show folders open, so a toggle would only show after the search.
+    if (props.searchResultPaths !== null) return;
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
@@ -243,7 +243,6 @@ export function FileTreeBrowser(props: {
           : expandedPaths.has(item.node.path)
       }
       loading={loadingDirectories.has(item.node.path)}
-      searchResult={props.searchResultPaths !== null}
       handlers={rowHandlers}
     />
   );
