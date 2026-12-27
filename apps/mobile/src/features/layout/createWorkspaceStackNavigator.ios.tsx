@@ -20,7 +20,15 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { Fragment, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  startTransition,
+  use,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import {
   currentWorkspaceSelections,
@@ -309,6 +317,10 @@ function WorkspaceColumns(
   };
   const compactColumn = activeDetailKey ? "secondary" : "primary";
   const hostRef = useRef<SplitHostCommands>(null);
+  // An edge swipe makes UIKit prefer the sidebar docked, and it docks it on a later column or size
+  // change. The split applies our mode again only when a mode prop changes. A portrait mode equal to
+  // the preferred one means the same as none, so switching between the two reapplies ours alone.
+  const [repeatsDisplayMode, setRepeatsDisplayMode] = useState(false);
   const { followAppearance, onCollapse, onExpand } = useCollapsedSplitColumn({
     hostRef,
     usesSplitView: layout.usesSplitView,
@@ -358,6 +370,20 @@ function WorkspaceColumns(
   const primary = props.descriptors[props.primary.key];
   if (!primary) return null;
   const primaryColumnWidth = nativeSidebarColumnWidth(layout);
+  const preferredDisplayMode = sidebarByOrientation
+    ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
+    : sidebarDisplayMode(
+        // UIKit applies the mode as a collapsed split expands, before the new width reaches
+        // JS, so a collapsed split already carries the sidebar the expanded one will show.
+        (layout.usesSplitView ? panes.primarySidebarVisible : panes.primarySidebarWhenExpanded) ||
+          (!layout.usesSplitView && !activeDetailKey),
+        layout.variant === "medium",
+      );
+  const portraitDisplayMode = sidebarByOrientation
+    ? sidebarDisplayMode(sidebarByOrientation.portrait, true)
+    : repeatsDisplayMode
+      ? preferredDisplayMode
+      : undefined;
   return (
     <Split.Host
       ref={hostRef}
@@ -366,9 +392,7 @@ function WorkspaceColumns(
         !sidebarByOrientation && layout.variant === "medium" ? "overlay" : "tile"
       }
       portraitPreferredSplitBehavior={sidebarByOrientation ? "overlay" : undefined}
-      portraitPreferredDisplayMode={
-        sidebarByOrientation ? sidebarDisplayMode(sidebarByOrientation.portrait, true) : undefined
-      }
+      portraitPreferredDisplayMode={portraitDisplayMode}
       primaryBackgroundStyle={deviceType === "pad" ? "none" : "default"}
       topColumnForCollapsing={compactColumn}
       onCollapse={onCollapse}
@@ -384,23 +408,22 @@ function WorkspaceColumns(
           : NAVIGATION_TAB_ORDER.find((candidate) => workspaceTabs?.isTabActive(candidate));
         openWorkspaceTab(tab ?? "threads", { columns: true, keepPages: true });
       }}
-      preferredDisplayMode={
-        sidebarByOrientation
-          ? sidebarDisplayMode(sidebarByOrientation.landscape, false)
-          : sidebarDisplayMode(
-              // UIKit applies the mode as a collapsed split expands, before the new width reaches
-              // JS, so a collapsed split already carries the sidebar the expanded one will show.
-              (layout.usesSplitView
-                ? panes.primarySidebarVisible
-                : panes.primarySidebarWhenExpanded) ||
-                (!layout.usesSplitView && !activeDetailKey),
-              layout.variant === "medium",
-            )
-      }
-      onDisplayModeWillChange={({ nativeEvent }) => {
-        if (layout.variant !== "medium") return;
-        if (nativeEvent.nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
-        else if (nativeEvent.nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+      preferredDisplayMode={preferredDisplayMode}
+      onDisplayModeWillChange={({ nativeEvent: { currentDisplayMode, nextDisplayMode } }) => {
+        if (layout.variant === "medium") {
+          if (nextDisplayMode === "oneOverSecondary") setPrimarySidebarVisible(true);
+          else if (nextDisplayMode === "secondaryOnly") setPrimarySidebarVisible(false);
+          return;
+        }
+        // The swiped-in sidebar is leaving, to hidden or, when the app is left with it open, to docked.
+        // As a transition, the repeat does not hold up a thread that was picked from it.
+        if (
+          currentDisplayMode === "oneOverSecondary" &&
+          layout.usesSplitView &&
+          !sidebarByOrientation &&
+          preferredDisplayMode === "secondaryOnly"
+        )
+          startTransition(() => setRepeatsDisplayMode((repeats) => !repeats));
       }}
       displayModeButtonVisibility="never"
       presentsWithGesture

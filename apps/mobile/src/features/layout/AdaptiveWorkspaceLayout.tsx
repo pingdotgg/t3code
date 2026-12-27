@@ -505,7 +505,7 @@ function AdaptiveWorkspaceLayoutContent(
     if (primarySidebarPinned) {
       return;
     }
-    if (!panes.primarySidebarVisible && panes.primarySidebarSuppressedByAuxiliary) {
+    if (!panes.primarySidebarVisible && panes.primarySidebarNeedsAuxiliaryRoom) {
       setFileInspectorPreferredVisible(false);
       setPrimarySidebarPreferredVisible(true);
       return;
@@ -513,7 +513,7 @@ function AdaptiveWorkspaceLayoutContent(
     setPrimarySidebarVisible(!preferredSidebarVisible);
   };
   const revealPrimarySidebar = () => {
-    if (panes.primarySidebarSuppressedByAuxiliary) {
+    if (panes.primarySidebarNeedsAuxiliaryRoom) {
       setFileInspectorPreferredVisible(false);
     }
     setPrimarySidebarVisible(true);

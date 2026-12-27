@@ -94,7 +94,8 @@ export interface WorkspacePaneLayout {
   readonly primarySidebarVisible: boolean;
   /** Whether the sidebar shows once a collapsed split expands; independent of the current width. */
   readonly primarySidebarWhenExpanded: boolean;
-  readonly primarySidebarSuppressedByAuxiliary: boolean;
+  /** Whether showing the sidebar takes closing the inspector, even while the sidebar is hidden. */
+  readonly primarySidebarNeedsAuxiliaryRoom: boolean;
   readonly contentPaneWidth: number;
   readonly supportsAuxiliaryPane: boolean;
   readonly auxiliaryPaneVisible: boolean;
@@ -253,8 +254,7 @@ export function deriveWorkspacePaneLayout(input: {
   const inspectorWidth = input.nativeWorkspace
     ? (input.nativeInspectorWidth ?? null)
     : fileInspector.width;
-  const primarySidebarSuppressedByAuxiliary =
-    preferredPrimarySidebarVisible &&
+  const primarySidebarNeedsAuxiliaryRoom =
     !floats &&
     auxiliaryPaneVisible &&
     inspectorWidth !== null &&
@@ -265,14 +265,13 @@ export function deriveWorkspacePaneLayout(input: {
       (input.layout.listPaneGap ?? 0) -
       inspectorWidth <
       INSPECTOR_MIN_MAIN_WIDTH;
-  const primarySidebarVisible =
-    preferredPrimarySidebarVisible && !primarySidebarSuppressedByAuxiliary;
+  const primarySidebarVisible = preferredPrimarySidebarVisible && !primarySidebarNeedsAuxiliaryRoom;
   const primarySidebarWidth = primarySidebarVisible ? preferredPrimarySidebarWidth : 0;
 
   return {
     primarySidebarVisible,
     primarySidebarWhenExpanded: input.primarySidebarPreferredVisible,
-    primarySidebarSuppressedByAuxiliary,
+    primarySidebarNeedsAuxiliaryRoom,
     contentPaneWidth: Math.max(0, viewportWidth - primarySidebarWidth),
     supportsAuxiliaryPane: fileInspector.supported,
     auxiliaryPaneVisible,
