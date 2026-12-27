@@ -665,13 +665,6 @@ export function useUsageLimitBlocks(props: {
       });
       return blocks;
     }
-    for (const source of quotaSources) {
-      blocks.push({
-        key: `limits:quota:${source.key}`,
-        signature: JSON.stringify([source, now]),
-        node: <QuotaSourceCard source={source} now={now} />,
-      });
-    }
     for (const pool of pools) {
       blocks.push({
         key: `limits:pool:${pool.driver}`,
@@ -684,6 +677,13 @@ export function useUsageLimitBlocks(props: {
         key: `limits:link:${link.driver}:${link.url}`,
         signature: JSON.stringify(link),
         node: <ExternalUsageLinkCard link={link} />,
+      });
+    }
+    for (const source of quotaSources) {
+      blocks.push({
+        key: `limits:quota:${source.key}`,
+        signature: JSON.stringify([source, now]),
+        node: <QuotaSourceCard source={source} now={now} />,
       });
     }
     if (notices.length > 0 || failedLabels.length > 0) {
