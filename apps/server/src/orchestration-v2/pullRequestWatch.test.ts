@@ -757,16 +757,15 @@ describe("evaluatePullRequestWatch", () => {
       assert.deepEqual(finished.changes, [
         { kind: "checks-finished", passed: 1, failing: [labels] },
       ]);
-      assert.equal(
-        pullRequestWatchMessage({
-          number: 1,
-          url: "https://github.com/o/r/pull/1",
-          baseBranch: "main",
-          headSha: finished.next.headSha,
-          report: finished,
-        }).notification.outcome,
-        "failed",
-      );
+      const message = pullRequestWatchMessage({
+        number: 1,
+        url: "https://github.com/o/r/pull/1",
+        baseBranch: "main",
+        headSha: finished.next.headSha,
+        report: finished,
+      });
+      assert.equal(message.notification.outcome, "failed");
+      assert.include(message.text, "labels (required)");
       assert.deepEqual(evaluatePullRequestWatch(finished.next, done, noRemarks).changes, []);
 
       // A later job running and passing is not more news.
@@ -852,6 +851,29 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(promoted.next, gated, noRemarks).changes, [
       { kind: "checks-passed", count: 2, required: true },
     ]);
+  });
+
+  it("distinguishes failed optional checks from a successful required gate", () => {
+    const report = evaluatePullRequestWatch(
+      watch(),
+      detail({
+        checks: [
+          { ...check("build", "success"), required: true },
+          { ...check("audit", "failure"), required: false },
+        ],
+      }),
+      noRemarks,
+    );
+    const message = pullRequestWatchMessage({
+      number: 1,
+      url: "https://github.com/o/r/pull/1",
+      baseBranch: "main",
+      headSha: report.next.headSha,
+      report,
+    });
+    assert.include(message.text, "1 required check passed");
+    assert.include(message.text, "audit (not required)");
+    assert.equal(message.notification.outcome, "failed");
   });
 
   it("reports edits after the watermark once and counts them toward the wake limit", () => {
