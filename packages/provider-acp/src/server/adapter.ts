@@ -13227,9 +13227,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (
                 context === null ||
                 context.finalized ||
-                context.interrupted ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
+                // Nothing was sent, so the message can run as its own turn. The server can still be
+                // recording this turn's end, and any other error would drop the message.
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
+              }
+              if (context.interrupted) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
@@ -13843,9 +13851,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 context.finalized ||
                 context.providerTurnId !== turnInput.providerTurnId
               ) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
-                  detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
                 });
               }
               // An agent that drops an early cancel drops an early steer too.
