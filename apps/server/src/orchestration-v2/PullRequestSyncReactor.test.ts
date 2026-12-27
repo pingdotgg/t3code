@@ -570,6 +570,43 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("settles a merged pull request whose host reports another address", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("other-address");
+      const fixture = yield* makeHarness({
+        threads: [
+          makeSyncThread(threadId, {
+            pullRequests: [
+              makeLink(1, null, {
+                host: "127.0.0.1:3000",
+                url: "http://127.0.0.1:3000/owner/repository/pulls/1",
+              }),
+            ],
+          }),
+        ],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("forgejo"),
+              url: "http://forgejo:3000/owner/repository/pulls/1",
+              state: "merged",
+              mergedAt: "2026-08-27T00:00:00.000Z",
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        yield* sweepAgain(fixture, reactor);
+
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const [link] = (yield* projections.getThread(threadId)).pullRequests ?? [];
+        assert.strictEqual(link?.snapshot?.state, "merged");
+        assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("syncs a pull request a reader saw merge without waiting for the sweep", () =>
     Effect.gen(function* () {
       const state = yield* Ref.make<PullRequestSummary["state"]>("open");
