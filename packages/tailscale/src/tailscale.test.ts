@@ -279,6 +279,11 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10006, target), [
       { ours: true, rival: { host: "::1", port: 3773 } },
     ]);
+    // A server bound to `localhost` is published under that name, so the route is its own.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10006, { host: "localhost", port: 3773 }),
+      [{ ours: true }],
+    );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });

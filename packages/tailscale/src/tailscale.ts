@@ -728,7 +728,9 @@ export const parseTailscaleServeRootHolders = (
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
       const found = reachesTarget(url, target);
-      if (found?.reach === "exact") return [{ ours: true }];
+      // Under the very name this server binds, publishing would write the same route again.
+      const sameName = found !== undefined && normalizeHostname(found.hostname) === target.host;
+      if (found?.reach === "exact" || sameName) return [{ ours: true }];
       const dialed = dialedHostPort(url);
       const rivalHost = { "127.0.0.1": "::1", "::1": "127.0.0.1" }[target.host];
       if (
