@@ -358,9 +358,11 @@ export default function PdfViewer(props: {
   }, [ready, findOpen]);
   const closeFind = () => {
     scroll.current?.focus({ preventScroll: true });
+    findText.current = null;
     setFindOpen(false);
     setQuery("");
     setMatches([]);
+    setMatch(0);
     setFindError(null);
     setFinding(false);
   };
@@ -674,12 +676,12 @@ export default function PdfViewer(props: {
   }, [firstMatch]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
-    if (!pdf || !query.trim()) {
+    if (!pdf || error !== null || !findOpen) {
       findText.current = null;
-      // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
-      setFinding(false);
       return;
     }
+    if (findText.current && findText.current.pdf !== pdf) findText.current = null;
+    if (!query.trim()) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       setFinding(true);
@@ -698,19 +700,22 @@ export default function PdfViewer(props: {
           sizes.push(pageSize.height / pageSize.width);
           if (cancelled) return;
           let text = pages[index];
+          let extracted: string | undefined;
           if (!text) {
-            const extracted = pdfPageText((await page.getTextContent()).items);
+            extracted = pdfPageText((await page.getTextContent()).items);
             if (cancelled) return;
-            text = { extractedLength: extracted.length, folded: foldPdfPageText(extracted) };
           }
-          size += text.extractedLength;
+          size += text ? text.extractedLength : extracted!.length;
           if (size > MAX_FIND_TEXT)
             throw new Error(
               readMessages()(
                 msg("This PDF has too much text to search. Save it to search in another app."),
               ),
             );
-          pages[index] = text;
+          if (!text) {
+            text = { extractedLength: extracted!.length, folded: foldPdfPageText(extracted!) };
+            pages[index] = text;
+          }
           if (!pdfFindIncludes(text.folded, query)) continue;
           found.push(index);
           if (found.length > 1) continue;
@@ -723,11 +728,15 @@ export default function PdfViewer(props: {
         setMatches(found);
       })()
         .catch((cause: unknown) => {
-          if (!cancelled)
+          if (!cancelled) {
+            findText.current = null;
+            setMatches([]);
+            setMatch(0);
             setFindError(
               thrownErrorMessage(cause, readMessages()) ??
                 readMessages()(msg("Could not search this PDF.")),
             );
+          }
         })
         .finally(() => {
           if (!cancelled) setFinding(false);
@@ -737,9 +746,10 @@ export default function PdfViewer(props: {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pdf, query]);
+  }, [pdf, error, findOpen, query]);
+  const hasQuery = query.trim().length > 0;
   const moveMatch = (direction: -1 | 1) => {
-    if (!matches.length) return;
+    if (finding || !matches.length) return;
     const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
@@ -834,9 +844,12 @@ export default function PdfViewer(props: {
                 autoComplete="off"
                 value={query}
                 onChange={(event) => {
-                  setQuery(event.target.value);
+                  const next = event.target.value;
+                  setQuery(next);
                   setMatches([]);
+                  setMatch(0);
                   setFindError(null);
+                  setFinding(next.trim().length > 0);
                 }}
                 onKeyDown={(event) => {
                   if (
@@ -851,19 +864,17 @@ export default function PdfViewer(props: {
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
-                {query && !findError ? (
+                {hasQuery && !findError ? (
                   <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
-                    {finding
-                      ? gt`Searching…`
-                      : `${matches.length ? match + 1 : 0}/${matches.length}`}
+                    {finding ? gt`Loading…` : `${matches.length ? match + 1 : 0}/${matches.length}`}
                   </span>
                 ) : null}
-                {query ? (
+                {hasQuery ? (
                   <Button
                     size="icon-xs"
                     variant="ghost"
                     aria-label={gt`Next matching page`}
-                    disabled={!matches.length}
+                    disabled={finding || !matches.length}
                     onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
@@ -947,7 +958,7 @@ export default function PdfViewer(props: {
                     document={pdf}
                     index={index}
                     width={width}
-                    query={query}
+                    query={findError ? "" : query}
                     onSize={onSize}
                     onError={setError}
                     onPageLink={showPage}
