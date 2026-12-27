@@ -126,7 +126,7 @@ it.effect.each([
           input: unknown,
         ) =>
           Effect.gen(function* () {
-            if (local) expect(input).toEqual({ host: "github.com" });
+            if (local) expect(input).toEqual({ host: "github.com", repository: "acme/web" });
             calls.push(`${name}:identity`);
             if (
               local &&

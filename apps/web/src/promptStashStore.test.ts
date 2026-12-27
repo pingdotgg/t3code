@@ -249,19 +249,25 @@ describe("promptStashStore", () => {
     expect(attached).toBe(false);
   });
 
-  it("settles a pending count left behind by a crashed or closed session", () => {
-    writePromptStashStorageForTest(
-      JSON.stringify({
-        version: 2,
-        state: {
-          entries: [{ ...makeEntry({ id: "orphan" }), pendingImageCount: 2 }],
-        },
-      }),
-    );
+  it("settles a pending count left behind by a crashed or closed session", async () => {
+    vi.useFakeTimers();
+    try {
+      writePromptStashStorageForTest(
+        JSON.stringify({
+          version: 2,
+          state: {
+            entries: [{ ...makeEntry({ id: "orphan" }), pendingImageCount: 2 }],
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
 
-    const entry = usePromptStashStore.getState().entries[0];
-    expect(entry?.pendingImageCount).toBe(0);
-    expect(entry?.unreadableImageNames).toHaveLength(2);
+      const entry = usePromptStashStore.getState().entries[0];
+      expect(entry?.pendingImageCount).toBe(0);
+      expect(entry?.unreadableImageNames).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores an unreadable v1 payload seeded under the current key", () => {

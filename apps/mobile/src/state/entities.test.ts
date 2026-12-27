@@ -10,6 +10,7 @@ vi.mock(import("./threads"), async () => {
     environmentThreadDetails: {} as never,
     environmentThreadShells: {
       threadShellAtom: () => Atom.make(null),
+      threadWorkspaceAtom: () => Atom.make(null),
       threadRefsAtom: Atom.make([{ environmentId: "remote", threadId: "older-thread" }]),
     } as never,
   };

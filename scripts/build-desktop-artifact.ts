@@ -1028,12 +1028,13 @@ export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
 // Native modules and executables need real paths, so place them in ASAR's .unpacked sibling.
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
+// @electron/asar runs minimatch without dot:true, so basename patterns stay immune to dot-directories.
 export const WINDOWS_SERVER_ASAR_UNPACK_GLOBS = [
-  "**/*.dll",
-  "**/*.exe",
-  "**/*.so",
-  "**/*.so.*",
-  "**/*.dylib",
+  "*.dll",
+  "*.exe",
+  "*.so",
+  "*.so.*",
+  "*.dylib",
 ] as const;
 // Keep sidecar exclusions aligned with the app; .bin symlinks are unused and unsupported by ASAR extraction.
 export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
@@ -2969,15 +2970,16 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const sourceDir = path.resolve(input.sourceDir);
   // Unpack/sign only Windows PE addons; packages also carry foreign prebuilds that Authenticode cannot sign.
   const unpackGlobs: string[] = [...WINDOWS_SERVER_ASAR_UNPACK_GLOBS];
-  for (const entry of yield* fs.readDirectory(input.sourceDir, { recursive: true })) {
+  for (const entry of yield* fs.readDirectory(sourceDir, { recursive: true })) {
     if (!entry.endsWith(".node")) continue;
-    const addonPath = path.join(input.sourceDir, entry);
+    const addonPath = path.join(sourceDir, entry);
     if ((yield* fs.stat(addonPath)).type !== "File") continue;
     const bytes = yield* fs.readFile(addonPath);
     if (bytes[0] !== 0x4d || bytes[1] !== 0x5a) continue;
-    const posixPath = entry.split(path.sep).join("/");
+    const posixPath = addonPath.split(path.sep).join("/");
     // Backslash escapes are path separators to minimatch on Windows.
     if (/[\\*?[\]{}(),]/.test(posixPath)) {
       return yield* new WindowsServerSidecarPackError({
@@ -2985,16 +2987,16 @@ export const packWindowsServerAsar = Effect.fn("packWindowsServerAsar")(function
         cause: new Error(`native addon path contains glob syntax: ${posixPath}`),
       });
     }
-    unpackGlobs.push(`**/${posixPath}`);
+    unpackGlobs.push(posixPath);
   }
   yield* Effect.tryPromise({
     try: () =>
-      createPackageWithOptions(input.sourceDir, input.asarPath, {
+      createPackageWithOptions(sourceDir, input.asarPath, {
         dot: true,
         unpack: `{${unpackGlobs.join(",")}}`,
         // glob 13 (@electron/asar 4) resolves ignores against cwd; anchor them at the source.
         globOptions: {
-          cwd: input.sourceDir,
+          cwd: sourceDir,
           ignore: resolveWindowsServerAsarIgnoreGlobs(input.arch),
         },
       }),

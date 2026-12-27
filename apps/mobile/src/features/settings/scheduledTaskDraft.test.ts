@@ -33,7 +33,7 @@ describe("scheduleDraftForTask", () => {
       coalesceWindowSeconds: 3600,
     };
     const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
-    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
+    expect(scheduleFromDraft(draft, true)).toMatchObject({ dedupe });
     expect(
       scheduleFromDraft({
         ...draft,

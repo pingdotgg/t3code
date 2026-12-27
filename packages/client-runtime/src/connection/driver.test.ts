@@ -329,28 +329,43 @@ describe("ConnectionDriver", () => {
       }),
     );
 
-    it.effect("still tries a later silent direct route after the first one fails", () =>
+    it.effect("rotates to a later silent direct route on retry after the first one fails", () =>
       Effect.gen(function* () {
         const usable = new BearerConnectionTarget({ ...environment, connectionId: "usable" });
         const connection = {
           prepared: { target: usable } as PreparedConnection,
           session: {} as RpcSession.RpcSession,
         };
+        const entry = {
+          target: unreachable.target,
+          profile: Option.none(),
+          enabled: true,
+          alternateRoutes: [{ target: usable, profile: Option.none() }, relay],
+        };
+        const check = (route: ConnectionRoute) =>
+          Effect.succeed<ConnectionDriver.RouteCheck>(
+            route.target === relay.target ? "unchecked" : "silent",
+          );
+        const connect = (route: ConnectionRoute) =>
+          route.target === usable
+            ? Effect.succeed(connection)
+            : Effect.fail(route.target === relay.target ? relay.failure : unreachable.failure);
+
+        const firstFailure = yield* ConnectionDriver.connectOverRoutes(
+          entry,
+          check,
+          connect,
+          "responsive",
+          { silentRouteOffset: 0 },
+        ).pipe(Effect.scoped, Effect.flip);
+        expect(firstFailure).toBe(unreachable.failure);
+
         const lease = yield* ConnectionDriver.connectOverRoutes(
-          {
-            target: unreachable.target,
-            profile: Option.none(),
-            enabled: true,
-            alternateRoutes: [{ target: usable, profile: Option.none() }, relay],
-          },
-          (route) =>
-            Effect.succeed<ConnectionDriver.RouteCheck>(
-              route.target === relay.target ? "unchecked" : "silent",
-            ),
-          (route) =>
-            route.target === usable
-              ? Effect.succeed(connection)
-              : Effect.fail(route.target === relay.target ? relay.failure : unreachable.failure),
+          entry,
+          check,
+          connect,
+          "responsive",
+          { silentRouteOffset: 1 },
         ).pipe(Effect.scoped);
 
         expect(lease.prepared).toBe(connection.prepared);

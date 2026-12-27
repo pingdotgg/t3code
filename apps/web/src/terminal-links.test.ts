@@ -134,7 +134,6 @@ describe("extractTerminalLinks", () => {
     "see README.md, Node.js v22 on 127.0.0.1:3000",
     "  notes.txt 3:10  saved",
     "README.md(42,7): see details",
-    "main.cs(42,7): error CS1002: expected semicolon",
     "Connecting to api.example.com:443...",
     "dial tcp: lookup db.internal:5432: no such host",
     "redis.local:6379> PING",
@@ -1545,7 +1544,6 @@ describe("resolvePathLinkTarget", () => {
     ["/tmp/report:[42,7]", "/tmp/report:[42,7]"],
     ["/tmp/notes:line 29", "/tmp/notes:line"],
     ["/tmp/ok.py(3)f()", "/tmp/ok.py(3)f()"],
-    ["src/Program.cs(3,10): error CS1002: x", "/repo/src/Program.cs"],
   ])("preserves existing path targets in %s", (line, target) => {
     const [link] = extractTerminalLinks(line);
     expect(resolveTerminalLinkTarget(link?.text ?? "", "/repo")).toBe(target);

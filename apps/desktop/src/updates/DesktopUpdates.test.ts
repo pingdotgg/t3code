@@ -56,7 +56,7 @@ describe("DesktopUpdates", () => {
 
       const tarLinux = yield* checkPlatform({});
       assert.equal(tarLinux.state.status, "disabled");
-      assert.include(tarLinux.state.message ?? "", "AppImage or the .deb");
+      assert.include(tarLinux.state.message ?? "", "original AppImage or install the .deb");
       assert.isFalse(tarLinux.canInstall);
     }),
   );
@@ -198,6 +198,7 @@ describe("DesktopUpdates", () => {
           yield* updates.download;
           assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
 
+          yield* TestClock.adjust(Duration.minutes(2));
           manifestVersion = "1.2.5";
           const install = yield* updates.install;
           assert.isTrue(install.accepted);

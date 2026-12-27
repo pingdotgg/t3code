@@ -40,10 +40,16 @@ describe("resolveFileChipTarget", () => {
     });
   });
 
+  it("resolves parent-relative links within the filesystem", () => {
+    expect(resolveFileChipTarget("../other/file.ts", "/repo")).toEqual({
+      fullPath: "/other/file.ts",
+    });
+  });
+
   it("ignores links that are not files or cannot be opened", () => {
     expect(resolveFileChipTarget("https://example.com/app.ts", "/repo")).toBeNull();
     expect(resolveFileChipTarget("~/report.md", "/repo")).toBeNull();
-    expect(resolveFileChipTarget("../other/file.ts", "/repo")).toBeNull();
+    expect(resolveFileChipTarget("../../other/file.ts", "/repo")).toBeNull();
   });
 });
 

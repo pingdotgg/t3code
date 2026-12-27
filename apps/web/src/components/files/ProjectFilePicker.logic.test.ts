@@ -49,7 +49,7 @@ describe("getProjectFilePickerMatches", () => {
       [2, 3, 4, 5],
       [8, 9, 10, 11],
     ]);
-    assert.deepEqual(indices("İ"), [[0], [0]]);
+    assert.deepEqual(indices("İ"), [[0], [6]]);
   });
 
   it("matches emoji by code point without splitting surrogate pairs", () => {

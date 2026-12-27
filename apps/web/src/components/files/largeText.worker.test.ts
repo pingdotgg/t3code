@@ -10,6 +10,7 @@ import {
 async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">) {
   const worker = new EventTarget();
   let resolvePage = (_rows: string[][]) => {};
+  let rejectPage = (_cause: Error) => {};
   let pageIndex = 0;
   let complete = false;
   const loaded = Promise.withResolvers<void>();
@@ -17,7 +18,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
     "self",
     Object.assign(worker, {
       postMessage: (result: TextPreviewResult) => {
-        if (result.type === "error") throw new Error(result.code);
+        if (result.type === "error") {
+          loaded.reject(new Error(result.code ?? result.message));
+          rejectPage(new Error(result.code ?? result.message));
+        }
         if (result.type === "meta") complete = result.complete;
         if (result.type === "page") {
           if (complete) loaded.resolve();
@@ -31,9 +35,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
   return (index: number) =>
-    new Promise<string[][]>((resolve) => {
+    new Promise<string[][]>((resolve, reject) => {
       pageIndex = index;
       resolvePage = resolve;
+      rejectPage = reject;
       worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
     });
 }

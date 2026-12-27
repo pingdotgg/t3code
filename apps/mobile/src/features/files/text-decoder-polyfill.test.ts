@@ -22,7 +22,9 @@ describe("text decoder polyfill", () => {
       0x2f, 0x2f, 0x20, 0xd6, 0xd0, 0xce, 0xc4, 0xd7, 0xa2, 0xca, 0xcd, 0x0a, 0x69, 0x6e, 0x74,
       0x20, 0x61, 0x20, 0x3d, 0x20, 0x31, 0x3b, 0x0a,
     ]);
-    expect(() => decodeFilePreviewText(gbk)).toThrow("UTF-8");
+    expect(() => decodeFilePreviewText(gbk)).toThrow(
+      expect.objectContaining({ _tag: "FilePreviewDecodeError", code: "text-not-utf8" }),
+    );
 
     await import("./text-decoder-polyfill");
 

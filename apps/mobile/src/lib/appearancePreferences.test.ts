@@ -15,7 +15,7 @@ describe("appearancePreferences", () => {
     expect(resolveComposerTextRole(body, 1, "ios")).toEqual(body);
     expect(resolveComposerTextRole(body, 2.643, "ios")).toEqual({
       fontSize: 16 * 2.643,
-      lineHeight: 23 * 2.643,
+      lineHeight: Math.ceil(23 * 2.643),
     });
     expect(resolveComposerTextRole(body, 2.643, "android")).toEqual(body);
   });

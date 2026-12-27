@@ -11,6 +11,7 @@ vi.mock("@t3tools/client-runtime/state/filesystem", () => ({
 vi.mock("../../state/session", () => ({ environmentSession: { sessionStateAtom: () => null } }));
 vi.mock("../../state/query", () => ({ useEnvironmentQuery: () => ({ data: null, error: null }) }));
 vi.mock("../../state/presentation", () => ({
+  useEnvironmentConnection: () => ({ isReady: true, connection: null }),
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));
 vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({

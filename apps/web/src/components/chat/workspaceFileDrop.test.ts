@@ -33,7 +33,7 @@ describe("splitTransferredFiles", () => {
           },
         ],
       }),
-    ).toEqual({ files: [emptyFile, image], folders: [folder] });
+    ).toEqual({ files: [emptyFile, image], folders: [folder], unreadyImages: 0 });
   });
 
   it("ignores clipboard file items that cannot provide a file", () => {
@@ -48,6 +48,6 @@ describe("splitTransferredFiles", () => {
           },
         ],
       }),
-    ).toEqual({ files: [], folders: [] });
+    ).toEqual({ files: [], folders: [], unreadyImages: 0 });
   });
 });

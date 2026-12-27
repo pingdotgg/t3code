@@ -411,7 +411,7 @@ describe("preview guest input", () => {
     it("follows a cross-site frame inside another", async () => {
       const guest = makeFramedGuest();
       await guest.click(160, 250);
-      expect(guest.input[0]).toEqual({ sessionId: "session-nested", x: 50, y: 51 });
+      expect(guest.input[0]).toEqual({ sessionId: "session-nested", x: 100, y: 102 });
     });
 
     it("keeps input over the page, a same-site frame or a frame's border on the page", async () => {

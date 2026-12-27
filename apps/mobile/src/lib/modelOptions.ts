@@ -147,6 +147,17 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
   );
 }
 
+function normalizeMobileSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  if (capabilities && driver !== "antigravity" && selection.options?.length === 0) {
+    return { instanceId: selection.instanceId, model: selection.model };
+  }
+  return normalizeSelectionOptions(selection, driver, capabilities);
+}
+
 /** The config as a project at `cwd` sees it, with that project's own provider models. */
 export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   config: C,
@@ -259,7 +270,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? normalizeSelectionOptions(
+    ? normalizeMobileSelectionOptions(
         selection,
         driver,
         findSelectedModel(provider, selection.model)?.capabilities,
@@ -326,7 +337,7 @@ export function withStoredThreadModelOptions(
     selection.model === stored.model
       ? stored
       : selection;
-  return normalizeSelectionOptions(pick, option.providerDriver, option.capabilities);
+  return normalizeMobileSelectionOptions(pick, option.providerDriver, option.capabilities);
 }
 
 export function buildModelOptions(
@@ -462,7 +473,7 @@ export function buildModelOptions(
     if (existing) {
       options.set(key, {
         ...existing,
-        selection: normalizeSelectionOptions(
+        selection: normalizeMobileSelectionOptions(
           fallbackModelSelection,
           existing.providerDriver,
           existing.capabilities,

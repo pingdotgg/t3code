@@ -2732,31 +2732,52 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
-  it.effect("keeps checking a LAN route every minute when it answers but cannot be prepared", () =>
-    Effect.gen(function* () {
-      const lanPreflights = yield* Ref.make(0);
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "silent" : "unchecked"),
-        preflight: (route) =>
-          route.target._tag === "BearerConnectionTarget"
-            ? Ref.update(lanPreflights, (count) => count + 1).pipe(Effect.as("unprepared" as const))
-            : Effect.succeed("unchecked"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect(
+    "backs off a LAN route that answers but cannot be prepared until credentials change",
+    () =>
+      Effect.gen(function* () {
+        const lanReady = yield* Ref.make(false);
+        const lanPreflights = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          checkRoute: (route) =>
+            route.target._tag === "BearerConnectionTarget"
+              ? Ref.get(lanReady).pipe(
+                  Effect.map((ready) => (ready ? ("answered" as const) : ("silent" as const))),
+                )
+              : Effect.succeed("unchecked"),
+          preflight: (route) =>
+            route.target._tag === "BearerConnectionTarget"
+              ? Ref.update(lanPreflights, (count) => count + 1).pipe(
+                  Effect.andThen(Ref.get(lanReady)),
+                  Effect.map((ready) => (ready ? ("ready" as const) : ("unprepared" as const))),
+                )
+              : Effect.succeed("unchecked"),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 1,
-      );
-      for (let minute = 0; minute < 10; minute += 1) {
-        yield* TestClock.adjust("60 seconds");
-      }
-      expect(yield* Ref.get(lanPreflights)).toBe(10);
-    }),
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        // Checked at 1, 3 and 7 minutes instead of every minute.
+        for (let minute = 0; minute < 10; minute += 1) {
+          yield* TestClock.adjust("60 seconds");
+        }
+        expect(yield* Ref.get(lanPreflights)).toBe(3);
+
+        yield* Ref.set(lanReady, true);
+        yield* harness.wake("credentials-changed");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+          "BearerConnectionTarget",
+        );
+      }),
   );
 
   it.effect("ignores a dead LAN check that was running when the network changed", () =>

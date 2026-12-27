@@ -365,7 +365,12 @@ describe("getComposerReasoningStep", () => {
       options: selections(["reasoningEffort", "high"]),
     };
     for (const { label, modelOptions, reportedModelSelection, to } of [
-      { label: "reported", modelOptions: undefined, reportedModelSelection: reported, to: "low" },
+      {
+        label: "reported",
+        modelOptions: undefined,
+        reportedModelSelection: reported,
+        to: "persistent",
+      },
       {
         label: "other instance",
         modelOptions: undefined,

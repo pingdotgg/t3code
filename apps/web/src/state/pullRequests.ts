@@ -113,13 +113,13 @@ export function pullRequestListEntryToSummary(entry: PullRequestListEntry): Pull
   };
 }
 
-// Project ids pin the remote host; omit host so legacy, URL, and list references share entries.
 function pullRequestSummaryKey(environmentId: EnvironmentId, reference: PullRequestRef): string {
   return JSON.stringify([
     environmentId,
     reference.projectId,
-    reference.repository.toLowerCase(),
-    reference.number,
+    reference.host === undefined
+      ? [reference.repository.toLowerCase(), reference.number]
+      : threadPullRequestKeyOf({ ...reference, host: reference.host }),
   ]);
 }
 

@@ -282,7 +282,7 @@ describe("project query refresh", () => {
     }
   });
 
-  it("confirms files from reads and preserves that identity until a definitive folder result", () => {
+  it("confirms files from reads and preserves that identity across non-file refresh failures", () => {
     const contents = file("# readme");
     const success = AsyncResult.success(contents);
     const failure = (kind: ProjectFileFailure, cached = false) =>
@@ -292,17 +292,21 @@ describe("project query refresh", () => {
         ),
         { previousSuccess: cached ? Option.some(success) : Option.none() },
       );
+    const transientFailure = AsyncResult.failure(Cause.fail(new Error("request timed out")), {
+      previousSuccess: Option.some(success),
+    });
     const states = [
       ["initial read", AsyncResult.initial(true), false, false, null],
       ["unknown path", failure("operation_failed"), false, false, null],
       ["binary file", failure("binary_file"), true, false, null],
       ["read success", success, true, false, contents],
       ["pending refresh", AsyncResult.waiting(success), true, false, contents],
-      ["transient refresh failure", failure("operation_failed", true), true, false, contents],
-      ["became a folder", failure("path_not_file", true), false, true, contents],
+      ["transient refresh failure", transientFailure, true, false, contents],
+      ["host read rejection", failure("operation_failed", true), false, false, null],
+      ["became a folder", failure("path_not_file", true), false, true, null],
     ] as const;
     const readAtom = Atom.make<
-      AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>
+      AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError | Error>
     >(AsyncResult.initial(true));
     const registry = AtomRegistry.make();
     const unmount = registry.mount(readAtom);

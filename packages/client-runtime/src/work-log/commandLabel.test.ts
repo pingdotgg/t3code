@@ -58,8 +58,8 @@ describe("commandProgramName", () => {
   });
 
   it.each([
-    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
-    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
+    'true "' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
+    'true "' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
   ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
     expect(commandProgramName(command)).toBe("pnpm");
   });
@@ -323,9 +323,9 @@ describe("commandProgramName", () => {
 
   it.each([
     ["echo ${a:- #1}", "echo"],
-    ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
+    [": ${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
     ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],
-    ["x=${a:-$(printf %s }) #1}; git status", "git"],
+    [": ${a:-$(printf %s }) #1}; git status", "git"],
   ])("keeps hashes inside unquoted parameter expansions: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

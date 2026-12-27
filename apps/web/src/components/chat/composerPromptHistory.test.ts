@@ -76,11 +76,17 @@ describe("recallableComposerPrompt", () => {
   });
 
   it("strips only review comments appended at the end", () => {
-    const block = '<review_comment filePath="src/app.ts">Keep this configurable.</review_comment>';
+    const block =
+      '<review_comment filePath="src/app.ts" sectionId="section-1" startIndex="0" endIndex="0">Keep this configurable.</review_comment>';
     expect(recallableComposerPrompt("Please update this.\n\n" + block)).toBe("Please update this.");
     const midPrompt = "Before\n\n" + block + "\n\nAfter";
     expect(recallableComposerPrompt(midPrompt)).toBe(midPrompt);
     expect(recallableComposerPrompt(midPrompt + "\n\n" + block)).toBe(midPrompt);
+    const proseTag =
+      '<review_comment filePath="src/app.ts">Not a structured block.</review_comment>';
+    expect(recallableComposerPrompt("Please update this.\n\n" + proseTag)).toBe(
+      "Please update this.\n\n" + proseTag,
+    );
   });
 
   it("removes canonical references without restoring dangling chips", () => {

@@ -535,6 +535,9 @@ describe("RelayEnvironmentDiscovery", () => {
           expect([...signedIn.environments.keys()]).toEqual([environments[0]!.environmentId]);
 
           yield* Ref.set(harness.listedEnvironments, environments);
+          if (reason === "application-focused") {
+            yield* TestClock.adjust("30 seconds");
+          }
           yield* harness.wake(reason);
           const relisted = yield* SubscriptionRef.changes(discovery.state).pipe(
             Stream.filter(

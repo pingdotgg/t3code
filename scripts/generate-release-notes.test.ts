@@ -68,6 +68,7 @@ it("counts fixes and performance changes once, outside the selected highlights",
     "fix: use the selected time",
     "perf(server): read less history",
     "fix(web,mobile): restore the chat position",
+    "fix(mobile): hide keyboard on scroll",
     "docs: update instructions",
   ].map((subject) => ({ subject, authorName: "" }));
   const selected = [
@@ -83,7 +84,8 @@ it("counts fixes and performance changes once, outside the selected highlights",
     formatReleaseSummary(commits.slice(0, 2), selected),
     Option.some("- **One-time tasks.** Schedule a task for a specific time."),
   );
-  assert.deepStrictEqual(formatReleaseSummary(commits.slice(2), selected), Option.none());
+  assert.deepStrictEqual(formatReleaseSummary(commits.slice(3), selected), Option.none());
+  assert.deepStrictEqual(formatReleaseSummary(commits.slice(-1), selected), Option.none());
   assert.deepStrictEqual(
     formatReleaseSummary(commits, []),
     Option.some("**3 bug fixes and performance improvements.**"),

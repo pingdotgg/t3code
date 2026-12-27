@@ -1341,7 +1341,14 @@ describe("DesktopBrowserHost", () => {
         "Page.getLayoutMetrics": { cssLayoutViewport: { pageX: 0, pageY: 0 } },
         "DOM.getNodeForLocation": { backendNodeId: 1 },
         "DOM.describeNode": { node: { frameId: "FRAME" } },
-        "DOM.getBoxModel": { model: { content: [0, 0, 100, 0, 100, 100, 0, 100] } },
+        "DOM.getBoxModel": {
+          model: {
+            content: [0, 0, 100, 0, 100, 100, 0, 100],
+            border: [0, 0, 100, 0, 100, 100, 0, 100],
+            width: 100,
+            height: 100,
+          },
+        },
       };
       const debuggee = makeDebuggee({ answer: (method) => lookup[method] });
       host.attach(key, debuggee.tab);

@@ -301,7 +301,8 @@ describe("webhook scheduled tasks", () => {
       ...webhookTask,
       schedule: { type: "webhook", signature: null, dedupe },
     });
-    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
+    expect(scheduleFromDraft(draft)).not.toHaveProperty("dedupe");
+    expect(scheduleFromDraft(draft, true)).toMatchObject({ dedupe });
     expect(
       scheduleFromDraft({
         ...draft,
@@ -311,11 +312,14 @@ describe("webhook scheduled tasks", () => {
       }),
     ).toMatchObject({ dedupe: {} });
     expect(
-      scheduleFromDraft({
-        ...draft,
-        replayKey: `  ${dedupe.replayKey}  `,
-        coalesceKey: `\t${dedupe.coalesceKey}\n`,
-      }),
+      scheduleFromDraft(
+        {
+          ...draft,
+          replayKey: `  ${dedupe.replayKey}  `,
+          coalesceKey: `\t${dedupe.coalesceKey}\n`,
+        },
+        true,
+      ),
     ).toMatchObject({ dedupe });
     expect(
       scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),

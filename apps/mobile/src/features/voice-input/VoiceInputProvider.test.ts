@@ -31,7 +31,10 @@ vi.mock("../../state/preferences", async () => {
 });
 vi.mock("./voiceDestination", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { voiceRouteAtom: Atom.make(null) };
+  return {
+    voiceGrantAtom: Atom.make(null),
+    voiceRouteAtom: Atom.make(null),
+  };
 });
 
 import { setAudioModeAsync } from "expo-audio";
@@ -41,15 +44,12 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { localVoiceTranscriberAtom, voiceInputAtom } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
-it("uses the loaded microphone order when recording starts before preferences hydrate", async () => {
+it("waits for preferences to hydrate before starting and uses the loaded microphone order", async () => {
   const registry = AtomRegistry.make();
   const preferences = mobilePreferencesAtom as Atom.Writable<
     AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>,
     AsyncResult.AsyncResult<{ microphones: ReadonlyArray<MicrophoneEntry> }>
   >;
-  // Startup either subscribes to pending preferences or activates audio before they load.
-  const startup = Promise.withResolvers<void>();
-  vi.mocked(setAudioModeAsync).mockImplementation(async () => startup.resolve());
   const setInput = vi.fn();
   vi.mocked(createVoiceRecorder, { partial: true }).mockReturnValue({
     uri: "file:///voice.m4a",
@@ -73,18 +73,11 @@ it("uses the loaded microphone order when recording starts before preferences hy
     prepare: async () => ({ locale: "en-US", transcribe: async () => "" }),
   });
   const { session } = registry.get(voiceInputAtom);
-  const subscribe = registry.subscribe.bind(registry);
-  using _subscribe = vi
-    .spyOn(registry, "subscribe")
-    .mockImplementation((atom, listener, options) => {
-      if (atom === preferences) startup.resolve();
-      return subscribe(atom, listener, options);
-    });
   try {
-    const start = session.start(
-      createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }),
-    );
-    await startup.promise;
+    // Dictation stays disabled until preferences hydrate so a disabled preference is never bypassed.
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
+    expect(setAudioModeAsync).not.toHaveBeenCalled();
+
     registry.set(
       preferences,
       AsyncResult.success({
@@ -96,7 +89,7 @@ it("uses the loaded microphone order when recording starts before preferences hy
         ],
       }),
     );
-    await start;
+    await session.start(createVoiceInputTarget("draft", () => "", vi.fn(), { start: 0, end: 0 }));
     expect(setAudioModeAsync).toHaveBeenCalledWith(
       expect.objectContaining({ allowsRecording: true, allowBluetoothRecording: false }),
     );

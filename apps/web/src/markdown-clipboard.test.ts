@@ -48,6 +48,7 @@ class FakeText {
 class FakeElement {
   readonly nodeType = ELEMENT_NODE;
   checked = false;
+  parentElement: FakeElement | null = null;
   nextSibling: FakeElement | FakeText | null = null;
   readonly childNodes: Array<FakeElement | FakeText> = [];
   readonly classList = {
@@ -76,7 +77,10 @@ class FakeElement {
     const previous = this.childNodes.at(-1);
     if (previous instanceof FakeElement) previous.nextSibling = children[0] ?? null;
     children.forEach((child, index) => {
-      if (child instanceof FakeElement) child.nextSibling = children[index + 1] ?? null;
+      if (child instanceof FakeElement) {
+        child.parentElement = this;
+        child.nextSibling = children[index + 1] ?? null;
+      }
     });
     this.childNodes.push(...children);
     return this;

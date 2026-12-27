@@ -7,7 +7,6 @@ describe("normalizeDesktopUpdateReleaseNotes", () => {
     const result = normalizeDesktopUpdateReleaseNotes(
       "- Warn on Node < 24\n- Allow files > 1 MB\n- <b>Fix</b> flags",
       "1.2.3",
-      "latest",
     );
     expect(result.releaseNotes).toEqual([
       {

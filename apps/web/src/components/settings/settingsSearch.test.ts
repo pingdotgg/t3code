@@ -287,11 +287,12 @@ describe("searchSettings", () => {
     });
   });
 
-  it("sends commands without a default binding to the section", () => {
+  it("sends commands without a default binding to their own keybinding anchor", () => {
     expect(searchSettings("composer.cycleHost")[0]).toMatchObject({
       id: "keybinding-composer.cycleHost",
-      targetId: "keybindings",
+      to: "/settings/keybindings",
     });
+    expect(searchSettings("composer.cycleHost")[0]?.targetId).toBeUndefined();
     expect(searchSettings("sidebar.toggle")[0]?.targetId).toBeUndefined();
     expect(searchSettings("thread.stop")[0]?.targetId).toBeUndefined();
   });

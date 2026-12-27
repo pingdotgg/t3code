@@ -94,10 +94,16 @@ describe("Antigravity with unchecked sign-in", () => {
         status: "error",
       },
       {
-        name: "missing CLI",
+        name: "initial check before CLI is found",
         change: { installed: false },
-        headline: "Not found",
+        headline: "Checking provider status",
         status: "warning",
+      },
+      {
+        name: "missing CLI",
+        change: { installed: false, status: "error" },
+        headline: "Not found",
+        status: "error",
       },
       {
         name: "API key authentication",
