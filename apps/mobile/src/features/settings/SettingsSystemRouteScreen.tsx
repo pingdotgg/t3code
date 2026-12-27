@@ -38,6 +38,7 @@ import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -49,6 +50,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const { environments } = useEnvironments();
+  const openThread = useOpenLinkedThread();
   const hosts = environments.filter((host) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(
     route.params?.environmentId,
@@ -99,7 +101,14 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
               selected={tab}
               onSelect={setTab}
             />
-            {tab === "overview" && <ThreadProgressCard environmentId={host.environmentId} />}
+            {tab === "overview" && (
+              <ThreadProgressCard
+                environmentId={host.environmentId}
+                onOpenThread={(threadId) =>
+                  openThread({ environmentId: host.environmentId, threadId })
+                }
+              />
+            )}
             <HostResources
               key={host.environmentId}
               environmentId={host.environmentId}

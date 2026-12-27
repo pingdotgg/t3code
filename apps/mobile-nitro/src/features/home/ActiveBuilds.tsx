@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { progressOverview } from "@t3tools/client-runtime/progress-reporter";
+import { summarizeProgress } from "@t3tools/shared/progressReporter";
+import { progressOverview, progressRow } from "@t3tools/client-runtime/progress-reporter";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import { useEffect } from "react";
@@ -61,44 +62,60 @@ export function ActiveBuildsPill({
   );
   const insets = useSafeArea("left", "right");
   const bottom = Math.max(useFloatingBottom(12), noticeClearance);
-  const clearance = summary.tasks.length ? bottom + 44 + 8 : 0;
+  const clearance = summary.tasks.length ? bottom + 36 + 8 : 0;
   useEffect(() => {
     onClearanceChange(clearance);
     return () => onClearanceChange(0);
   }, [clearance, onClearanceChange]);
-  if (!summary.tasks.length) return null;
+  const first = summary.tasks[0];
+  if (!first) return null;
+  const count = summary.tasks.length;
+  const builds = m(
+    msg`${plural({ count }, { one: part`${{ count }} build`, other: part`${{ count }} builds` })}`,
+  );
+  const percent = progressRow({ ...first, ...summarizeProgress(summary.tasks, false) }, m).percent;
   return (
-    <Pressable
-      accessibilityTitle={m(msg`Active Builds & Lanes, ${{ summary: summary.title }}`)}
-      onPress={() =>
-        selectSplitDetail<DetailRoutes, "ActiveBuilds">(navigation, role, "ActiveBuilds")
-      }
+    <View
       layout={{
         position: "absolute",
         left: insets.left + 16,
         right: insets.right + 16,
         bottom,
-        height: 44,
-        paddingHorizontal: 14,
-        gap: 8,
-        borderWidth: 1,
-        flexDirection: "row",
         alignItems: "center",
       }}
-      style={{ background: theme.cardAlt, borderColor: theme.border, cornerRadius: 22 }}
     >
-      <Icon name="hammer" size={16} color={theme.primaryText} />
-      <Text
-        layout={{ flex: 1, minWidth: 0 }}
-        fontSize={13}
-        fontWeight="medium"
-        color={theme.foreground}
-        numberOfLines={1}
+      <Pressable
+        accessibilityTitle={m(msg`Active Builds & Lanes, ${{ summary: summary.title }}`)}
+        onPress={() =>
+          selectSplitDetail<DetailRoutes, "ActiveBuilds">(navigation, role, "ActiveBuilds")
+        }
+        layout={{
+          height: 36,
+          maxWidth: "100%",
+          paddingHorizontal: 14,
+          gap: 8,
+          borderWidth: 1,
+          flexDirection: "row",
+          alignItems: "center",
+        }}
+        style={{ background: theme.cardAlt, borderColor: theme.borderSubtle, cornerRadius: 18 }}
       >
-        {summary.title}
-      </Text>
-      <Icon name="chevron.right" size={12} color={theme.muted} />
-    </Pressable>
+        <View
+          layout={{ width: 6, height: 6 }}
+          style={{ background: theme.secondary, cornerRadius: 3 }}
+        />
+        <Text
+          layout={{ flexShrink: 1, minWidth: 0 }}
+          fontSize={13}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+        >
+          {[builds, percent].filter(Boolean).join(" · ")}
+        </Text>
+        <Icon name="chevron.right" size={12} color={theme.muted} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -122,12 +139,14 @@ export function ActiveBuildsScreen() {
         {groups.map(({ environmentId, overview }) => (
           <View key={environmentId} layout={{ gap: 8 }}>
             <BuildHostName environmentId={environmentId} />
+            <Text fontSize={12} color={theme.muted}>
+              {overview.title}
+            </Text>
             {overview.tasks.map((task) => (
-              <Pressable
+              <ProgressTaskRows
                 key={task.id}
-                layout={{ paddingHorizontal: 12, paddingBottom: 12, gap: 4 }}
-                style={{ background: theme.subtle, cornerRadius: 12 }}
-                onPress={() => {
+                task={task}
+                onOpen={() => {
                   if (!task.threadId) navigation.push("SystemMonitor", { environmentId });
                   else
                     navigation.push("Thread", {
@@ -137,15 +156,7 @@ export function ActiveBuildsScreen() {
                       subtitle: "",
                     });
                 }}
-              >
-                <ProgressTaskRows task={task} expanded />
-                <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Text fontSize={12} fontWeight="medium" color={theme.primaryText}>
-                    {task.threadId ? m(msg("Open thread")) : m(msg("System monitor"))}
-                  </Text>
-                  <Icon name="arrow.up.right" size={12} color={theme.primaryText} />
-                </View>
-              </Pressable>
+              />
             ))}
           </View>
         ))}
