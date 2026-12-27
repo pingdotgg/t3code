@@ -66,9 +66,8 @@ export class GitHubApiAuthenticationError extends Schema.TaggedError<GitHubApiAu
   },
 ) {
   override get message(): string {
-    // A saved token outranks GH_TOKEN and the gh login, so neither of those replaces it.
     if (this.credential === "settings") {
-      return `GitHub refused the token saved in Settings for ${this.host}. Replace or remove it in Settings → Source control & issues.`;
+      return GitHubCredentials.savedTokenRefusedDetail(this.host);
     }
     return `GitHub refused the credential for ${this.host}. Run \`gh auth login --hostname ${this.host}\`, or check the account in Settings → Source control & issues.`;
   }
