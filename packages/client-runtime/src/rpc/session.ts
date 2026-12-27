@@ -70,6 +70,7 @@ import * as Persistence from "../platform/persistence.ts";
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const MAX_PING_REPLY_GRACE_NANOS = Duration.toNanosUnsafe("5 seconds");
+const SILENT_NANOS = Duration.toNanosUnsafe(PING_TIMEOUT);
 const MIN_COALESCED_PING_IDLE_NANOS = Duration.toNanosUnsafe("1 second");
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
 
@@ -90,6 +91,7 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
+    readonly onSilent: () => void;
     readonly onPingTimeout: () => void;
     readonly pingCohort: PingCohort;
   },
@@ -220,10 +222,9 @@ function withIdleOnlyClientPings(
           const coalesced = coalescedPingRequested;
           coalescedPingRequested = false;
           if (firstPingSentNanos !== undefined) {
-            const timeoutAt = maxBigInt(
-              lastInboundNanos + timeoutNanos,
-              firstPingSentNanos + probeReplyWindowNanos,
-            );
+            const replyDueAt = firstPingSentNanos + probeReplyWindowNanos;
+            const timeoutAt = maxBigInt(lastInboundNanos + timeoutNanos, replyDueAt);
+            const silentAt = maxBigInt(lastInboundNanos + SILENT_NANOS, replyDueAt);
             if (now >= timeoutAt) {
               closed = true;
               readyBatch = undefined;
@@ -241,6 +242,7 @@ function withIdleOnlyClientPings(
               yield* Fiber.interrupt(pumpFiber);
               return;
             }
+            if (now >= silentAt) options.onSilent();
             const lastPingAt = lastPingSentNanos ?? firstPingSentNanos;
             const nextPingAt = lastPingAt + intervalNanos;
             const due = now >= nextPingAt;
@@ -248,7 +250,8 @@ function withIdleOnlyClientPings(
               yield* sendPing(now, due);
               continue;
             }
-            yield* sleepForPing(minBigInt(timeoutAt, nextPingAt) - now);
+            const limitAt = now < silentAt ? silentAt : timeoutAt;
+            yield* sleepForPing(minBigInt(limitAt, nextPingAt) - now);
             continue;
           }
 
@@ -308,6 +311,8 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /** Resolves while the socket is silent for `PING_TIMEOUT` but a longer `pingTimeout` keeps it. */
+  readonly awaitSilence?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -575,11 +580,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    const silent = yield* Latch.make();
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
+        silent.closeUnsafe();
       });
       return socket;
     };
@@ -594,6 +601,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout,
+          onSilent: () => silent.openUnsafe(),
           onPingTimeout: () => {
             pingTimedOut = true;
           },
@@ -1122,6 +1130,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      awaitSilence: silent.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

@@ -123,8 +123,11 @@ type SupervisorSignal =
   | { readonly _tag: "BetterRouteAvailable"; readonly routeId: string };
 
 // What a connected lease reacts to: a queued signal, or its own check finding
-// a request that the socket never answered.
-type ConnectedLeaseSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
+// a request that the socket never answered or a socket silent for too long.
+type ConnectedLeaseSignal =
+  | SupervisorSignal
+  | { readonly _tag: "RequestUnanswered" }
+  | { readonly _tag: "SocketQuiet" };
 
 interface PendingRetryTrace {
   readonly previousAttempt: Tracer.Span;
@@ -1251,6 +1254,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? QUICK_CONNECTION_PROBE_TIMEOUT
           : CONNECTION_PROBE_TIMEOUT;
       case "RequestUnanswered":
+      case "SocketQuiet":
         return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":
       case "DisconnectRequested":
@@ -1333,6 +1337,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
+    const awaitSilence = lease.session.awaitSilence ?? Effect.never;
     // Skip idle ticks. Keep the same sampling times so a request must still
     // span two checks without an inbound frame before we probe.
     const requestUnanswered = Effect.gen(function* () {
@@ -1353,7 +1358,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
     });
     for (;;) {
-      const next: ConnectedLeaseSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
+      const next: ConnectedLeaseSignal = yield* Effect.raceAllFirst([
+        takeSignal,
+        requestUnanswered,
+        awaitSilence.pipe(Effect.as({ _tag: "SocketQuiet" } as const)),
+      ]);
       const end = yield* connectedLeaseEnd(next, lease);
       if (end !== undefined) {
         return end === "reset";
@@ -1427,6 +1436,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ),
           ),
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
+            Effect.as({ _tag: "ReplacementDue" as const }),
+          ),
+          // On a weak signal a silent socket can still work, so it stays until
+          // the replacement is ready or its own ping limit ends it.
+          (replacement ? Effect.never : awaitSilence).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
           // A replacement that fails decides nothing: the probe still does.
