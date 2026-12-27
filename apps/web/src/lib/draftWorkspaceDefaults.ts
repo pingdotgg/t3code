@@ -59,10 +59,14 @@ export function trackPendingDraftCheckout(
     if (isCurrent()) pendingCheckouts.delete(draftId);
     resolve(outcome);
   };
-  const unsubscribe = useComposerDraftStore.subscribe((state) => {
-    if (!isInProject(state.getDraftSession(draftId), projectRef)) release("moved");
-  });
+  const releaseIfMoved = () => {
+    const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+    if (!isInProject(draft, projectRef)) release("moved");
+  };
+  const unsubscribe = useComposerDraftStore.subscribe(releaseIfMoved);
   pendingCheckouts.set(draftId, settled);
+  // The draft can move while its page opens, before this subscribes.
+  releaseIfMoved();
   checkoutReady.then(release, () => release(false));
   return isCurrent;
 }
