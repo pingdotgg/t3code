@@ -47,6 +47,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ScheduledTask, ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -95,6 +96,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import { claudeRateLimitEventToUpdate } from "../provider/claudeUsageLimits.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
@@ -3112,6 +3114,72 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         ),
       ),
     ),
+  );
+
+  it.effect("a weekly limit running on overage does not lengthen a session hold", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const now = yield* DateTime.now;
+      const weeklyReset = DateTime.toEpochMillis(DateTime.add(now, { days: 2 })) / 1000;
+      // Another session's tick fills the week after the last probe, with overage allowed.
+      const usageLimits = applyUsageLimitsUpdate({
+        previous: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [{ id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 90 }],
+        },
+        update: claudeRateLimitEventToUpdate(
+          {
+            status: "allowed",
+            rateLimitType: "seven_day",
+            utilization: 1,
+            resetsAt: weeklyReset,
+            overageStatus: "allowed",
+          },
+          { overageIncluded: undefined },
+        )!,
+        checkedAt: DateTime.formatIso(DateTime.add(now, { seconds: 1 })),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("usage-limit"),
+            providerThreadId: ProviderThreadId.make("limited"),
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: null,
+              message: "Session limit reached",
+              resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 3 })),
+              retryable: true,
+            },
+          },
+          { timedRetries: new Map() },
+        );
+        assert.isUndefined(yield* launches.quotaBlock(instanceId, "claude-sonnet-4-6"));
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(DelegateLaunches.layer).pipe(
+            Layer.provide(ProviderInstanceRegistry.layerEmpty),
+            Layer.provide(
+              ProviderRegistryMock.layer([
+                {
+                  ...providerSnapshot({
+                    instanceId,
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    model: "claude-sonnet-4-6",
+                  }),
+                  ...(usageLimits && { usageLimits }),
+                },
+              ]),
+            ),
+          ),
+        ),
+      );
+    }),
   );
 
   it.effect("driver-only delegation skips an instance the project turned off", () =>

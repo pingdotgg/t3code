@@ -4,7 +4,7 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts/providerUsageLimits";
-import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
+import { claudeScopedWindowId, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -148,6 +148,53 @@ function makeWindow(
   };
 }
 
+export function claudeOverageAllowed(info: {
+  readonly overageStatus?: unknown;
+  readonly isUsingOverage?: unknown;
+  readonly overageInUse?: unknown;
+}): boolean {
+  return (
+    info.overageStatus === "allowed" ||
+    info.overageStatus === "allowed_warning" ||
+    info.isUsingOverage === true ||
+    info.overageInUse === true
+  );
+}
+
+/**
+ * The other limits an event reports beside the one it names, by event type. The CLI
+ * sends them as `unifiedWindows`, which the pinned SDK typings do not declare yet.
+ * A model's allowance is included only when it limits `model`.
+ */
+export function claudeBundledLimits(
+  info: SDKRateLimitInfo,
+  names: ClaudeScopedLimitNames,
+  model: string,
+): ReadonlyArray<{ readonly type: string; readonly full: boolean; readonly resetsAt: unknown }> {
+  const bundle = (info as { readonly unifiedWindows?: unknown }).unifiedWindows;
+  if (typeof bundle !== "object" || bundle === null) return [];
+  const limits = [];
+  for (const [type, reading] of Object.entries(bundle)) {
+    if (type === info.rateLimitType || typeof reading !== "object" || reading === null) continue;
+    const { utilization, resetsAt, status } = reading as Record<string, unknown>;
+    if (typeof utilization !== "number") continue;
+    if (!(type in WINDOWS)) {
+      const id =
+        type !== OVERAGE_INCLUDED_EVENT_TYPE
+          ? type
+          : names.overageIncluded && claudeScopedWindowId(names.overageIncluded);
+      if (!id || !type.startsWith("seven_day_") || !windowLimitsModel({ id }, model)) continue;
+    }
+    // A full window the CLI still marks allowed is running on overage.
+    limits.push({
+      type,
+      full: utilization >= 1 && (status === undefined || status === "rejected"),
+      resetsAt,
+    });
+  }
+  return limits;
+}
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
@@ -159,13 +206,21 @@ export function claudeRateLimitEventToUpdate(
   }
   const usedPercent = info.utilization * 100;
   const resetsAt = isoFromEpochSeconds(info.resetsAt);
-  if (type in WINDOWS) {
-    return { windows: [makeWindow(type, usedPercent, resetsAt)] };
-  }
-  if (type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded) {
-    return { windows: [scopedWindow(names.overageIncluded, usedPercent, resetsAt)] };
-  }
-  return undefined;
+  const window =
+    type in WINDOWS
+      ? makeWindow(type, usedPercent, resetsAt)
+      : type === OVERAGE_INCLUDED_EVENT_TYPE && names.overageIncluded
+        ? scopedWindow(names.overageIncluded, usedPercent, resetsAt)
+        : undefined;
+  if (!window) return undefined;
+  // Overage is decided for the window the event names, and only matters once it is full.
+  return {
+    windows: [
+      window.usedPercent >= 100 && claudeOverageAllowed(info)
+        ? { ...window, overageAllowed: true }
+        : window,
+    ],
+  };
 }
 
 /** get_usage percentages are already 0-100. */

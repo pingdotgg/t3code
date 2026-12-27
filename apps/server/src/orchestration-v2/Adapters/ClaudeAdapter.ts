@@ -275,6 +275,8 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  claudeBundledLimits,
+  claudeOverageAllowed,
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
@@ -13747,11 +13749,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               });
               return;
             }
-            const overageAllowed =
-              rateLimitInfo.overageStatus === "allowed" ||
-              rateLimitInfo.overageStatus === "allowed_warning" ||
-              rateLimitInfo.isUsingOverage === true ||
-              rateLimitInfo.overageInUse === true;
+            const overageAllowed = claudeOverageAllowed(rateLimitInfo);
             const blocked =
               rateLimitInfo.status === "rejected" &&
               !overageAllowed &&
@@ -13770,6 +13768,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
+            }
+            // A rejection names one limit, often the shortest, and bundles the others. A longer
+            // one that is also full decides when this turn, and a delegation, can run again.
+            if (blocked || context.rateLimitResetTimes.size > context.rejectedRateLimitTypes.size) {
+              for (const bundled of claudeBundledLimits(
+                rateLimitInfo,
+                names,
+                context.input.modelSelection.model,
+              )) {
+                if (context.rejectedRateLimitTypes.has(bundled.type)) continue;
+                const bundledResetAt = claudeUsageLimitResetAt(bundled.resetsAt);
+                if (!bundled.full) context.rateLimitResetTimes.delete(bundled.type);
+                else if (blocked && bundledResetAt !== null)
+                  context.rateLimitResetTimes.set(bundled.type, bundledResetAt);
+              }
             }
             // Claude Code names the window or overage state of a plan limit. Without either, its next
             // message can be a credits error or a brief API limit, and neither pauses the turn.
@@ -14470,13 +14483,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.error === "rate_limit" ? { type: null, resetAt: null } : null;
               if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
-                const overageAllowed =
-                  info.overageStatus === "allowed" ||
-                  info.overageStatus === "allowed_warning" ||
-                  info.isUsingOverage === true ||
-                  info.overageInUse === true;
                 if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
-                else if (!overageAllowed) {
+                else if (!claudeOverageAllowed(info)) {
                   context.latestAssistantRateLimit = {
                     type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),

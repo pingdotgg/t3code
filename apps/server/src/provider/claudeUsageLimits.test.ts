@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
+import {
+  claudeBundledLimits,
+  claudeRateLimitEventToUpdate,
+  claudeUsageResponseToLimits,
+} from "./claudeUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
 const noNames = { overageIncluded: undefined } as const;
@@ -126,6 +130,39 @@ describe("claudeUsageResponseToLimits", () => {
 });
 
 describe("claudeRateLimitEventToUpdate", () => {
+  it("marks overage on the full window the event names", () => {
+    const full = { status: "allowed", rateLimitType: "seven_day", utilization: 1 } as const;
+    expect(
+      claudeRateLimitEventToUpdate({ ...full, overageStatus: "allowed" }, noNames)?.windows,
+    ).toEqual([expect.objectContaining({ id: "seven_day", overageAllowed: true })]);
+    expect(
+      claudeRateLimitEventToUpdate({ ...full, overageStatus: "rejected" }, noNames)?.windows[0]
+        ?.overageAllowed,
+    ).toBeUndefined();
+  });
+
+  it("reads the limits bundled beside the named one, keeping a model's to that model", () => {
+    const event = {
+      status: "rejected",
+      rateLimitType: "five_hour",
+      unifiedWindows: {
+        five_hour: { utilization: 1, resetsAt: 100 },
+        seven_day: { utilization: 1, resetsAt: 200 },
+        seven_day_sonnet: { utilization: 0.4 },
+        seven_day_overage_included: { utilization: 1, resetsAt: 300, status: "allowed" },
+      },
+    } as const;
+    const names = { overageIncluded: "Fable" };
+    expect(claudeBundledLimits(event, names, "claude-fable-5-2")).toEqual([
+      { type: "seven_day", full: true, resetsAt: 200 },
+      { type: "seven_day_overage_included", full: false, resetsAt: 300 },
+    ]);
+    expect(claudeBundledLimits(event, names, "claude-sonnet-4-6")).toEqual([
+      { type: "seven_day", full: true, resetsAt: 200 },
+      { type: "seven_day_sonnet", full: false, resetsAt: undefined },
+    ]);
+  });
+
   it("scales the 0–1 utilization and epoch-second reset onto the probe's window id", () => {
     expect(
       claudeRateLimitEventToUpdate(

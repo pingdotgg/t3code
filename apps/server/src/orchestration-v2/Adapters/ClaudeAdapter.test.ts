@@ -7877,6 +7877,51 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { name: "still full", later: 1, weekly: true },
+    { name: "below the limit in a later event", later: 0.99, weekly: false },
+  ])("a rejection's longer bundled limit sets the failure's reset: $name", (row) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const seconds = DateTime.toEpochMillis(yield* DateTime.now) / 1000;
+      const session = seconds + 180;
+      const week = seconds + 86_400;
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.rateLimit({
+          status: "rejected",
+          rateLimitType: "five_hour",
+          resetsAt: session,
+          unifiedWindows: {
+            five_hour: { utilization: 1, resetsAt: session },
+            seven_day: { utilization: 1, resetsAt: week },
+          },
+        }),
+        F.rateLimit({
+          status: "rejected",
+          rateLimitType: "five_hour",
+          resetsAt: session,
+          unifiedWindows: { seven_day: { utilization: row.later, resetsAt: week } },
+        }),
+        F.assistantError("rate_limit", { text: "You've hit your limit." }),
+        F.result({
+          result: "You've hit your limit.",
+          terminalReason: "api_error",
+          isError: true,
+          apiErrorStatus: 429,
+        }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(
+        terminal.failure.resetAt,
+        DateTime.formatIso(DateTime.makeUnsafe((row.weekly ? week : session) * 1000)),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["reopened", "new runtime", "no anchor", "fresh", "per-process"] as const)(
     "a resumed process's first result charges only its own growth (%s)",
     (scenario) =>
