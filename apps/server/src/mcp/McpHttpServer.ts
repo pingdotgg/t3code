@@ -50,6 +50,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -352,6 +353,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const folders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
@@ -378,24 +380,32 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
+  type ThreadForge = McpInvocationContext.McpInvocationScope["forge"];
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
+    lookup: (threadId: ThreadId): Effect.Effect<ThreadForge> =>
       Option.isNone(pullRequests) || Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
-                ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
+            Effect.flatMap(
+              Effect.fnUntraced(function* (thread): Effect.fn.Return<ThreadForge> {
+                if (thread === null) return undefined;
+                if (yield* pullRequests.value.servesProject(thread.projectId)) return "project";
+                if (
+                  Option.isSome(folders) &&
+                  (yield* folders.value.isScratchProject(thread.projectId))
+                )
+                  return "scratch";
+                return "none";
+              }),
             ),
             Effect.orElseSucceed(() => undefined),
           ),
   });
   interface InFlightForgeLookup {
-    readonly result: Deferred.Deferred<boolean | undefined>;
+    readonly result: Deferred.Deferred<ThreadForge>;
     readonly waitUntilNanos: bigint;
   }
   const inFlightForgeLookups = new Map<ThreadId, InFlightForgeLookup>();
@@ -413,7 +423,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         const existing = inFlightForgeLookups.get(threadId);
         if (existing !== undefined) return existing;
         const created: InFlightForgeLookup = {
-          result: Deferred.makeUnsafe<boolean | undefined>(),
+          result: Deferred.makeUnsafe<ThreadForge>(),
           waitUntilNanos: clock.monotonicTimeNanosUnsafe() + FORGE_LOOKUP_WAIT_NANOS,
         };
         inFlightForgeLookups.set(threadId, created);

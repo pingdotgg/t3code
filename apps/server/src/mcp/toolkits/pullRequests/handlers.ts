@@ -24,9 +24,10 @@ import {
   type SourceControlFailureReason,
   SourceControlProviderError,
 } from "@t3tools/contracts/sourceControl";
-import type {
-  PullRequestWatchUntil,
-  ThreadPullRequestLink,
+import {
+  type PullRequestWatchUntil,
+  ThreadPullRequestKey,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
@@ -44,11 +45,13 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import { PULL_REQUEST_ENDED_CLOSING } from "../../../orchestration-v2/pullRequestWatch.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   namesPullRequest,
   resolveBranchTarget,
+  resolveNumberedTarget,
   resolveTarget,
   type ResolvedTarget,
 } from "../../../pullRequest/pullRequestTarget.ts";
@@ -86,7 +89,7 @@ import {
   type PullRequestReadSection,
   type ReadPullRequestResult,
   type ReviewLineComment,
-  type ThreadPullRequestInput,
+  type ThreadPullRequestReadInput,
   PullRequestLinkFailedError,
   PullRequestUnlinkFailedError,
   PullRequestListFailedError,
@@ -124,7 +127,12 @@ const ReadCursor = Schema.Union([
 ]);
 type ReadCursor = typeof ReadCursor.Type;
 
-const ReadCursorJson = Schema.fromJsonString(ReadCursor);
+const ReadCursorJson = Schema.fromJsonString(
+  Schema.Struct({
+    target: Schema.Struct({ ...ThreadPullRequestKey.fields, url: TrimmedNonEmptyString }),
+    page: ReadCursor,
+  }),
+);
 const ListCursorsJson = Schema.fromJsonString(PullRequestListCursors);
 const encodeReadCursorJson = Schema.encodeSync(ReadCursorJson);
 const encodeListCursorsJson = Schema.encodeSync(ListCursorsJson);
@@ -138,7 +146,8 @@ const decodeCursorText = (cursor: string) =>
   );
 
 const readCursors = {
-  encode: (value: ReadCursor) => Base64Url.encode(encodeReadCursorJson(value)),
+  encode: (target: ResolvedTarget, page: ReadCursor) =>
+    Base64Url.encode(encodeReadCursorJson({ target, page })),
   decode: (cursor: string) =>
     decodeCursorText(cursor).pipe(
       Effect.flatMap(decodeReadCursorJson),
@@ -163,7 +172,11 @@ const THREAD_COMMENT_PAGES = 4;
 /** Diff pages searched for review comment lines; a PR past this is too big to review by line. */
 const REVIEW_DIFF_PAGES = 10;
 
-function readComment(comment: PullRequestActivity["comments"][number], full: boolean) {
+function readComment(
+  target: ResolvedTarget,
+  comment: PullRequestActivity["comments"][number],
+  full: boolean,
+) {
   // Only a bot's comment on the PR itself is a status report. Its reviews and threads hold findings.
   const body =
     full || comment.kind !== "issue-comment" || comment.author?.isBot !== true
@@ -176,7 +189,7 @@ function readComment(comment: PullRequestActivity["comments"][number], full: boo
     body,
     ...(body === comment.body
       ? {}
-      : { fullTextCursor: readCursors.encode({ fullComment: comment.id }) }),
+      : { fullTextCursor: readCursors.encode(target, { fullComment: comment.id }) }),
     createdAt: comment.createdAt,
     ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
     path: comment.path,
@@ -188,6 +201,7 @@ function readComment(comment: PullRequestActivity["comments"][number], full: boo
 }
 
 function conversationPage(
+  target: ResolvedTarget,
   activity: PullRequestActivity,
   start: { readonly threads: number | null; readonly comments: number | null },
   includeResolved: boolean,
@@ -219,7 +233,7 @@ function conversationPage(
   const threadsDone = thread === null || thread === reviewThreads.length;
   if (threadsDone) {
     while (comment !== null && comment < comments.length) {
-      const next = readComment(comments[comment]!, false);
+      const next = readComment(target, comments[comment]!, false);
       if (!fits(next)) break;
       pageComments.push(next);
       comment += 1;
@@ -510,6 +524,7 @@ const make = Effect.gen(function* () {
   const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
   const git = yield* GitManager.GitManager;
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -829,41 +844,29 @@ const make = Effect.gen(function* () {
     );
 
   /** The thread's checkout, its project, and the PR the input names (default: the branch's). */
-  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (input: ThreadPullRequestInput) {
+  const locate = Effect.fn("PullRequestsToolkit.locate")(function* (
+    input: ThreadPullRequestReadInput,
+    access: "read" | "write" = "write",
+  ) {
     const thread = yield* requireThread(PullRequestForgeError, undefined, false);
     const project = yield* projectOf(thread, PullRequestForgeError);
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
-    const branchRepository =
-      project.repositoryIdentity == null
-        ? undefined
-        : (sourceControlDefinitions.repositorySelector(project.repositoryIdentity) ?? undefined);
-    const targetRepository = input.repository ?? branchRepository;
-    const projectHost =
-      project.repositoryIdentity == null
-        ? null
-        : sourceControlDefinitions
-            .changeRequestHost(project.repositoryIdentity, project.repositoryIdentity.provider)
-            ?.toLowerCase();
-    // A number names a PR on the project's own host when it has one; links only fill a missing host.
-    const matchedLinks = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
-      (link) =>
-        link.number === input.number &&
-        (projectHost == null || link.host.toLowerCase() === projectHost) &&
-        (targetRepository === undefined ||
-          link.repository.toLowerCase() === targetRepository.toLowerCase()),
-    );
-    // A known PR's own URL names its host, which a project without a recognised remote cannot.
-    const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;
-    const named =
-      known !== undefined
-        ? { url: known.url, repository: known.repository, number: known.number }
-        : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+    let target: ResolvedTarget;
+    if (access === "read" && input.url !== undefined) {
+      target = yield* resolveTarget(input, project);
+    } else if (input.number === undefined) {
+      target = yield* branchTarget(thread, project);
+    } else {
+      target = yield* resolveNumberedTarget(
+        thread,
+        project,
+        input.number,
+        input.repository,
+        access === "read" ? managedFolders.isScratchProject(project.id) : Effect.succeed(false),
+      );
+    }
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
@@ -900,6 +903,7 @@ const make = Effect.gen(function* () {
 
   const readArtifacts = Effect.fn("PullRequestsToolkit.readArtifacts")(function* (
     ref: PullRequestRef,
+    target: ResolvedTarget,
     detail: PullRequestDetail,
     page: number,
     artifact: typeof PullRequestArtifactSelector.Type | undefined,
@@ -940,25 +944,26 @@ const make = Effect.gen(function* () {
       items,
       nextCursor:
         reports.hasNextPage && (artifact === undefined || items.length === 0)
-          ? readCursors.encode({ artifacts: page + 1, artifact, headSha: detail.headSha })
+          ? readCursors.encode(target, { artifacts: page + 1, artifact, headSha: detail.headSha })
           : null,
     };
   });
 
   // Only a thread on this machine gets here (see `locate`), so its agent can open the file.
   const readDiff = Effect.fn("PullRequestsToolkit.readDiff")(function* (
-    ref: PullRequestRef,
+    target: ResolvedTarget,
     headSha: string | null,
     cursor: string | undefined,
     diff: PullRequestDiffResult,
   ) {
     const page = {
       truncated: diff.truncated,
-      nextCursor: diff.nextCursor === null ? null : readCursors.encode({ diff: diff.nextCursor }),
+      nextCursor:
+        diff.nextCursor === null ? null : readCursors.encode(target, { diff: diff.nextCursor }),
     };
     const inline = { patch: diff.patch, ...page };
     if (diff.patch.length <= INLINE_PATCH_MAX_CHARS) return inline;
-    const name = patchFileName({ repository: ref.repository, number: ref.number, headSha, cursor });
+    const name = patchFileName({ target, headSha, cursor });
     return yield* savePatch(attachmentsDir, name, diff.patch).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
@@ -975,6 +980,7 @@ const make = Effect.gen(function* () {
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
     ref: PullRequestRef,
+    target: ResolvedTarget,
     cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
     includeResolved: boolean,
@@ -998,6 +1004,7 @@ const make = Effect.gen(function* () {
       wants("artifacts") || artifact !== undefined
         ? yield* readArtifacts(
             ref,
+            target,
             detail,
             continuation?.artifacts ?? 1,
             continuation?.artifact ?? artifact,
@@ -1013,12 +1020,13 @@ const make = Effect.gen(function* () {
             threads: [],
             comments: activity.comments
               .filter((comment) => comment.id === fullComment)
-              .map((comment) => readComment(comment, true)),
+              .map((comment) => readComment(target, comment, true)),
             next: null,
           })
         : wantsThreads || wantsComments
           ? Option.some(
               conversationPage(
+                target,
                 activity,
                 cursor !== undefined && "threads" in cursor
                   ? cursor
@@ -1059,7 +1067,7 @@ const make = Effect.gen(function* () {
             ),
             ...(checkRuns.length === detail.checks.length
               ? {}
-              : { passedAndSkippedRunsCursor: readCursors.encode({ checks: "all" }) }),
+              : { passedAndSkippedRunsCursor: readCursors.encode(target, { checks: "all" }) }),
           }
         : {}),
       ...(artifacts === undefined ? {} : { artifacts }),
@@ -1099,12 +1107,13 @@ const make = Effect.gen(function* () {
               truncated:
                 (wantsComments && activity.commentsTruncated) ||
                 (wantsThreads && activity.reviewThreadsTruncated === true),
-              nextCursor: page.value.next === null ? null : readCursors.encode(page.value.next),
+              nextCursor:
+                page.value.next === null ? null : readCursors.encode(target, page.value.next),
             },
           }
         : {}),
       ...(Option.isSome(diff)
-        ? { diff: yield* readDiff(ref, detail.headSha ?? null, diffCursor, diff.value) }
+        ? { diff: yield* readDiff(target, detail.headSha ?? null, diffCursor, diff.value) }
         : {}),
     };
     return result;
@@ -1408,9 +1417,14 @@ const make = Effect.gen(function* () {
     ),
     pull_request_read: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const cursor =
+        const continuation =
           input.cursor === undefined ? undefined : yield* readCursors.decode(input.cursor);
-        const { thread, project, target, ref } = yield* locate(input);
+        const requested = continuation && !namesPullRequest(input) ? continuation.target : input;
+        const { thread, project, target, ref } = yield* locate(requested, "read");
+        if (continuation && !threadPullRequestKeysEqual(continuation.target, target)) {
+          return yield* new PullRequestCursorInvalidError({});
+        }
+        const cursor = continuation?.page;
         // A cursor continues the one section it came from, with that read's options.
         const sections: ReadonlyArray<PullRequestReadSection> =
           cursor === undefined
@@ -1435,6 +1449,7 @@ const make = Effect.gen(function* () {
           ...identityOf(target),
           ...(yield* readSections(
             ref,
+            target,
             thread.worktreePath ?? project.workspaceRoot,
             sections,
             includeResolved,
@@ -1829,7 +1844,7 @@ const make = Effect.gen(function* () {
     ),
     ci_logs: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { target, ref } = yield* locate(input);
+        const { target, ref } = yield* locate(input, "read");
         const checks = yield* pullRequests
           .checkLogs({
             ...ref,

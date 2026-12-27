@@ -45,6 +45,7 @@ import {
   PullRequestUrlInvalidError,
   PullRequestTargetIncompleteError,
   PullRequestHostRequiredError,
+  PullRequestHostAmbiguousError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
 } from "../../../pullRequest/pullRequestTarget.ts";
@@ -267,6 +268,7 @@ export const PullRequestToolError = Schema.Union([
   PullRequestUrlInvalidError,
   PullRequestTargetIncompleteError,
   PullRequestHostRequiredError,
+  PullRequestHostAmbiguousError,
   PullRequestUrlUnavailableError,
   PullRequestRepositoryInvalidError,
   PullRequestThreadRequiredError,
@@ -604,12 +606,17 @@ const ReadPullRequestGuideTool = Tool.make("read_pull_request_guide", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true);
 
-export const ThreadPullRequestInput = Schema.Struct({
+const ThreadPullRequestInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   number: BranchDefaultNumber,
   repository: Schema.optional(TrimmedNonEmptyString),
 });
-export type ThreadPullRequestInput = typeof ThreadPullRequestInput.Type;
+
+const ThreadPullRequestReadInput = Schema.Struct({
+  ...ThreadPullRequestInput.fields,
+  url: Schema.optional(TrimmedNonEmptyString),
+});
+export type ThreadPullRequestReadInput = typeof ThreadPullRequestReadInput.Type;
 
 export const PullRequestReadSection = Schema.Literals([
   "body",
@@ -805,7 +812,7 @@ export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 const ReadPullRequestTool = Tool.make("pull_request_read", {
   description: "PR state and check counts.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...ThreadPullRequestReadInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
         description: "threads: unresolved. artifacts: GitHub metadata. diff: a file when large.",
@@ -828,7 +835,7 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForgeOrScratch);
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
   description: "List PRs in this thread's repository, recently updated first.",
@@ -1022,7 +1029,7 @@ export type RerunChecksResult = typeof RerunChecksResult.Type;
 const CheckLogsTool = Tool.make("ci_logs", {
   description: "Read the tail of a PR's failing check logs, or one named check's.",
   parameters: Schema.Struct({
-    ...ThreadPullRequestInput.fields,
+    ...ThreadPullRequestReadInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
     tailLines: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2000 })).annotate({
@@ -1039,7 +1046,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForgeOrScratch);
 
 const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Re-run a PR's failing checks, or one named check.",

@@ -652,8 +652,11 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
 const defaultAgentFeedback = DEFAULT_SERVER_SETTINGS.agentFeedback.mode;
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
-// T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
-const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
+// The no-forge eval cases use ordinary projects, not Scratch.
+const hiddenWithoutForge = new Set([
+  ...enabledWhen(McpInvocationContext.hiddenWithoutForge),
+  ...enabledWhen(McpInvocationContext.hiddenWithoutForgeOrScratch),
+]);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -1298,6 +1301,7 @@ const readMachinePullRequest = async (
   if (fixture === undefined || built === undefined) return undefined;
   const include = Array.isArray(input.include) ? input.include : [];
   const { patch, headSha } = built;
+  const target = pullRequest(repo, { number });
   const page = { truncated: false, nextCursor: null };
   const files = patchFiles(patch);
   const diff = async () => {
@@ -1305,11 +1309,11 @@ const readMachinePullRequest = async (
     if (design === "inline" || (design === "current" && patch.length <= INLINE_PATCH_MAX_CHARS)) {
       return { patch, ...page };
     }
-    const name = patchFileName({ repository: repo, number, headSha, cursor: undefined });
+    const name = patchFileName({ target, headSha, cursor: undefined });
     return { files, patchFile: await machine.savePatch(name, patch), ...page };
   };
   return {
-    ...pullRequest(repo, { number }),
+    ...target,
     title: fixture.title,
     state: "open",
     isDraft: false,

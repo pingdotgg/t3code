@@ -28,7 +28,6 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
-import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -48,6 +47,7 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
@@ -163,6 +163,7 @@ function makeLink(
 interface HarnessOptions {
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
+  readonly scratch?: boolean;
   readonly reject?: (command: OrchestrationCommand) => string | null;
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
@@ -191,6 +192,7 @@ const layerBaseSupport = WorkspaceFolders.layer.pipe(
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
 ) {
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const realProjects = yield* ProjectService.ProjectService;
   const realOrchestrator = yield* Orchestrator.OrchestratorV2;
   const realThreads = yield* ThreadManagement.ThreadManagementService;
@@ -213,6 +215,13 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    Layer.succeed(
+      ManagedProjectFolders.ManagedProjectFolders,
+      ManagedProjectFolders.ManagedProjectFolders.of({
+        ...folders,
+        isScratchProject: (id) => Effect.succeed(options.scratch === true && id === PROJECT_ID),
+      }),
+    ),
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -1125,6 +1134,79 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("reads unlinked PRs in No project without guessing a write target", () =>
+      Effect.gen(function* () {
+        const input = { repository: "acme/app", number: 42 };
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          project: makeProject(null),
+          scratch: true,
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            checkLogs: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as([])),
+          },
+        });
+        const pr = yield* harness.call("pull_request_read", input);
+        expect(pr.url).toBe("https://github.com/acme/app/pull/42");
+        const ordinary = yield* makeHarness({ project: makeProject(null) });
+        expect(yield* ordinary.call("pull_request_read", input).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestHostRequiredError",
+        });
+        const url = "https://gitlab.com/acme/app/-/merge_requests/42";
+        expect(yield* harness.call("ci_logs", { url })).toMatchObject({ url });
+        expect(asked).toMatchObject([
+          { ...input, host: "github.com" },
+          { ...input, host: "gitlab.com" },
+        ]);
+        const page = yield* harness.call("pull_request_read", { url, include: ["checks"] });
+        const cursor = page.passedAndSkippedRunsCursor!;
+        const mismatch = yield* harness
+          .call("pull_request_read", { ...input, cursor })
+          .pipe(Effect.flip);
+        expect(mismatch._tag).toBe("PullRequestCursorInvalidError");
+        // The cursor alone continues its own PR, not the thread's branch PR.
+        const next = yield* harness.call("pull_request_read", { cursor });
+        expect(next.url).toBe(url);
+        expect(next.checkRuns).toHaveLength(detail.checks.length);
+        expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestHostRequiredError",
+        });
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("respects a linked forge in No project and asks for a URL on a collision", () =>
+      Effect.gen(function* () {
+        const input = { repository: "acme/app", number: 42 };
+        const url = "http://forge.example.test:8443/acme/app/pulls/42";
+        const forge = makeLink(42, { ...input, host: "forge.example.test:8443", url });
+        const github = makeLink(42, { ...input, url: "https://github.com/acme/app/pull/42" });
+        const options = {
+          project: makeProject(null),
+          scratch: true,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+          },
+        };
+        const linked = yield* makeHarness({ ...options, thread: makeThread([forge]) });
+        expect(yield* linked.call("pull_request_read", input)).toMatchObject({
+          url,
+          host: forge.host,
+        });
+        const other = yield* linked
+          .call("pull_request_read", { ...input, number: 43 })
+          .pipe(Effect.flip);
+        expect(other.message).toContain("url");
+        const both = yield* makeHarness({ ...options, thread: makeThread([forge, github]) });
+        const error = yield* both.call("pull_request_read", input).pipe(Effect.flip);
+        expect(error.message).toContain("url");
+        expect(yield* both.call("pull_request_read", { url })).toMatchObject({ host: forge.host });
+      }),
+    );
+
     it.effect("reads a linked PR by number, keeping a recognised project host", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];
@@ -1215,6 +1297,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const listed: Array<PullRequestListInput> = [];
         let firstResolved = false;
+        let cleared = false;
         const harness = yield* makeHarness({
           thread: branchThread,
           pullRequests: {
@@ -1222,15 +1305,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             activity: () =>
               Effect.sync(() => ({
                 ...activity,
-                reviewThreads: [
-                  {
-                    ...long("first"),
-                    isResolved: firstResolved,
-                    nextCommentsCursor: "later",
-                  },
-                  long("second"),
-                  reviewThread("done-thread", true),
-                ],
+                reviewThreads: cleared
+                  ? []
+                  : [
+                      {
+                        ...long("first"),
+                        isResolved: firstResolved,
+                        nextCommentsCursor: "later",
+                      },
+                      long("second"),
+                      reviewThread("done-thread", true),
+                    ],
               })),
             threadComments: (input) =>
               Effect.succeed(
@@ -1264,10 +1349,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(second.conversation?.reviewThreads?.map((thread) => thread.id)).toEqual(["second"]);
         expect(second.conversation?.nextCursor).toBeNull();
         // A cursor past the current end finishes instead of repeating an empty page.
-        const stale = Base64Url.encode(
-          JSON.stringify({ threads: 99, comments: null, includeResolved: false }),
-        );
-        const past = yield* harness.call("pull_request_read", { cursor: stale });
+        cleared = true;
+        const past = yield* harness.call("pull_request_read", { cursor: cursor! });
         expect(past.conversation).toMatchObject({ reviewThreads: [], nextCursor: null });
 
         const page = yield* harness.call("pull_request_list", {});
@@ -2121,7 +2204,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           truncated: true,
         });
         expect(first.patch).toBeUndefined();
-        expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
+        expect(first.patchFile).toMatch(/github\.com-t3tools-t3code-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
         expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))

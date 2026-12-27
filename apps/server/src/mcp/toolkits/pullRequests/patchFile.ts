@@ -8,6 +8,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
+import type { ResolvedTarget } from "../../../pullRequest/pullRequestTarget.ts";
+
 /** Up to this size the patch costs less inline than the extra call that reads it from a file. */
 export const INLINE_PATCH_MAX_CHARS = 16_000;
 
@@ -46,14 +48,15 @@ export function patchFiles(
 
 /** The head commit is in the name, so a patch saved before a push cannot pass for the current one. */
 export const patchFileName = (input: {
-  readonly repository: string;
-  readonly number: number;
+  readonly target: ResolvedTarget;
   readonly headSha: string | null;
   readonly cursor: string | undefined;
 }) =>
   `${[
-    input.repository,
-    input.number,
+    // A GitLab target's `host` has no port, and another port is another server.
+    URL.parse(input.target.url)?.host ?? input.target.host,
+    input.target.repository,
+    input.target.number,
     input.headSha?.slice(0, 12) ?? "unknown-head",
     ...(input.cursor === undefined ? [] : ["from", input.cursor]),
   ]
