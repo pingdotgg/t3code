@@ -1291,8 +1291,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ),
           awaitFrameAfter(lease, framesBefore).pipe(Effect.as(false)),
         );
-        // The probe or a sign-out may have dropped it meanwhile.
-        if (ready && replacement === connecting) {
+        // A frame since the last check keeps the socket. The probe or a sign-out
+        // may have dropped the replacement meanwhile.
+        const silent = (yield* lease.session.inboundFrames) === framesBefore;
+        if (ready && silent && replacement === connecting) {
           replacementReady = true;
           return true;
         }
