@@ -30,6 +30,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderSelection,
+  isHtmlRenderSelectionScrolled,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import {
@@ -323,10 +324,13 @@ export const MountHtmlRender = Mount.makeStream(
           if (initial.selectable === true) {
             const selection = readHtmlRenderSelection(event.data);
             if (selection !== undefined) {
-              // Leaving the page for the host's menu clears its selection report, not the menu.
+              // Leaving the page for the host's menu clears its selection report, not the menu;
+              // the page scrolling does.
               if (
                 active === frame ||
-                (selection === null && active?.closest(`[${HTML_RENDER_SELECTION_MENU}]`) == null)
+                (selection === null &&
+                  (active?.closest(`[${HTML_RENDER_SELECTION_MENU}]`) == null ||
+                    isHtmlRenderSelectionScrolled(event.data)))
               ) {
                 Queue.offerUnsafe(queue, HtmlRenderEvent.ChangedSelection({ selection }));
               }

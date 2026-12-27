@@ -311,3 +311,41 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "the Cite menu closes when the page scrolls while the menu has focus, as apps/web (#66834)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const container = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+          (container) => Effect.sync(() => container.remove()),
+        );
+        const services = yield* Layer.build(
+          appLayer(
+            `${injectHtmlRenderBootstrap(`<!doctype html><html><body><div id="panel" style="height:100px;overflow:auto"><p style="margin:0 0 3000px">Quarterly revenue grew</p></div><script>
+              addEventListener("message", ({ data }) => data === "scroll" && panel.scrollBy(0, 40));
+            </script></body></html>`)}${HTML_RENDER_SELECTION_SCRIPT}`,
+          ),
+        );
+        yield* Layer.build(BrowserHost.mount(SelectionHost, {}, container)).pipe(
+          Effect.provide(services),
+        );
+        const frame = yield* insertedFrame(container);
+        yield* Effect.promise(() =>
+          page
+            .frameLocator(page.getByTitle("Report"))
+            .getByText("Quarterly revenue grew")
+            .tripleClick(),
+        );
+        const cite = page
+          .getByRole("toolbar", { name: "Selection actions" })
+          .getByRole("button", { name: "Cite selection in composer" });
+        yield* Effect.promise(() => expectElement.element(cite).toBeVisible());
+        cite.element().focus();
+        yield* Effect.promise(() => expectElement.element(cite).toHaveFocus());
+        frame.contentWindow?.postMessage("scroll", "*");
+        yield* Effect.promise(() => expectElement.element(cite).not.toBeInTheDocument());
+      }),
+    ),
+);
