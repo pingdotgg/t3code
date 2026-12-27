@@ -32,6 +32,7 @@ import {
   OrchestratorMcpTaskStatusInput,
   OrchestratorMcpThreadForceStopInput,
   OrchestratorMcpThreadInterruptInput,
+  OrchestratorMcpWorkflowTurnStopInput,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadListResult,
@@ -333,6 +334,19 @@ const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   .annotate(Tool.Title, "Interrupt a T3 thread")
   .annotate(Tool.Destructive, true);
 
+const WorkflowTurnStopTool = Tool.make("t3_workflow_turn_stop", {
+  description:
+    "Stop a workflow step's turn here for a cancelled run in a linked environment, with the tasks it delegated and the turns their results started.",
+  parameters: OrchestratorMcpWorkflowTurnStopInput,
+  success: OrchestratorMcpThreadInterruptResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Destructive, true)
+  // A linked environment's workflow cancel calls this; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 const ThreadForceStopTool = Tool.make("t3_thread_force_stop", {
   description:
     "Force stop a thread's specified run after it ignores Stop. Can kill the thread's agent process. Use only when the user asks to force stop. For a delegate, use `task_cancel`.",
@@ -420,6 +434,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadSendTool,
   ThreadWaitTool,
   ThreadInterruptTool,
+  WorkflowTurnStopTool,
   ThreadForceStopTool,
   EnvironmentLinksTool,
   EnvironmentLinkTool,

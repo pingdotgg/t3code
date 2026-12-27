@@ -87,6 +87,24 @@ export const isProjectPath = (project: string) =>
 export const agentMessageId = (key: string) =>
   `workflow:${NodeCrypto.createHash("sha256").update(key).digest("hex")}`;
 
+/** How often a step asks a turn that ended without an accepted result to submit one. */
+export const STEP_CORRECTIONS = 2;
+
+export const stepKey = (runId: string, step: string, key: string) => `${runId}/${step}/${key}`;
+
+/**
+ * The message of every turn a step can have started in `attempts` starts: a correction or a
+ * retry replaces the turn the step records, and what the earlier turns delegated is still its.
+ */
+export const stepMessageIds = (runId: string, step: string, attempts: number) =>
+  // A round after a usage limit is skipped, so rounds can run to twice the starts.
+  Array.from({ length: attempts * 2 + 1 }, (_, round) => [
+    agentMessageId(stepKey(runId, step, `${round}`)),
+    ...Array.from({ length: STEP_CORRECTIONS }, (_, correction) =>
+      agentMessageId(stepKey(runId, step, `${round}/correct/${correction}`)),
+    ),
+  ]).flat();
+
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
@@ -134,8 +152,11 @@ export class WorkflowAgents extends Context.Service<
       options?: {
         readonly once?: boolean;
         readonly reason?: string;
-        /** Also stop what the turn delegated and the turns those results woke. */
-        readonly delegated?: boolean;
+        /**
+         * Also stop what the step delegated and the turns those results started. `messageIds`
+         * are the messages of the step's turns, which reach the turns before this one.
+         */
+        readonly delegated?: { readonly messageIds: ReadonlyArray<string> };
       },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }

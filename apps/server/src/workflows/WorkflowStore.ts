@@ -77,6 +77,8 @@ const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
 
 interface RunningThread {
   readonly name: string;
+  /** How often the step started, which bounds the turns it can have had. */
+  readonly attempts: number;
   readonly turn: {
     readonly threadId: string;
     readonly environment?: string;
@@ -1557,12 +1559,14 @@ export const make = Effect.gen(function* () {
         thread_id: string;
         environment_id: string | null;
         turn_id: string | null;
+        attempts: number | bigint;
       }>`
-        SELECT name, thread_id, environment_id, turn_id FROM workflow_steps
+        SELECT name, thread_id, environment_id, turn_id, attempts FROM workflow_steps
         WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
       `.pipe(Effect.orDie);
       return rows.map((row) => ({
         name: row.name,
+        attempts: Number(row.attempts),
         turn: {
           threadId: row.thread_id,
           ...(row.environment_id === null ? {} : { environment: row.environment_id }),

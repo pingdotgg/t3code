@@ -28,6 +28,8 @@ import {
   type AgentModel,
   AgentResult,
   AgentTurn,
+  STEP_CORRECTIONS,
+  stepKey,
   type WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
@@ -40,7 +42,6 @@ export interface AgentThread {
   readonly environment?: string | undefined;
 }
 
-const CORRECTIONS = 2;
 // Reads of a linked turn's result that may fail in a row before the step gives the turn up. Each
 // is one round of the link's own retries, as many as it took to give up before reads were repeated.
 const LOST_READS = 4;
@@ -276,7 +277,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
-  const keyOf = (key: string) => `${run.runId}/${name}/${key}`;
+  const keyOf = (key: string) => stepKey(run.runId, name, key);
   const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
     agents
       .start({
@@ -443,7 +444,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         misfit === undefined
           ? "the agent did not return a result: its turn ended with none accepted"
           : `the agent's result did not fit: ${misfit}`;
-      if (correction >= CORRECTIONS) break;
+      if (correction >= STEP_CORRECTIONS) break;
       // Back to the same thread: it has the context and only owes the result.
       const corrected = yield* journaled(
         run,

@@ -387,18 +387,40 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       // A turn that ended to wait for a task has nothing left to stop but that task.
-      if (options?.delegated === true && target.turnId !== undefined) {
-        yield* threads
-          .stopRunDelegations({
-            projectId: shell.projectId,
-            threadId,
-            runId: target.turnId as RunId,
-            commandId: CommandId.make(
-              `workflow:stop-delegations:${thread}:${target.turnId}:${yield* Clock.currentTimeMillis}`,
-            ),
-            reason,
-          })
-          .pipe(Effect.mapError(failed("Could not stop what the turn delegated")));
+      if (options?.delegated !== undefined && target.turnId !== undefined) {
+        const messageIds = options.delegated.messageIds.map((id) => MessageId.make(id));
+        // A retry starts a thread of its own, named after its first message.
+        for (const candidate of new Set([threadId, ...messageIds.map((id) => ThreadId.make(id))])) {
+          const owner =
+            candidate === threadId
+              ? shell
+              : yield* threads
+                  .getThreadShell(candidate)
+                  .pipe(Effect.mapError(failed("Could not read the thread")));
+          if (owner === null) continue;
+          const { messages } =
+            messageIds.length === 0
+              ? { messages: [] }
+              : yield* threads
+                  .getThreadRecords(candidate, ["messages"], { messageIds })
+                  .pipe(Effect.mapError(failed("Could not read the step's turns")));
+          const runIds = new Set([
+            ...(candidate === threadId ? [target.turnId as RunId] : []),
+            ...messages.flatMap((message) => (message.runId === null ? [] : [message.runId])),
+          ]);
+          if (runIds.size === 0) continue;
+          yield* threads
+            .stopRunDelegations({
+              projectId: owner.projectId,
+              threadId: candidate,
+              runIds: [...runIds],
+              commandId: CommandId.make(
+                `workflow:stop-delegations:${candidate}:${target.turnId}:${yield* Clock.currentTimeMillis}`,
+              ),
+              reason,
+            })
+            .pipe(Effect.mapError(failed("Could not stop what the turn delegated")));
+        }
       }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),

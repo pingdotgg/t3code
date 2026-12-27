@@ -55,6 +55,7 @@ import {
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadForceStopInput,
   type OrchestratorMcpThreadInterruptInput,
+  type OrchestratorMcpWorkflowTurnStopInput,
   type OrchestratorMcpThreadInterruptResult,
   type OrchestratorMcpThreadListInput,
   type OrchestratorMcpThreadListItem,
@@ -305,6 +306,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadInterruptInput,
   ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
+  /** For a linked environment's workflow cancel: what the step's turn delegated here. */
+  readonly stopRunDelegations: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpWorkflowTurnStopInput,
+  ) => Effect.Effect<void, OrchestratorMcpFailure>;
   readonly forceStopThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadForceStopInput,
@@ -4956,6 +4962,41 @@ const make = Effect.gen(function* () {
         status: result.type === "already_terminal" ? result.run.status : "interrupt_requested",
       } satisfies OrchestratorMcpThreadInterruptResult;
     }),
+    stopRunDelegations: Effect.fn("OrchestratorMcpService.stopRunDelegations")(
+      function* (scope, input) {
+        if (scope.client?.linked !== true) {
+          return yield* failure(
+            "capability_denied",
+            "Only a linked environment cancelling its workflow run can stop a step's turn.",
+          );
+        }
+        const { limits, target } = yield* loadScopedThread(scope, input.threadId, []);
+        yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+        yield* threadManagement
+          .stopRunDelegations({
+            projectId: target.thread.projectId,
+            threadId: input.threadId,
+            runIds: [input.runId],
+            commandId: stableCommandId({
+              scope,
+              requestKey: yield* requestKey(undefined),
+              operation: "workflow-turn-stop",
+            }),
+            reason: agentStopReason(input.reason),
+          })
+          .pipe(
+            Effect.provideService(DispatchModeLimit, limits),
+            Effect.mapError((error) =>
+              isThreadManagementError(error)
+                ? threadManagementFailure(error)
+                : failure(
+                    "orchestration_error",
+                    `Unable to stop what run ${input.runId} delegated: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  ),
+            ),
+          );
+      },
+    ),
     forceStopThread: Effect.fn("OrchestratorMcpService.forceStopThread")(function* (scope, input) {
       if (scope.thread !== undefined) {
         return yield* failure("capability_denied", "Force stop requires an external MCP client.");

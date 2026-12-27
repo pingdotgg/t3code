@@ -16,7 +16,7 @@ import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHo
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
-import { agentMessageId, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import { agentMessageId, stepMessageIds, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
@@ -5268,7 +5268,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         // A cancel after the restart can only stop the turn its step knows.
         if (!cancelled) {
           assert.deepEqual(yield* store.runningThreads(runId), [
-            { name: "step", turn: { threadId, turnId: turn.turnId } },
+            { name: "step", attempts: 1, turn: { threadId, turnId: turn.turnId } },
           ]);
         }
         assert.deepEqual(yield* agents.start(step), turn);
@@ -5283,7 +5283,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
   );
 
   // regression: a cancelled run's agent had ended its turn to wait for a task, so nothing was stopped
-  it.effect("stops the task a step's ended turn delegated when its run is cancelled", () =>
+  it.effect("stops the task a step's earlier turn delegated when its run is cancelled", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5296,7 +5296,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         title: "Workflow cancel",
         workspaceRoot: `/tmp/${projectId}`,
       });
-      const turn = yield* agents.start({
+      const step = {
         key: `${projectId}/step/0`,
         origin: { runId: projectId, workflow: "cancel", step: "step" },
         title: "Step",
@@ -5306,7 +5306,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         project: projectId,
         environment: undefined,
         thread: undefined,
-      });
+      };
+      const turn = yield* agents.start(step);
       const threadId = ThreadId.make(turn.threadId);
       const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
       yield* orchestrator.dispatch({
@@ -5337,7 +5338,20 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         ],
       });
 
-      assert.equal(yield* agents.interrupt(turn, { once: true, delegated: true }), "ended");
+      // The step asks again for its result, which replaces the turn it records.
+      const correction = yield* agents.start({
+        ...step,
+        key: `${projectId}/step/0/correct/0`,
+        prompt: "Submit your result.",
+        project: undefined,
+        thread: turn.threadId,
+      });
+      assert.notEqual(correction.turnId, turn.turnId);
+
+      yield* agents.interrupt(correction, {
+        once: true,
+        delegated: { messageIds: stepMessageIds(projectId, "step", 1) },
+      });
 
       const { subagents } = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(

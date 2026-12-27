@@ -564,3 +564,40 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
     }
   }),
 );
+
+// regression: a linked step's cancel named only its ended turn, so what it delegated there kept running
+it.effect("a cancel asks the other environment to stop what the turn delegated", () =>
+  Effect.gen(function* () {
+    const ended = { threadId: "thread-1", runId: "turn-1", status: "completed" };
+    const cancel = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+      links.interrupt("thread-1", "env-b", "turn-1", { once: true, delegated: { messageIds: [] } }),
+    );
+    const there = peer({ t3_workflow_turn_stop: [ended] });
+    assert.strictEqual(yield* cancel.pipe(Effect.provide(there.layer)), "ended");
+    assert.deepStrictEqual(
+      there.calls.map((call) => [call.tool, call.arguments]),
+      [
+        [
+          "t3_workflow_turn_stop",
+          { threadId: "thread-1", runId: "turn-1", reason: "Its workflow run was cancelled" },
+        ],
+      ],
+    );
+
+    // A peer from before the tool still has its turn stopped.
+    const older = peer({
+      t3_workflow_turn_stop: [
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Tool 't3_workflow_turn_stop' not found",
+        }),
+      ],
+      t3_thread_interrupt: [ended],
+    });
+    assert.strictEqual(yield* cancel.pipe(Effect.provide(older.layer)), "ended");
+    assert.deepStrictEqual(
+      older.calls.map((call) => call.tool),
+      ["t3_workflow_turn_stop", "t3_thread_interrupt"],
+    );
+  }),
+);

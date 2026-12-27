@@ -2464,19 +2464,56 @@ it.effect("stopRunDelegations stops a run's tasks and the turns they woke, and n
       ],
     });
 
+    // The answered task's result as a provider with active steering delivers it: into a turn
+    // that was already running, here the other one.
+    const steered = MessageId.make(`${parentId}:steered`);
+    const wake = (yield* orchestrator.getThreadProjection(parentId)).messages.find(
+      (message) => message.id === woken.userMessageId,
+    )!;
+    // A turn the person's own result started: recorded on the step's turn, but not its work.
+    const personWake = yield* send(parentId, "person result");
+    const beforeStop = yield* orchestrator.getThreadProjection(parentId);
+    const personTaskId = beforeStop.subagents.find((task) => task.createdBy === "user")!.id;
+    const personWakeMessage = beforeStop.messages.find(
+      (message) => message.id === personWake.userMessageId,
+    )!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${steered}:steered`),
+          type: "message.updated",
+          threadId: parentId,
+          runId: other.id,
+          occurredAt: now,
+          payload: { ...wake, id: steered, runId: other.id },
+        },
+        {
+          id: EventId.make(`${personWakeMessage.id}:wake`),
+          type: "message.updated",
+          threadId: parentId,
+          runId: personWake.id,
+          occurredAt: now,
+          payload: {
+            ...personWakeMessage,
+            delegatedCompletion: { parentRunId: step.id, generation: 2, taskIds: [personTaskId] },
+          },
+        },
+      ],
+    });
+
     yield* threads.stopRunDelegations({
       projectId,
       threadId: parentId,
-      runId: step.id,
+      runIds: [step.id],
       commandId: CommandId.make(`${parentId}:stop`),
       reason: "Its workflow run was cancelled",
     });
 
     const parent = yield* orchestrator.getThreadProjection(parentId);
-    // Nothing is left that could start the agent again.
-    expect(
-      parent.runs.filter((run) => run.ordinal > step.ordinal).map((run) => run.status),
-    ).toEqual(["interrupted"]);
+    const statusOf = (run: OrchestrationV2Run) =>
+      parent.runs.find((candidate) => candidate.id === run.id)?.status;
+    expect([statusOf(woken), statusOf(other)]).toEqual(["interrupted", "completed"]);
+    expect(["interrupted", "cancelled"]).not.toContain(statusOf(personWake));
     const stopRequested = Effect.fnUntraced(function* (threadId: ThreadId) {
       const { turnItems } = yield* orchestrator.getThreadProjection(threadId);
       return turnItems.some((item) => item.type === "run_interrupt_request");

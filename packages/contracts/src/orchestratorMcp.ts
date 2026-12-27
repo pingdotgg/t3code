@@ -834,6 +834,14 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadInterruptResult.Type;
 
+/** A workflow cancel reaching a step's turn in a linked environment. */
+export const OrchestratorMcpWorkflowTurnStopInput = Schema.Struct({
+  threadId: ThreadId,
+  runId: RunId,
+  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+});
+export type OrchestratorMcpWorkflowTurnStopInput = typeof OrchestratorMcpWorkflowTurnStopInput.Type;
+
 export const OrchestratorMcpThreadForceStopInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,

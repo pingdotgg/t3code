@@ -265,6 +265,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
     "thread-interrupt",
   ),
+  t3_workflow_turn_stop: tool(
+    ["Stop", "Stopping", "Requested a stop for", "a workflow step's turn"],
+    "thread-interrupt",
+  ),
   t3_thread_force_stop: tool(
     ["Interrupt", "Interrupting", "Requested an interrupt of", "a T3 thread"],
     "thread-interrupt",

@@ -688,14 +688,16 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
   /**
-   * Stops what a run's agent delegated, and the turns those results woke with what they delegated
-   * in turn. The thread's other turns keep their work, and so does work that someone other than
-   * this thread's agent started in a finished child.
+   * Stops what the agent delegated in these runs, and the turns those results started with what
+   * they delegated in turn. The thread's other turns keep their work, also one a result was
+   * steered into, and so does work someone other than this thread's agent started in a finished
+   * child, with the turn its result starts.
    */
   readonly stopRunDelegations: (input: {
     readonly projectId: ProjectId;
     readonly threadId: ThreadId;
-    readonly runId: RunId;
+    /** Turns the caller has stopped itself, or that have ended. */
+    readonly runIds: ReadonlyArray<RunId>;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
   }) => Effect.Effect<void, ThreadManagementFailure>;
@@ -2864,9 +2866,10 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.stopRunDelegations",
   )(function* (input) {
     const { threadId } = input;
-    const chain = new Set<RunId>([input.runId]);
-    const stoppedRunIds = new Set<RunId>([input.runId]);
+    const chain = new Set<RunId>(input.runIds);
+    const stoppedRunIds = new Set<RunId>(input.runIds);
     const seenTaskIds = new Set<NodeId>();
+    const ownTaskIds = new Set<NodeId>();
     const failures: Array<ThreadManagementFailure> = [];
     const attempt = (stop: Effect.Effect<unknown, ThreadManagementFailure>, what: object) =>
       stop.pipe(
@@ -2904,36 +2907,48 @@ const make = Effect.gen(function* () {
         messageRoles: ["user"],
         delegatedTaskMessagesOnly: true,
       });
+      const tasks: Array<OrchestrationV2Subagent> = [];
       for (let size = -1; size !== chain.size;) {
         size = chain.size;
-        for (const message of messages) {
-          if (
-            message.runId !== null &&
-            message.delegatedCompletion !== undefined &&
-            chain.has(message.delegatedCompletion.parentRunId)
-          ) {
-            chain.add(message.runId);
-          }
-        }
         const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
           runIds: [...chain],
           includeRestartContinuations: true,
         });
         for (const run of runs) chain.add(run.id);
+        const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"], {
+          subagentRunIds: [...chain],
+        });
+        for (const task of subagents) {
+          if (task.origin !== "app_owned" || seenTaskIds.has(task.id)) continue;
+          seenTaskIds.add(task.id);
+          tasks.push(task);
+          if (yield* startedByThisAgent(task)) ownTaskIds.add(task.id);
+        }
+        // A wake that carries anyone else's result is theirs too, so its turn is left alone.
+        const wakes = messages.filter(
+          (message) =>
+            message.runId !== null &&
+            !chain.has(message.runId) &&
+            message.delegatedCompletion !== undefined &&
+            chain.has(message.delegatedCompletion.parentRunId) &&
+            message.delegatedCompletion.taskIds.length > 0 &&
+            message.delegatedCompletion.taskIds.every((taskId) => ownTaskIds.has(taskId)),
+        );
+        if (wakes.length === 0) continue;
+        const woken = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+          runIds: wakes.flatMap((message) => (message.runId === null ? [] : [message.runId])),
+        });
+        for (const run of woken.runs) {
+          // A result steered into a running turn did not start it.
+          if (wakes.some((message) => message.id === run.userMessageId)) chain.add(run.id);
+        }
       }
-      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"], {
-        subagentRunIds: [...chain],
-      });
-      const tasks = subagents.filter(
-        (task) => task.origin === "app_owned" && !seenTaskIds.has(task.id),
-      );
       const runIds = [...chain].filter((runId) => !stoppedRunIds.has(runId));
       if (tasks.length === 0 && runIds.length === 0) break;
       for (const task of tasks) {
-        seenTaskIds.add(task.id);
         yield* attempt(
           Effect.gen(function* () {
-            if (!(yield* startedByThisAgent(task))) return;
+            if (!ownTaskIds.has(task.id)) return;
             const delivery = task.completionDelivery?.state;
             if (
               task.runId !== null &&

@@ -52,6 +52,8 @@ const retried = {
   while: (error: OrchestratorMcpFailure) => !isFinal(error),
 };
 
+const TURN_STOP_TOOL = "t3_workflow_turn_stop";
+
 type Service = WorkflowAgents["Service"];
 
 export const make = Effect.gen(function* () {
@@ -360,11 +362,28 @@ export const make = Effect.gen(function* () {
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
-    const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
+    const reason = options?.reason ?? "Its workflow run was cancelled";
+    const interruptTurn = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
-      reason: options?.reason ?? "Its workflow run was cancelled",
+      reason,
     });
+    const request =
+      options?.delegated !== undefined && runId !== undefined
+        ? callPeer(environment, TURN_STOP_TOOL, OrchestratorMcpThreadInterruptResult, {
+            threadId,
+            runId,
+            reason,
+          }).pipe(
+            // A peer from before this tool stops the turn alone, as this call did then.
+            Effect.catchIf(
+              (error) =>
+                error.code === "invalid_request" &&
+                error.message.includes(`'${TURN_STOP_TOOL}' not found`),
+              () => interruptTurn,
+            ),
+          )
+        : interruptTurn;
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>
         stopped.status === "interrupt_requested" ? "stopped" : "ended",
