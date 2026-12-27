@@ -4,6 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeEvents from "node:events";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeUtil from "node:util";
 import { bridge } from "../agents.mjs";
 
 NodeTest.test(
@@ -20,11 +22,15 @@ NodeTest.test(
         commandArgs: [NodePath.join(import.meta.dirname, "reader.mjs")],
       },
     };
+    const chat = {
+      ...provider,
+      config: { ...provider.config, commandArgs: [...provider.config.commandArgs, "--chat"] },
+    };
     NodeFS.mkdirSync(NodePath.join(home, "host/userdata"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(home, "host/userdata/settings.json"),
       JSON.stringify({
-        providerInstances: { fakeA: provider, fakeB: provider },
+        providerInstances: { fakeA: provider, fakeB: provider, chatA: chat, chatB: chat },
         workflowsEnabled: true,
         telemetryTier: "off",
         defaultRuntimeMode: "approval-required",
@@ -35,6 +41,36 @@ NodeTest.test(
     try {
       child = await host.start();
       NodeAssert.ok((await host.pair()).includes("http://127.0.0.1:4467/pair#token="));
+      await host.prepareResearch();
+      await host.prepareResearch();
+      const exec = NodeUtil.promisify(NodeChildProcess.execFile);
+      const conversations = await Promise.all(
+        ["chatA", "chatB"].map(async (id) => {
+          const { stdout } = await exec(
+            process.execPath,
+            [
+              NodePath.resolve(import.meta.dirname, "../../apps/server/src/bin.ts"),
+              "thread",
+              "start",
+              "--base-dir",
+              NodePath.join(home, "host"),
+              "--provider",
+              id,
+              "--model",
+              "default",
+              "--wait",
+              "--json",
+              NodePath.join(home, "Research"),
+              "Review the synthetic evidence",
+            ],
+            { timeout: 45000 },
+          );
+          const result = JSON.parse(stdout);
+          NodeAssert.equal(result.reply, "Independent fixture response");
+          return result.threadId;
+        }),
+      );
+      NodeAssert.equal(new Set(conversations).size, 2);
       const providers = await host.providers();
       for (const id of ["fakeA", "fakeB"]) {
         const reader = providers.find((p) => p.instanceId === id);

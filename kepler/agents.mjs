@@ -37,6 +37,14 @@ export function bridge(home) {
   }
   return {
     pair: () => cli("pair"),
+    async prepareResearch() {
+      const root = NodePath.join(home, "Research");
+      const marker = NodePath.join(profile, "research-initialized");
+      if (NodeFS.existsSync(marker)) return;
+      NodeFS.mkdirSync(root, { recursive: true, mode: 0o700 });
+      await cli("project", "add", root, "--title", "Research");
+      NodeFS.writeFileSync(marker, "1", { flag: "wx", mode: 0o600 });
+    },
     async providers() {
       return catalog(JSON.parse(await cli("usage", "providers")));
     },

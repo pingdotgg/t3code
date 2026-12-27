@@ -16,13 +16,29 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
       agentInfo: { name: "fixture", version: "1" },
     };
   if (method === "session/new") {
+    const model = process.argv.includes("--chat") ? "default" : "mock";
     endpoint = params.mcpServers.find((server) => server.name === "t3-code");
     result = {
       sessionId: crypto.randomUUID(),
-      models: { currentModelId: "mock", availableModels: [{ modelId: "mock", name: "Mock" }] },
+      models: { currentModelId: model, availableModels: [{ modelId: model, name: "Mock" }] },
     };
   }
-  if (method === "session/prompt") {
+  if (method === "session/prompt" && process.argv.includes("--chat")) {
+    console.log(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Independent fixture response" },
+          },
+        },
+      }),
+    );
+    result = { stopReason: "end_turn" };
+  } else if (method === "session/prompt") {
     const vars = Object.fromEntries(endpoint.env.map((x) => [x.name, x.value]));
     const url = new URL(vars.T3_ACP_MCP_ENDPOINT);
     if (url.hostname !== "127.0.0.1" || url.port !== "4467")
