@@ -65,6 +65,7 @@
     "./image-attachment-size": "./src/imageAttachmentSize.ts",
     "./composer-draft-image-storage": "./src/composerDraftImageStorage.ts",
     "./diff-file-order": "./src/diffFileOrder.ts",
+    "./diff-line-reveal": "./src/diffLineReveal.ts",
     "./diff-text-selection": "./src/diffTextSelection.ts",
     "./source-selection": "./src/sourceSelection.ts",
     "./handoff": "./src/handoff.ts",

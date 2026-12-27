@@ -92,6 +92,20 @@ export function revealedDiffLine(
   return { lineNumber: range.start, side: range.side === "left" ? "deletions" : "additions" };
 }
 
+/** The line range a diff link names in its file, as apps/web's Code tab selects it. */
+export function revealedDiffRange(url: string | null | undefined, patch: string) {
+  const anchor = parsePullRequestAnchor(url);
+  if (anchor?.kind !== "diff" || anchor.range === null) return null;
+  const range = resolvePullRequestAnchorRange(anchor.range, (line) => removesLine(patch, line));
+  const side = (value: "left" | "right") => (value === "left" ? "deletions" : "additions");
+  return {
+    start: range.start,
+    end: range.end,
+    side: side(range.side),
+    endSide: side(range.endSide),
+  } as const;
+}
+
 /** apps/web's reviewThreadDiffFocus as the Code tab's line: none for an outdated thread. */
 export function reviewThreadLine(
   thread: Pick<PullRequestReviewThread, "line" | "side" | "isOutdated">,

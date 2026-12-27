@@ -43,6 +43,7 @@ import {
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
+  DiffRevealRange,
   type DiffThreadAnnotation,
   RenderAnnotatedReviewDiff,
   estimateHeight,
@@ -52,7 +53,7 @@ import {
   patchReviewComment,
   type PullRequestContentsSource,
   type ReviewDiffEvent,
-  type ReviewLineEvent,
+  type SlottedReviewDiffEvent,
 } from "../../lib/pierreDiff.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -92,7 +93,7 @@ import {
 import { CodeTop, CodeTopLine, sameCodeTop, TrackCodeTop } from "./codeViewTop.ts";
 import { AddToChatButton, ThreadCard } from "./PullRequestConversation.ts";
 import { visibleBody } from "./pullRequestRemark.ts";
-import { revealedDiffLine, revealedDiffPath } from "./pullRequestReveal.ts";
+import { revealedDiffLine, revealedDiffPath, revealedDiffRange } from "./pullRequestReveal.ts";
 import { ReviewThreadId } from "./pullRequestWrites.ts";
 import {
   findReviewPosition,
@@ -241,11 +242,22 @@ export const PullRequestCodeTabModel = Schema.Struct({
   appliedRefresh: Schema.optional(Schema.Number),
   /** A linked file not shown yet; diff pages load until it is in or none are left. */
   revealPending: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's selectedLines for a link to a line range: its file's diff selects the range and
+   * opens it; `placed` once it is drawn and scrolled to.
+   */
+  linkedRange: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ path: Schema.String, range: DiffRevealRange, placed: Schema.Boolean }),
+    ),
+  ),
 });
 export type PullRequestCodeTabModel = typeof PullRequestCodeTabModel.Type;
 
 export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   ForwardedToPanel: { message: PullRequestDetailPanelMessage },
+  /** `path`'s diff selected and drew the linked range. */
+  RevealedLinkedRange: { path: Schema.String },
   SucceededLoadDiff: {
     commit: Schema.NullOr(Schema.String),
     patch: Schema.String,
@@ -835,14 +847,15 @@ export const PullRequestCodeTab = Html.component({
             .emit(PullRequestCodeTabEvents.SettledReveal())
             .run(...reloads);
           if (path === null) return settled;
+          const patch = files.find((file) => file.path === path)?.patch ?? "";
           const line =
             revealPath === undefined
-              ? revealedDiffLine(
-                  $.props.revealUrl,
-                  files.find((file) => file.path === path)?.patch ?? "",
-                )
+              ? revealedDiffLine($.props.revealUrl, patch)
               : ($.props.revealLine ?? null);
+          const range =
+            revealPath === undefined ? revealedDiffRange($.props.revealUrl, patch) : null;
           return settled.evolve({
+            linkedRange: range === null ? null : { path, range, placed: false },
             activePath: path,
             scrollRequest: (count) => count + 1,
             // TrackCodeTop puts a revealed line right under the file's sticky header.
@@ -854,6 +867,19 @@ export const PullRequestCodeTab = Html.component({
         return seeking
           ? step.run(loadDiff($.props, commit, nextCursor), ...reloads)
           : step.run(...reloads);
+      },
+      // The range's unchanged lines may only now be drawn, after the tab gave up on its line.
+      RevealedLinkedRange: ($, { path }) => {
+        const linked = $.model.linkedRange;
+        if (linked == null || linked.path !== path || linked.placed) return $;
+        return $.evolve({
+          linkedRange: { ...linked, placed: true },
+          restoreTop: {
+            path,
+            offset: 0,
+            line: { lineNumber: linked.range.start, side: linked.range.side },
+          },
+        });
       },
       ReceivedRefresh: ($, { token }) =>
         token === ($.model.appliedRefresh ?? 0)
@@ -1690,6 +1716,9 @@ export const PullRequestCodeTab = Html.component({
       const selectable =
         model.commit === null &&
         !Object.values(model.withheldStatus ?? {}).some((status) => status === "loading");
+      const linkedRange = model.linkedRange ?? null;
+      const revealOf = (file: PullRequestFile) =>
+        linkedRange?.path === file.path ? { reveal: linkedRange.range } : {};
       const contentsOf = (file: PullRequestFile): PullRequestContentsSource => ({
         ...toPullRequestRef(h.props.reference),
         commit: model.commit,
@@ -1732,15 +1761,18 @@ export const PullRequestCodeTab = Html.component({
               commentable: selectable,
               contents: contentsOf(file),
               slots,
+              ...revealOf(file),
             }).pipe(
-              Mount.map(({ range, selected }: ReviewLineEvent) =>
-                PullRequestCodeTabMessage.PressedGutter({
-                  path: file.path,
-                  side: range.side === "deletions" ? "left" : "right",
-                  start: range.start,
-                  end: range.end,
-                  selected,
-                }),
+              Mount.map((event: SlottedReviewDiffEvent) =>
+                event._tag === "Revealed"
+                  ? PullRequestCodeTabMessage.RevealedLinkedRange({ path: file.path })
+                  : PullRequestCodeTabMessage.PressedGutter({
+                      path: file.path,
+                      side: event.range.side === "deletions" ? "left" : "right",
+                      start: event.range.start,
+                      end: event.range.end,
+                      selected: event._tag === "Selected",
+                    }),
               ),
             ),
           )
@@ -2087,38 +2119,45 @@ export const PullRequestCodeTab = Html.component({
                             commentable: selectable,
                             contents: contentsOf(file),
                             annotations: annotationsOf(file.path),
+                            ...revealOf(file),
                           }).pipe(
                             Mount.map((event: ReviewDiffEvent) =>
-                              event._tag === "LoadMoreComments"
-                                ? PullRequestCodeTabMessage.ForwardedToPanel({
-                                    message: PullRequestDetailPanelMessage.PressedLoadMoreReplies({
-                                      threadId: ReviewThreadId.make(event.threadId),
-                                      cursor: event.cursor,
-                                    }),
-                                  })
-                                : event._tag !== "ThreadAction"
-                                  ? PullRequestCodeTabMessage.PressedGutter({
-                                      path: file.path,
-                                      side: event.range.side === "deletions" ? "left" : "right",
-                                      start: event.range.start,
-                                      end: event.range.end,
-                                      selected: event._tag === "Selected",
+                              event._tag === "Revealed"
+                                ? PullRequestCodeTabMessage.RevealedLinkedRange({ path: file.path })
+                                : event._tag === "LoadMoreComments"
+                                  ? PullRequestCodeTabMessage.ForwardedToPanel({
+                                      message: PullRequestDetailPanelMessage.PressedLoadMoreReplies(
+                                        {
+                                          threadId: ReviewThreadId.make(event.threadId),
+                                          cursor: event.cursor,
+                                        },
+                                      ),
                                     })
-                                  : event.action === "fix"
-                                    ? PullRequestCodeTabMessage.PressedFixThread({
-                                        threadId: event.threadId,
+                                  : event._tag !== "ThreadAction"
+                                    ? PullRequestCodeTabMessage.PressedGutter({
+                                        path: file.path,
+                                        side: event.range.side === "deletions" ? "left" : "right",
+                                        start: event.range.start,
+                                        end: event.range.end,
+                                        selected: event._tag === "Selected",
                                       })
-                                    : event.action === "chat"
-                                      ? PullRequestCodeTabMessage.ForwardedToPanel({
-                                          message: PullRequestDetailPanelMessage.PressedAddToChat({
-                                            kind: "thread",
-                                            id: event.threadId,
-                                          }),
-                                        })
-                                      : PullRequestCodeTabMessage.PressedResolveThread({
+                                    : event.action === "fix"
+                                      ? PullRequestCodeTabMessage.PressedFixThread({
                                           threadId: event.threadId,
-                                          resolved: event.action === "resolve",
-                                        }),
+                                        })
+                                      : event.action === "chat"
+                                        ? PullRequestCodeTabMessage.ForwardedToPanel({
+                                            message: PullRequestDetailPanelMessage.PressedAddToChat(
+                                              {
+                                                kind: "thread",
+                                                id: event.threadId,
+                                              },
+                                            ),
+                                          })
+                                        : PullRequestCodeTabMessage.PressedResolveThread({
+                                            threadId: event.threadId,
+                                            resolved: event.action === "resolve",
+                                          }),
                             ),
                           ),
                         )
