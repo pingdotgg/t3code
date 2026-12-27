@@ -280,6 +280,10 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   RequestedMenu: { menu: OpenMenu },
   PickedEditor: { editor: EditorId },
   PressedOpenInEditor: {},
+  /** A mouse or pen over the Open-in group, or keyboard focus in it, with Shift as it was. */
+  HoveredOpenIn: { on: Schema.Boolean, shift: Schema.Boolean },
+  FocusedOpenIn: { on: Schema.Boolean },
+  ChangedShiftHeld: { held: Schema.Boolean },
   OpenedRemoteEditor: { editor: EditorId, opened: Schema.Boolean },
   PressedRunScript: { id: Schema.String },
   PressedAddScript: {},
@@ -620,9 +624,17 @@ class RunLineageAction extends Command.Service<RunLineageAction>()(
   );
 }
 
+/** apps/web OpenInPicker: Shift over the picker shows Cursor under its own name. */
+const followsShift = (
+  model: Pick<Model, "openInHovered" | "openInFocused" | "menu">,
+  editors: ReadonlyArray<EditorId>,
+) =>
+  (model.openInHovered || model.openInFocused || model.menu === "editor") &&
+  editors.includes("cursor");
+
 /** apps/web editorLabelForPlatform: the file manager is named for the platform. */
-function editorLabel(editor: EditorId, m: M) {
-  if (editor !== "file-manager") return editorDisplayName(editor, m);
+function editorLabel(editor: EditorId, m: M, shiftHeld = false) {
+  if (editor !== "file-manager") return editorDisplayName(editor, m, shiftHeld);
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   if (isMacPlatform(platform)) return "Finder";
   if (/win/i.test(platform)) {
@@ -650,6 +662,10 @@ const ThreadDetailsCardModel = Schema.Struct({
   editor: Schema.NullOr(EditorId),
   /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
   remoteHintSeen: Schema.Boolean,
+  openInHovered: Schema.Boolean,
+  openInFocused: Schema.Boolean,
+  /** Shift, followed only while the Open-in group is hovered, focused or open. */
+  shiftHeld: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
   lineageShown: Schema.Record(Schema.String, Schema.Number),
@@ -985,6 +1001,9 @@ export const ThreadDetailsCard = Html.component({
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
         remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
+        openInHovered: false,
+        openInFocused: false,
+        shiftHeld: false,
         lineageOpen: {},
         lineageShown: {},
         scriptEditorOpen: false,
@@ -1070,6 +1089,11 @@ export const ThreadDetailsCard = Html.component({
               }),
             );
       },
+      HoveredOpenIn: ($, { on, shift }) =>
+        $.evolve(on ? { openInHovered: true, shiftHeld: shift } : { openInHovered: false }),
+      FocusedOpenIn: ($, { on }) => $.evolve({ openInFocused: on }),
+      ChangedShiftHeld: ($, { held }) =>
+        held === $.model.shiftHeld ? $ : $.evolve({ shiftHeld: held }),
       // apps/web records the hint and the editor only once the shell accepted the link.
       OpenedRemoteEditor: ($, { editor, opened }) =>
         opened
@@ -1445,7 +1469,27 @@ export const ThreadDetailsCard = Html.component({
       RequestedShowPreview: ($, { tabId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
-    subscriptions: ({ props, queries }) => [
+    subscriptions: ({ props, model, queries }) => [
+      ...(followsShift(model, editorsOf(queries))
+        ? [
+            HtmlSubscription.onDocument(
+              "keydown",
+              (press) =>
+                press.shift === model.shiftHeld
+                  ? undefined
+                  : ThreadDetailsCardMessage.ChangedShiftHeld({ held: press.shift }),
+              { capture: true },
+            ),
+            HtmlSubscription.onDocument("keyup", (press) =>
+              press.shift === model.shiftHeld
+                ? undefined
+                : ThreadDetailsCardMessage.ChangedShiftHeld({ held: press.shift }),
+            ),
+            HtmlSubscription.onWindow("blur", () =>
+              ThreadDetailsCardMessage.ChangedShiftHeld({ held: false }),
+            ),
+          ]
+        : []),
       Subscription.make("workspace-revision", [props.workspaceRevision ?? null], ([revision]) =>
         Stream.succeed(ThreadDetailsCardMessage.ChangedWorkspaceRevision({ revision })),
       ),
@@ -2251,10 +2295,11 @@ function workspaceRow(h: H, m: M, worktreePath: string | null, isRepo: boolean) 
 /** apps/web OpenInPicker in the panel: the detected editors, the file manager, and the ⌘O hint. */
 function editorRow(h: H, m: M, model: Shown) {
   const preferred = preferredEditor(model.editors, model.editor);
+  const shift = model.shiftHeld && followsShift(model, model.editors);
   const label =
     preferred === null
       ? m(msg("Open in editor"))
-      : m(msg`Open in ${{ editor: editorLabel(preferred, m) }}`);
+      : m(msg`Open in ${{ editor: editorLabel(preferred, m, shift) }}`);
   const shortcut = shortcutLabelForCommand("editor.openFavorite", {
     keybindings: model.keybindings,
   });
@@ -2292,7 +2337,7 @@ function editorRow(h: H, m: M, model: Shown) {
                 ? [disabledItem(m(msg("No installed editors found")))]
                 : model.editors.map((editor) => ({
                     value: editor,
-                    label: editorLabel(editor, m),
+                    label: editorLabel(editor, m, shift),
                   }))),
               ...(hint === null ? [] : [{ value: "hint", label: hint, disabled: true }]),
             ],
@@ -2310,6 +2355,18 @@ function editorRow(h: H, m: M, model: Shown) {
         .attr("role", "group")
         .attr("aria-label", m(msg("Open in editor")))
         .class(SPLIT)
+        .on("pointerenter", ({ pointerType, shift: held }) =>
+          pointerType === "touch"
+            ? undefined
+            : ThreadDetailsCardMessage.HoveredOpenIn({ on: true, shift: held }),
+        )
+        .on("pointerleave", () =>
+          ThreadDetailsCardMessage.HoveredOpenIn({ on: false, shift: false }),
+        )
+        .on("focusin", () => ThreadDetailsCardMessage.FocusedOpenIn({ on: true }))
+        .on("focusout", ({ within }) =>
+          within ? undefined : ThreadDetailsCardMessage.FocusedOpenIn({ on: false }),
+        )
         .children(
           Tooltip.Trigger(h, {
             key: "open-in",
@@ -2358,7 +2415,9 @@ function editorRow(h: H, m: M, model: Shown) {
                         .key(editor)
                         .children(
                           EditorIcon(h, editor, MENU_EDITOR_ICON),
-                          h.span.class("min-w-0 flex-1 truncate").children(editorLabel(editor, m)),
+                          h.span
+                            .class("min-w-0 flex-1 truncate")
+                            .children(editorLabel(editor, m, shift)),
                           editor === preferred &&
                             shortcut !== null &&
                             Menu.Shortcut(h).children(shortcut),

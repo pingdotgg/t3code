@@ -1,4 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -10,6 +12,7 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
+import { codex, replay } from "../testkit/fixtures/ServerData.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const STUDIO = EnvironmentId.make("studio");
@@ -175,6 +178,45 @@ it.effect(
       Effect.provide(
         Layer.mergeAll(
           makePlayApp({ url: "/settings/voice?project=github.com%2Facme%2Fapp" }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a separate cleanup model starts from a model this environment lists when the text generation model's provider is gone, as apps/web (#66209)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("switch", { name: "Clean up transcripts" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play.click(HtmlLocator.role("switch", { name: "Use a separate cleanup model" }));
+      // Claude is no longer installed here, so the switch starts on Codex's first model.
+      yield* play.expect(HtmlLocator.role("button", { name: "GPT-5" })).toExist();
+      const settings = (yield* PlayServers).primary.host.serverConfig.settings;
+      assert.deepStrictEqual(settings.speechPostProcessingModelSelection, {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/voice",
+            primary: {
+              serverConfig: {
+                providers: [codex, replay],
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  textGenerationModelSelection: {
+                    instanceId: ProviderInstanceId.make("claudeAgent"),
+                    model: "claude-haiku-4-5",
+                  },
+                },
+              },
+            },
+          }),
           TestGlobalEvents.layer,
         ),
       ),
