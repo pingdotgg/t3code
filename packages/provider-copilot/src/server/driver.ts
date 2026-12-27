@@ -40,7 +40,7 @@ import type { CopilotAdapterDriverEnv } from "./adapter.ts";
 import { makeCopilotAuth } from "./auth.ts";
 import { CopilotProviderCapabilities } from "./capabilities.ts";
 import { CopilotMaintenanceResolver } from "./maintenance.ts";
-import { withCopilotAgents } from "./models.ts";
+import { isSavedCopilotModel, withCopilotAgents } from "./models.ts";
 import {
   COPILOT_PROVIDER,
   copilotInstanceEnvironment,
@@ -143,7 +143,7 @@ export const CopilotDriver: ProviderDriver<CopilotSettings, CopilotDriverEnv, Pa
       driver: COPILOT_PROVIDER,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
         Effect.flatMap(({ makeCopilotTextGeneration }) =>
-          makeCopilotTextGeneration(settings, processEnv),
+          makeCopilotTextGeneration(settings, processEnv, () => models.filter(isSavedCopilotModel)),
         ),
       ),
     });

@@ -11,7 +11,13 @@ import * as Schema from "effect/Schema";
 import type { CopilotSettings } from "../settings.ts";
 import { copilotImages } from "./images.ts";
 import { copilotAutoTier, copilotInference, copilotModel } from "./models.ts";
-import { copilotCall, copilotFailureMessage, COPILOT_ISOLATED_SESSION, CopilotSdk } from "./sdk.ts";
+import {
+  copilotCall,
+  copilotFailureMessage,
+  COPILOT_ISOLATED_SESSION,
+  type CopilotModel,
+  CopilotSdk,
+} from "./sdk.ts";
 
 const TIMEOUT = "3 minutes";
 
@@ -20,6 +26,7 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(function* (
   settings: CopilotSettings,
   environment: NodeJS.ProcessEnv,
+  getSavedModels: () => ReadonlyArray<CopilotModel>,
 ) {
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -58,7 +65,7 @@ export const makeCopilotTextGeneration = Effect.fn("makeCopilotTextGeneration")(
             workingDirectory: request.cwd,
             model: copilotModel(modelSelection),
             ...(autoTier === undefined ? {} : { github: { capi: { autoTier } } }),
-            inference: copilotInference(modelSelection),
+            inference: copilotInference(modelSelection, getSavedModels()),
           },
           { prompt: request.prompt, ...(attachments.length === 0 ? {} : { attachments }) },
         ),
