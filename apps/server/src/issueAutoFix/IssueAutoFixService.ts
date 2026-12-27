@@ -630,7 +630,9 @@ const make = Effect.gen(function* () {
           if (
             next.status !== run.status ||
             next.error !== run.error ||
-            next.checksState !== run.checksState
+            next.checksState !== run.checksState ||
+            (next.observedChecksHeadShas ?? []).join(",") !==
+              (run.observedChecksHeadShas ?? []).join(",")
           )
             yield* save(next, rule);
         }

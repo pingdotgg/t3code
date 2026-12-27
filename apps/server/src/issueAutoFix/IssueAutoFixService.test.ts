@@ -599,6 +599,22 @@ it.effect("refuses auto-merge across subsequent sweeps when previously seen chec
     yield* service.sweep();
     yield* TestClock.adjust("15 seconds");
     yield* service.sweep();
+    // Moving to a draft SHA B with checks, returning to SHA A with empty checks must still block merge.
+    const shaA = f.pr.headSha;
+    Object.assign(f.pr, {
+      headSha: "b".repeat(40),
+      isDraft: true,
+      checks: [{ status: "pending" }],
+    });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    Object.assign(f.pr, { headSha: shaA, isDraft: false, checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
+    // Returning to SHA B now ready but with vanished checks must also block merge.
+    Object.assign(f.pr, { headSha: "b".repeat(40), isDraft: false, checks: [] });
+    yield* TestClock.adjust("15 seconds");
+    yield* service.sweep();
     expect(f.actions).toEqual([]);
   }).pipe(Effect.provide(f.layer));
 });

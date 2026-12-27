@@ -191,7 +191,7 @@ export const IssueAutoFixRun = Schema.Struct({
   duplicateOfThreadId: Schema.NullOr(ThreadId),
   pullRequest: Schema.NullOr(PullRequestRef),
   checksState: Schema.NullOr(PullRequestChecksState),
-  observedChecksHeadSha: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  observedChecksHeadShas: Schema.optionalKey(Schema.Array(Schema.String)),
   error: Schema.NullOr(Schema.String),
 });
 export type IssueAutoFixRun = typeof IssueAutoFixRun.Type;
