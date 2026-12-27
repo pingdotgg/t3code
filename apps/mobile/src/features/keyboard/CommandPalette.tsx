@@ -107,6 +107,7 @@ const ROW_MIN_HEIGHT = 50;
 
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
+  sessionImport: "terminal",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
   settings: "gearshape",
@@ -348,6 +349,22 @@ export function CommandPalette(props: {
         title: gt`New thread in…`,
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
+      },
+      {
+        key: "sessionImport",
+        kind: "action",
+        title: gt`Import CLI Session`,
+        searchTerms: [
+          "new thread",
+          "terminal",
+          "history",
+          "transcript",
+          "Claude",
+          "Codex",
+          "OpenCode",
+        ],
+        run: () =>
+          openSettings(navigation, "SettingsSystem", { ...activeThreadRef, library: true }),
       },
       {
         key: "addProject",

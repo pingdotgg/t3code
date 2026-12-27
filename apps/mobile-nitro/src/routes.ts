@@ -252,6 +252,7 @@ export type DetailRoutes = AddProjectRoutes & {
   SystemMonitor: {
     readonly environmentId?: EnvironmentId;
     readonly ports?: boolean;
+    readonly library?: boolean;
     readonly threadId?: ThreadId;
   };
   GitCommit: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };

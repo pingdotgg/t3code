@@ -120,6 +120,7 @@ const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
 const ACTION_ICONS: Readonly<Record<string, string>> = {
   newTask: "square.and.pencil",
+  sessionImport: "terminal",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
   settings: "gearshape",
@@ -414,6 +415,22 @@ function OpenCommandPaletteContent() {
         title: m(msg("New thread in…")),
         searchTerms: ["new task", "chat", "create", "project"],
         run: () => runCommand("newTask"),
+      },
+      {
+        key: "sessionImport",
+        kind: "action",
+        title: m(msg("Import CLI Session")),
+        searchTerms: [
+          "new thread",
+          "terminal",
+          "history",
+          "transcript",
+          "Claude",
+          "Codex",
+          "OpenCode",
+        ],
+        run: () =>
+          openTabDetail("SettingsTab", "SystemMonitor", { ...activeThreadRef, library: true }),
       },
       {
         key: "addProject",

@@ -38,12 +38,13 @@ function systemSection(hash: string) {
 export function SystemSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
-  const hash = useLocation({ select: (location) => location.hash });
+  const hash = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
   const [previousHash, setPreviousHash] = useState(hash);
   const [section, setSection] = useState(systemSection(hash));
   if (hash !== previousHash) {
     setPreviousHash(hash);
-    setSection(systemSection(hash));
+    // SettingsPageContainer clears the hash once it has focused the destination.
+    if (hash) setSection(systemSection(hash));
   }
   return (
     <SettingsPageContainer>

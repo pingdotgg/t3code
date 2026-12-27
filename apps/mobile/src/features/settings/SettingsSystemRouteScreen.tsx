@@ -52,6 +52,7 @@ type SystemProps = StaticScreenProps<
   | {
       readonly environmentId?: EnvironmentId;
       readonly ports?: boolean;
+      readonly library?: boolean;
       readonly threadId?: ThreadId;
     }
   | undefined
@@ -68,7 +69,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
     route.params?.environmentId,
   );
   const [tab, setTab] = useState<MonitorTab | "doctor" | "library">(
-    route.params?.ports ? "ports" : "overview",
+    route.params?.library ? "library" : route.params?.ports ? "ports" : "overview",
   );
   const tools = [
     { value: "doctor", label: gt`Doctor` },

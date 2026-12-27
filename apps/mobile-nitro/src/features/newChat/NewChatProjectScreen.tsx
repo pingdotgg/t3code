@@ -34,7 +34,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { middleEllipsis } from "../../ui/middleEllipsis.ts";
@@ -266,6 +266,22 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
               subtitle={m(msg("Start a task without a project"))}
               disabled={!context.scratchReady}
               onPress={() => void startScratch()}
+            />
+          </GroupedSection>
+        ) : null}
+        {connected.size > 0 && !needle ? (
+          <GroupedSection key="import">
+            <GroupedRow
+              title={m(msg("Import CLI Session"))}
+              icon="terminal"
+              chevron
+              onPress={() => {
+                dismissKeyboard();
+                navigation.push("SystemMonitor", {
+                  library: true,
+                  ...(environmentId && connected.has(environmentId) ? { environmentId } : {}),
+                });
+              }}
             />
           </GroupedSection>
         ) : null}

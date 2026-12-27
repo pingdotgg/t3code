@@ -296,6 +296,10 @@ In **Settings → System → Storage**, choose a disk and select **Analyze stora
 
 ### CLI sessions and AI memory
 
+Choose **New thread**, open the project picker and select **Import CLI Session**. You can also find it in the command palette.
+
+![Import CLI Session in the New thread project picker](./docs/screenshots/ak-new-thread-import.png)
+
 In **Settings → System**, import a Claude Code, Codex or OpenCode conversation into a project, or review and edit memory files on the selected host. On mobile, choose **AI tools**. See the [import and cleanup guide](./docs/AKCODE.md#cli-sessions-and-ai-memory).
 
 <p align="center">

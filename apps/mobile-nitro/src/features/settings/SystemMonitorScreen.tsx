@@ -56,7 +56,7 @@ export function SystemMonitorScreen() {
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
   const [tab, setTab] = useState<MonitorTab | "doctor" | "library">(
-    params.ports ? "ports" : "overview",
+    params.library ? "library" : params.ports ? "ports" : "overview",
   );
   const tools = [
     { value: "doctor", label: m(msg("Doctor")) },

@@ -254,6 +254,10 @@ The host cleaner draws on [XcodesCleanupKit](https://github.com/XcodesOrg/Xcodes
 
 ### CLI sessions and AI memory
 
+Choose **New thread**, open the project picker and select **Import CLI Session**. You can also find it in the command palette.
+
+![Import CLI Session in the New thread project picker](./screenshots/ak-new-thread-import.png)
+
 <p align="center">
   <img src="./screenshots/ak-dark-session-import.png" width="49%" alt="Importing a terminal session into an Atlas project" />
   <img src="./screenshots/ak-dark-ai-memory.png" width="49%" alt="Project instructions and global memory files" />

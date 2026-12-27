@@ -453,6 +453,26 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               </View>
             )
           ) : null}
+          {connectedEnvironmentIds.size > 0 &&
+          !routeShareId &&
+          !routeDraftId &&
+          !searchText.trim() ? (
+            <NavigationRow
+              title={gt`Import CLI Session`}
+              className="rounded-3xl bg-grouped-card"
+              leading={
+                <SymbolView name="terminal" size={20} tintColorClassName="accent-icon-muted" />
+              }
+              onPress={() =>
+                navigation.navigate("SettingsSystem", {
+                  library: true,
+                  ...(selectedEnvironmentId && connectedEnvironmentIds.has(selectedEnvironmentId)
+                    ? { environmentId: selectedEnvironmentId }
+                    : {}),
+                })
+              }
+            />
+          ) : null}
           {listScopes.length === 0 ? (
             <View
               collapsable={false}

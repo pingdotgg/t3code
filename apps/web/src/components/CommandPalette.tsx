@@ -2110,7 +2110,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  actionItems.push({
+  const importSessionAction: CommandPaletteActionItem = {
     kind: "action",
     value: "action:session-import",
     title: gt`Import CLI Session`,
@@ -2119,7 +2119,8 @@ function OpenCommandPaletteDialog(props: {
     run: async () => {
       await navigate({ to: "/settings/system", hash: "session-import" });
     },
-  });
+  };
+  actionItems.push(importSessionAction);
   actionItems.push({
     kind: "action",
     value: "action:ai-memory",
@@ -2284,9 +2285,9 @@ function OpenCommandPaletteDialog(props: {
                 {
                   value: NEW_THREAD_IN_GROUP,
                   label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
                   items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
                 },
+                { value: "actions", label: gt`Actions`, items: [importSessionAction] },
               ]
             : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
               ? portForwardItem.groups
