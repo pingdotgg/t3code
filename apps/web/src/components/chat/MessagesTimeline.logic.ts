@@ -622,6 +622,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       groupedEntries: WorkLogEntry[];
       isExpandedToolGroup: boolean;
+      inTrace?: true;
       displayLabel?: string;
     }
   | {
@@ -802,6 +803,7 @@ function expandedWorkGroupRow(
   return {
     kind: "work",
     id: `${groupId}:details`,
+    historyEndOrdinal: groupedEntries.at(-1)?.projectedItem?.item.ordinal,
     createdAt,
     groupedEntries,
     isExpandedToolGroup: true,
@@ -1457,6 +1459,7 @@ function separateSubagentWakeRunIds(
 }
 
 function deriveTurnFolds(input: {
+  pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId> | undefined;
   sourceEntries: ReadonlyArray<TimelineEntry>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
   turnGroups?: ReturnType<typeof groupTimelineEntriesByTurn>;
@@ -1514,6 +1517,7 @@ function deriveTurnFolds(input: {
       continue;
     }
     const hiddenEntryIds = new Set<string>();
+    let pendingApproval = false;
     const terminalEntry = group.entries.findLast(
       (entry): entry is Extract<TimelineEntry, { kind: "message" }> =>
         entry.kind === "message" && input.terminalAssistantMessageIds.has(entry.message.id),
@@ -1553,9 +1557,27 @@ function deriveTurnFolds(input: {
         continue;
       }
       if (entry.kind === "work" && entry.entry.questionAnswer !== undefined) continue;
+      const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+      if (
+        item?.type === "approval_request" &&
+        input.pendingApprovalRequestIds?.has(item.requestId)
+      ) {
+        pendingApproval = true;
+        continue;
+      }
       hiddenEntryIds.add(entry.id);
     }
-    if (hiddenEntryIds.size === 0) {
+    if (
+      hiddenEntryIds.size === 0 ||
+      (pendingApproval &&
+        hiddenEntryIds.size === 1 &&
+        group.entries.some(
+          (entry) =>
+            hiddenEntryIds.has(entry.id) &&
+            entry.kind === "work" &&
+            entry.entry.itemType === "reasoning",
+        ))
+    ) {
       continue;
     }
     const hidesNonCompactionWork = (entries: ReadonlyArray<TimelineEntry>) =>
@@ -1754,7 +1776,6 @@ function attachTrailingToolGroupsToAssistant(
         candidate.groupedEntries.some((entry) => entry.runId === runId)
       ) {
         if (
-          !candidate.isExpandedToolGroup &&
           candidate.groupedEntries.some(
             (entry) =>
               workLogEntryIsToolLike(entry) ||
@@ -2003,6 +2024,7 @@ function deriveTimelineTurnFolds(
     | "runningRunId"
     | "toolCallVisibility"
     | "foldBackgroundUpdates"
+    | "pendingApprovalRequestIds"
     | "revealedMessageId"
   >,
   m: M,
@@ -2016,6 +2038,7 @@ function deriveTimelineTurnFolds(
     isWorking: input.isWorking,
   });
   return deriveTurnFolds({
+    pendingApprovalRequestIds: input.pendingApprovalRequestIds,
     sourceEntries: input.timelineEntries,
     timelineEntries,
     terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
@@ -2142,6 +2165,7 @@ export function deriveMessagesTimelineRows(
     turnGroups === null
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
+          pendingApprovalRequestIds: input.pendingApprovalRequestIds,
           sourceEntries: input.timelineEntries,
           timelineEntries: timelineEntries,
           turnGroups,
@@ -2175,11 +2199,14 @@ export function deriveMessagesTimelineRows(
   }
   const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
   const collapsedFoldMemberIds = new Set<string>();
+  const expandedFoldEntryIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
-    if (input.expandedRunIds?.has(fold.runId) && fold.headline !== undefined) {
-      for (const id of fold.hiddenEntryIds) collapsedEntryIds.delete(id);
-    }
-    if (!input.expandedRunIds?.has(fold.runId)) {
+    if (input.expandedRunIds?.has(fold.runId)) {
+      for (const id of fold.hiddenEntryIds) {
+        expandedFoldEntryIds.add(id);
+        if (fold.headline !== undefined) collapsedEntryIds.delete(id);
+      }
+    } else {
       for (const entryId of fold.hiddenEntryIds) {
         collapsedEntryIds.add(entryId);
       }
@@ -2245,7 +2272,17 @@ export function deriveMessagesTimelineRows(
         (isLive ? running : settled).push(entry.id);
       }
     }
-    if (agentIds.length === 0) continue;
+    const hasWork =
+      active &&
+      group.entries.some(
+        (entry) =>
+          entry.kind === "work" &&
+          !workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds) &&
+          !workEntryDisplayIndicatesToolFailure(entry.entry) &&
+          !collapsedEntryIds.has(entry.id) &&
+          workEntryIsVisibleInGroup(entry.entry, true),
+      );
+    if (agentIds.length === 0 && !hasWork) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
     const agents = { running: countLiveSubagentTurnItems(items) };
@@ -2346,6 +2383,7 @@ export function deriveMessagesTimelineRows(
   const latestToolFailed =
     latestRunningToolEntry === undefined &&
     latestVisibleToolEntry !== undefined &&
+    !latestVisibleToolEntry.entry.projectedItem &&
     latestVisibleToolEntry.entry.toolLifecycleStatus !== "declined" &&
     workEntryDisplayIndicatesToolFailure(latestVisibleToolEntry.entry);
 
@@ -2659,6 +2697,9 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      const inTrace =
+        expandedFoldEntryIds.has(timelineEntry.id) ||
+        (workingAgents?.expanded === true && runIdIsActiveResponse(timelineEntry.entry.runId));
       if (
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
@@ -2676,6 +2717,11 @@ export function deriveMessagesTimelineRows(
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
+          ...(inTrace &&
+          (timelineEntry.entry.itemType === "todo_list" ||
+            timelineEntry.entry.itemType === "command_execution")
+            ? { inTrace: true }
+            : {}),
         });
         continue;
       }
@@ -2746,9 +2792,18 @@ export function deriveMessagesTimelineRows(
               expandedWorkGroupRow(groupId, timelineEntry.createdAt, visibleGroupedEntries),
             );
           }
+        } else if (visibleGroupedEntries.length > 1 && inTrace) {
+          nextRows.push(
+            expandedWorkGroupRow(
+              workGroupId(timelineEntry.id),
+              timelineEntry.createdAt,
+              visibleGroupedEntries,
+            ),
+          );
         } else if (
           visibleGroupedEntries.length === 1 &&
-          (workLogEntryIsToolLike(visibleGroupedEntries[0]!) ||
+          (visibleGroupedEntries[0]!.itemType === "reasoning" ||
+            workLogEntryIsToolLike(visibleGroupedEntries[0]!) ||
             visibleGroupedEntries[0]!.itemType === "notification")
         ) {
           const singleEntry = visibleGroupedEntries[0]!;
@@ -2762,6 +2817,7 @@ export function deriveMessagesTimelineRows(
             createdAt: timelineEntry.createdAt,
             groupedEntries: visibleGroupedEntries,
             isExpandedToolGroup: false,
+            ...(inTrace ? { inTrace: true } : {}),
             ...(displayLabel === undefined ? {} : { displayLabel }),
           });
         } else {
@@ -3222,6 +3278,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "runningRunId"
     | "toolCallVisibility"
     | "foldBackgroundUpdates"
+    | "pendingApprovalRequestIds"
     | "revealedMessageId"
   >,
   m: M,
@@ -3593,6 +3650,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bw = b as typeof a;
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
+        a.inTrace === bw.inTrace &&
         a.displayLabel === bw.displayLabel &&
         sameWorkEntries(a.groupedEntries, bw.groupedEntries)
       );

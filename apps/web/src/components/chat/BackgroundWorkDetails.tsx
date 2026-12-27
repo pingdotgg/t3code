@@ -22,7 +22,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { InlineButton } from "../ui/button";
 import { BackgroundWorkStatus } from "./AgentElapsed";
 import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
-import { ShellCommandBlock } from "./ShellCommandBlock";
+import { ToolOutputBlock } from "./ShellCommandBlock";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useThreadNowDisclosure } from "./ThreadNow";
 import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -352,20 +352,20 @@ function BackgroundWorkDetailsContent(
                           {status}
                         </div>
                       ) : null}
-                      {command || outputItemId ? (
-                        <ShellCommandBlock
+                      {outputItemId ? (
+                        <CommandOutputPanel
                           command={command && commandDisplayText(command)}
                           status={commandAsTitle ? status : null}
-                        >
-                          {outputItemId ? (
-                            <CommandOutputPanel
-                              environmentId={props.environmentId}
-                              threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
-                              itemId={outputItemId}
-                              resizable={props.tasks.length > 1 ? "compact" : "full"}
-                            />
-                          ) : null}
-                        </ShellCommandBlock>
+                          environmentId={props.environmentId}
+                          threadId={task.sourceThreadId ?? item?.threadId ?? props.threadId}
+                          itemId={outputItemId}
+                          resizable={props.tasks.length > 1 ? "compact" : "full"}
+                        />
+                      ) : command ? (
+                        <ToolOutputBlock
+                          command={commandDisplayText(command)}
+                          status={commandAsTitle ? status : null}
+                        />
                       ) : null}
                     </div>
                   </BackgroundWorkBranchRow>

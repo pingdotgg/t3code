@@ -851,30 +851,6 @@ html[data-translucent-window] {
   margin-inline: var(--live-activity-focus-width);
 }
 
-@utility live-tool-shine {
-  & > .live-activity-focus {
-    right: 0;
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent,
-      black 2.25rem,
-      transparent var(--live-activity-focus-width)
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      black 2.25rem,
-      transparent var(--live-activity-focus-width)
-    );
-  }
-
-  .live-activity-focus-aligned {
-    /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
-    margin-right: 0;
-    margin-left: var(--live-activity-focus-width);
-  }
-}
-
 @property --assistant-citation-highlight-opacity {
   syntax: "<number>";
   inherits: true;

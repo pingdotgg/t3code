@@ -18,13 +18,12 @@ import {
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
 import ChatMarkdown from "../ChatMarkdown";
-import { EllipsisIcon } from "lucide-react";
-import { Button } from "../ui/button";
+import { EllipsisIcon, RouteIcon } from "lucide-react";
+import { Button } from "../ui/ai-button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { Badge } from "../ui/badge";
 import {
   Dialog,
   DialogDescription,
@@ -183,11 +182,10 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
+    <div className="border-y border-border/60 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
-          {}
+          <RouteIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
           <h3
             data-thread-find-text="true"
             className="truncate text-sm font-medium text-foreground"
@@ -198,7 +196,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         </div>
         <Menu>
           <MenuTrigger
-            render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
+            render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="ghost" />}
           >
             <EllipsisIcon aria-hidden="true" className="size-4" />
           </MenuTrigger>
@@ -256,7 +254,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             />
           )}
           {isCollapsed ? (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-background via-background/80 to-transparent" />
           ) : null}
         </div>
         {canCollapse ? (

@@ -8,6 +8,7 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleIcon,
+  HourglassIcon,
   LaptopIcon,
   MinusIcon,
   TerminalIcon,
@@ -15,12 +16,10 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
-import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
@@ -59,12 +58,13 @@ function Elapsed({
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
+  const gt = useGT();
   const className = "size-4 shrink-0 stroke-2";
   switch (status) {
     case "done":
       return <CheckIcon aria-hidden className={className} />;
     case "running":
-      return <Spinner size="md" className="shrink-0" />;
+      return <HourglassIcon role="status" aria-label={gt`Loading`} className={className} />;
     case "failed":
       return <XIcon aria-hidden className={className} />;
     case "warning":
@@ -89,19 +89,6 @@ function stageRowClassName(status: WorktreeSetupStage["status"]): string {
     case "done":
       return "text-secondary-label";
   }
-}
-
-function ShimmerOverlay({ children }: { children: ReactNode }) {
-  return (
-    <span
-      aria-hidden
-      className="live-activity-focus pointer-events-none absolute inset-y-0 select-none"
-    >
-      <span className="live-activity-focus-counter block">
-        <span className="live-activity-focus-aligned block text-foreground">{children}</span>
-      </span>
-    </span>
-  );
 }
 
 function headerLabel(snapshot: WorktreeSetupSnapshot, resolve: MessageResolver): string {
@@ -145,13 +132,7 @@ function SetupHeaderRow({
           tone,
         )}
       >
-        <span
-          ref={running ? observeVisibleAnimation : undefined}
-          className="relative min-w-0 shrink overflow-hidden whitespace-nowrap"
-        >
-          <span className="block truncate">{text}</span>
-          {running ? <ShimmerOverlay>{text}</ShimmerOverlay> : null}
-        </span>
+        <span className="min-w-0 truncate">{text}</span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground empty:hidden">
           <Elapsed
             environmentId={environmentId}
@@ -200,15 +181,7 @@ function StageRow({
           <StageIcon status={stage.status} />
         </span>
       }
-      label={
-        <span
-          ref={running ? observeVisibleAnimation : undefined}
-          className={cn("relative block truncate", stageRowClassName(stage.status))}
-        >
-          {label}
-          {running ? <ShimmerOverlay>{label}</ShimmerOverlay> : null}
-        </span>
-      }
+      label={<span className={cn("block truncate", stageRowClassName(stage.status))}>{label}</span>}
       trailing={
         <>
           {trailing ? (

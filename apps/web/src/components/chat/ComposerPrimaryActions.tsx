@@ -10,8 +10,10 @@ import {
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  ArrowUpIcon,
   CheckIcon,
   ChevronLeftIcon,
+  HourglassIcon,
   Minimize2Icon,
   PlayIcon,
   CornerUpRightIcon,
@@ -25,8 +27,8 @@ import { formatContextWindowTokens } from "~/lib/contextWindow";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
-import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
+import { Button } from "../ui/ai-button";
+import { InputGroupButton } from "../ui/ai-input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -105,9 +107,6 @@ const STOP_PENDING_MAX_MS = 10_000;
 // The action that takes Stop's place ignores clicks this long, so repeat Stop clicks can't resume.
 const STOP_LANDED_CLICK_GUARD_MS = 500;
 
-const messageActionPillClassName =
-  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
-
 const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
   event.preventDefault();
 };
@@ -164,14 +163,12 @@ function useStopPhase(input: {
 function StopGenerationButton({
   stopPhase,
   canOperateThread,
-  insidePendingAction,
   stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
   onStop,
 }: {
   stopPhase: StopPhase;
   canOperateThread: boolean;
-  insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
   onStop: () => void;
@@ -181,12 +178,9 @@ function StopGenerationButton({
   return (
     <SharedTooltipTrigger
       render={
-        <button
-          type="button"
-          className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
-            insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
-          )}
+        <InputGroupButton
+          variant="destructive"
+          size="icon-sm"
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
           disabled={!canOperateThread || isStopDisabled}
           onClick={onStop}
@@ -260,7 +254,6 @@ export function CollapsedComposerStopAction({
       <StopGenerationButton
         stopPhase={stopPhase}
         canOperateThread={canOperateThread}
-        insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
         onStop={() => requestStop(true)}
@@ -357,12 +350,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
-  const renderStopGenerationButton = (insidePendingAction: boolean) => (
+  const renderStopGenerationButton = () => (
     <StopGenerationButton
       key="interrupt"
       stopPhase={stopPhase}
       canOperateThread={canOperateThread}
-      insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
       onStop={() => requestStop(true)}
@@ -373,9 +365,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
-      {stopPhase === "pending" || stopPhase === "timedOut"
-        ? renderStopGenerationButton(false)
-        : null}
+      {stopPhase === "pending" || stopPhase === "timedOut" ? renderStopGenerationButton() : null}
     </>
   );
 
@@ -407,9 +397,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           )
         ) : null}
         {children}
-        <button
+        <InputGroupButton
           type="submit"
-          className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
+          size="sm"
+          variant="default"
           {...pointerFocusProps}
           onClick={(event) => {
             if (stopPhase === "landed") event.preventDefault();
@@ -434,9 +425,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             },
             m,
           )}
-        </button>
+        </InputGroupButton>
         {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
-          ? renderStopGenerationButton(true)
+          ? renderStopGenerationButton()
           : null}
       </div>
     );
@@ -451,7 +442,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return (
       <>
         {children}
-        {renderStopGenerationButton(false)}
+        {renderStopGenerationButton()}
       </>
     );
   }
@@ -506,14 +497,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
   const sendButton = (
-    <button
+    <InputGroupButton
       type={showResume ? "button" : "submit"}
-      className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-        stageBackdropVariant
-          ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-          : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-      )}
+      variant="default"
+      size="icon-sm"
+      backdrop={!!stageBackdropVariant}
       {...pointerFocusProps}
       ref={pointer === null ? undefined : watchModifier}
       onPointerEnter={syncPointer}
@@ -538,12 +526,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       aria-busy={isBusyOrHeld || undefined}
     >
       {stageBackdropVariant ? (
-        <span className="pointer-events-none absolute inset-0 -z-10" aria-hidden="true">
+        <span
+          className="pointer-events-none absolute inset-0 -z-10 group-disabled/send:hidden"
+          aria-hidden="true"
+        >
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
       {isBusyOrHeld ? (
-        <Spinner size="sm" aria-hidden="true" />
+        <HourglassIcon className="size-3.5" aria-hidden />
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
@@ -553,17 +544,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ) : isRunning ? (
         <CornerUpRightIcon className="size-4" aria-hidden="true" />
       ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-          <path
-            d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <ArrowUpIcon aria-hidden />
       )}
-    </button>
+    </InputGroupButton>
   );
 
   const submit = (

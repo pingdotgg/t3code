@@ -3,7 +3,6 @@ import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { providerErrorPresentation } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
@@ -20,19 +19,15 @@ import {
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { ExternalLinkIcon } from "lucide-react";
+import { Sources } from "./Sources";
 import { memo, type ReactNode, Suspense, use } from "react";
 
-import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
-import { useOpenLink } from "../../browser/useOpenLink";
-import { isElectron } from "../../env";
-import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
-import { Button } from "../ui/button";
+import { Button } from "../ui/ai-button";
 import ChatMarkdown from "../ChatMarkdown";
 import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -43,9 +38,8 @@ import {
   CommandOutputPanel,
   useCommandOutputStreaming,
 } from "./CommandOutputPanel";
-import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
-import { ShellCommandBlock } from "./ShellCommandBlock";
+import { ToolOutputBlock } from "./ShellCommandBlock";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -63,6 +57,7 @@ interface V2ItemInspectorProps {
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
   readonly rowLabel?: string | undefined;
+  readonly commandInTitle?: boolean;
 }
 
 function jsonWithWrapPoints(text: string): ReactNode {
@@ -164,6 +159,10 @@ function useFetchedTurnItem(
     item,
     output: {
       output: turnItemOutputText(item),
+      failed:
+        item.status === "failed" ||
+        (item.type === "command_execution" &&
+          (item.outputIndicatesFailure || (item.exitCode ?? 0) !== 0)),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
@@ -175,6 +174,7 @@ function useFetchedTurnItem(
 }
 
 interface ToolOutputState {
+  readonly failed: boolean;
   readonly output: string | null;
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
@@ -233,9 +233,14 @@ export function TurnItemDetailStatus(props: {
 
 function ToolOutput(props: ToolOutputState) {
   const gt = useGT();
-  return props.output ? (
-    <StructuredValue value={props.output} highlightJson />
-  ) : props.pending ? (
+  if (props.output) {
+    return (
+      <ToolOutputBlock output={props.output} failed={props.failed}>
+        <StructuredValue value={props.output} highlightJson inline />
+      </ToolOutputBlock>
+    );
+  }
+  return props.pending ? (
     <div className="text-muted-foreground italic">
       <T>Loading output…</T>
     </div>
@@ -297,43 +302,6 @@ export function FetchedToolOutput(props: {
   );
 }
 
-function WebSearchResultLink(props: {
-  readonly href: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly children: ReactNode;
-}) {
-  const openLink = useOpenLink(props.threadRef);
-  // Subscribe so the synchronous _blank decision sees hydrated settings, as ChatMarkdown does.
-  const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
-  return (
-    <a
-      href={props.href}
-      target="_blank"
-      rel="noreferrer"
-      className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
-      onClick={(event) => {
-        if (
-          resolveLinkTarget({
-            url: props.href,
-            event,
-            preference: linkTargetPreference,
-            canOpenInApp: canOpenLinksInApp(props.threadRef),
-          }) !== "app" &&
-          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
-          !(isElectron && event.altKey)
-        ) {
-          return;
-        }
-        event.preventDefault();
-        void openLink(props.href, { event }).catch(console.error);
-      }}
-    >
-      {props.children}
-      <ExternalLinkIcon className="size-3" />
-    </a>
-  );
-}
-
 function ToolCallBody(
   props: ToolOutputState & {
     readonly tool: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
@@ -341,7 +309,7 @@ function ToolCallBody(
 ) {
   const call = toolCallLines({ args: props.tool.input });
   return (
-    <div className={cn("space-y-1.5", monoClassName)}>
+    <div className="space-y-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words select-text">
       <ToolOutputImages {...props} />
       {call.args ? (
         <div className="text-foreground/85">
@@ -397,14 +365,11 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   const showsOutputStatus =
     outputState.pending || outputState.unavailable || outputState.error !== null;
   return (
-    <div
-      className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
-      data-v2-item-inspector={item.type}
-    >
+    <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
-            <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
+            <div className="border-s border-border ps-3 text-muted-foreground">
               <ChatMarkdown
                 text={item.text}
                 cwd={props.cwd}
@@ -421,35 +386,34 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "command_execution" ? (
-        <ShellCommandBlock
-          command={item.input}
-          status={
-            item.exitCode !== undefined && item.exitCode !== 0 ? (
-              <span className="shrink-0 font-mono text-destructive">
-                <T>
-                  exit <Var>{item.exitCode}</Var>
-                </T>
-              </span>
-            ) : null
-          }
-        >
-          {streamsOutput ? (
-            <CommandOutputPanel
-              environmentId={props.environmentId}
-              threadId={props.projectedItem.sourceThreadId}
-              itemId={props.projectedItem.sourceItemId}
-              source={props.source?.commandOutput}
-              resizable="full"
-            />
-          ) : (
-            <>
-              <ToolOutput {...outputState} />
-              {item.savedOutputPath !== undefined ? (
-                <CommandOutputNotice path={item.savedOutputPath} />
-              ) : null}
-            </>
-          )}
-        </ShellCommandBlock>
+        streamsOutput ? (
+          <CommandOutputPanel
+            environmentId={props.environmentId}
+            threadId={props.projectedItem.sourceThreadId}
+            itemId={props.projectedItem.sourceItemId}
+            command={props.commandInTitle ? undefined : item.input}
+            failed={outputState.failed}
+            source={props.source?.commandOutput}
+            resizable="full"
+          />
+        ) : (
+          <>
+            <ToolOutputBlock
+              command={props.commandInTitle ? undefined : item.input}
+              output={outputState.output}
+              failed={outputState.failed}
+            >
+              {outputState.output ? (
+                <StructuredValue value={outputState.output} highlightJson inline />
+              ) : (
+                <ToolOutput {...outputState} />
+              )}
+            </ToolOutputBlock>
+            {item.savedOutputPath !== undefined ? (
+              <CommandOutputNotice path={item.savedOutputPath} />
+            ) : null}
+          </>
+        )
       ) : null}
 
       {item.type === "file_change" && filePaths ? (
@@ -527,31 +491,13 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "web_search" && item.results?.length ? (
-        <ul className="space-y-1.5">
-          {item.results.map((result) => {
-            const safeHref = resolveExternalWebLinkHref(result.url);
-            return (
-              <li key={JSON.stringify(result)}>
-                {safeHref ? (
-                  <WebSearchResultLink
-                    href={safeHref}
-                    threadRef={{
-                      environmentId: props.environmentId,
-                      threadId: props.projectedItem.sourceThreadId,
-                    }}
-                  >
-                    {result.title ?? result.url}
-                  </WebSearchResultLink>
-                ) : (
-                  <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? gt`Search result`}
-                  </p>
-                )}
-                {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}
-              </li>
-            );
-          })}
-        </ul>
+        <Sources
+          results={item.results}
+          threadRef={{
+            environmentId: props.environmentId,
+            threadId: props.projectedItem.sourceThreadId,
+          }}
+        />
       ) : null}
 
       {item.type === "dynamic_tool" ? (
@@ -581,16 +527,6 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
       {item.type === "error" ? (
         <StructuredValue value={providerErrorPresentation(item, m, locale).detail} />
-      ) : null}
-      {item.type === "todo_list" ? (
-        <StructuredValue
-          value={item.steps
-            .map(
-              (step) =>
-                `${step.status === "completed" ? "✓" : step.status === "running" ? "◉" : "○"} ${step.text}`,
-            )
-            .join("\n")}
-        />
       ) : null}
     </div>
   );

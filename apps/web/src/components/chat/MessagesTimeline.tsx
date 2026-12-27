@@ -61,7 +61,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
+import { Trace, TraceIndicator } from "../ui/trace";
 import {
   memo,
   use,
@@ -90,14 +90,12 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
+  HourglassIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
-  ChevronDownIcon,
-  ChevronRightIcon,
 } from "lucide-react";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { Skeleton } from "../ui/skeleton";
 import { ExpandedImagePreview } from "./ExpandedImagePreview";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
@@ -129,7 +127,8 @@ import {
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
-import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
+import { MessageScroller, MessageScrollerItem } from "../ui/message-scroller";
+import { TooltipProvider } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -148,7 +147,7 @@ import {
 } from "./timelineRowContext";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -200,7 +199,7 @@ function timelineListStateFor(identity: string): {
     rememberedPosition,
     workGroupViewState: rememberedPosition?.disclosures?.workGroupState ?? {
       scrollPositions: new Map(),
-      expandedEntries: new Set(),
+      entryDisclosures: new Map(),
     },
   };
 }
@@ -1836,8 +1835,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
-      <div
-        className="messages-timeline-row-frame"
+      <MessageScrollerItem
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1851,7 +1849,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TimelineRowContent row={item} />
           </AudioPreviewUnmountContext>
         </div>
-      </div>
+      </MessageScrollerItem>
     </TimelineRowCtx>
   );
   const listExtraData = {
@@ -1931,9 +1929,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {activityAnnouncer}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
-          <TooltipScrollDismissArea
+          <MessageScroller
             ref={attachTimelineViewportElement}
-            className="relative h-full min-h-0 @container-size"
             data-assistant-citation-viewport="true"
             data-thread-find-key={listIdentityKey}
             data-timeline-loading={loading ? "true" : undefined}
@@ -1984,6 +1981,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               onMetricsChange={handleListMetricsChange}
               // Keyboard scrolling only moves the focused element; F6 and clicks land here.
               tabIndex={-1}
+              data-slot="message-scroller-viewport"
               data-workspace-focus-default
               // LegendList defaults this to true and writes inline overflowX: "auto", overriding overflow-x-hidden.
               showsHorizontalScrollIndicator={false}
@@ -2018,7 +2016,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 }}
               />
             ) : null}
-          </TooltipScrollDismissArea>
+          </MessageScroller>
         </TimelineRowActivityCtx>
       </MarkdownFindContext>
     </TooltipProvider>
@@ -2193,12 +2191,12 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         isWorkLogRow || isWorkLogEvent
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
-            ? "pb-1.5"
+            ? (row.kind === "turn-fold" ? row.expanded : row.agents?.expanded)
+              ? undefined
+              : "pb-1.5"
             : row.kind === "message" && row.groupedWithNext
               ? "pb-1"
-              : (row.kind === "message" &&
-                    row.message.role === "assistant" &&
-                    !row.showAssistantMeta) ||
+              : row.kind === "message" ||
                   row.kind === "worktree-setup" ||
                   row.kind === "context-compaction" ||
                   row.kind === "event" ||
@@ -2238,6 +2236,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
               anchorKey={row.id}
               groupedEntries={row.groupedEntries}
               isExpandedToolGroup={row.isExpandedToolGroup}
+              inTrace={row.inTrace}
               displayLabel={row.displayLabel}
             />
           ) : null}
@@ -2331,19 +2330,19 @@ function ContextCompactionTimelineRow({
       ) : null}
     </>
   );
-  const renderRow = (highlighted: boolean) => (
+  const activity = (
     <WorkLogRow
       icon={
         <Icon
           aria-hidden
           className={cn(
             "block size-4 shrink-0 stroke-2",
-            row.failed ? "text-destructive" : highlighted ? "text-foreground" : "text-icon-muted",
+            row.failed ? "text-destructive" : row.active ? "text-foreground" : "text-icon-muted",
           )}
         />
       }
       label={
-        <span className={cn(row.failed && "text-destructive", highlighted && "text-foreground")}>
+        <span className={cn(row.failed ? "text-destructive" : row.active && "text-foreground")}>
           {content}
         </span>
       }
@@ -2356,13 +2355,7 @@ function ContextCompactionTimelineRow({
       aria-label={row.failure ? `${label}: ${row.failure}` : label}
       className="py-1"
     >
-      <div
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative w-fit max-w-full overflow-hidden"
-      >
-        {renderRow(false)}
-        {row.active ? <ActivityShimmerOverlay>{renderRow(true)}</ActivityShimmerOverlay> : null}
-      </div>
+      {activity}
     </div>
   );
 }
@@ -2407,19 +2400,12 @@ function useDeferredWorkLoading(
   return { loading, error, toggle };
 }
 
-function WorkHistorySkeleton() {
+function WorkHistoryLoading() {
   const gt = useGT();
   return (
-    <div role="status" aria-label={gt`Loading work history`} className="space-y-2 px-1 pb-1 pt-3">
-      {[0, 1, 2].map((index) => (
-        <div key={index} className="flex items-center gap-2" aria-hidden="true">
-          <Skeleton className="size-3 shrink-0" />
-          <Skeleton
-            shape="pill"
-            className={index === 0 ? "h-2.5 w-2/5" : index === 1 ? "h-2.5 w-3/5" : "h-2.5 w-1/3"}
-          />
-        </div>
-      ))}
+    <div role="status" className="flex items-center gap-2 px-1 pt-2 text-xs text-muted-foreground">
+      <HourglassIcon aria-hidden className="size-3 shrink-0" />
+      {gt`Loading work history`}
     </div>
   );
 }
@@ -2431,8 +2417,8 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
-      <div className="relative flex items-center gap-1">
+    <Trace>
+      <div className="group/timeline-row relative flex items-center gap-1">
         <WorkDisclosure
           expanded={row.expanded}
           loading={loading}
@@ -2448,8 +2434,8 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           className="ms-auto"
         />
       </div>
-      {loading ? <WorkHistorySkeleton /> : null}
-    </div>
+      {loading ? <WorkHistoryLoading /> : null}
+    </Trace>
   );
 }
 
@@ -2459,7 +2445,6 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
     ctx.onToggleAttemptFold(row.attemptId),
   );
   const reasonId = useId();
-  const Chevron = row.expanded ? ChevronDownIcon : ChevronRightIcon;
 
   return (
     <div className="border-b border-border/60 pb-1 pe-0.5">
@@ -2477,7 +2462,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
         <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
           {row.label}
           {error ? ` · ${error}` : ""}
-          <Chevron className="size-3.5 shrink-0" />
+          <TraceIndicator expanded={row.expanded} />
         </span>
         {error ? null : (
           <span id={reasonId} className="min-w-0 wrap-anywhere text-xs text-muted-foreground">
@@ -2485,7 +2470,7 @@ function AttemptFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "at
           </span>
         )}
       </button>
-      {loading ? <WorkHistorySkeleton /> : null}
+      {loading ? <WorkHistoryLoading /> : null}
     </div>
   );
 }

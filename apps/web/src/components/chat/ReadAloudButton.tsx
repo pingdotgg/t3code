@@ -6,7 +6,7 @@ import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
-import { Button } from "../ui/button";
+import { Button } from "../ui/ai-button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { threadLinkOrigins } from "./MarkdownThreadLink";
@@ -62,9 +62,9 @@ function EnabledReadAloudButton({
         render={
           <Button
             type="button"
-            size="xs"
+            size="icon-xs"
             // The player above the composer shows what is being read; this only marks which reply.
-            variant={reading ? "ghost" : "ghost-muted"}
+            variant={reading ? "secondary" : "ghost"}
             aria-label={label}
             aria-pressed={reading}
             onClick={async () => {

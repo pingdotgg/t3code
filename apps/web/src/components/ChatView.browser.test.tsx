@@ -1378,6 +1378,9 @@ it.each([
     await userEvent.click(editor);
   }
   await insertText("Summarise the slowest steps");
+  if (hasFile) {
+    await expect.element(page.getByRole("button", { name: "Remove build.log" })).toBeVisible();
+  }
   await userEvent.keyboard("{Enter}");
   // The composer is empty again; a reload must still bring back the unsent prompt.
   await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toBe(""));
@@ -1814,7 +1817,7 @@ it("a tool call's start and finish reach the timeline without rendering the chat
     command(id, index + 3, "completed");
   }
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
-  await expect.element(page.getByText("Ran ls")).toBeVisible();
+  await expect.element(page.getByText("ls second", { exact: true })).toBeVisible();
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
 });
 

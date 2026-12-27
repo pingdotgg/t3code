@@ -1,4 +1,6 @@
-import { SecuritySurface } from "../ui/SecuritySurface";
+import { Confirmation } from "../ui/confirmation";
+import { ItemTitle, ItemContent, ItemActions, ItemDescription } from "../ui/item";
+import { textDirection } from "~/textDirection";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -38,37 +40,51 @@ function ChildApproval({
   const { approval } = entry;
   const childLink = (
     <InlineButton onClick={() => onOpenThread(entry.thread.threadId, entry.thread.environmentId)}>
-      {entry.title}
+      <bdi dir={textDirection(entry.title)}>{entry.title}</bdi>
     </InlineButton>
   );
   return (
-    <SecuritySurface role="region" aria-label={gt`Approval from ${{ title: entry.title }}`}>
-      <p className="mb-2 font-medium">
-        <T>
-          Approval needed from <Var>{childLink}</Var>
-        </T>
-      </p>
-      {approval.pushHooks ? (
-        <>
-          <p className="mb-1">{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
-          <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
-        </>
-      ) : (
-        <ApprovalText text={approval.detail || approval.requestKind} />
-      )}
-      {approval.appName ? <p className="mt-2 text-muted-foreground">{approval.appName}</p> : null}
-      {approval.responseCapability !== "live" ? (
-        <p className="mt-2 text-warning">
-          <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
-        </p>
-      ) : null}
-      {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
-      {approval.fullAccessOverride ? (
-        <p className="mt-2 text-muted-foreground">
-          {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
-        </p>
-      ) : null}
-      <div className="mt-2 flex flex-wrap gap-2">
+    <Confirmation
+      command={approval.requestKind === "command"}
+      role="region"
+      aria-label={gt`Approval from ${{ title: entry.title }}`}
+    >
+      <ItemContent>
+        <ItemTitle>
+          <span>
+            <T>
+              Approval needed from <Var>{childLink}</Var>
+            </T>
+          </span>
+        </ItemTitle>
+        {approval.pushHooks ? (
+          <>
+            <p>{messages(PUSH_HOOKS_APPROVAL_QUESTION)}</p>
+            <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
+          </>
+        ) : (
+          <ApprovalText text={approval.detail || approval.requestKind} />
+        )}
+        {approval.appName ? (
+          <p className="text-muted-foreground" dir="auto">
+            {approval.appName}
+          </p>
+        ) : null}
+        {approval.responseCapability !== "live" ? (
+          <p className="text-warning">
+            <T>Provider process is gone. Interrupt or restart the child thread to respond.</T>
+          </p>
+        ) : null}
+        {approval.reason ? (
+          <ItemDescription dir={textDirection(approval.reason)}>{approval.reason}</ItemDescription>
+        ) : null}
+        {approval.fullAccessOverride ? (
+          <p className="text-muted-foreground">
+            {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
+          </p>
+        ) : null}
+      </ItemContent>
+      <ItemActions>
         <ComposerPendingApprovalActions
           environmentId={entry.thread.environmentId}
           requestId={approval.requestId}
@@ -96,13 +112,13 @@ function ChildApproval({
             return result;
           }}
         />
-      </div>
+      </ItemActions>
       {error !== null ? (
-        <p role="alert" className="mt-2 text-destructive">
+        <p role="alert" className="w-full text-destructive">
           {error}
         </p>
       ) : null}
-    </SecuritySurface>
+    </Confirmation>
   );
 }
 
