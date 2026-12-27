@@ -1189,6 +1189,50 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
   }),
 );
 
+it.effect("opens an idle stdio event stream at once and keeps it alive", () =>
+  Effect.gen(function* () {
+    let notify = () => {};
+    const route = yield* makeStdioRoute(
+      {
+        name: "files",
+        transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+      },
+      (push) => {
+        notify = () => push({ method: "notifications/tools/list_changed" });
+        return {
+          closed: false,
+          close: () => {},
+          send: () => {},
+          initialize: async () => ({}),
+          ask: async () => ({ result: { capabilities: { tools: { listChanged: true } } } }),
+        };
+      },
+      undefined,
+      () => "session",
+      Effect.void,
+    );
+    yield* route.handle("POST", undefined, new TextEncoder().encode(rpc("initialize")));
+    const listener = HttpServerResponse.toWeb(yield* route.handle("GET", "session", undefined), {
+      context: yield* Effect.context<never>(),
+    });
+    const reader = listener.body!.getReader();
+    const read = Effect.promise(() => reader.read()).pipe(
+      Effect.map(({ value }) => new TextDecoder().decode(value)),
+    );
+    assert.strictEqual(yield* read, ": ping\n\n");
+    for (let minute = 0; minute < 6; minute++) {
+      yield* TestClock.adjust("1 minute");
+      assert.strictEqual(yield* read, ": ping\n\n");
+    }
+    notify();
+    assert.include(yield* read, "notifications/tools/list_changed");
+    assert.isTrue(route.listening());
+    yield* Effect.promise(() => reader.cancel());
+    assert.isFalse(route.listening());
+    route.close();
+  }),
+);
+
 it.live(
   "serves a stale catalog only to its session and shares one process for calls and refresh",
   () =>

@@ -33,6 +33,10 @@ const cancelled = (requestId: Message["id"]) => ({
   method: "notifications/cancelled",
   params: { requestId },
 });
+const heartbeat = Stream.tick("1 minute").pipe(
+  Stream.map(() => ": ping\n\n"),
+  Stream.encodeText,
+);
 const lists = new Map([
   ["tools/list", "tools"],
   ["prompts/list", "prompts"],
@@ -419,8 +423,14 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       "cache-control": "no-store, no-transform",
       ...(stateless ? {} : { "mcp-session-id": session }),
     });
-    const streamEvents = (stream: Stream.Stream<Uint8Array>) =>
-      HttpServerResponse.stream(stream, { headers: headers(), contentType: "text/event-stream" });
+    const streamEvents = (
+      stream: Stream.Stream<Uint8Array>,
+      pings = heartbeat.pipe(Stream.drop(1)),
+    ) =>
+      HttpServerResponse.stream(stream.pipe(Stream.merge(pings, { haltStrategy: "left" })), {
+        headers: headers(),
+        contentType: "text/event-stream",
+      });
     const attached = Stream.unwrap(
       Effect.sync(() => {
         listeners++;
@@ -637,7 +647,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         rests++;
         live?.close();
       },
-      listen: () => streamEvents(attached),
+      listen: () => streamEvents(attached, heartbeat),
     };
   });
   let current = yield* open;
