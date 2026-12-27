@@ -546,7 +546,7 @@ function contextChipVariables(colors: ThemeColors): Readonly<Record<string, stri
 }
 
 const PRIMARY_TEXT_CONTRAST = 4.5;
-const PRIMARY_TEXT_VARIABLE = "--primary-text";
+export const PRIMARY_TEXT_VARIABLE = "--primary-text";
 
 /** `--primary` is a fill and can be too dim for text; this is its hue at a readable lightness. */
 export function primaryTextColor(colors: ThemeColors): string {

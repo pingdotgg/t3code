@@ -1,4 +1,9 @@
-import { THEME_COLOR_ROLES, getThemeColorVariable, type ThemeColorRole } from "../../themePalette";
+import {
+  PRIMARY_TEXT_VARIABLE,
+  THEME_COLOR_ROLES,
+  getThemeColorVariable,
+  type ThemeColorRole,
+} from "../../themePalette";
 
 export type ThemePaintKind = "background" | "border" | "foreground";
 
@@ -314,9 +319,8 @@ function withThemeTokenProbeSession<Result>(run: () => Result): Result {
   }
 }
 
-function applyThemeTokenProbe(role: ThemeColorRole, probeColorOverride?: string): () => void {
+function applyThemeTokenProbe(variable: string, probeColorOverride?: string): () => void {
   const root = document.documentElement;
-  const variable = getThemeColorVariable(role);
   const originalValue = root.style.getPropertyValue(variable);
   const originalPriority = root.style.getPropertyPriority(variable);
   const resolvedValue = originalValue.trim().toLowerCase();
@@ -340,7 +344,13 @@ function applyThemeTokenProbes(
   roles: ReadonlyArray<ThemeColorRole>,
   probeColorOverride?: string,
 ): () => void {
-  const restores = roles.map((role) => applyThemeTokenProbe(role, probeColorOverride));
+  // The action role's text color is stored already solved, so probing its source misses it.
+  const variables = roles.flatMap((role) =>
+    role === "messageAction"
+      ? [getThemeColorVariable(role), PRIMARY_TEXT_VARIABLE]
+      : [getThemeColorVariable(role)],
+  );
+  const restores = variables.map((variable) => applyThemeTokenProbe(variable, probeColorOverride));
   return () => {
     for (const restore of restores.toReversed()) restore();
   };
