@@ -11741,6 +11741,7 @@
   "f9c66e42006b8ced": "文字起こし 仕上げ クリーンアップ プロバイダー プロンプト 後処理 polish",
   "38657e412d1087e0": "音声 STT ダウンロード Whisper Parakeet Canary Moonshine 精度 速度 ベンチマーク 言語 model",
   "9bd6e73a2b1ac6a1": "文字起こしのハードウェアとモデルのアンロード",
+  "4e571ddcd370f1fc": "今すぐアンロード",
   "e2b3e1ffabd297cf": "音声 STT 詳細 GPU CPU アクセラレーション メモリ アンロード アイドル gpu",
   "0a12250d0feedcf4": "音声 STT 詳細 ネイティブ ライブプレビュー バッチ 停止後 遅い ラグ live preview",
   "52acf53fb73c5091": "テスト マイク オーディオ 再生 ループバック 録音 入力レベル test mic",

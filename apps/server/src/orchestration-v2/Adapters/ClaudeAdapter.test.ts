@@ -8689,6 +8689,64 @@ describe("ClaudeAdapter rollback", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { when: "before any reply", resumes: true },
+    { when: "while a prompt hook runs", resumes: false },
+    { when: "before any reply, with a steer", resumes: false },
+    { when: "during /compact", resumes: false },
+  ] as const)("a turn stopped $when is a rollback point: $resumes", ({ when, resumes }) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const environment = yield* savedClaudeHome(NATIVE_SESSION);
+      const h = yield* makeClaudeHarness({ environment });
+      const input = yield* h.startTurn(when === "during /compact" ? "/compact" : "Write an essay.");
+      const prompt = h.claude.promptUuid(0);
+      yield* h.claude.emitAndWait(F.commandLifecycle(prompt, "started"));
+      if (when === "before any reply, with a steer") yield* h.steerTurn(input, "Keep it short.");
+      // Claude stores a started prompt only once its UserPromptSubmit hooks finish.
+      if (when !== "while a prompt hook runs") {
+        yield* fileSystem.writeFileString(
+          path.join(
+            environment.CLAUDE_CONFIG_DIR,
+            "projects",
+            "-workspace",
+            `${NATIVE_SESSION}.jsonl`,
+          ),
+          `${encodeJsonString({ type: "user", uuid: prompt, parentUuid: null })}\n`,
+          { flag: "a" },
+        );
+      }
+      yield* h.runtime.interruptTurn({
+        providerThread: h.providerThread,
+        providerTurnId: h.lastProviderTurn().id,
+      });
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+
+      const stopped = h.lastProviderTurn();
+      const rollback = h.runtime.rollbackThread({
+        providerThread: h.lastProviderThread(),
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("cp-stopped"),
+          appRunOrdinal: 1,
+          providerTurn: stopped,
+          message: { ...input.message, role: "user" },
+        },
+        providerThreadTurns: [stopped, { ...stopped, id: ProviderTurnId.make("next"), ordinal: 2 }],
+      });
+      if (!resumes) {
+        assert.instanceOf(
+          yield* Effect.flip(rollback),
+          ProviderAdapter.ProviderAdapterRollbackThreadError,
+        );
+        return;
+      }
+      const { providerThread } = yield* rollback;
+      assert.equal(providerThread.nativeConversationHeadRef?.nativeId, prompt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["before", "after", "result-only reply"] as const)(
     "checks the provider wake fork boundary (%s)",
     (scenario) =>

@@ -10689,6 +10689,7 @@
   "f9c66e42006b8ced": "语音 转写 润色 清理 提供方 提示词 后处理",
   "38657e412d1087e0": "语音 stt 下载 whisper parakeet canary moonshine 准确率 速度 基准 语言",
   "9bd6e73a2b1ac6a1": "转写硬件与模型内存释放",
+  "4e571ddcd370f1fc": "立即卸载",
   "e2b3e1ffabd297cf": "语音 stt 高级 gpu cpu 加速 内存 卸载 空闲",
   "0a12250d0feedcf4": "语音 stt 高级 原生 实时预览 批量 停止后 慢 延迟",
   "52acf53fb73c5091": "测试 麦克风 音频 回放 回环 录音 输入电平",

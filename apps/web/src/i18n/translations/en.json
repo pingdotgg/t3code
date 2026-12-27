@@ -11131,6 +11131,7 @@
   "f9c66e42006b8ced": "speech transcription polish clean provider prompt post-processing",
   "38657e412d1087e0": "speech voice stt download whisper parakeet canary moonshine accuracy speed benchmark languages",
   "9bd6e73a2b1ac6a1": "Transcription hardware and model unloading",
+  "4e571ddcd370f1fc": "Unload now",
   "e2b3e1ffabd297cf": "speech voice stt advanced gpu cpu acceleration memory unload idle",
   "0a12250d0feedcf4": "speech voice stt advanced native live preview batch after stopping slow lag",
   "52acf53fb73c5091": "test mic audio playback loopback record input level",
