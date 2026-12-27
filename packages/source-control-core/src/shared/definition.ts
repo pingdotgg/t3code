@@ -81,7 +81,7 @@ export interface ChangeRequestUrlInput {
 
 export type ChangeRequestProjectIdentity = Pick<
   RepositoryIdentity,
-  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name"
+  "canonicalKey" | "locator" | "webUrl" | "displayName" | "owner" | "name" | "serverPath"
 >;
 
 export type ChangeRequestHostIdentity =
@@ -414,6 +414,14 @@ export interface SourceControlDefinition {
   readonly isChangeRequestInRepository: (
     identity: ChangeRequestProjectIdentity,
     link: ChangeRequestLink | CommitLink,
+  ) => boolean;
+  /**
+   * Whether `repository` can name either the project's own repository, as links saved it before, or
+   * another one on its host. Nothing may be read or changed by such a name.
+   */
+  readonly isAmbiguousRepository?: (
+    identity: ChangeRequestProjectIdentity,
+    repository: string,
   ) => boolean;
   readonly canReadChangeRequestOnHost: (
     identity: ChangeRequestProjectIdentity,

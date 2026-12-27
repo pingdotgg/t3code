@@ -377,6 +377,35 @@ layer("GitLabCli.layer", (it) => {
   );
 });
 
+it.effect.each([
+  // As glab writes it on its first run.
+  { settings: "api_host: gitlab.com\n    # Such as 'gitlab'\n    subfolder:\n", asks: false },
+  { settings: "subfolder: gitlab\n", asks: true },
+  { settings: "api_host: https://code.example.com:8443/gitlab\n", asks: true },
+])("starts glab for a server's path only where its settings can have one: $asks", (row) =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: () => {
+                calls++;
+                return Effect.succeed(processOutput(""));
+              },
+            },
+          }),
+          FileSystem.layerNoop({ readFileString: () => Effect.succeed(row.settings) }),
+          Layer.succeed(HostProcess.Environment, {}),
+        ),
+      ),
+    );
+    assert.strictEqual(yield* glab.serverPath("code.example.com"), "");
+    assert.strictEqual(calls > 0, row.asks);
+  }),
+);
+
 // regression: #20226
 it.effect.each([
   { setting: "subfolder", value: "/gitlab/", name: "gitlab/team/app", project: "team/app" },
