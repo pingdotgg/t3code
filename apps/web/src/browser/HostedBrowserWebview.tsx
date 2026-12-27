@@ -177,10 +177,8 @@ export function HostedBrowserWebview(props: {
   });
 
   const unloadPage = useEffectEvent(async () => {
-    const restoreSrc = await (
-      previewBridge?.unloadTab?.(runtimeTabId) ?? Promise.resolve(null)
-    ).catch(() => null);
-    if (restoreSrc === null) return;
+    const restoreSrc = await previewBridge?.unloadTab(runtimeTabId).catch(() => null);
+    if (!restoreSrc) return;
     setRecoverySrc(restoreSrc);
     setWebviewGeneration((generation) => generation + 1);
     setUnloadedAt(updatedAt);

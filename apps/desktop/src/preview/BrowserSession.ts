@@ -834,7 +834,7 @@ ${{ url: truncateForPrompt(url) }}`),
                         ),
                     );
                   }
-                  if (systemGranted && requester) {
+                  if (systemGranted && requester && !capturingPages.has(requester)) {
                     capturingPages.add(requester);
                     requester.once("did-navigate", () => capturingPages.delete(requester));
                   }

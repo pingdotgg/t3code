@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   createTab: vi.fn<DesktopPreviewBridge["createTab"]>(),
   closeTab: vi.fn<DesktopPreviewBridge["closeTab"]>(),
   registerWebview: vi.fn<DesktopPreviewBridge["registerWebview"]>(),
-  unloadTab: vi.fn<NonNullable<DesktopPreviewBridge["unloadTab"]>>(),
+  unloadTab: vi.fn<DesktopPreviewBridge["unloadTab"]>(),
   getPreviewConfig: vi.fn<DesktopPreviewBridge["getPreviewConfig"]>(),
 }));
 

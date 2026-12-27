@@ -463,7 +463,6 @@ interface ServerTab {
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
 
-  readonly downloads: Array<ServerDownload>;
   fileChooser: {
     readonly id: string;
     readonly chooser: FileChooser;
@@ -1370,7 +1369,6 @@ const make = Effect.gen(function* () {
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
-      downloads: downloadsByTab.get(tabKey(snapshot.threadId, snapshot.tabId)) ?? [],
       fileChooser: null,
       dialog: null,
       authWaiters: new Set(),
@@ -1664,6 +1662,8 @@ const make = Effect.gen(function* () {
         }),
       );
 
+      // The first action waits for the page too; `track` holds back only the ones after it.
+      if (startsBlank) tab.caughtUp = tab.initialNavigation.catch(Function.constVoid);
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
       else void tab.initialNavigation.catch(Function.constVoid);
     }
@@ -1760,9 +1760,10 @@ const make = Effect.gen(function* () {
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
         completedAt: new Date().toISOString(),
       };
-      tab.downloads.push(saved);
-      downloadsByTab.set(tabKey(tab.threadId, tab.tabId), tab.downloads);
-      for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
+      const downloads = downloadsByTab.get(tabKey(tab.threadId, tab.tabId)) ?? [];
+      downloads.push(saved);
+      downloadsByTab.set(tabKey(tab.threadId, tab.tabId), downloads);
+      for (const evicted of downloads.splice(0, downloads.length - DOWNLOAD_LIMIT)) {
         await NodeFSP.rm(evicted.path, { force: true }).catch(Function.constVoid);
       }
       offered = { id, fileName: saved.fileName };
@@ -2238,8 +2239,11 @@ const make = Effect.gen(function* () {
    * Never someone else's unloaded tab: DevTools also disconnects a page, and loading one that is
    * still open there replaces it with a headless copy.
    */
-  const defaultTabId = async (threadId: ThreadId, agentSessionId?: string) => {
-    const sessions = await serverSessions(threadId);
+  const defaultTabId = (
+    sessions: ReadonlyArray<PreviewSessionSnapshot>,
+    threadId: ThreadId,
+    agentSessionId?: string,
+  ) => {
     const live = latestThreadTab(threadId, agentSessionId);
     if (live && live.control.agentId === agentSessionId) return live.tabId;
     const own =
@@ -2327,8 +2331,11 @@ const make = Effect.gen(function* () {
     ...sessions.filter(isUnloaded).map((session) => unloadedTabEntry(session, agentSessionId)),
   ];
 
-  const ownsSeveralTabs = async (threadId: ThreadId, agentSessionId: string) => {
-    const sessions = await serverSessions(threadId);
+  const ownsSeveralTabs = (
+    sessions: ReadonlyArray<PreviewSessionSnapshot>,
+    threadId: ThreadId,
+    agentSessionId: string,
+  ) => {
     const live = [...tabs.values()].filter(
       (tab) => tab.threadId === threadId && tab.control.agentId === agentSessionId,
     );
@@ -3084,22 +3091,28 @@ const make = Effect.gen(function* () {
       reason: "unclaimedTab",
     });
 
-  const targetTabId = async (request: PreviewAutomationRequest) => {
+  const targetTabId = (
+    request: PreviewAutomationRequest,
+    sessions: ReadonlyArray<PreviewSessionSnapshot>,
+  ) => {
     if (!request.agentSessionId)
       throw new BrowserControlInterrupted({
         message: "The agent session is missing. Reconnect the provider.",
       });
-    if (!request.tabIdExplicit && (await ownsSeveralTabs(request.threadId, request.agentSessionId)))
+    if (
+      !request.tabIdExplicit &&
+      ownsSeveralTabs(sessions, request.threadId, request.agentSessionId)
+    )
       throw new BrowserControlInterrupted({
         message:
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
         reason: "tabRequired",
       });
-    return request.tabId ?? (await defaultTabId(request.threadId, request.agentSessionId));
+    return request.tabId ?? defaultTabId(sessions, request.threadId, request.agentSessionId);
   };
 
   const requireTab = async (request: PreviewAutomationRequest) => {
-    const tabId = await targetTabId(request);
+    const tabId = targetTabId(request, await serverSessions(request.threadId));
     const tab =
       tabId === undefined
         ? undefined
@@ -3139,9 +3152,9 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status": {
-        const tabId =
-          request.tabId ?? (await defaultTabId(request.threadId, request.agentSessionId));
         const sessions = await serverSessions(request.threadId);
+        const tabId =
+          request.tabId ?? defaultTabId(sessions, request.threadId, request.agentSessionId);
         // Listed, so the agent can still name one of them.
         if (tabId === undefined && sessions.length > 0)
           return {
@@ -3164,18 +3177,28 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
+        const sessions = await serverSessions(request.threadId);
         if (
           reuse &&
           !request.tabIdExplicit &&
-          (await ownsSeveralTabs(request.threadId, request.agentSessionId))
+          ownsSeveralTabs(sessions, request.threadId, request.agentSessionId)
         )
           throw new BrowserControlInterrupted({
             message: "Multiple tabs are open. Pass tabId or reuseExistingTab=false.",
             reason: "tabRequired",
           });
 
+        // Not reused below, so do not load its page.
+        const othersUnloaded =
+          !request.tabIdExplicit &&
+          sessions.some(
+            (session) =>
+              session.tabId === request.tabId &&
+              isUnloaded(session) &&
+              session.automationOwner !== request.agentSessionId,
+          );
         const found =
-          reuse && request.tabId !== undefined
+          reuse && request.tabId !== undefined && !othersUnloaded
             ? await runPromise(
                 findTab(request.threadId, request.tabId).pipe(
                   Effect.catchTags({
@@ -3185,10 +3208,10 @@ const make = Effect.gen(function* () {
               )
             : undefined;
         if (reuse && request.tabIdExplicit && !found) {
-          const { sessions } = await runPromise(
+          const listed = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),
           );
-          const desktop = sessions.some(
+          const desktop = listed.sessions.some(
             (session) => session.tabId === request.tabId && session.runtime !== "server",
           );
           throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -3344,10 +3367,9 @@ const make = Effect.gen(function* () {
       }
     }
     if (request.operation === "close") {
-      const tabId = await targetTabId(request);
-      const unloaded = (await serverSessions(request.threadId)).find(
-        (session) => session.tabId === tabId && isUnloaded(session),
-      );
+      const sessions = await serverSessions(request.threadId);
+      const tabId = targetTabId(request, sessions);
+      const unloaded = sessions.find((session) => session.tabId === tabId && isUnloaded(session));
       // Loading the page only to close it would be slow, and could start the headless browser.
       if (unloaded) {
         if (unloaded.automationOwner === undefined) throw unclaimedTab();

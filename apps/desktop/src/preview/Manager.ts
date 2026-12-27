@@ -138,15 +138,19 @@ const CAPTURE_PAGE_RETRY_DELAY_MS = 120;
 const CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS = 1_000;
 const BUSY_PAGE_PROBE_MS = 1_000;
 const PAGE_UNLOAD_TIMEOUT_MS = 5_000;
-const UNLOADED_TAB_SRC = "about:blank#t3-unloaded-tab=";
+/** The `src` of a webview that brings the tab's unloaded page back. */
+const unloadedTabSrc = (tabId: string) =>
+  `about:blank#t3-unloaded-tab=${encodeURIComponent(tabId)}`;
 /**
  * The preload runs only in the main frame, so an embedded editor is asked directly. Chromium cannot
  * say whether its text is new, so any text in a frame a person used keeps the page.
  */
 const FRAME_KEEPS_PAGE_LOADED = `navigator.userActivation.hasBeenActive &&
-  ([...document.querySelectorAll(${JSON.stringify(`${TEXT_FIELD_SELECTOR}, [contenteditable], body`)})].some(
-    (field) => (field.isContentEditable ? field.textContent : field.value ?? "").trim() !== "",
-  ) ||
+  ([...document.querySelectorAll("video, audio")].some((media) => !media.paused && !media.muted) ||
+    [...document.querySelectorAll(${JSON.stringify(TEXT_FIELD_SELECTOR)})].some((field) => field.value.trim() !== "") ||
+    [...document.querySelectorAll("[contenteditable], body")].some(
+      (editor) => editor.isContentEditable && editor.textContent.trim() !== "",
+    ) ||
     (() => {
       const event = document.createEvent("BeforeUnloadEvent");
       event.initEvent("beforeunload", false, true);
@@ -667,7 +671,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
-  /** By tab, kept until it closes since a guest that dies while it restores needs the history again. */
+  /** By `src`, kept until the tab closes: a guest that dies while it restores needs the history again. */
   const unloadedHistories = new Map<string, Electron.RestoreOptions>();
   const guestHistories = new WeakMap<Electron.WebContents, Electron.RestoreOptions>();
 
@@ -1950,7 +1954,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (!(yield* SynchronizedRef.get(tabsRef)).has(tabId)) return;
     clearPendingRecording(tabId);
     annotationSendEnabled.delete(tabId);
-    unloadedHistories.delete(tabId);
+    unloadedHistories.delete(unloadedTabSrc(tabId));
     yield* Effect.all(
       [
         cancelPickElement(tabId),
@@ -2188,10 +2192,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   /** Runs in `will-attach-webview`. A guest takes a history only before its first load, so it attaches empty. */
   const attachUnloadedTab = (params: Record<string, string>) => {
-    const src = params["src"];
-    if (!src?.startsWith(UNLOADED_TAB_SRC)) return;
-    const tabId = decodeURIComponent(src.slice(UNLOADED_TAB_SRC.length));
-    const history = unloadedHistories.get(tabId);
+    const history = unloadedHistories.get(params["src"] ?? "");
     if (!history) return;
     params["src"] = "";
     // Electron creates the guest as soon as this event returns.
@@ -2213,7 +2214,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           wc.isDevToolsOpened() ||
           browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
-          (serverTab !== undefined && browserHost.isBusy(serverTab));
+          (serverTab !== undefined &&
+            (browserHost.isShown(serverTab) || browserHost.isBusy(serverTab)));
         if (inUse()) return null;
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
         const askPage = (code: string): Promise<unknown> =>
@@ -2245,8 +2247,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           return Effect.sync(() => wc.off("destroyed", onDestroyed));
         }).pipe(Effect.timeoutOption(PAGE_UNLOAD_TIMEOUT_MS));
         if (Option.isNone(destroyed)) return null;
-        unloadedHistories.set(tabId, history);
-        return `${UNLOADED_TAB_SRC}${encodeURIComponent(tabId)}`;
+        const src = unloadedTabSrc(tabId);
+        unloadedHistories.set(src, history);
+        return src;
       }),
     );
   });

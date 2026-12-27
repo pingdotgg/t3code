@@ -885,7 +885,14 @@ export const make = Effect.gen(function* () {
     tab.pendingDownloadGuid = null;
     const downloads = activeDownloads.get(source) ?? new Set();
     activeDownloads.set(source, downloads.add(item));
-    item.once("done", () => downloads.delete(item));
+    // Electron is done with the file before the copies out of it are.
+    item.once("done", () =>
+      runFork(
+        Effect.sleep(DOWNLOAD_COPY_TIMEOUT).pipe(
+          Effect.andThen(Effect.sync(() => downloads.delete(item))),
+        ),
+      ),
+    );
     if (copy) {
       tab.downloadCompletions.set(guid, null);
       const release = () => {
@@ -1096,6 +1103,8 @@ export const make = Effect.gen(function* () {
     return (
       tab.agentUsed ||
       tab.streamingOwners.size > 0 ||
+      // Someone still has to answer whether to leave the page.
+      tab.leave?.state === "blocked" ||
       // Closing a guest during a copy can crash the app; see `takeScreenshot`.
       tab.screenshotTurn !== null ||
       (nativeCaptures.get(webContents) ?? 0) > 0 ||
