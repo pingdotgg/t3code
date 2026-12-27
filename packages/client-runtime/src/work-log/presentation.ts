@@ -1210,7 +1210,7 @@ const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-export function stripBoldMarkers(text: string): string {
+function stripBoldMarkers(text: string): string {
   if (!text.includes("**")) return text;
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
@@ -1254,8 +1254,6 @@ export function stripBoldMarkers(text: string): string {
     const rightFlanking =
       !isBlank(prev) && (!isPunctuation(prev) || isBlank(next) || isPunctuation(next));
     const opener = openers.at(-1);
-    // `x**2+y**2` is two powers, but `**HTTP**2` closes bold.
-    if (/\d/.test(next) && (opener ? /\d/ : /\w/).test(prev)) continue;
     if (opener && rightFlanking) {
       const inner = text.slice(opener.end, index);
       const certain = opener.certain || (!leftFlanking && prev !== "/");

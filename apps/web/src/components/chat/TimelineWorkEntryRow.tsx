@@ -20,7 +20,6 @@ import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-
 import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
-  stripBoldMarkers,
   toolGroupAction,
   workEntryViewedImageDimensions,
   workEntryViewedImagePath,
@@ -34,7 +33,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, use, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -450,6 +449,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const thoughtPreviewId = useId();
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
@@ -709,8 +709,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-secondary-label"
         : "text-foreground/80";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
-  const accessibleThought = thoughtPreview === null ? "" : stripBoldMarkers(thoughtPreview).trim();
-  const accessiblePreview = [accessibleThought || (threadLabel?.text ?? previewText), answerPreview]
+  const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
   const accessibleDisplayText = showFailedIndicator
@@ -729,6 +728,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         role: "button" as const,
         tabIndex: 0 as const,
         "aria-label": accessibleDisplayText,
+        // The rendered preview has no Markdown markers, unlike the text it is made from.
+        "aria-labelledby":
+          thoughtPreview !== null && !showFailedIndicator ? thoughtPreviewId : undefined,
         "aria-expanded": expanded,
         onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -783,6 +785,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         <div className="min-w-0 flex-1 overflow-hidden">
           <p className="flex min-w-0 w-full items-baseline gap-1.5 text-sm leading-relaxed">
             <span
+              id={thoughtPreview === null ? undefined : thoughtPreviewId}
               ref={commandNotice ? undefined : labelRef}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",

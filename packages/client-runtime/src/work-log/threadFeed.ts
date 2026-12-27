@@ -36,7 +36,6 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
-  stripBoldMarkers,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -356,13 +355,21 @@ export interface ThreadFeedLatestRun {
 const WORK_LOG_LABEL_MAX_LENGTH = 200;
 // Leaves room for markers and whitespace that the label drops, without scanning a whole thought.
 const THOUGHT_LABEL_SOURCE_MAX_LENGTH = 1_024;
+// Code spans match first so they stay whole. A pair is bold only where neither end can be a power
+// (`x**n+y**m`) or a glob (`src/**`); anything unclear keeps its asterisks.
+const codeOrBoldPattern =
+  /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)|(?<![\w)\]}*/\\])\*\*(?![\s*/\\.])((?:[^*`\n]|`[^`\n]*`|(?<!\*)\*(?!\*)|(?<=[\w)\]}])\*\*(?=[\w(+-]))+?)(?<![\s*/\\])\*\*(?![\w*/\\(])/g;
 
 function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
 function compactThoughtText(detail = ""): string {
-  return compactWorkEntryText(stripBoldMarkers(detail.slice(0, THOUGHT_LABEL_SOURCE_MAX_LENGTH)));
+  return compactWorkEntryText(
+    detail
+      .slice(0, THOUGHT_LABEL_SOURCE_MAX_LENGTH)
+      .replace(codeOrBoldPattern, (match, _fence, bold?: string) => bold ?? match),
+  );
 }
 
 export function formatLiveThoughtPreview(markdown: string): string {
