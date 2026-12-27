@@ -1055,6 +1055,10 @@ const http = require("node:http");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const flag = (name) => args[args.indexOf(name) + 1];
+if (args[0] === "auth") {
+  console.log(JSON.stringify({ credential: flag("--base-dir") }));
+  process.exit(0);
+}
 const server = http.createServer((request, response) => {
   // Closes the listener but stays up, like a server stuck in its teardown.
   if (request.url === "/stop") {
@@ -1110,10 +1114,13 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
         const stateKey = launchStateKey(command);
+        const pairing = commandArgs(command).some((arg) => arg.includes('"exec sh -s"'));
         const remoteArgs =
-          stateKey === undefined
-            ? command.args.slice(command.args.indexOf("--") + 2)
-            : ["sh", "-s", "--", ...stateKey.split(" ")];
+          stateKey !== undefined
+            ? ["sh", "-s", "--", ...stateKey.split(" ")]
+            : pairing
+              ? ["sh", "-s"]
+              : command.args.slice(command.args.indexOf("--") + 2);
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
@@ -1265,6 +1272,69 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
 
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("uses the installed service's home unless ~/.t3 holds the expected environment", () =>
+    Effect.gen(function* () {
+      const { fs, home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process");
+      const serviceHome = `${home}/fast "ssd" 100%`;
+      const unitDir = `${home}/.config/systemd/user`;
+      yield* fs.makeDirectory(unitDir, { recursive: true });
+      yield* fs.writeFileString(
+        `${unitDir}/t3code.service`,
+        `[Service]\nEnvironment=T3CODE_HOME="${home}/fast \\"ssd\\" 100%%"\nExecStart=t3\n`,
+      );
+      yield* fs.makeDirectory(`${home}/.t3/userdata`, { recursive: true });
+      yield* fs.writeFileString(`${home}/.t3/userdata/environment-id`, "saved-environment\n");
+      const runner = { nodeScriptPath: fakeServer };
+      const launchedPid = (base: string) =>
+        Effect.gen(function* () {
+          const runtime = yield* fs.readFileString(`${base}/userdata/server-runtime.json`);
+          const pid = Number(JSON.parse(runtime).pid);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              try {
+                process.kill(pid, "SIGKILL");
+              } catch {}
+            }),
+          );
+          return pid;
+        });
+      const overSsh = Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        sshAsLocalShell,
+      );
+      const pair = SshTunnel.issueRemotePairingToken(target, undefined, runner).pipe(overSsh);
+
+      yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, runner).pipe(overSsh);
+      const servicePid = yield* launchedPid(serviceHome);
+      assert.equal((yield* pair).credential, serviceHome);
+      yield* Effect.flatMap(SshTunnel.SshEnvironmentManager, (manager) =>
+        manager.disconnectEnvironment(target),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
+            Layer.succeed(HttpClient.HttpClient, testHttpClient),
+            Layer.succeed(NetService.NetService, testNetService),
+            SshAuth.SshPasswordPrompt.disabledLayer,
+            SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+          ),
+        ),
+      );
+      assert.isFalse(yield* isRunning(servicePid), "disconnecting left the server running");
+
+      yield* SshTunnel.launchOrReuseRemoteServer(
+        target,
+        undefined,
+        runner,
+        null,
+        "saved-environment",
+      ).pipe(overSsh);
+      yield* launchedPid(`${home}/.t3`);
+      assert.equal((yield* pair).credential, `${home}/.t3`);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

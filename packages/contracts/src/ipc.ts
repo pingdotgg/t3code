@@ -435,6 +435,8 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
+  /** Picks the T3 home to use on a host that holds more than one. */
+  expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
 });
 
 export type DesktopSshEnvironmentEnsureOptions =

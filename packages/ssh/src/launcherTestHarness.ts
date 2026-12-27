@@ -286,6 +286,8 @@ ${script}`,
       env: {
         ...process.env,
         HOME: home,
+        T3CODE_HOME: "",
+        XDG_CONFIG_HOME: "",
         PATH: `${bin}:/usr/bin:/bin`,
         TEST_REAL_NODE: process.execPath,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",

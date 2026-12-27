@@ -216,7 +216,11 @@ function sshPreparationError(cause: unknown) {
 // that interrupted waiter's unfinished setup.
 const pendingSshSetups = new Map<
   string,
-  { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
+  {
+    readonly promise: Promise<DesktopSshEnvironmentBootstrap>;
+    readonly expectedEnvironmentId: EnvironmentId | undefined;
+    signal: AbortSignal;
+  }
 >();
 
 const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
@@ -232,12 +236,13 @@ const ensureDesktopSshEnvironment = (
   bridge: DesktopBridge,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
+  expectedEnvironmentId: EnvironmentId | undefined,
 ) =>
   Effect.tryPromise({
     try: (signal) => {
       const key = sshSetupKey(target, claimTunnel);
       const pending = pendingSshSetups.get(key);
-      if (pending?.signal.aborted) {
+      if (pending?.signal.aborted && pending.expectedEnvironmentId === expectedEnvironmentId) {
         pending.signal = signal;
         return pending.promise;
       }
@@ -245,8 +250,10 @@ const ensureDesktopSshEnvironment = (
         promise: bridge.ensureSshEnvironment(target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
+          ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
         }),
         signal,
+        expectedEnvironmentId,
       };
       pendingSshSetups.set(key, setup);
       const forget = () => {
@@ -273,7 +280,9 @@ export const provisionDesktopSshEnvironment = Effect.fn(
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel, expectedEnvironmentId),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -365,7 +374,11 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
       const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
+        try: () =>
+          bridge.ensureSshEnvironment(input.target, {
+            issuePairingToken: false,
+            expectedEnvironmentId: input.expectedEnvironmentId,
+          }),
         catch: sshPreparationError,
       });
       // Check identity before sending saved credentials or pairing.

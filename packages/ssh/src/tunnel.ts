@@ -808,6 +808,64 @@ const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/.t3" ] && [ ! -e "$HOME/.t3
   (cd "$HOME" && mkdir -p "$(readlink .t3)")
 fi`;
 
+// The home a server on this host uses: T3CODE_HOME, else the home its boot service was installed
+// with (serviceUnitBaseDirOf in the server reads the same files), else ~/.t3. A host can hold
+// several, so the one with the environment the client expects wins.
+const REMOTE_SERVER_HOME_SCRIPT = `EXPECTED_ENVIRONMENT_ID=@@T3_EXPECTED_ENVIRONMENT_ID@@
+ENV_HOME=""
+if [ -n "\${T3CODE_HOME:-}" ]; then
+  ENV_HOME="$(printf '%s' "$T3CODE_HOME" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  case "$ENV_HOME" in
+    "" | /*) ;;
+    "~") ENV_HOME="$HOME" ;;
+    "~/"*) ENV_HOME="$HOME/\${ENV_HOME#??}" ;;
+    *) ENV_HOME="$PWD/$ENV_HOME" ;;
+  esac
+fi
+SERVICE_HOME=""
+SERVICE_UNIT="\${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/t3code.service"
+SERVICE_PLIST="$HOME/Library/LaunchAgents/com.t3tools.t3code.service.plist"
+if [ -r "$SERVICE_UNIT" ]; then
+  SERVICE_HOME="$(sed -n '/^Environment=T3CODE_HOME=/{
+s/^Environment=T3CODE_HOME=//
+s/[[:space:]]*$//
+/^".*"$/{
+s/^"//
+s/"$//
+s/\\\\\\(.\\)/\\1/g
+}
+s/%%/%/g
+p
+q
+}' "$SERVICE_UNIT")"
+elif [ -r "$SERVICE_PLIST" ]; then
+  SERVICE_HOME="$(sed -n '/<key>T3CODE_HOME<\\/key>/{
+n
+s/^[[:space:]]*<string>\\(.*\\)<\\/string>.*$/\\1/
+s/&lt;/</g
+s/&gt;/>/g
+s/&amp;/\\&/g
+p
+q
+}' "$SERVICE_PLIST")"
+fi
+DEFAULT_SERVER_HOME=""
+for CANDIDATE_HOME in "$ENV_HOME" "$SERVICE_HOME" "$HOME/.t3"; do
+  [ -n "$CANDIDATE_HOME" ] || continue
+  if [ "$CANDIDATE_HOME" -ef "$HOME/.t3" ]; then CANDIDATE_HOME="$HOME/.t3"; fi
+  [ -n "$DEFAULT_SERVER_HOME" ] || DEFAULT_SERVER_HOME="$CANDIDATE_HOME"
+  [ -n "$EXPECTED_ENVIRONMENT_ID" ] || break
+  if [ "$(cat "$CANDIDATE_HOME/userdata/environment-id" 2>/dev/null || true)" = "$EXPECTED_ENVIRONMENT_ID" ]; then
+    DEFAULT_SERVER_HOME="$CANDIDATE_HOME"
+    break
+  fi
+done`;
+
+// Later commands must reach the home the launch chose, which their shells may not resolve alike.
+const REMOTE_LAUNCHED_HOME_SCRIPT = `DEFAULT_SERVER_HOME="$(cat "$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@/server-home" 2>/dev/null || true)"
+[ -n "$DEFAULT_SERVER_HOME" ] || DEFAULT_SERVER_HOME="$HOME/.t3"
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/@@T3_STATE_KEY@@"`;
+
 // The desktop app on the host also takes .launch.lock while it takes the home back from a managed server (DesktopHomeOwner.ts).
 const REMOTE_LAUNCH_SCRIPT = `set -eu
 # sh -s executes complete commands as they arrive. Parse the entire launch before
@@ -816,8 +874,8 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 @@T3_NODE_ENV_SCRIPT@@
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
-STATE_DIR="$HOME/.t3/ssh-launch/$STATE_KEY"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+${REMOTE_SERVER_HOME_SCRIPT}
+STATE_DIR="$DEFAULT_SERVER_HOME/ssh-launch/$STATE_KEY"
 DEFAULT_RUNTIME_FILE="$DEFAULT_SERVER_HOME/userdata/server-runtime.json"
 PORT_FILE="$STATE_DIR/port"
 PID_FILE="$STATE_DIR/pid"
@@ -857,6 +915,13 @@ elif ! ensure_remote_node_path; then
 fi
 # Hold the home lock until the server is recorded and ready for other launches to reuse.
 t3_acquire_lock "$LAUNCH_LOCK" @@T3_LAUNCH_LOCK_WAIT_SECONDS@@ "T3 server" launch
+HOME_RECORD="$HOME/.t3/ssh-launch/$STATE_KEY/server-home"
+if [ "$DEFAULT_SERVER_HOME" != "$HOME/.t3" ]; then
+  mkdir -p "\${HOME_RECORD%/*}"
+  printf '%s\\n' "$DEFAULT_SERVER_HOME" >"$HOME_RECORD"
+else
+  rm -f "$HOME_RECORD"
+fi
 RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
@@ -1332,8 +1397,7 @@ exit 0
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
-DEFAULT_SERVER_HOME="$HOME/.t3"
+${REMOTE_LAUNCHED_HOME_SCRIPT}
 RUNNER_FILE="$STATE_DIR/run-t3.sh"
 @@T3_ENSURE_T3_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
@@ -1346,7 +1410,7 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+${REMOTE_LAUNCHED_HOME_SCRIPT}
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
@@ -1378,7 +1442,7 @@ printf '{"stopped":true}\\n'
 `;
 
 const REMOTE_LOG_TAIL_SCRIPT = `set -eu
-STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
+${REMOTE_LAUNCHED_HOME_SCRIPT}
 LOG_FILE="$STATE_DIR/server.log"
 if [ -f "$LOG_FILE" ]; then
   tail -n 80 "$LOG_FILE" 2>/dev/null || true
@@ -1447,7 +1511,10 @@ export function buildRemoteNodeEnvScript(input?: RemoteT3RunnerOptions): string 
   );
 }
 
-export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
+export function buildRemoteLaunchScript(
+  input?: RemoteT3RunnerOptions,
+  expectedEnvironmentId?: string,
+): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
     T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
@@ -1469,6 +1536,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
     T3_LAUNCH_LOCK_WAIT_SECONDS: String(REMOTE_LAUNCH_LOCK_WAIT_SECONDS),
     T3_RUNTIME_RECORD_WAIT_SECONDS: String(REMOTE_RUNTIME_RECORD_WAIT_SECONDS),
+    T3_EXPECTED_ENVIRONMENT_ID: shellSingleQuote(expectedEnvironmentId ?? ""),
   });
 }
 
@@ -1514,6 +1582,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     input?: SshAuth.SshAuthOptions,
     runner?: RemoteT3RunnerOptions,
     launcherId?: string | null,
+    expectedEnvironmentId?: string,
   ): Effect.fn.Return<
     {
       readonly remotePort: number;
@@ -1533,7 +1602,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     });
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
-      stdin: buildRemoteLaunchScript(runner),
+      stdin: buildRemoteLaunchScript(runner, expectedEnvironmentId),
       // The fixed archive budget must cover migration grace for the lock holder and our launch.
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
@@ -2282,6 +2351,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
     readonly runner?: RemoteT3RunnerOptions;
+    readonly expectedEnvironmentId?: string;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2293,7 +2363,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) =>
-        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
+        launchOrReuseRemoteServer(
+          input.resolvedTarget,
+          authOptions,
+          input.runner,
+          launcherId,
+          input.expectedEnvironmentId,
+        ),
     });
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
@@ -2418,6 +2494,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
     runner?: RemoteT3RunnerOptions,
+    expectedEnvironmentId?: string,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const entry = tunnels.get(key) ?? null;
 
@@ -2499,6 +2576,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key,
       resolvedTarget,
       ...(runner === undefined ? {} : { runner }),
+      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     }).pipe(
       Effect.tapError((cause) =>
         Effect.logWarning("ssh.environment.tunnel.create.failed", {
@@ -2548,7 +2626,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(
+          key,
+          resolvedTarget,
+          runner,
+          requestOptions?.expectedEnvironmentId,
+        );
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
