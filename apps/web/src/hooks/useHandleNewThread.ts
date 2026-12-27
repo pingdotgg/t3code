@@ -112,7 +112,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
-      /** An operation already targeting a physical project opens the draft on that machine. */
+      /** Keeps Auto routing from moving the draft off the machine `projectRef` names. */
       environmentSelection?: "manual";
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
