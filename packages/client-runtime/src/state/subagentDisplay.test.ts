@@ -17,6 +17,18 @@ describe("subagentDetailPreview", () => {
     expect(subagentDetailPreview({ status: "pending" })).toBeNull();
   });
 
+  it("drops heading and bullet marks at line starts, short or cut", () => {
+    const result = "Summary\n# Results\n  * One #9\n* **Two**\n- 2 * 3 in C#";
+    const text = "Summary Results One #9 **Two** - 2 * 3 in C#";
+    expect(subagentDetailPreview({ status: "completed", result })).toBe(text);
+    expect(subagentDetailPreview({ status: "completed", result: `* a\n${result}` })).toBe(
+      `a ${text}`,
+    );
+    expect(
+      subagentDetailPreview({ status: "running", progress: `# ${result}\n${"x".repeat(300)}` }),
+    ).toMatch(/^Summary Results One #9 \*\*Two\*\* - 2 \* 3 in C# x+…$/);
+  });
+
   it("cuts long previews without splitting a grapheme", () => {
     const preview = (prefix: string, grapheme: string) =>
       subagentDetailPreview({
@@ -65,6 +77,13 @@ describe("subagent card text", () => {
       "Done: Summary Fixed lexer.ts and a.ts - 2 * 3 = 6",
     );
     expect(joined("Done: - Added a parser - Fixed #9")).toBe("Done: - Added a parser - Fixed #9");
+    const panel = (result: string) =>
+      joined(subagentDetailPreview({ status: "completed", result })!);
+    expect(panel("Found three issues:\n\n* lexer drops tokens\n* parser hangs")).toBe(
+      "Found three issues: lexer drops tokens parser hangs",
+    );
+    expect(panel("* **One**: a\n* **Two**: b")).toBe("One: a Two: b");
+    expect(panel("Done.\n\n# Summary\n\nAll good")).toBe("Done. Summary All good");
     expect(joined(`**${"word ".repeat(4)}…`)).toBe("word word word word …");
     expect(joined("Matched src/**/*.ts, then *.ts,*.js")).toBe(
       "Matched src/**/*.ts, then *.ts,*.js",

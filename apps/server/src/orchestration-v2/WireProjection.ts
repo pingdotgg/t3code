@@ -56,14 +56,29 @@ function isSettledTurnItemStatus(status: OrchestrationV2TurnItemStatus): boolean
   );
 }
 
-function compactSingleLinePreview(value: string, maxChars: number): string {
+// A heading mark or `*` bullet where a line starts. Joining the lines hides which `#` and `*` were
+// Markdown, so a client can no longer remove them; `-` bullets stay to separate the items.
+const LINE_MARK = /(?:#{1,6}|\*)[ \t]+(?=\S)/y;
+
+function compactSingleLinePreview(value: string, maxChars: number, dropLineMarks = false): string {
   let out = "";
   let pendingSpace = false;
+  let lineStart = dropLineMarks;
   for (let index = 0; index < value.length; index += 1) {
     const ch = value[index]!;
     if (/\s/u.test(ch)) {
       if (out.length > 0) pendingSpace = true;
+      if (dropLineMarks && ch === "\n") lineStart = true;
       continue;
+    }
+    if (lineStart) {
+      lineStart = false;
+      LINE_MARK.lastIndex = index;
+      const mark = LINE_MARK.exec(value);
+      if (mark) {
+        index += mark[0].length - 1;
+        continue;
+      }
     }
     if (pendingSpace) {
       out += " ";
@@ -143,6 +158,7 @@ function compactSettledSubagentBodies<T extends CompactableSubagent>(value: T): 
         destination === undefined ? match : label,
       ),
       COMPACT_SUBAGENT_RESULT_PREVIEW_CHARS,
+      true,
     );
     nextResultOmitted = true;
   }

@@ -158,6 +158,11 @@ export function resolveSubagentMetadata(
   return { modelLabel, modelSlug: slug ?? model ?? null, workspace };
 }
 
+// A heading mark or `*` bullet where a line starts. Only there is it Markdown: joined into one
+// line, `# is a comment` and `2 * 3` look the same. `-` bullets stay to separate the items.
+const LINE_MARK = /(?:#{1,6}|\*)[ \t]+(?=\S)/y;
+const LINE_MARKS = /^[ \t]*(?:#{1,6}|\*)[ \t]+(?=\S)/gm;
+
 export function subagentDetailPreview(input: {
   readonly status: OrchestrationV2TurnItemStatus;
   readonly result?: string | null | undefined;
@@ -167,15 +172,21 @@ export function subagentDetailPreview(input: {
   const preferred = terminal ? input.result : input.progress;
   const fallback = terminal ? input.progress : input.result;
   const detail = preferred?.trimStart() || fallback?.trimStart() || "";
-  if (detail.length <= 280) return detail.trimEnd().replace(/\s+/gu, " ") || null;
+  if (detail.length <= 280) {
+    return detail.replace(LINE_MARKS, "").trimEnd().replace(/\s+/gu, " ") || null;
+  }
   const whitespace = /\s+/uy;
   const characters: string[] = [];
   let units = 0;
   for (let index = 0; index < detail.length;) {
     whitespace.lastIndex = index;
     const gap = whitespace.exec(detail);
-    if (gap) {
-      index += gap[0].length;
+    if (gap || index === 0) {
+      index += gap?.[0].length ?? 0;
+      if (index === 0 || gap?.[0].includes("\n")) {
+        LINE_MARK.lastIndex = index;
+        index += LINE_MARK.exec(detail)?.[0].length ?? 0;
+      }
       if (index === detail.length) break;
       if (characters.length > 0) {
         if (units + 1 > 280) {
@@ -245,8 +256,8 @@ function markdownText(markdown: string, joined = false): string {
 }
 
 /**
- * `joined` is for a preview whose lines were joined, and maybe cut, before it got here: its
- * headings and `*` bullets sit mid-line and a span can lack its other end.
+ * `joined` is for a preview whose lines were joined, and maybe cut, before it got here: a span
+ * can lack its other end. What joined them removed the line-start marks while it could see them.
  */
 export function subagentCardDetail(
   detail: string | null | undefined,

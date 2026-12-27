@@ -745,6 +745,16 @@ describe("compactItemBodies wire projection", () => {
     });
   });
 
+  it("drops heading and bullet marks at line starts from a settled subagent result preview", () => {
+    const result = `Done.\n\n# Summary\n  * One #9\n* Two\n- 2 * 3 in C#\n${"tail ".repeat(80)}`;
+    const compacted = projectTurnItemForWire(makeSubagentItem({ result }), {
+      compactItemBodies: true,
+    });
+    expect(compacted.type === "subagent" && compacted.result).toMatch(
+      /^Done\. Summary One #9 Two - 2 \* 3 in C# tail /,
+    );
+  });
+
   it("preserves failed subagent error results in full across records, items, history, and live streams", () => {
     const failedError = `Unhandled rejection in worker:\n${"at frame() src/worker.ts:42\n".repeat(30)}`;
     const failedItem = makeSubagentItem({ status: "failed", result: failedError });
