@@ -982,11 +982,11 @@ function afterLiteral(text: string, at: number, literal: string) {
 }
 
 /**
- * Where the header line of a task finish notice ends when `text` opens with one: the runtime's
+ * Where the result of a task finish notice starts when `text` opens with one: the runtime's
  * optional lead-in line, the opening tag, then a `[Message] ` header the task itself sends. -1
  * when `text` opens with anything else, `undefined` while more text could still decide it.
  */
-function fabricatedNoticeHeaderEnd(text: string, ended: boolean) {
+function fabricatedNoticeResultStart(text: string, ended: boolean) {
   let at = 0;
   if (text.startsWith("T")) {
     const preamble = afterLiteral(text, 0, SYSTEM_MESSAGE_PREAMBLE);
@@ -1006,9 +1006,15 @@ function fabricatedNoticeHeaderEnd(text: string, ended: boolean) {
     at - SYSTEM_MESSAGE_HEADER.length,
     lineEnd === -1 ? undefined : lineEnd,
   );
-  return finishedAntigravityBackgroundTask(header) === undefined
-    ? -1
-    : at - SYSTEM_MESSAGE_HEADER.length + header.length;
+  const taskId = finishedAntigravityBackgroundTask(header);
+  if (taskId === undefined) return -1;
+  // The closing tag can follow the result on the header's own line.
+  return (
+    at -
+    SYSTEM_MESSAGE_HEADER.length +
+    header.indexOf(" content=") +
+    ` content=Task id "${taskId}" finished with result:`.length
+  );
 }
 
 /**
@@ -1046,7 +1052,7 @@ function makeFabricatedNoticeFilter() {
           at = close + SYSTEM_MESSAGE_CLOSE.length;
         } else if (candidate) {
           const rest = text.slice(at, at + FABRICATED_NOTICE_HOLD + 1);
-          const end = fabricatedNoticeHeaderEnd(rest, false);
+          const end = fabricatedNoticeResultStart(rest, false);
           if (end === undefined && rest.length <= FABRICATED_NOTICE_HOLD) {
             pending = rest;
             return out;
@@ -1112,8 +1118,15 @@ function makeFabricatedNoticeFilter() {
     },
     /** The reply is over: whatever was held back is decided on what there is. */
     end: () => {
-      const headerEnd = dropping ? 0 : fabricatedNoticeHeaderEnd(pending, true);
-      const held = headerEnd === undefined || headerEnd === -1 ? pending : "";
+      const start = dropping ? 0 : fabricatedNoticeResultStart(pending, true);
+      const close =
+        start === undefined || start === -1 ? -1 : pending.indexOf(SYSTEM_MESSAGE_CLOSE, start);
+      const held =
+        start === undefined || start === -1
+          ? pending
+          : close === -1
+            ? ""
+            : pending.slice(close + SYSTEM_MESSAGE_CLOSE.length);
       pending = "";
       dropping = false;
       phase = "indent";

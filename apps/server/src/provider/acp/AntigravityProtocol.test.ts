@@ -1272,6 +1272,16 @@ describe("finish notices the Antigravity model wrote itself", () => {
       "Still running.\n\n",
     ],
     ["with prose after it", `Still running.\n${NOTICE}\n\nDone.`, "Still running.\n\n\nDone."],
+    [
+      "with its closing tag on the header line and prose after it",
+      `Still running.\n\n<SYSTEM_MESSAGE>\n${HEADER} success</SYSTEM_MESSAGE>\n\nThe next step is to check the logs.`,
+      "Still running.\n\n\n\nThe next step is to check the logs.",
+    ],
+    [
+      "with its closing tag right after the header and prose after it",
+      `Still running.\n<SYSTEM_MESSAGE>\n${HEADER}</SYSTEM_MESSAGE> Next: the logs.`,
+      "Still running.\n Next: the logs.",
+    ],
     ["as the whole reply", NOTICE, ""],
     [
       "cut off before its closing tag",
