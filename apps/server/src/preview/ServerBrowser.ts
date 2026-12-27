@@ -2558,7 +2558,7 @@ const make = Effect.gen(function* () {
     }
     const loadError = loadErrorOf(tab);
     const statusUrl = statusUrlOf(tab, loadError);
-    const [viewport, title, sessions] = await Promise.all([
+    const [viewport, title] = await Promise.all([
       // A late measurement still lands in desktopViewport for the next status.
       tab.desktop
         ? withinStatusDeadline(desktopStatusViewport(tab), () => tab.desktopViewport)
@@ -2569,8 +2569,8 @@ const make = Effect.gen(function* () {
             tab.page.title().catch(() => ""),
             () => "",
           ).then((title) => title || null),
-      serverSessions(tab.threadId),
     ]);
+    const sessions = await serverSessions(tab.threadId);
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);

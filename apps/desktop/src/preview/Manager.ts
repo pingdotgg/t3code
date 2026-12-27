@@ -702,7 +702,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const capture = Effect.gen(function* () {
       yield* requireCurrentGuest;
       const image = yield* Effect.tryPromise({
-        try: (_signal) => wc.capturePage(),
+        try: (_signal) => browserHost.capturePage(wc),
         catch: (cause) => new PreviewOperationError({ ...errorContext, cause }),
       }).pipe(
         Effect.timeout(CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS),
@@ -2214,8 +2214,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           wc.isDevToolsOpened() ||
           browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
-          (serverTab !== undefined &&
-            (browserHost.isShown(serverTab) || browserHost.isBusy(serverTab)));
+          browserHost.isBusy(wc) ||
+          (serverTab !== undefined && browserHost.isShown(serverTab));
         if (inUse()) return null;
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
         const askPage = (code: string): Promise<unknown> =>
@@ -2228,7 +2228,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             embedded.map((frame) => frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED)),
           );
           // Asked last: the page may react to its unsaved-changes guard as if it were leaving.
-          return held.includes(true) || askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}?.()`);
+          return held.includes(true) || askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}()`);
         }).pipe(
           Effect.timeoutOption(BUSY_PAGE_PROBE_MS),
           Effect.map(Option.getOrElse(() => true)),
@@ -3102,7 +3102,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       return;
     const wc = yield* requireWebContents(tabId);
     const captureContext = { operation: "frameCapture.capturePage", tabId, webContentsId: wc.id };
-    const image = yield* attemptPromise(captureContext, () => wc.capturePage()).pipe(
+    const image = yield* attemptPromise(captureContext, () => browserHost.capturePage(wc)).pipe(
       Effect.timeout(CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS),
       Effect.catchTags({
         TimeoutError: (cause) =>
@@ -3713,7 +3713,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const warmupContext = { operation: "recording.warmSource", tabId, webContentsId: wc.id };
         yield* Effect.tryPromise({
           // Electron cannot cancel capturePage, but a stalled warmup must release the tab lock.
-          try: (_signal) => wc.capturePage(),
+          try: (_signal) => browserHost.capturePage(wc),
           catch: (cause) => new PreviewOperationError({ ...warmupContext, cause }),
         }).pipe(
           Effect.timeout(CAPTURE_PAGE_ATTEMPT_TIMEOUT_MS),

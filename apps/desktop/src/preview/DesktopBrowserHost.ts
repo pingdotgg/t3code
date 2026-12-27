@@ -246,8 +246,10 @@ export class DesktopBrowserHost extends Context.Service<
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
-    /** Whether an agent, a streamed viewer, a capture or a download still needs the tab's page. */
-    readonly isBusy: (key: DesktopBrowserTabKey) => boolean;
+    /** Whether an agent, a streamed viewer, a capture or a download still needs the page. */
+    readonly isBusy: (webContents: Electron.WebContents) => boolean;
+    /** Captures the page, which stays busy until Chromium answers, however long the caller waits. */
+    readonly capturePage: (webContents: Electron.WebContents) => Promise<Electron.NativeImage>;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
@@ -455,6 +457,16 @@ export const make = Effect.gen(function* () {
 
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
+  const capturePage = (webContents: Electron.WebContents) => {
+    const image = webContents.capturePage();
+    nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 0) + 1);
+    const settled = () => {
+      nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+    };
+    image.then(settled, settled);
+    return image;
+  };
+
   const startNudging = (tab: AttachedTab) => {
     tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
   };
@@ -489,14 +501,8 @@ export const make = Effect.gen(function* () {
             tab.frameStalled = true;
             syncPainting(tab);
           }
-          const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
-            nativeCaptures.set(webContents, inFlight + 1);
-            const settled = () => {
-              nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
-            };
-            webContents.capturePage().then(settled, settled);
-          }
+          if ((nativeCaptures.get(webContents) ?? 0) < PAINT_NUDGE_IN_FLIGHT)
+            capturePage(webContents).catch(() => undefined);
           return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
         }),
       ),
@@ -1096,19 +1102,20 @@ export const make = Effect.gen(function* () {
     webContents.on("did-fail-load", onFailLoad);
   };
 
-  const isBusy = (key: DesktopBrowserTabKey) => {
-    const tab = tabs.get(keyOf(key));
-    if (tab === undefined) return false;
-    const { webContents } = tab.debuggee;
+  const isBusy = (webContents: Electron.WebContents) => {
+    const tab = [...tabs.values()].find(
+      (candidate) => candidate.debuggee.webContents === webContents,
+    );
     return (
-      tab.agentUsed ||
-      tab.streamingOwners.size > 0 ||
-      // Someone still has to answer whether to leave the page.
-      tab.leave?.state === "blocked" ||
       // Closing a guest during a copy can crash the app; see `takeScreenshot`.
-      tab.screenshotTurn !== null ||
       (nativeCaptures.get(webContents) ?? 0) > 0 ||
-      (activeDownloads.get(webContents)?.size ?? 0) > 0
+      (activeDownloads.get(webContents)?.size ?? 0) > 0 ||
+      (tab !== undefined &&
+        (tab.screenshotTurn !== null ||
+          tab.agentUsed ||
+          tab.streamingOwners.size > 0 ||
+          // Someone still has to answer whether to leave the page.
+          tab.leave?.state === "blocked"))
     );
   };
 
@@ -1234,6 +1241,7 @@ export const make = Effect.gen(function* () {
     loadFailed,
     isShown,
     isBusy,
+    capturePage,
     setShown,
     setRecording,
     setCaptureDrawn,
