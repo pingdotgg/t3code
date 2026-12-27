@@ -17,7 +17,7 @@ export type CodexSideChat =
   | { readonly regularForkThreadId: ThreadId };
 
 /** Keep the side chat's identity through mid-turn compaction without replaying parent activity. */
-export function buildCodexSideChatContext(
+function buildCodexSideChatContext(
   sideChat: CodexSideChat,
   hasT3Mcp: boolean,
 ): V2AdditionalContextEntry {
@@ -30,16 +30,17 @@ export function buildCodexSideChatContext(
     };
   }
   const { threadId, parentThreadId } = sideChat;
-  const identity =
-    safeId.test(threadId) && safeId.test(parentThreadId)
-      ? `You are in side chat \`${threadId}\`. Its main thread is \`${parentThreadId}\`.`
-      : "You are in a side chat.";
+  const known = safeId.test(threadId) && safeId.test(parentThreadId);
+  const identity = known
+    ? `You are in side chat \`${threadId}\`. Its main thread is \`${parentThreadId}\`.`
+    : "You are in a side chat.";
+  const target = known ? "this side chat's threadId" : "currentThreadId from t3_thread_list";
   const recovery = hasT3Mcp
-    ? " A compaction summary may describe the main thread's work. If the local request is unclear, check this side chat's messages and activity with t3_thread_read before acting. Its ID is the currentThreadId returned by t3_thread_list."
+    ? ` If visible messages suffice, skip history lookup. If the request is missing or unclear, first call t3_thread_read with ${target}. Use view \`activity\` for missing progress. Read the main thread only when asked about it.`
     : "";
   return {
     kind: "application",
-    value: `${identity} Follow the user's latest request in this side chat. Do not continue or redo the main thread's task.${recovery} Forks and subagents follow their own assignments.`,
+    value: `${identity} Follow the latest request here. Do not continue or redo the main thread's task, even from a summary.${recovery} Forks and subagents follow their own assignments.`,
   };
 }
 
@@ -74,8 +75,14 @@ export interface CodexRuntimeInfo {
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
-  toolsAvailable: boolean | T3CodeToolAvailability = true,
+  toolsAvailable: boolean | T3CodeToolAvailability | null = true,
+  sideChat?: CodexSideChat,
 ): Record<string, V2AdditionalContextEntry> {
+  const sideChatContext: Record<string, V2AdditionalContextEntry> = sideChat
+    ? { t3_code_side_chat: buildCodexSideChatContext(sideChat, toolsAvailable !== null) }
+    : {};
+  // No T3 MCP server. Side-chat identity still applies, but tool instructions do not.
+  if (toolsAvailable === null) return sideChatContext;
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
@@ -93,6 +100,7 @@ export function buildCodexAdditionalContext(
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
+    ...sideChatContext,
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
 }

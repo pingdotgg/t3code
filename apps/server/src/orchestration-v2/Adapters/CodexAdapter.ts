@@ -163,7 +163,6 @@ import {
 } from "../../provider/CodexAudio.ts";
 import {
   buildCodexAdditionalContext,
-  buildCodexSideChatContext,
   type CodexSideChat,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
@@ -1053,38 +1052,29 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
-    const t3Context =
+    const t3Context = buildCodexAdditionalContext(
+      {
+        model: input.modelSelection.model,
+        reasoningEffort: effort ?? undefined,
+        agentFeedback: input.agentFeedback ?? "off",
+      },
       input.hasT3Mcp === true
-        ? buildCodexAdditionalContext(
-            {
-              model: input.modelSelection.model,
-              reasoningEffort: effort ?? undefined,
-              agentFeedback: input.agentFeedback ?? "off",
-            },
-            {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-              nativeSubagents: input.subscriptionSharing !== true,
-              homeWidgets: input.homeWidgetsAvailable === true,
-            },
-          )
-        : undefined;
+        ? {
+            browser: input.browserToolsAvailable ?? true,
+            device: input.deviceToolsAvailable ?? false,
+            nativeSubagents: input.subscriptionSharing !== true,
+            homeWidgets: input.homeWidgetsAvailable === true,
+          }
+        : null,
+      input.sideChat,
+    );
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const additionalContext = {
-      ...t3Context,
-      ...workspaceContext,
-      ...appContext,
-      ...(input.sideChat === undefined
-        ? {}
-        : {
-            t3_code_side_chat: buildCodexSideChatContext(input.sideChat, input.hasT3Mcp === true),
-          }),
-    };
+    const additionalContext = { ...t3Context, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,

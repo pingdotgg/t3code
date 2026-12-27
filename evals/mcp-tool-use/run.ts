@@ -68,10 +68,7 @@ import {
 } from "@t3tools/shared/sidebarRowLayout";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import {
-  buildCodexAdditionalContext,
-  buildCodexSideChatContext,
-} from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
@@ -437,16 +434,16 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
-    /** The thread is a side chat's first turn: T3 puts the parent's digest ahead of `prompt`. */
+    /** Only a side chat's first turn includes the parent's digest in the user message. */
     sideChat: Schema.optional(
-      Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
-    ),
-    /** A Codex sample after compaction dropped the initial user-message handoff. */
-    compactedSideChat: Schema.optional(
-      Schema.Struct({ threadId: ThreadId, parentThreadId: ThreadId }),
+      Schema.Struct({
+        threadId: ThreadId,
+        parentThreadId: ThreadId,
+        digest: Schema.optional(Schema.Array(Schema.String)),
+      }),
     ),
   }),
-  /** Empty to resume a top-level thread without side-chat context after its last tool result. */
+  /** Empty to resume a top-level thread after its last tool result or compaction. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
@@ -884,6 +881,7 @@ const buildCodexBase = (
   options: {
     readonly model: Model;
     readonly keepUserInstructions: boolean;
+    readonly sideChat?: McpToolUseCase["setup"]["sideChat"];
     readonly effort?: string | undefined;
     readonly subagent?: boolean;
     readonly forge?: boolean;
@@ -938,6 +936,7 @@ const buildCodexBase = (
       device: options.deviceAccess ?? true,
       homeWidgets: true,
     },
+    options.sideChat,
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
@@ -999,11 +998,8 @@ const codexCall = (name: string, input: unknown) => {
   }
   return `text(await tools.${name.replace("mcp__t3-code__", "mcp__t3_code__")}(${JSON.stringify(input)}));`;
 };
-const codexMessages = (
-  messages: ReadonlyArray<ApiMessage>,
-  testCase: McpToolUseCase,
-): Array<Block> => {
-  const input = messages.flatMap((message) =>
+const codexMessages = (messages: ReadonlyArray<ApiMessage>): Array<Block> =>
+  messages.flatMap((message) =>
     message.content.map((block): Block =>
       block.type === "tool_use"
         ? {
@@ -1030,17 +1026,6 @@ const codexMessages = (
             },
     ),
   );
-  const sideChat = testCase.setup.compactedSideChat;
-  if (sideChat) {
-    const { value } = buildCodexSideChatContext(sideChat, true);
-    input.unshift({
-      type: "message",
-      role: "developer",
-      content: [{ type: "input_text", text: `<t3_code_side_chat>${value}</t3_code_side_chat>` }],
-    });
-  }
-  return input;
-};
 /** One tool call the shell simulator has answered, or one from the case's prior turns. */
 type ShellEntry = { readonly tool: string; readonly input: unknown; readonly output: string };
 /** PRs T3 links by itself because a shell command created them, as `gh pr create` does. */
@@ -1302,16 +1287,21 @@ export const buildMessages = (sample: Sample) => {
   };
   const { role, context, delegateRole, priorTurns = [] } = testCase.setup;
   const sideChat = testCase.setup.sideChat;
-  if (testCase.prompt === "" && (role !== "top" || sideChat !== undefined)) {
+  if (sideChat && sideChat.digest === undefined && !base.codex) {
     throw new Error(
-      `${testCase.id}: Empty-prompt replay requires a top-level thread without side-chat context.`,
+      `${testCase.id}: Side-chat replay without a digest requires the Codex harness.`,
+    );
+  }
+  if (testCase.prompt === "" && (role !== "top" || sideChat?.digest !== undefined)) {
+    throw new Error(
+      `${testCase.id}: Empty-prompt replay requires a top-level thread without an initial side-chat handoff.`,
     );
   }
   const sideChatContext =
-    sideChat === undefined
+    sideChat?.digest === undefined
       ? undefined
       : makeSideChatContext({
-          parentThreadId: ThreadId.make(sideChat.parentThreadId),
+          parentThreadId: sideChat.parentThreadId,
           digest: sideChat.digest,
         });
   const native = role === "native-subagent";
@@ -3232,7 +3222,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   yield* withBackgroundWait(sample);
   const runPromise = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
   const messages = buildMessages(sample);
-  const input = base.codex ? codexMessages(messages, testCase) : undefined;
+  const input = base.codex ? codexMessages(messages) : undefined;
   const transcript: Array<unknown> = [];
   const start = messages.length;
   const calls: Array<Call> = [];
@@ -3643,6 +3633,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
+    sideChat?: McpToolUseCase["setup"]["sideChat"],
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3651,6 +3642,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               effort: flags.effort,
+              sideChat,
               subagent: role === "delegated-child",
               forge,
               deviceAccess,
@@ -3681,14 +3673,17 @@ const main = Effect.gen(function* () {
           }),
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
-  const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+  const baseKey = ({ setup }: McpToolUseCase) => {
+    const key = `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+    const side = codex ? setup.sideChat : undefined;
+    return side ? `${key}:${valueText([side.threadId, side.parentThreadId])}` : key;
+  };
   const base = yield* buildFor("top", true, true, true);
   const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback] = key.split(":", 5) as [
       McpToolUseCase["setup"]["role"],
       string,
       string,
@@ -3703,6 +3698,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as AgentFeedbackMode,
+        testCase.setup.sideChat,
       ),
     );
   }
@@ -3716,7 +3712,7 @@ const main = Effect.gen(function* () {
       yield* Effect.scoped(Effect.andThen(withDevices(sample), withBackgroundWait(sample)));
       const messages = buildMessages(sample);
       const body = sample.base.codex
-        ? codexRequest(sample.base, codexMessages(messages, testCase))
+        ? codexRequest(sample.base, codexMessages(messages))
         : requestBody(sample, effort, messages);
       process.stdout.write(`${yield* encodeJson(body)}\n`);
     }
