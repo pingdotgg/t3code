@@ -509,7 +509,8 @@ async function growPanel(screen: Awaited<ReturnType<typeof renderSurface>>["scre
 }
 
 describe("ServerBrowserSurface app reconnect", () => {
-  const surface = (
+  // A new element each time: React skips an element it has already rendered.
+  const surface = () => (
     <ServerBrowserSurface
       environmentId={EnvironmentId.make("environment-copy")}
       threadId="thread-copy"
@@ -522,7 +523,7 @@ describe("ServerBrowserSurface app reconnect", () => {
   const reconnect = async (screen: Awaited<ReturnType<typeof renderSurface>>["screen"]) => {
     // Each app connection resolves stream access again: a new object, and a new ticket.
     mocks.access = { ...mocks.access, token: "renewed" };
-    await screen.rerender(surface);
+    await screen.rerender(surface());
   };
 
   it("keeps its stream connection, and the control it holds, when the app reconnects", async () => {
@@ -533,6 +534,25 @@ describe("ServerBrowserSurface app reconnect", () => {
     await reconnect(screen);
 
     expect(mocks.setAccess).toHaveBeenCalledExactlyOnceWith(mocks.access);
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a connected stream through a failed access renewal and the success after it", async () => {
+    setup();
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls[0]![1];
+    await act(() => handlers.onConnectedChange(true));
+    const renewed = { ...mocks.access, token: "after-failure" };
+
+    mocks.access = null as never;
+    await screen.rerender(surface());
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+
+    mocks.access = renewed;
+    await screen.rerender(surface());
+    expect(mocks.setAccess).toHaveBeenCalledExactlyOnceWith(renewed);
     expect(mocks.stopClient).not.toHaveBeenCalled();
     expect(mocks.createClient).toHaveBeenCalledOnce();
   });

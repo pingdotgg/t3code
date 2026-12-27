@@ -98,11 +98,21 @@ export function PreviewStream(props: StreamProps) {
   const { access, error, refresh, retryAfter } = usePreviewStreamAccess(props.environmentId);
   const theme = useTheme();
   const m = useMessages();
-  if (access && !props.paused) {
+  const [streaming, setStreaming] = useState(false);
+  const [lastAccess, setLastAccess] = useState(access);
+  if (access && access !== lastAccess) setLastAccess(access);
+  // A failed renewal is no reason to close a stream that is showing frames on the access it has.
+  const streamAccess = access ?? (streaming ? lastAccess : null);
+  if (streamAccess && !props.paused) {
     return (
       <AuthorizedPreviewStream
         {...props}
-        access={access}
+        access={streamAccess}
+        streaming={streaming}
+        onStreamingChange={(next) => {
+          setStreaming(next);
+          props.onStreamingChange?.(next);
+        }}
         onUnauthorized={refresh}
         onRefused={retryAfter}
       />
@@ -136,6 +146,7 @@ export function PreviewStream(props: StreamProps) {
 function AuthorizedPreviewStream(
   props: StreamProps & {
     readonly access: PreviewStreamConfiguration["access"];
+    readonly streaming: boolean;
     readonly onUnauthorized: () => void;
     readonly onRefused: (delayMs: number) => void;
   },
@@ -143,7 +154,7 @@ function AuthorizedPreviewStream(
   const m = useMessages();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
-  const [streaming, setStreaming] = useState(false);
+  const { streaming } = props;
   // A page that is showing frames takes new access for the same address as it is: starting it
   // again makes it a new viewer, and the server hands control back to the agent. Any other page
   // starts again, including on cookie credentials with unchanged JSON.
@@ -179,10 +190,6 @@ function AuthorizedPreviewStream(
       key={`${attempt}:${view}`}
       {...props}
       configuration={configuration}
-      onStreamingChange={(next) => {
-        setStreaming(next);
-        props.onStreamingChange?.(next);
-      }}
       onUnauthorizedMessage={() => {
         const refusals = ++unauthorized.current;
         if (refusals >= MAX_REFUSALS) return false;

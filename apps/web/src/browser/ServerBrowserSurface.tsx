@@ -532,6 +532,8 @@ export function ServerBrowserSurface(props: {
   useEffect(() => {
     const previous = latestAccessRef.current;
     if (access === previous) return;
+    // A failed renewal is no reason to close a stream that is connected on the access it has.
+    if (!access && connectedRef.current) return;
     latestAccessRef.current = access;
     if (
       !previous ||

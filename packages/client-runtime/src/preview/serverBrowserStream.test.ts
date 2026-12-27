@@ -141,18 +141,30 @@ describe("preview stream control", () => {
     try {
       const onConnectedChange = vi.fn();
       const onDownload = vi.fn();
+      const onProbe = vi.fn();
       const client = createPreviewStreamClient(target, {
         onFrame: vi.fn(),
         onDownload,
+        onProbe,
         onViewport: vi.fn(),
         onConnectedChange,
         onUnauthorized: vi.fn(),
       });
       const socket = FakeSocket.current;
       const renewed = (wsTicket: string) => ({ ...target.access, query: { wsTicket } });
-      // An older server cannot say it is alive, so the caller starts a new client as before.
+      // An older server answers no ping. A viewer without control loses nothing to a new client.
+      socket.control(agent);
       expect(client.setAccess(renewed("old-server"))).toBe(false);
       expect(socket.sent).toEqual([]);
+      // Its controller stays: the server answers a probe of the page, which no caller sees.
+      socket.control({ ...agent, controller: "you" });
+      expect(client.setAccess(renewed("old-server"))).toBe(true);
+      expect(socket.sent).toEqual(['{"type":"probe","x":-1,"y":-1}']);
+      socket.message(JSON.stringify({ type: "probe", x: -1, y: -1, editable: false }));
+      vi.advanceTimersByTime(60_000);
+      expect(FakeSocket.current).toBe(socket);
+      expect(onProbe).not.toHaveBeenCalled();
+      socket.sent.length = 0;
 
       socket.message(JSON.stringify({ type: "pingSupported" }));
       expect(client.setAccess(renewed("second"))).toBe(true);

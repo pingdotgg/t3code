@@ -257,10 +257,9 @@ export const samePreviewStreamRoute = (current: DeviceHubAccess, next: DeviceHub
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
   /**
-   * Takes new access for the same route (`samePreviewStreamRoute`) without reconnecting, since
-   * reconnecting drops control: later file transfers and reconnects use it. The app's own
-   * connection was just replaced, so this also asks the server for a sign of life and reconnects
-   * if none comes. False when it cannot (an older server, or not connected): start a new client.
+   * Takes new access for the same route without reconnecting, since reconnecting drops control,
+   * and reconnects only if the server then gives no sign of life. False when it cannot (not
+   * connected, or an older server whose page this viewer does not control): start a new client.
    */
   readonly setAccess: (access: DeviceHubAccess) => boolean;
   readonly setPaused: (paused: boolean) => void;
@@ -277,6 +276,14 @@ const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
 const PING_MESSAGE = JSON.stringify({ type: "ping" });
 const PING_TIMEOUT_MS = 5_000;
+// Servers that answer no ping still answer their controller's probe of the page. No real probe
+// is off the page, so the answer to this one is recognised and kept from the caller.
+const LIVENESS_PROBE_POINT = -1;
+const LIVENESS_PROBE_MESSAGE = JSON.stringify({
+  type: "probe",
+  x: LIVENESS_PROBE_POINT,
+  y: LIVENESS_PROBE_POINT,
+});
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -460,6 +467,7 @@ export function createPreviewStreamClient(
         typeof y === "number" &&
         typeof editable === "boolean"
       ) {
+        if (x === LIVENESS_PROBE_POINT && y === LIVENESS_PROBE_POINT) return;
         events.onProbe?.({ x, y, editable });
       } else if (
         type === "control" &&
@@ -531,9 +539,10 @@ export function createPreviewStreamClient(
       if (stopped) return false;
       access = next;
       const ws = socket;
-      if (ws?.readyState !== WebSocket.OPEN || !pingSupported) return false;
+      if (ws?.readyState !== WebSocket.OPEN) return false;
+      if (!pingSupported && control?.controller !== "you") return false;
       if (pingTimer !== null) return true;
-      ws.send(PING_MESSAGE);
+      ws.send(pingSupported ? PING_MESSAGE : LIVENESS_PROBE_MESSAGE);
       // A socket that died with the app's own can stay open without a close event.
       pingTimer = setTimeout(() => {
         pingTimer = null;
