@@ -147,6 +147,8 @@ export class VoiceInputSession {
   private readonly activityListeners = new Set<() => void>();
   private readonly levelListeners = new Set<() => void>();
   private disposed = false;
+  // A queued send holds the session, so it is delivered when every editor and indicator is gone.
+  private releaseQueuedSend: (() => void) | null = null;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
   constructor(key: SessionKey) {
@@ -318,13 +320,14 @@ export class VoiceInputSession {
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
-          this.pendingSubmission = null;
+          this.dropQueuedSend();
           return;
         }
         if (state.phase === "idle" && this.pendingSubmission !== null) {
           const pending = this.pendingSubmission;
           this.pendingSubmission = null;
           if (pending.text !== undefined) pending.submit(pending.text);
+          this.dropQueuedSend();
         }
       },
     });
@@ -371,7 +374,7 @@ export class VoiceInputSession {
       voiceInputBlocksSubmission(this.controller.currentState) &&
       this.target?.ownerKey !== target.ownerKey;
     if (busyElsewhere) return Promise.resolve();
-    this.pendingSubmission = null;
+    this.dropQueuedSend();
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
@@ -399,6 +402,7 @@ export class VoiceInputSession {
       return false;
     }
     this.pendingSubmission = { ownerKey, submit };
+    this.releaseQueuedSend ??= retainVoiceInputSession(this.key);
     this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
@@ -413,6 +417,7 @@ export class VoiceInputSession {
   cancel(): void {
     this.pendingSubmission = null;
     this.controller.cancel();
+    this.dropQueuedSend();
   }
 
   skipPostProcessing(): void {
@@ -425,6 +430,15 @@ export class VoiceInputSession {
     if (this.target.persistent && this.target.readDraft() !== null) return;
     this.pendingSubmission = null;
     this.controller.ownerChanged();
+    this.dropQueuedSend();
+  }
+
+  /** Last, since releasing the final hold disposes the session. */
+  private dropQueuedSend(): void {
+    this.pendingSubmission = null;
+    const release = this.releaseQueuedSend;
+    this.releaseQueuedSend = null;
+    release?.();
   }
 
   dispose(): void {

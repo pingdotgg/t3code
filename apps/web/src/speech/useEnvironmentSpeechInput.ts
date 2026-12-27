@@ -431,6 +431,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const persistent = latestRef.current.input.persistentDraft ?? null;
     // While this editor shows the owner, the live editor is the draft; otherwise the stored one.
     const live = () => mountedRef.current && latestRef.current.input.ownerKey === owner;
+    // This render's, which stages into the owner's stored draft once the editor shows another.
+    const attachToOwner = latestRef.current.input.attachAudio;
     return {
       ownerKey: owner,
       attachRecording: rawAudio
@@ -442,13 +444,20 @@ export function useEnvironmentSpeechInput(input: HookInput) {
               const samples = new Float32Array(await response.arrayBuffer());
               signal.throwIfAborted();
               const current = latestRef.current.input;
-              if (!live() || current.disabled || !current.attachAudio) {
+              const attachAudio = live()
+                ? current.disabled
+                  ? undefined
+                  : current.attachAudio
+                : persistent?.readStoredText() == null
+                  ? undefined
+                  : attachToOwner;
+              if (!attachAudio) {
                 throw new VoiceTranscriptionError({
                   code: "unavailable",
                   ...translatableMessage(msg("This draft is no longer available.")),
                 });
               }
-              await current.attachAudio(encodeSpeechWav(samples), addition);
+              await attachAudio(encodeSpeechWav(samples), addition);
             };
             return attach().finally(() => endAttachmentAddition(addition));
           }

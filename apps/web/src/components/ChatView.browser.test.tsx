@@ -2086,7 +2086,8 @@ it("a dictated answer still sends after switching threads while it transcribes",
 
   await userEvent.click(page.getByRole("button", { name: "Start voice input" }));
   await expect.element(page.getByRole("button", { name: "Stop voice input" })).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Submit", exact: true, disabled: false }));
+  // The label is "Submit answer" where the composer has room for it.
+  await userEvent.click(page.getByRole("button", { name: /^Submit( answer)?$/, disabled: false }));
   await expect.element(page.getByRole("button", { name: "Transcribing…" })).toBeVisible();
   await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
   await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
