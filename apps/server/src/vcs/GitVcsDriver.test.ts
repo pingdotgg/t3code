@@ -3070,17 +3070,7 @@ it.effect("prepared targeted restore keeps the files behind a linked folder", ()
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        // Only the driver's own changes are under test, so the full restore's clean is a dry run.
-        run: (input) =>
-          liveProcess.run({
-            ...input,
-            args: input.args.map((arg) => (arg === "-fd" ? "-dn" : arg)),
-          }),
-      }),
-    );
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
     const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-targeted-link-" });
     const cwd = path.join(root, "repo");
     const skills = path.join(cwd, "skills");

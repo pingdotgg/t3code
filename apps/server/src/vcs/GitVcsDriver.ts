@@ -3601,12 +3601,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : capturedRefTrees.get(refTreeKey(input.cwd, input.currentCheckpointRef));
       if (
-        prepared?.cleanDryRunDirs !== undefined &&
+        prepared !== undefined &&
         currentTree !== undefined &&
         // Git reports a held lock before it changes anything; the full restore leaves that to it.
         !(yield* fileSystem.exists(prepared.indexLockPath).pipe(Effect.orElseSucceed(() => true)))
       ) {
-        const cleanDirs = prepared.cleanDryRunDirs;
         const diffTree = (...format: ReadonlyArray<string>) => [
           "-c",
           "core.quotePath=true",
@@ -3660,21 +3659,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               }),
           ),
         );
-        const plan = diff?.stdoutTruncated
-          ? undefined
-          : CheckpointTargetedRestore.planTargetedRestore({
-              diff: diff?.stdout ?? "",
-              rewritePaths: prepared.rewritePaths,
-              prefix: prepared.prefix,
-              ignoreCase: prepared.ignoreCase,
-              cleanDirs,
-            });
+        const cleanDirs = prepared.cleanDryRunDirs ?? [];
+        const plan =
+          prepared.cleanDryRunDirs === undefined || linked || diff?.stdoutTruncated
+            ? undefined
+            : CheckpointTargetedRestore.planTargetedRestore({
+                diff: diff?.stdout ?? "",
+                rewritePaths: prepared.rewritePaths,
+                prefix: prepared.prefix,
+                ignoreCase: prepared.ignoreCase,
+                cleanDirs,
+              });
         // The full restore below keeps ignored files.
         const deletions = plan?.toDelete.map((entry) => entry.slice(prepared.prefix.length)) ?? [];
         const deletesIgnored =
           (yield* filterIgnoredPaths(input.cwd, deletions).pipe(Effect.orElseSucceed(() => [])))
             .length < deletions.length;
-        if (plan !== undefined && !linked && !deletesIgnored) {
+        if (plan !== undefined && !deletesIgnored) {
           mutationStarted = true;
           if (yield* removeTargeted(input.cwd, prepared.topLevel, plan.toDelete, cleanDirs)) {
             const written =
