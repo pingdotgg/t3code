@@ -837,6 +837,29 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
+  it.effect("keeps the linked address when the host reports another host's address", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeHarness({
+        threads: [makeSyncThread("alternate", { pullRequests: [makeLink(5)] })],
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              url: `https://gitlab.com/${input.repository}/-/merge_requests/${input.number}`,
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        yield* startAndSweep(fixture);
+
+        const commands = yield* Ref.get(fixture.syncCommands);
+        assert.strictEqual(commands.length, 1);
+        assert.strictEqual(commands[0]!.host, "github.com");
+        assert.isFalse("url" in commands[0]!);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("keeps existing snapshots and continues when the host fails", () =>
     Effect.gen(function* () {
       const fixture = yield* makeHarness({
