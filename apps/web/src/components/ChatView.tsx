@@ -4378,11 +4378,6 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
-              onOpenAgents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
-              agentCountHint={Math.max(
-                activeThreadShell?.runningSubagentCount ?? 0,
-                pendingSubagentTasks.length,
-              )}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
                   ? null
