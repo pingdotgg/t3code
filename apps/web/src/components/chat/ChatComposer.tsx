@@ -3050,7 +3050,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
-      submitAfterDictation((transcribedText) => {
+      const sendTranscript = (transcribedText: string) => {
         if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
@@ -3104,7 +3104,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             return true;
           },
         });
-      });
+      };
+      submitAfterDictation(sendTranscript, { keepQueued: true });
       return false;
     }
     if (

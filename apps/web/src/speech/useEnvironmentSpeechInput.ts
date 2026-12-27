@@ -400,14 +400,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     else if (session?.ownerKey === input.ownerKey) session.cancel();
   }, [input.ownerKey, input.disabled, session]);
 
-  const submitAfterDictation = useStableCallback((submit: (text: string) => void) => {
-    if (latestRef.current.input.disabled || state.phase === "preparing") return;
-    if (!session || !voiceInputBlocksSubmission(state)) {
-      submit(latestRef.current.input.readDraft().text);
-      return;
-    }
-    session.queueSubmission(latestRef.current.input.ownerKey, submit);
-  });
+  const submitAfterDictation = useStableCallback(
+    // A repeated submit replaces the queued one, so a form's latest choice is the one delivered.
+    // `keepQueued` is for a caller that shows the queued send as held and takes no second one.
+    (submit: (text: string) => void, options?: { readonly keepQueued?: boolean }) => {
+      if (latestRef.current.input.disabled || state.phase === "preparing") return;
+      if (!session || !voiceInputBlocksSubmission(state)) {
+        submit(latestRef.current.input.readDraft().text);
+        return;
+      }
+      if (options?.keepQueued && session.getSnapshot().sendPending) return;
+      session.queueSubmission(latestRef.current.input.ownerKey, submit);
+    },
+  );
 
   const createTarget = useStableCallback((): VoiceInputTarget => {
     const owner = latestRef.current.input.ownerKey;
