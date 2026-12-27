@@ -1,3 +1,4 @@
+import { ListeningPortEntry, ListListeningPortsInput } from "@t3tools/contracts/listeningPorts";
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
@@ -34,6 +35,7 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as ListeningPorts from "../../../ports/ListeningPortsService.ts";
 import * as HostStorage from "../../../resourceTelemetry/HostStorage.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -107,6 +109,17 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+
+const PortsListTool = Tool.make("t3_ports_list", {
+  ...shared,
+  dependencies: [...shared.dependencies, ListeningPorts.ListeningPortsService],
+  description: "List local dev servers by project or thread.",
+  parameters: ListListeningPortsInput,
+  success: Schema.Struct({ ports: Schema.Array(ListeningPortEntry) }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const storage = {
   ...shared,
@@ -265,6 +278,7 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 }).annotate(Tool.Destructive, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
+  PortsListTool,
   ScanHostDevCachesTool,
   CleanHostDevCachesTool,
   ScanBuildArtifactsTool,

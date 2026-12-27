@@ -1,3 +1,4 @@
+import { SecuritySurface, useSecurityColors } from "../../components/ui/SecuritySurface";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
@@ -39,6 +40,7 @@ export interface PendingApprovalCardProps {
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
+  const colors = useSecurityColors();
   const m = useMessages();
   const canRememberApproval = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const locale = useFormattingLocale();
@@ -58,27 +60,47 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const { pushHooks } = approval;
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   return (
-    <View className="gap-[12px] rounded-[24px] border-continuous bg-grouped-card p-[16px] ios:border-[0.5px] ios:border-foreground/10">
+    <SecuritySurface>
       <View className="flex-row items-center gap-[10px]">
-        <View className="size-[32px] items-center justify-center rounded-full bg-foreground/[0.07]">
-          <SymbolView name={header.icon} size={17} tintColorClassName="accent-foreground" />
+        <View
+          style={{ backgroundColor: colors.inputBackground }}
+          className="size-[32px] items-center justify-center rounded-full"
+        >
+          <SymbolView name={header.icon} size={17} tintColor={colors.foreground} />
         </View>
         <View className="flex-1">
-          <Text accessibilityRole="header" className="font-t3-semibold text-base text-foreground">
+          <Text
+            accessibilityRole="header"
+            style={{ color: colors.foreground }}
+            className="font-t3-semibold text-base"
+          >
             {header.title}
           </Text>
-          <Text className="text-xs text-foreground-muted">{header.caption}</Text>
+          <Text style={{ color: colors.muted }} className="text-xs">
+            {header.caption}
+          </Text>
         </View>
       </View>
       {pushHooks ? (
-        <View className="gap-2 rounded-[16px] bg-input p-[12px]">
+        <View
+          style={{ backgroundColor: colors.inputBackground }}
+          className="gap-2 rounded-[16px] p-[12px]"
+        >
           {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
             <View key={index} className="gap-0.5">
-              <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
-              <Text selectable className="font-sans text-sm leading-normal text-foreground">
+              <Text style={{ color: colors.muted }} className="font-sans text-xs">
+                {row.label}
+              </Text>
+              <Text
+                selectable
+                style={{ color: colors.foreground }}
+                className="font-sans text-sm leading-normal"
+              >
                 {row.name ? `${row.name}  ` : null}
-                <Text className="font-mono text-sm text-foreground">{row.code}</Text>
+                <Text style={{ color: colors.foreground }} className="font-mono text-sm">
+                  {row.code}
+                </Text>
               </Text>
             </View>
           ))}
@@ -88,7 +110,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <ApprovalTextScroll parts={detail.parts} command={approval.requestKind === "command"} />
           {detail.hiddenLength > 0 ? (
             <>
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
+              <Text
+                style={{ color: colors.warningForeground }}
+                className="font-sans text-xs leading-normal"
+              >
                 {gt`${plural(
                   { count: detail.hiddenLength },
                   {
@@ -104,16 +129,18 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       ) : null}
       {approval.reason || warning ? (
         <View
-          className={cn(
-            "gap-1 rounded-xl px-3 py-2",
-            warning ? "bg-warning-foreground/[0.06]" : "bg-foreground/[0.04]",
-          )}
+          className="gap-1 rounded-xl px-3 py-2"
+          style={{ backgroundColor: colors.inputBackground }}
         >
           {approval.reason ? (
-            <Text className="text-xs leading-normal text-foreground/80">{approval.reason}</Text>
+            <Text style={{ color: colors.foreground }} className="text-xs leading-normal">
+              {approval.reason}
+            </Text>
           ) : null}
           {warning ? (
-            <Text className="text-xs leading-normal text-warning-foreground">{warning}</Text>
+            <Text style={{ color: colors.warningForeground }} className="text-xs leading-normal">
+              {warning}
+            </Text>
           ) : null}
         </View>
       ) : null}
@@ -124,24 +151,24 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           onPress={() => setExplanationOpen((open) => !open)}
         >
           <View className="min-h-[44px] flex-row items-center gap-2">
-            <Text className="flex-1 font-t3-medium text-xs text-foreground-secondary">
+            <Text style={{ color: colors.muted }} className="flex-1 font-t3-medium text-xs">
               {m(FULL_ACCESS_OVERRIDE_QUESTION)}
             </Text>
             <SymbolView
               name={explanationOpen ? "chevron.up" : "chevron.down"}
               size={14}
-              tintColorClassName="accent-foreground-secondary"
+              tintColor={colors.secondary}
             />
           </View>
           {explanationOpen ? (
-            <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
+            <Text style={{ color: colors.muted }} className="mt-1 font-sans text-xs leading-normal">
               {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
             </Text>
           ) : null}
         </Pressable>
       ) : null}
       {!canRespond ? (
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+        <Text style={{ color: colors.muted }} className="font-sans text-sm leading-5">
           <T>
             The provider process for this request is no longer available. Interrupt or restart the
             run to continue.
@@ -154,7 +181,10 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             {row.map(({ decision, label, tone }, index) => (
               <Fragment key={decision}>
                 {index > 0 && row[0]?.tone === "secondary" && tone === "secondary" ? (
-                  <View className="size-[3px] self-center rounded-full bg-dot-separator" />
+                  <View
+                    style={{ backgroundColor: colors.border }}
+                    className="size-[3px] self-center rounded-full"
+                  />
                 ) : null}
                 <Pressable
                   accessibilityRole="button"
@@ -165,24 +195,32 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                       props.onRespond(approval.requestId, decision),
                     )
                   }
+                  style={{
+                    backgroundColor:
+                      tone === "primary" ? colors.prominentAction : colors.inputBackground,
+                  }}
                   className={cn(
                     "min-h-[44px] items-center justify-center rounded-full px-2 py-1.5 active:opacity-70 android:min-h-[48px]",
-                    tone === "primary"
-                      ? "flex-1 bg-prominent-action"
-                      : tone === "danger"
-                        ? "flex-1 bg-foreground/[0.08]"
-                        : "shrink",
+                    tone === "secondary" ? "shrink" : "flex-1",
                     disabled && "opacity-50",
                   )}
                 >
                   <Text
+                    style={{
+                      color:
+                        tone === "primary"
+                          ? colors.prominentActionForeground
+                          : tone === "danger"
+                            ? colors.danger
+                            : colors.foreground,
+                    }}
                     className={cn(
                       "text-center",
                       tone === "primary"
-                        ? "font-t3-semibold text-sm text-prominent-action-foreground"
+                        ? "font-t3-semibold text-sm"
                         : tone === "danger"
-                          ? "font-t3-medium text-sm text-foreground"
-                          : "font-t3-medium text-xs text-foreground/70",
+                          ? "font-t3-medium text-sm"
+                          : "font-t3-medium text-xs",
                     )}
                   >
                     {label}
@@ -194,11 +232,11 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         ))}
       </View>
       {!props.canOperateThread ? (
-        <Text className="font-sans text-xs text-foreground-muted">
+        <Text style={{ color: colors.muted }} className="font-sans text-xs">
           <T>This connection cannot respond to approvals.</T>
         </Text>
       ) : null}
-    </View>
+    </SecuritySurface>
   );
 }
 
@@ -212,9 +250,13 @@ function ApprovalTextScroll(props: {
   readonly fromEnd?: boolean;
 }) {
   const gt = useGT();
+  const colors = useSecurityColors();
   const box = useRef<ComponentRef<typeof ScrollView>>(null);
   return (
-    <View className="flex-row items-start overflow-hidden rounded-[16px] bg-input">
+    <View
+      style={{ backgroundColor: colors.inputBackground }}
+      className="flex-row items-start overflow-hidden rounded-[16px]"
+    >
       <ScrollView
         ref={box}
         className="max-h-[160px] flex-1"
@@ -226,14 +268,16 @@ function ApprovalTextScroll(props: {
         }
       >
         {props.command ? (
-          <Text className="font-mono text-xs leading-[19px] text-foreground-muted">{"$ "}</Text>
+          <Text style={{ color: colors.muted }} className="font-mono text-xs leading-[19px]">
+            {"$ "}
+          </Text>
         ) : null}
         <ApprovalTextParts parts={props.parts} />
       </ScrollView>
       <CopyTextButton
         accessibilityLabel={props.fromEnd ? gt`Copy ending` : gt`Copy details`}
         text={approvalSectionText(props.parts)}
-        tintColorClassName="accent-icon-muted"
+        tintColor={colors.muted}
         iconSize={16}
         buttonSize={44}
       />
@@ -242,14 +286,19 @@ function ApprovalTextScroll(props: {
 }
 
 function ApprovalTextParts(props: { readonly parts: ReadonlyArray<ApprovalTextPart> }) {
+  const colors = useSecurityColors();
   return (
-    <Text selectable className="flex-1 font-mono text-xs leading-[19px] text-foreground">
+    <Text
+      selectable
+      style={{ color: colors.foreground }}
+      className="flex-1 font-mono text-xs leading-[19px]"
+    >
       {props.parts.map((part, index) =>
         part.named ? (
           // Tinted only: a second font inside wrapped lines makes Android lay the text out shorter
           // than it draws, which cuts off its last lines.
           // oxlint-disable-next-line react/no-array-index-key -- parts never reorder and two may read alike
-          <Text key={index} className="font-mono text-warning-foreground">
+          <Text key={index} style={{ color: colors.warningForeground }} className="font-mono">
             {part.text}
           </Text>
         ) : (

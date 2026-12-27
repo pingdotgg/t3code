@@ -414,6 +414,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsInfinity"),
       },
       {
+        key: "listeningPorts",
+        kind: "action",
+        title: gt`Listening ports`,
+        searchTerms: ["ports", "localhost", "servers", "preview"],
+        run: () => openSettings(navigation, "SettingsSystem", { ...activeThreadRef, ports: true }),
+      },
+      {
         key: "systemMonitor",
         kind: "action",
         title: gt`System monitor`,

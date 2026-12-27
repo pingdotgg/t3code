@@ -1,3 +1,4 @@
+import { DeferredSpinner } from "../../components/DeferredSpinner.tsx";
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import type { MatrixEnvironment } from "@t3tools/client-runtime/environment-matrix";
@@ -381,7 +382,7 @@ export function ActionRow(props: {
           </Text>
         </View>
       )}
-      {props.spinner === true && props.busy === true ? <ActivityIndicator /> : null}
+      {props.spinner === true && props.busy === true ? <DeferredSpinner /> : null}
     </View>
   );
   return inert ? content : <Pressable onPress={props.onPress}>{content}</Pressable>;

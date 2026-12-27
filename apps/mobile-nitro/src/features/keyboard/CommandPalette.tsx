@@ -480,6 +480,14 @@ function OpenCommandPaletteContent() {
         run: () => openTabDetail("SettingsTab", "InfinityCanvas"),
       },
       {
+        key: "listeningPorts",
+        kind: "action",
+        title: m(msg("Listening ports")),
+        searchTerms: ["ports", "localhost", "servers", "preview"],
+        run: () =>
+          openTabDetail("SettingsTab", "SystemMonitor", { ...activeThreadRef, ports: true }),
+      },
+      {
         key: "systemMonitor",
         kind: "action",
         title: m(msg("System monitor")),

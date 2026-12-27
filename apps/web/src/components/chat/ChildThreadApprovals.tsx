@@ -1,3 +1,4 @@
+import { SecuritySurface } from "../ui/SecuritySurface";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -41,10 +42,7 @@ function ChildApproval({
     </InlineButton>
   );
   return (
-    <section
-      aria-label={gt`Approval from ${{ title: entry.title }}`}
-      className="rounded-lg border border-border bg-background p-3 text-xs"
-    >
+    <SecuritySurface role="region" aria-label={gt`Approval from ${{ title: entry.title }}`}>
       <p className="mb-2 font-medium">
         <T>
           Approval needed from <Var>{childLink}</Var>
@@ -104,7 +102,7 @@ function ChildApproval({
           {error}
         </p>
       ) : null}
-    </section>
+    </SecuritySurface>
   );
 }
 

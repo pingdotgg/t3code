@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as ListeningPorts from "../../../ports/ListeningPortsService.ts";
 import * as HostStorage from "../../../resourceTelemetry/HostStorage.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
@@ -388,6 +389,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         preferences: preferences(current),
         machine: yield* machine(includeGpu === true),
       };
+    }),
+  ),
+  t3_ports_list: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      yield* access;
+      const ports = yield* ListeningPorts.ListeningPortsService;
+      return { ports: yield* ports.list(input).pipe(Effect.mapError(unavailable)) };
     }),
   ),
   t3_storage_dev_caches_scan: McpToolAccess.writesEnvironment((input, check) =>

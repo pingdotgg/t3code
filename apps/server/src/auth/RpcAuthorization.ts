@@ -149,6 +149,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverListProgressTasks]: AuthOrchestrationReadScope,
   [WS_METHODS.serverDismissProgressTask]: AuthTerminalOperateScope,
   // Thread load balancing reads host load, so it needs thread scope rather than diagnostics scope.
+  [WS_METHODS.portsList]: AuthTerminalReadScope,
   [WS_METHODS.serverGetHostResources]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetProcessResourceHistory]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetResourceTelemetryHistory]: AuthDiagnosticsReadScope,

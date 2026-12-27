@@ -1,3 +1,4 @@
+import { securityColors } from "@t3tools/client-runtime/security-surface";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   AlertDialog,
@@ -175,7 +176,7 @@ export function Host() {
 
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
-  const { themeVariables: colors } = useAppearancePreferences();
+  const { themeVariables, themeAppearance } = useAppearancePreferences();
   const titleTypography = useScaledTextRole("title");
   const bodyTypography = useScaledTextRole("footnote");
   const inputTypography = useScaledTextRole("body");
@@ -194,6 +195,18 @@ function DialogPresentation(props: DialogPresentationProps) {
     },
   ];
   const destructive = actions.some((action) => action.style === "destructive");
+  const fixed = securityColors[themeAppearance];
+  const colors = destructive
+    ? {
+        ...themeVariables,
+        "--color-card": fixed.card,
+        "--color-foreground": fixed.foreground,
+        "--color-foreground-secondary": fixed.secondary,
+        "--color-danger-foreground": fixed.danger,
+        "--color-prominent-action": fixed.prominentAction,
+        "--color-prominent-action-foreground": fixed.prominentActionForeground,
+      }
+    : themeVariables;
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
   const renderAction = (action: AlertButton, index: number) => {

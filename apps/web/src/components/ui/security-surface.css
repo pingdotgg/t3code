@@ -1,0 +1,37 @@
+/* Keep the surface and the tokens consumed by nested controls independent of user palettes. */
+[data-security-surface] {
+  color-scheme: light !important;
+  --background: light-dark(#f1f5f9, #0b1018) !important;
+  --card: light-dark(#ffffff, #161d29) !important;
+  --popover: var(--card) !important;
+  --foreground: light-dark(#101827, #f8fafc) !important;
+  --contrast-foreground: var(--foreground) !important;
+  --contrast-card-foreground: var(--foreground) !important;
+  --contrast-popover-foreground: var(--foreground) !important;
+  --contrast-muted-foreground: light-dark(#405067, #c6d2e3) !important;
+  --contrast-border: light-dark(#8492a6, #67778d) !important;
+  --contrast-input: var(--contrast-border) !important;
+  --contrast-ring: light-dark(#194ccc, #95bcff) !important;
+  --primary: light-dark(#1746b5, #b6d2ff) !important;
+  --primary-foreground: light-dark(#ffffff, #081628) !important;
+  --contrast-accent: light-dark(#dce7fa, #34445e) !important;
+  --contrast-accent-foreground: var(--foreground) !important;
+  --secondary: var(--contrast-accent) !important;
+  --contrast-secondary-foreground: var(--foreground) !important;
+  --muted: var(--background) !important;
+  --warning: light-dark(#844300, #ffd184) !important;
+  --warning-foreground: var(--warning) !important;
+  --destructive: #b11c2b !important;
+  --destructive-foreground: light-dark(#a51725, #ffabb2) !important;
+  background: var(--card) !important;
+  color: var(--foreground) !important;
+  border-color: var(--contrast-border) !important;
+  opacity: 1 !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+  isolation: isolate;
+}
+
+.dark [data-security-surface] {
+  color-scheme: dark !important;
+}

@@ -36,6 +36,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverScanBuildArtifacts]: AuthFilesystemReadScope,
   [WS_METHODS.serverCleanBuildArtifacts]: AuthTerminalOperateScope,
   [WS_METHODS.serverAnalyzeStorage]: AuthFilesystemReadScope,
+  [WS_METHODS.portsKill]: AuthTerminalOperateScope,
   [WS_METHODS.serverManageStorage]: AuthTerminalOperateScope,
   [WS_METHODS.serverMigrateTrack]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverMoveDataDirectory]: AuthEnvironmentMaintainScope,

@@ -98,6 +98,11 @@ function SystemSettingsBody({
           <Toggle value="system-storage">{gt`Storage`}</Toggle>
         </ToggleGroup>
         <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void navigate({ to: "/system", search: { environmentId, tab: "ports" } })}
+        >{gt`Listening ports`}</Button>
+        <Button
           variant="default"
           size="sm"
           onClick={() =>

@@ -1,3 +1,4 @@
+import { SecuritySurface } from "./SecuritySurface";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
@@ -44,11 +45,12 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
 }
 
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
+  const Surface = props.role === "alertdialog" ? SecuritySurface : "div";
   return (
-    <div {...props}>
+    <Surface {...props}>
       <CloseOnBack open={state.open} />
       <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
-    </div>
+    </Surface>
   );
 }
 
