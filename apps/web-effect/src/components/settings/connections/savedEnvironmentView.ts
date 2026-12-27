@@ -87,7 +87,7 @@ export function diagnosisText(
     "",
     ...diagnosis.hops.map((hop) => `${m(hop.label)}: ${mark[hop.result]}`),
     "",
-    ...diagnosis.facts.map(([fact, value]) => `${m(fact)}: ${value}`),
+    ...diagnosis.facts.map(([fact, value]) => `${m(fact)}: ${m(value)}`),
     ...(diagnosis.moreInfoUrl ? ["", `More info: ${diagnosis.moreInfoUrl}`] : []),
   ].join("\n");
 }
@@ -550,7 +550,7 @@ const DiagnosisPanel = <M>(
             .class("contents")
             .children(
               h.dt.children(m(fact)),
-              h.dd.class("break-all text-foreground").children(value),
+              h.dd.class("break-all text-foreground").children(m(value)),
             ),
         ),
       ),

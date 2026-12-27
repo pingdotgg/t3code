@@ -46,7 +46,7 @@ import {
   type SupervisorConnectionState,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import { msg, type M } from "gt-i18n";
+import { msg } from "gt-i18n";
 import {
   isRpcClientError,
   type RpcSession,
@@ -85,6 +85,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { DesktopBridgeRef } from "../lib/desktop.ts";
+import { storedMessages } from "../i18n/messages.ts";
 import { hostEnvironmentId } from "./connection/desktop.ts";
 import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as IdleThreadPages from "./connection/idleThreadPages.ts";
@@ -480,8 +481,9 @@ export function environmentDisplayLabel(
   return `${env.label} · ${secondary}`;
 }
 
-// Diagnosis, route and failure wording stays marked: the view resolves it in its locale.
-const keepMarked = ((message: string | null | undefined) => message) as M;
+// Diagnosis, route and failure wording stays marked for the view to resolve in its locale. A
+// message naming the host is an object, so it is kept as stored text to fit the entry's schema.
+const keepMarked = storedMessages;
 
 const sshTargetText = (target: {
   readonly hostname: string;
