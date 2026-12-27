@@ -32,16 +32,19 @@ const isWaiting = (value: unknown) => AsyncResult.isAsyncResult(value) && value.
 
 const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
   Atom.family((key: string) => {
-    const { revision, startedUnder, detail } = JSON.parse(key) as {
+    const { revision, startedUnder, detail, subscription } = JSON.parse(key) as {
       readonly revision?: string | null;
       readonly startedUnder?: string;
       readonly detail?: string;
+      readonly subscription?: boolean;
     };
+    // Registries where this reader came while a read for an older workspace was running.
+    const behind = new WeakSet<AtomRegistry.AtomRegistry>();
     return Atom.readable(
       (get) => {
-        // Only a node's first build compares: a node still mounted under the old
-        // revision rebuilds when the query refetches, and must not refetch it again.
-        if (Option.isNone(get.self())) {
+        // Only a node's first build compares, or one left behind: a node still mounted under the
+        // old revision rebuilds when the query refetches, and must not refetch it again.
+        if (Option.isNone(get.self()) || behind.has(get.registry)) {
           const revisions = lastReadOf(readRevisions, get.registry);
           // Nothing cached: the read below fetches fresh, which a refresh would only restart.
           const cached = isCached(get.registry, query);
@@ -56,6 +59,23 @@ const makeRevisionedFamily = (query: Atom.Atom<unknown>) =>
             : // A reader without a revision may have cached it before the latest
               // workspace change.
               revision !== null || detail !== undefined;
+          const isFirstStatus =
+            detail !== undefined &&
+            details.get(query) === null &&
+            revisions.get(query) === revision;
+          // An agent changes the workspace faster than a slow read ends, and a restart for each
+          // change would never let one end. So let it end, then read once more. The first status
+          // to load still restarts the read that has only just begun.
+          if (stale && cached && !subscription && !isFirstStatus) {
+            const running = get(query);
+            if (isWaiting(running)) {
+              behind.add(get.registry);
+              // It may have read what changed since, so status going back does not match it either.
+              if (detail !== undefined) details.set(query, "behind");
+              return running;
+            }
+          }
+          behind.delete(get.registry);
           revisions.set(query, revision);
           if (detail !== undefined) details.set(query, detail);
           // A first read before its status loads: the status that arrives may be newer.
@@ -107,7 +127,12 @@ const revisionedFamily = (query: Atom.Atom<unknown>) => {
 export function revisionedQuery<A>(
   query: Atom.Atom<A>,
   revision: string | null | undefined,
-  options: { readonly startedUnder?: string | undefined; readonly detail?: string } = {},
+  options: {
+    readonly startedUnder?: string | undefined;
+    readonly detail?: string;
+    /** Never ends, so it restarts at once. Any other read still running ends before the next. */
+    readonly subscription?: boolean;
+  } = {},
 ): Atom.Atom<A> {
   if (revision === undefined && options.startedUnder === undefined) return query;
   return revisionedFamily(query)(JSON.stringify({ revision, ...options })) as Atom.Atom<A>;

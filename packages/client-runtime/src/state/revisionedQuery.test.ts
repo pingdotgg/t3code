@@ -1,4 +1,6 @@
 import { VcsStatusResult } from "@t3tools/contracts/git";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -97,4 +99,69 @@ it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same 
   await Promise.resolve();
   expect(reads).toBe(2);
   first();
+});
+it("lets a running read end while the workspace keeps changing, then reads once more", async () => {
+  const setup = () => {
+    const reads: Array<Deferred.Deferred<string>> = [];
+    const query = Atom.make(
+      Effect.suspend(() => {
+        const read = Deferred.makeUnsafe<string>();
+        reads.push(read);
+        return Deferred.await(read);
+      }),
+    ).pipe(Atom.keepAlive);
+    return { reads, query };
+  };
+  // Drops an unmounted reader before the next change: only a new one compares.
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      queueMicrotask(task);
+      return () => {};
+    },
+  });
+  let release = () => {};
+  const change = async (atom: Atom.Atom<unknown>) => {
+    const next = registry.mount(atom);
+    release();
+    release = next;
+    await Promise.resolve();
+  };
+
+  const diff = setup();
+  const changeStatus = async (...insertions: ReadonlyArray<number>) => {
+    for (const count of insertions) {
+      const detail = workingTreeStatusRevision(status(count))!;
+      await change(revisionedQuery(diff.query, "mutation-3", { detail }));
+    }
+  };
+  const end = async (read: number) => {
+    const settled = Promise.withResolvers<void>();
+    const stop = registry.subscribe(diff.query, (result) => {
+      if (!result.waiting) settled.resolve();
+    });
+    Deferred.doneUnsafe(diff.reads[read]!, Effect.succeed("diff"));
+    await settled.promise;
+    await Promise.resolve();
+    stop();
+  };
+  // An agent's commands end before Git status first loads, then status follows its edits.
+  await change(revisionedQuery(diff.query, "mutation-1"));
+  await change(revisionedQuery(diff.query, "mutation-2"));
+  await changeStatus(1, 2);
+  expect(diff.reads).toHaveLength(1);
+  await end(0);
+  expect(diff.reads).toHaveLength(2);
+
+  // Status goes back during a read that may have seen the change.
+  await changeStatus(1, 2);
+  expect(diff.reads).toHaveLength(2);
+  await end(1);
+  expect(diff.reads).toHaveLength(3);
+
+  // A subscription is always waiting, so it restarts at once.
+  const live = setup();
+  await change(revisionedQuery(live.query, "mutation-1", { subscription: true }));
+  await change(revisionedQuery(live.query, "mutation-2", { subscription: true }));
+  expect(live.reads).toHaveLength(2);
+  release();
 });
