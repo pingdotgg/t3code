@@ -1,11 +1,4 @@
-import {
-  GitRefName,
-  MessageId,
-  ThreadId,
-  ProjectId,
-  type EnvironmentId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
+import { GitRefName, MessageId, ThreadId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
@@ -20,10 +13,8 @@ import type * as Tool from "effect/ai/Tool";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
-import * as LaunchCompletionWatchService from "../../../orchestration-v2/LaunchCompletionWatchService.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -53,6 +44,7 @@ import {
   refuseAgentModePick,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
+import * as LaunchNotices from "../../LaunchNotices.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
@@ -249,61 +241,6 @@ const agentProjectRow = ({
   ...(pinnedAt == null ? {} : { pinnedAt }),
   ...(archivedAt == null ? {} : { archivedAt }),
 });
-
-/**
- * For remote `notifyOnCompletion`: sends one message to the caller once the forwarded launch's
- * first run and the work it delegated end. Best effort and detached from the tool call.
- */
-const notifyRemoteLaunchEnds = Effect.fn("mcp.notifyRemoteLaunchEnds")(
-  function* (
-    launched: {
-      readonly callerId: ThreadId;
-      readonly threadId: ThreadId;
-      readonly runId: RunId;
-      readonly link: string | undefined;
-    },
-    environmentId: EnvironmentId,
-  ) {
-    const { scope, threads } = yield* loadCaller();
-    const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-    const status = Option.isNone(forwarding)
-      ? undefined
-      : yield* forwarding.value
-          .waitForThread(scope, environmentId, {
-            threadId: launched.threadId,
-            runId: launched.runId,
-            timeoutMs: 45_000,
-            untilDelegatedWorkSettled: true,
-          })
-          .pipe(
-            Effect.repeat({
-              while: (result) => result.timedOut,
-              schedule: Schedule.spaced("1 second"),
-            }),
-            Effect.timeoutOption(LaunchCompletionWatchService.NOTICE_WAIT_MS),
-            Effect.map(
-              Option.match({
-                onNone: () => undefined,
-                onSome: (result) => result.resultRun?.status ?? result.status,
-              }),
-            ),
-          );
-    // An archived or deleted caller is not woken; loadCaller refuses a deleted one.
-    const { caller } = yield* loadCaller();
-    if (status === undefined || caller === undefined || caller.archivedAt !== null) return;
-    yield* threads.dispatch(
-      LaunchCompletionWatchService.launchNoticeCommand({
-        callerId: launched.callerId,
-        threadId: launched.threadId,
-        runId: launched.runId,
-        link: launched.link,
-        status,
-        environmentId,
-      }),
-    );
-  },
-  (effect) => effect.pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-);
 
 const launchesThread = McpToolAccess.startsThreads(
   (input: Tool.Parameters<typeof ProjectToolkit.tools.t3_thread_launch>) => input,
@@ -714,17 +651,15 @@ const launchesThread = McpToolAccess.startsThreads(
           SpawnGroup.joinSpawnGroup(context.threads, thread.id, group),
         );
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
-      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined) {
-        const launchCompletionWatches =
-          yield* LaunchCompletionWatchService.LaunchCompletionWatchService;
-        yield* launchCompletionWatches.watch({
+      if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
+        yield* (yield* LaunchNotices.LaunchNotices).watch({
           callerId: caller.id,
+          environmentId: null,
           threadId: thread.id,
           projectId: thread.projectId,
           runId: run.id,
-          link,
+          link: link ?? null,
         });
-      }
       return {
         threadId: thread.id,
         link,
@@ -746,15 +681,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const { scope, threads, caller } = yield* loadCaller();
         const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
         if (input.notifyOnCompletion === true && caller !== undefined && launched.runId !== null)
-          yield* notifyRemoteLaunchEnds(
-            {
-              callerId: caller.id,
-              threadId: launched.threadId,
-              runId: launched.runId,
-              link: launched.link,
-            },
+          yield* (yield* LaunchNotices.LaunchNotices).watch({
+            callerId: caller.id,
             environmentId,
-          );
+            threadId: launched.threadId,
+            projectId: launched.projectId,
+            runId: launched.runId,
+            link: launched.link ?? null,
+          });
         // A task or a workflow step there belongs to its run here, not to a group.
         if (
           caller === undefined ||
