@@ -1,15 +1,16 @@
 # AK Code
 
-> **Unofficial Fork Notice:** AK Code is an unofficial, backwards-compatible personal fork of [T3 Code](https://github.com/pingdotgg/t3code). It is **not affiliated with or endorsed by T3 Tools, Inc.** User-facing names, wordmarks, icons, and bundle/package IDs belong to AK Code per [TRADEMARK.md](../TRADEMARK.md), while internal data paths (`~/.t3`, `t3code-v2`, `t3` CLI, `t3_*` MCP tools) stay compatible so you can move back and forth cleanly.
+> **Unofficial Fork Notice:** AK Code is an unofficial, backwards-compatible personal fork of [T3 Code](https://github.com/pingdotgg/t3code). It is **not affiliated with or endorsed by T3 Tools, Inc.** User-facing names, wordmarks, icons, and bundle/package IDs belong to AK Code per [TRADEMARK.md](../TRADEMARK.md), while internal data paths (`~/.t3`, `t3code-v2`, `akcode` CLI with `t3` alias, `t3_*` MCP tools) stay compatible so you can move back and forth cleanly.
 
 This document summarizes everything AK Code adds on top of upstream T3 Code, how each feature works across Web, Desktop, Mobile (`apps/mobile` and `apps/mobile-nitro`), CLI, and MCP, and how the fork stays easy to sync with upstream.
 
 ---
 
-## 1. Backwards-Compatible Branding & Easy Upstream Sync
+## 1. Backwards-Compatible Branding, Arch AUR & Easy Upstream Sync
 
 - **Minimal rebrand footprint:** Display names (`AK Code`), geometric `AK` wordmarks, app icons (`prod`, `nightly`, `dev`), and bundle/app IDs (`com.akcode.desktop`, `com.akcode.preview`, `com.akcode.nitro`) are managed by a single idempotent script: [scripts/fork/rebrand-akcode.ts](../scripts/fork/rebrand-akcode.ts).
-- **Zero data duplication:** Packaged `-fork.N` desktop builds automatically reuse your existing `~/.t3/userdata` directory and `t3code-v2` Electron profile in place, disable automatic desktop updates, and avoid overwriting your global `t3` launcher.
+- **Zero data duplication:** Packaged `-fork.N` desktop builds automatically reuse your existing `~/.t3/userdata` directory and `t3code-v2` Electron profile in place, disable automatic desktop updates, and expose `akcode` as the primary CLI while preserving `t3` as a backwards-compatible alias.
+- **Arch Linux AUR packages:** Preconfigured PKGBUILDs live in [packaging/aur/akcode-bin](../packaging/aur/akcode-bin) (Desktop AppImage + GNOME/Hyprland launcher + `akcode` CLI) and [packaging/aur/akcode-cli-bin](../packaging/aur/akcode-cli-bin) (headless Linux server + `akcode` CLI + systemd user unit), updated per release with `node scripts/fork/aur.ts --version <version>`.
 - **Conflict recovery after merging upstream:**
   ```bash
   # Check that every AK Code branding rule is intact
@@ -21,7 +22,146 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ---
 
-## 2. Live btop-Style System Performance Monitor (`/system`)
+## 2. Usage Forecasts, Even-Pace Limit Bars & Custom Date Ranges
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage.png" width="49%" alt="AK Code pooled quota forecast and even-pace limit bars" />
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-usage-calendar.png" width="49%" alt="AK Code usage custom date-range picker and breakdown" />
+</p>
+
+- **Pooled quota forecast & burn rate:** Combines accounts per provider (`packages/shared/src/limitForecast.ts`) to plot historical remaining capacity, hourly burn rate, projected depletion (`Runs out`), and next reset recovery (`Next reset`) across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- **Even-pace limit bars:** Segmented limit bars show remaining percentage, time until reset, and a vertical even-pace marker showing where you would be at steady usage.
+- **Custom date-range picker:** Pick presets (`Past 24h`, `7 days`, `30 days`, `90 days`) or any custom calendar span to inspect token, cache-savings, and cost breakdowns by model or day.
+- _Adapted from [Better T3](https://github.com/paolo-auletta/better-t3) (MIT License, Paolo Auletta)._
+
+---
+
+## 3. Point & Comment (`Alt+Mod+C`) on Previews
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-point-comment.png" width="85%" alt="AK Code Point and Comment region annotation over a preview" />
+</p>
+
+- Press **`Alt+Mod+C`** (configurable in **Settings → Keybindings**) or click the region-comment toolbar button on any image, PDF, video, or HTML preview.
+- Drag a box around what you mean: AK Code captures an annotated crop screenshot plus exact pixel/viewport coordinates, opens an inline comment popover, and lets you **Save** into the composer draft or **Send** immediately.
+- **Mobile parity:** Both `apps/mobile` and `apps/mobile-nitro` include a touch region-selection mode on file/image previews that attaches structured coordinates and comments into the active thread composer.
+- _Adapted from [Better T3](https://github.com/paolo-auletta/better-t3) (MIT License, Paolo Auletta)._
+
+---
+
+## 4. Unified Drag & Drop Composer References
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-drag-drop.png" width="85%" alt="AK Code unified drag and drop reference chip over composer" />
+</p>
+
+- Drag any visible file link, chat/thread, subagent, pull request, issue, or right-panel tab directly onto any chat composer (main window or thread pop-out) to insert a structured reference chip the agent can follow.
+- Preserves native desktop drag-out for workspace files (`rememberDraggedFile` / `takeDraggedFile`) and standard file/image drops.
+- **Mobile parity:** Touch-ergonomic **Reference in message** actions across threads, subagents, PRs, issues, and file previews in both `apps/mobile` and `apps/mobile-nitro`.
+- _Adapted from [Better T3](https://github.com/paolo-auletta/better-t3) (MIT License, Paolo Auletta)._
+
+---
+
+## 5. One-Answer Timeline Folding, Voice Guard & Attention Badge
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-better-one-answer.png" width="85%" alt="AK Code One-Answer collapsed and expanded updates bar" />
+</p>
+
+- **One answer at a time:** When a user turn spans multiple wakes (subagent completions, background commands, or intermediate status replies), AK Code folds earlier superseded replies and their work into one compact expandable bar directly above the final answer (showing update count, concise headline, and timestamps) while preserving long substantive reports.
+- **Long voice-recording cancel guard:** Canceling dictation after ≥10 seconds asks for confirmation while recording continues so long prompts are never lost by an accidental keypress or tap.
+- **Collapsed sidebar attention badge:** When the sidebar or thread panel is collapsed, its toggle button shows a crisp count of threads waiting on you or freshly finished.
+- **Mobile parity:** Shared timeline folding and ≥10s voice-cancel confirmation run on both `apps/mobile` and `apps/mobile-nitro`.
+- _Adapted from [Better T3](https://github.com/paolo-auletta/better-t3) (MIT License, Paolo Auletta)._
+
+---
+
+## 6. `/swarm` Multi-Provider Parallel Agent Swarms
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-swarm.png" width="85%" alt="AK Code multi-provider parallel agent swarm panel" />
+</p>
+
+- Run `/swarm <goal>` to plan up to 100 parallel tasks across multiple providers (e.g., Claude + Codex).
+- **Probe-first safety:** Runs probe tasks before fanning out so broken specs or environments pause before burning subscription quota.
+- **Isolation & verification:** Spawns isolated Git worktrees per worker, enforces per-account quota ceilings, and runs cross-provider diff verification in a separate verifier thread.
+- **Multi-surface:** Full CLI (`akcode swarm ...`), Web/Desktop panel, `apps/mobile`, and `apps/mobile-nitro`.
+- _Adapted from [Synara](https://github.com/Emanuele-web04/synara) (MIT License, Emanuele Di Pietro)._
+
+---
+
+## 7. AK Code Infinity Spatial Canvas & Zoomable Bubble Storage Graph
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-infinity.png" width="49%" alt="AK Code Infinity spatial multi-thread canvas" />
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-storage-graph.png" width="49%" alt="AK Code zoomable worktree space bubble graph" />
+</p>
+
+- **AK Code Infinity (`/infinity`):** Arrange multiple live agent threads side-by-side on a zoomable spatial canvas with a minimap, saved layouts per device, and quick replies to whichever pane is focused.
+- **Zoomable Worktree Space bubble graph:** Visualizes disk usage across projects and Git worktrees in **Settings → System → Storage**, color-coding **Safe to clean**, **Unsaved**, and **Idle** worktrees with safe cleanup confirmation.
+- **Mobile parity:** Accessible across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- _Adapted from [Synara](https://github.com/Emanuele-web04/synara) (MIT License, Emanuele Di Pietro)._
+
+---
+
+## 8. Recent-Threads Issues & PRs Focus + Multi-Select Batch Fix
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-issues-focus.png" width="85%" alt="AK Code Issues view focused on recent threads with multi-select Fix button" />
+</p>
+
+- Defaults Issues & Pull Requests views to your **Recent threads (20)** (with quick switches to **Last 10** and **All projects**) so noisy repos stay out of your way.
+- Multi-select any issues and click **Fix N issues in new thread** to launch linked threads with structured issue summaries and PR closing instructions across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+
+---
+
+## 9. PR Auto-Fix CI & Zero-Token Scheduled Watch Gates
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-watch-gates.png" width="85%" alt="AK Code PR Auto-Fix CI and Zero-Token Scheduled Watch Gate" />
+</p>
+
+- **PR Auto-Fix CI:** Opt-in per linked pull request thread — watches GitHub checks, dispatches the agent when CI fails (requiring a clean checkout matching PR head), pushes fixes, and pauses automatically at the 3-attempt guard.
+- **Zero-Token Watch Gates:** Scheduled tasks can attach deterministic gates (`pr-checks`, `branch-head`, or `https://` URL) with daily wake caps (default 4) so idle polling burns **zero LLM tokens** and only wakes an agent when state changes.
+- **Multi-surface:** Supported across server, CLI, MCP, Web/Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- _Adapted from [Synara](https://github.com/Emanuele-web04/synara) (MIT License, Emanuele Di Pietro)._
+
+---
+
+## 10. Live Progress & ETA Reporter + Companion Rust Crate (`akcode-progress`)
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-progress-eta.png" width="85%" alt="AK Code live progress and ETA bar during an Android ROM Ninja build" />
+</p>
+
+- **Automatic PTY & build detection:** AK Code injects `AKCODE_PROGRESS=1`, `T3CODE_PROGRESS_URL`, and `T3CODE_PROGRESS_TOKEN` into spawned terminals and parses OSC `9;4` sequences plus Ninja/Android ROM builds, `oneios-tool`, `git`, `curl`, `wget`, and `rsync` output into determinate progress bars with EWMA ETA across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- **Optional shell-profile hook:** One-click shell hook installer (`~/.bashrc`, `~/.zshrc`, `fish`) in **Settings → System** for standalone terminals outside AK Code.
+- **Companion Rust crate:** External CLI tools can integrate directly via **[akshaynexus/akcode-progress](https://github.com/akshaynexus/akcode-progress)** with built-in OSC `9;4` + HTTP reporting and `indicatif` support.
+
+---
+
+## 11. Desktop Native Polish: macOS Notch Island, Quick Chat, Hyprland Blur & Mermaid Viewer
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-quick-chat.png" width="49%" alt="AK Code Global Quick Chat, Notch Island and AC Keep Awake settings" />
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-appearance-blur.png" width="49%" alt="AK Code Hyprland compositor blur and Linux window controls" />
+</p>
+
+<p align="center">
+  <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.3/ak-dark-mermaid.png" width="85%" alt="AK Code fullscreen zoomable Mermaid diagram viewer" />
+</p>
+
+- **Global Quick Chat (`Shift+Cmd+Space`) & Spotlight Mini Chat:** Fire off prompts from any app or Space and expand into an always-on-top panel.
+- **macOS Notch Island (`native/notch-island/`):** Native Swift status island with AK Code branding, live thread list, quick reply, and pop-out.
+- **Keep Awake on AC power:** Prevents host sleep while agents are actively running or remote sessions are connected, releasing automatically on battery power.
+- **Hyprland / Arch Linux window controls & compositor blur:** Native `hyprctl` minimize/maximize (Lua + classic dispatchers), GNOME/KDE button layouts, and persistent **Translucent window** + **Glass opacity** controls in **Settings → Appearance**.
+- **Vibe-Coder Ergonomics & Fullscreen Mermaid Viewer:** Scroll-wheel effort bars, `Shift+Tab` effort cycling, `Alt+]` favorites-first model cycling, `Ctrl+Alt+P` commit & push, dictation Enter-to-finish & auto-send, `Mod+Alt+A` attention cycling, `notifyAfterSubagentsFinish`, and fullscreen zoomable Mermaid diagrams (Web + native Pele renderer on mobile).
+- **Runtime Power-User Stack:** Handshake-partitioned single-process stdio MCP multiplexer, opt-in local Codex draft pre-warming, adaptive transport probe timeout memory, and managed terminal OSC + `/proc` subprocess activity indicators.
+- _Adapted from [Synara](https://github.com/Emanuele-web04/synara) (MIT License, Emanuele Di Pietro)._
+
+---
+
+## 12. Live btop-Style System Performance Monitor (`/system`)
 
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-btop-top.png" width="49%" alt="AK Code System Performance monitor CPU, Memory, Network, Disk I/O" />
@@ -29,111 +169,80 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 </p>
 
 - **Dedicated System Performance UI:** Open `/system` from the **bottom-right status bar icon**, the **sidebar utility icon**, or **Settings → System → Open System Monitor**.
-- **What it displays live:**
-  - Overall CPU usage with live sparkline history, load averages, uptime, and a per-core grid (`C0..Cn`)
-  - Memory & Swap usage bars
-  - Multi-GPU cards powered by `systeminformation` + native vendor telemetry (AMD Radeon and NVIDIA utilization, VRAM, temperature, power draw, fan speed, core/memory clocks)
-  - Network interface Rx/Tx rates and disk read/write throughput
-  - Sortable live process table (by CPU or Memory)
-- **Configurable refresh interval:** Set your live polling interval (`1s`, `2s`, `3s`, `5s`, `10s`, or `15s`) in **Settings → System** or directly in the System Performance toolbar.
-- **Instantaneous load in Thread Details:** Each thread's details panel displays lightweight live host CPU/memory/GPU readings using the same configurable refresh cadence without bogging down the thread view.
-- **Multi-surface parity:** Supported on Web, Desktop, React Native (`apps/mobile`), and Nitro UI (`apps/mobile-nitro`).
+- **What it displays live:** Per-core CPU grid & sparkline, memory/swap, multi-GPU telemetry (AMD Radeon + NVIDIA utilization, VRAM, temp, power, fan, clocks), network Rx/Tx & disk I/O throughput, and sortable live processes.
+- **Configurable refresh interval (`1s–15s`):** Drives both `/system` and instantaneous host load inside Thread Details across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 
 ---
 
-## 3. Storage Analyzer & Recoverable File Manager
+## 13. Storage Analyzer & Recoverable File Manager
 
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/storage.png" width="85%" alt="AK Code WizTree-style storage analyzer and file manager" />
 </p>
 
-- **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), automatically excluding nested mount points and private T3 internals from misleading parent totals.
-- **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** (with confirmation dialog and clear error reporting if Trash is unavailable on a headless mount).
+- **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), excluding nested mount points and private T3 internals.
+- **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
 ---
 
-## 4. All-in-One Migration Wizard, Data Dir Mover & One-Scan Mobile QR
+## 14. All-in-One Migration Wizard, GNOME Launcher, Data Dir Mover & One-Scan Mobile QR
 
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-step1.png" width="49%" alt="AK Code Migration Wizard step 1" />
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-wizard-qr.png" width="49%" alt="AK Code Migration Wizard one-scan multi-device QR" />
 </p>
 
-- **Migrate to AK Code / Migrate back:** Accessible in **Settings → System** and via the guided **All-in-One Migration Wizard** on desktop. Inspects active T3/AK Code installs, running services, and shared profile compatibility before switching.
-- **Move `~/.t3` data directory:** Relocate your T3/AK Code storage directory from `~/.t3` to another drive or custom path (creating it if needed) and persist the pointer without duplicating state.
-- **One-scan multi-device mobile QR pairing:** Instead of re-pairing every Mac/Linux/Windows machine on your phone one by one, the Migration Wizard mints a single QR bundle for all configured direct, LAN, and Tailscale hosts outside T3 Connect. Scan it once inside `AK Code Preview` or `AK Code Nitro` on Android to add/re-pair every host automatically.
+- **Migrate to AK Code / Migrate back:** Guided desktop wizard that switches local and connected environments between T3 Code and AK Code, installs the Linux AppImage + GNOME desktop launcher, and deploys the headless `akcode` CLI runtime.
+- **Opt-in `~/.t3` data directory mover:** Optional (unchecked by default) checkbox to relocate `~/.t3` to another drive or custom folder without duplicating data.
+- **One-scan multi-device mobile QR pairing:** Mints a single QR bundle for all configured direct, LAN, and Tailscale hosts outside T3 Connect so `AK Code Preview` and `AK Code Nitro` on Android re-pair every host in one scan.
 
 ---
 
-## 5. Provider Fallback Priorities, Reset Credits & Subagent Takeover
+## 15. Provider Fallback Priorities, Reset Credits & Subagent Takeover
 
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-provider-fallback.png" width="85%" alt="AK Code Provider fallback settings" />
 </p>
 
-- **Ordered fallback policies:** Configure an ordered priority list of up to 32 `(provider instance, model, options)` targets in **Settings → Providers → Provider fallback**, with:
-  - **Enable provider fallback** (`enabled`)
-  - **Use reset credit before switching** (`autoRedeem`)
-  - **Include main threads** (`includeMainThreads`)
-  - **Switch below %** (`switchBelowPercent`) and **Minimum destination %** (`minimumTargetPercent`)
-  - **Service default** vs **This device** overrides (disable, customize, or revert per device without exposing raw device keys in UI copy)
-- **Manual subagent takeover:** On any interrupted or usage-limited app-owned subagent (in the subagent panel, detail banner, or mobile thread screen), click **Continue on next provider** to seamlessly resume the subagent on the next eligible provider in your fallback list while preserving conversation context.
-- **CLI commands (`t3 fallback` & `t3 thread resume`):**
+- **Ordered fallback policies:** Configure up to 32 `(provider instance, model, options)` targets in **Settings → Providers → Provider fallback** with `enabled`, `autoRedeem`, `includeMainThreads`, `switchBelowPercent`, `minimumTargetPercent`, and **Service default** vs **This device** overrides.
+- **Manual subagent takeover:** Click **Continue on next provider** on any interrupted or usage-limited app-owned subagent across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
+- **CLI commands (`akcode fallback` & `akcode thread resume`):**
   ```bash
-  t3 fallback show [--device <key>] [--json]
-  t3 fallback setup [--target <provider>/<model>[,option=value]...] [--switch-below 10] [--min-target 20]
-  t3 fallback set [--enabled|--no-enabled] [--auto-redeem|--no-auto-redeem] [--target ...]
-  t3 fallback disable [--device <key>]
-  t3 fallback reset [--device <key> | --all-devices]
-  t3 fallback devices
-  t3 fallback quota [--refresh] [--json]
-  t3 fallback redeem-credit --provider <id> --yes
-  t3 thread list --include-subagents
-  t3 thread resume <threadId> --next-provider
+  akcode fallback show [--device <key>] [--json]
+  akcode fallback setup [--target <provider>/<model>[,option=value]...] [--switch-below 10] [--min-target 20]
+  akcode fallback set [--enabled|--no-enabled] [--auto-redeem|--no-auto-redeem] [--target ...]
+  akcode fallback disable [--device <key>]
+  akcode fallback reset [--device <key> | --all-devices]
+  akcode fallback devices
+  akcode fallback quota [--refresh] [--json]
+  akcode fallback redeem-credit --provider <id> --yes
+  akcode thread list --include-subagents
+  akcode thread resume <threadId> --next-provider
   ```
 - **MCP tools for agents:** `t3_provider_fallback_read`, `t3_provider_fallback_update`, `t3_provider_usage_limits`, `t3_provider_reset_credit_redeem`, and `task_resume_fallback`.
 
 ---
 
-## 6. Markdown Preview Modes
+## 16. Markdown Preview Modes, Worktrees, Default Clone Folder & Antigravity Fix
 
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-dialog.png" width="49%" alt="Markdown preview floating dialog" />
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/markdown-side.png" width="49%" alt="Markdown preview side panel" />
 </p>
 
-- Clicking a Markdown file link opens it directly without the file explorer consuming horizontal space.
-- Choose between **Dialog** (floating modal, default) and **Side panel** (read alongside the conversation) under **Settings → Appearance → Open Markdown files in**.
-- Both modes support rendered Markdown, raw source view, line-number jump links, and reopening the file explorer on demand.
-
----
-
-## 7. Worktree Management & Default Git Clone Folder
-
 <p align="center">
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/worktrees.png" width="49%" alt="Git worktree management" />
   <img src="https://github.com/akshaynexus/akcode/releases/download/personal-0.1.18-fork.2/akcode-clone-folder.png" width="49%" alt="Default Git clone folder setting" />
 </p>
 
-- **Safe Git worktree cleanup:** Inspect worktrees and remove merged checkouts while refusing to silently delete dirty, locked, unmerged, or gitignored-untracked checkouts.
-- **Default Git clone folder:** Set your preferred base clone directory once in **Settings → Threads** so cloning any Git repository or URL defaults there automatically unless you pick a different destination.
+- **Markdown preview modes:** Open Markdown links directly in a floating **Dialog** (default) or **Side panel** (**Settings → Appearance → Open Markdown files in**) with rendered/source toggle and line jumps.
+- **Safe Git worktree cleanup:** Inspect worktrees and remove merged checkouts while protecting dirty, locked, unmerged, or gitignored-untracked checkouts.
+- **Default Git clone folder:** Set your preferred base clone directory once in **Settings → Threads**.
+- **Antigravity Auto mode fix:** Auto mode honors automatic command tool approvals consistently instead of interrupting turns.
 
 ---
 
-## 8. Antigravity Auto Mode Fix
-
-- Fixed a bug in the Antigravity adapter where Auto mode still interrupted turns with permission prompts for command tool executions. Auto mode now honors automatic command approvals consistently.
-
----
-
-## 9. Companion Progress & ETA Crate (`akcode-progress`)
-
-- For external CLI tools, Android ROM builds, `oneios-tool`, and long-running pipelines, AK Code has a standalone zero-bloat Rust crate: **[akshaynexus/akcode-progress](https://github.com/akshaynexus/akcode-progress)**.
-- It emits standard OSC `9;4` terminal progress sequences plus optional structured HTTP progress & ETA updates when running inside an AK Code session, with built-in `indicatif` / TTY integration and EWMA ETA smoothing.
-
----
-
-## 10. Parallel 11-Target Release Pipeline
+## 17. Parallel 11-Target Release Pipeline
 
 Build every desktop, mobile, CLI, and web artifact in parallel from a single Linux x86_64 host:
 
@@ -147,8 +256,8 @@ Targets produced under `release/personal-<version>/`:
 - `linux-x64` — portable `.AppImage`
 - `win-x64` — portable Windows `.zip`
 - `android` — signed `AK Code Preview` APK (`com.akcode.preview`) with all 14 native Tree-sitter Markdown syntax highlighting grammars
-- `nitro-android` — signed `AK Code Nitro` APK (`com.akcode.nitro`, `arm64-v8a` + `x86_64`)
-- `cli-mac-arm64`, `cli-mac-x64`, `cli-linux-x64`, `cli-win-x64` — self-contained `t3` CLI bundles
+- `nitro-android` — signed `AK Code Nitro` APK (`com.akcode.nitro`, `arm64-v8a` + `x86_64`) with Clerk OAuth callback & AK Code deep links aligned
+- `cli-mac-arm64`, `cli-mac-x64`, `cli-linux-x64`, `cli-win-x64` — self-contained `akcode` / `t3` CLI bundles
 - `web` — static web client tarball
 - `SHA256SUMS`, `BUILD.json`, and `SWITCHING.md`
 
