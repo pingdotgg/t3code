@@ -1330,6 +1330,7 @@ export function toPullRequestCore(result: CoreResult): GitHubPullRequestCore | n
       approvalAdvisory:
         repository.viewerPermission === "READ" || repository.viewerPermission === "TRIAGE",
       canDeleteBranch: toCanWrite(pr.headRepository?.viewerPermission) && pr.headRef !== null,
+      hasHeadBranch: pr.headRef !== null,
       canTriage: toCanTriage(repository.viewerPermission),
       ...toPullRequestViewerFields(pr),
       ...("mergeStateStatus" in pr
@@ -2083,6 +2084,8 @@ export interface GitHubViewerAccess {
   readonly autoMergeAllowed: boolean;
   readonly canWrite: boolean;
   readonly canDeleteBranch?: boolean;
+  /** Absent from the lightweight read, where refusing Reopen would wrongly blame write access. */
+  readonly hasHeadBranch?: boolean;
   readonly canTriage: boolean;
   readonly canUpdate: boolean;
   readonly didAuthor: boolean;

@@ -112,7 +112,9 @@ export function gitHubViewerPermissions(access: GitHubViewerAccess): PullRequest
             "approve-workflows",
           ] as const)
         : []),
-      ...(access.canUpdate ? (["ready", "draft", "close", "reopen"] as const) : []),
+      ...(access.canUpdate ? (["ready", "draft", "close"] as const) : []),
+      // GitHub refuses to reopen a pull request whose head branch is gone.
+      ...(access.canUpdate && access.hasHeadBranch !== false ? (["reopen"] as const) : []),
       ...(access.canUpdateBranch === true ? (["update-branch"] as const) : []),
     ],
     comment: true,
