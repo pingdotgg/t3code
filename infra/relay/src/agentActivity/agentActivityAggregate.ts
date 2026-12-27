@@ -178,9 +178,36 @@ export function currentQueuedAggregate(
       : null,
     nowMs,
   });
-  return current &&
-    current.activities.length === queued.activities.length &&
-    current.activities.every((row, index) => sameActivity(row, queued.activities[index]!))
-    ? current
-    : null;
+  if (!current) return null;
+  if (queued.activeCount === 0) {
+    return current.activities.length === queued.activities.length &&
+      current.activities.every((row, index) => sameActivity(row, queued.activities[index]!))
+      ? current
+      : null;
+  }
+  const isActiveRow = (row: Pick<RelayAgentActivityState, "phase">) =>
+    row.phase !== "completed" && row.phase !== "failed";
+  const queuedActive = queued.activities.filter(isActiveRow);
+  const currentActive = current.activities.filter(isActiveRow);
+  if (
+    current.activeCount === 0 ||
+    currentActive.length !== queuedActive.length ||
+    !currentActive.every((row, index) => sameActivity(row, queuedActive[index]!))
+  ) {
+    return null;
+  }
+  const currentByThread = new Map(
+    states.map((state) => [`${state.environmentId}\u0000${state.threadId}`, state]),
+  );
+  // Every queued row must still match its stored state so changed or revoked rows fail the gate,
+  // while terminal rows whose 15-minute display window elapsed may drop out of `current`.
+  const allQueuedStoredUnchanged = queued.activities.every((row) => {
+    const stored = currentByThread.get(`${row.environmentId}\u0000${row.threadId}`);
+    return stored !== undefined && sameActivity(stored, row);
+  });
+  if (!allQueuedStoredUnchanged) return null;
+  const currentMatchesQueuedSubset = current.activities.every((row) =>
+    queued.activities.some((queuedRow) => sameActivity(row, queuedRow)),
+  );
+  return currentMatchesQueuedSubset ? current : null;
 }

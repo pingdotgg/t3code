@@ -43,6 +43,7 @@ describe("agentActivityWidget", () => {
 
     expect(result.props.activeCount).toBe(1);
     expect(result.props.text?.active["1"]).toBe("1 active");
+    expect(result.props.staleAt).toBe(now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS);
     expect(result.expiries).toEqual([now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS]);
 
     const trimmed = buildAgentActivityWidgetPayload(
@@ -51,7 +52,36 @@ describe("agentActivityWidget", () => {
     );
     expect(trimmed.props.attentionCount).toBe(8);
     expect(trimmed.props.text?.needYou["8"]).toBe("8 need you");
+    expect(trimmed.props.staleAt).toBe(now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS);
     expect(trimmed.expiries).toEqual(result.expiries);
+
+    // Waiting phases do not emit heartbeats, so a freshly fetched wait keeps a future staleAt.
+    const oldWaitTime = "2026-12-01T09:40:00.000Z";
+    const waiting = buildAgentActivityWidgetPayload(
+      {
+        kind: "snapshot",
+        aggregate: {
+          ...makeAggregate([
+            {
+              environmentId: EnvironmentId.make("env-1"),
+              threadId: ThreadId.make("thread-wait"),
+              projectTitle: "t3code",
+              threadTitle: "Approve command",
+              modelTitle: "Claude",
+              phase: "waiting_for_approval",
+              status: "Approval",
+              updatedAt: oldWaitTime,
+              deepLink: "/threads/env-1/thread-wait",
+            },
+          ]),
+          updatedAt: oldWaitTime,
+        },
+      },
+      now,
+    );
+    expect(waiting.props.attentionCount).toBe(1);
+    expect(waiting.props.staleAt).toBe(now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS);
+    expect(waiting.expiries).toEqual([now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS]);
   });
 
   it("omits staleness expiry when all rows are terminal", () => {
@@ -76,6 +106,7 @@ describe("agentActivityWidget", () => {
       now,
     );
 
+    expect(result.props.staleAt).toBeUndefined();
     expect(result.expiries).toEqual([]);
   });
 });

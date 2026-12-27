@@ -50,6 +50,7 @@ export interface AgentActivityProps {
   readonly activeCount: number;
   readonly attentionCount?: number;
   readonly updatedAt: string;
+  readonly staleAt?: number;
   readonly activities: ReadonlyArray<AgentActivityRowProps>;
 }
 
@@ -156,12 +157,18 @@ export function buildAgentActivityWidgetPayload(
   }
 
   const { aggregate } = source;
+  const summary = agentActivitySummary(aggregate);
+  const hasInFlight =
+    summary.activeCount > 0 ||
+    summary.activities.some((row) => row.phase !== "completed" && row.phase !== "failed");
+  const staleAt = hasInFlight ? now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS : undefined;
   const props: AgentActivityProps = {
     text: agentActivityText(Math.max(aggregate.activeCount, aggregate.activities.length), resolve),
-    ...agentActivitySummary(aggregate),
+    ...summary,
+    ...(staleAt === undefined ? {} : { staleAt }),
   };
   return {
     props,
-    expiries: props.activeCount > 0 ? [now + AGENT_ACTIVITY_WIDGET_STALE_AFTER_MS] : [],
+    expiries: staleAt === undefined ? [] : [staleAt],
   };
 }

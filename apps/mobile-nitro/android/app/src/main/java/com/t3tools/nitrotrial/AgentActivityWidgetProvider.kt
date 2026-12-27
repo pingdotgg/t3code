@@ -60,10 +60,17 @@ class AgentActivityWidgetProvider : AppWidgetProvider() {
 
     val textObj = payload?.optJSONObject("text")
     val outOfDateLabel = textObj?.optString("outOfDate")?.takeIf { it.isNotBlank() } ?: "Out of date"
+    val staleAtMs = payload?.optDouble("staleAt", Double.NaN)
+      ?.takeIf { !it.isNaN() && it > 0.0 }
+      ?.toLong()
     val updatedMs = payload?.optString("updatedAt")?.let {
       runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
     }
-    val stale = updatedMs != null && System.currentTimeMillis() - updatedMs >= STALE_AFTER_MS
+    val stale = when {
+      staleAtMs != null -> System.currentTimeMillis() >= staleAtMs
+      updatedMs != null -> System.currentTimeMillis() - updatedMs >= STALE_AFTER_MS
+      else -> false
+    }
 
     val activitiesArr = payload?.optJSONArray("activities") ?: JSONArray()
     val rows = ArrayList<Row>()

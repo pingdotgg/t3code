@@ -50,8 +50,10 @@ struct AgentActivityTimelineProvider: TimelineProvider {
       return
     }
 
-    let updatedDate = payload.updatedAt.flatMap(HomeWidgetDates.parse) ?? now
-    let staleAt = updatedDate.addingTimeInterval(agentActivityStaleAfterSeconds)
+    // Use snapshot freshness (`staleAt`) rather than `updatedAt`: waiting threads do not send
+    // heartbeats, so a freshly fetched approval wait can carry an older thread-transition time.
+    let staleAt = payload.staleAt.map { Date(timeIntervalSince1970: $0 / 1000) }
+      ?? now.addingTimeInterval(agentActivityStaleAfterSeconds)
     var stalePayload = payload
     stalePayload.attentionCount = 0
     stalePayload.subtitle = payload.text?.outOfDate ?? "Out of date"

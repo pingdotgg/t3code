@@ -93,6 +93,7 @@ struct AgentActivityPayload: Codable, Hashable, Sendable {
   var activeCount: Int?
   var attentionCount: Int?
   var updatedAt: String?
+  var staleAt: Double?
   var activities: [AgentActivityRow]?
 
   var effectiveAttentionCount: Int {
@@ -114,6 +115,7 @@ extension AgentActivityPayload {
     activeCount = try fields.decodeIfPresent(Int.self, forKey: .activeCount)
     attentionCount = try? fields.decode(Int.self, forKey: .attentionCount)
     updatedAt = try fields.decodeIfPresent(String.self, forKey: .updatedAt)
+    staleAt = try? fields.decode(Double.self, forKey: .staleAt)
     activities = try fields.decodeIfPresent([AgentActivityRow].self, forKey: .activities)
   }
 }

@@ -1,7 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
-import { makeAggregateState } from "./agentActivityAggregate.ts";
+import * as DateTime from "effect/DateTime";
+import {
+  currentQueuedAggregate,
+  makeAggregateState,
+  TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS,
+} from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
   attentionTransitionRows,
@@ -263,5 +268,50 @@ describe("shared agent activity policy", () => {
     for (const value of Object.values(data)) {
       expect(new TextDecoder().decode(new TextEncoder().encode(value))).toBe(value);
     }
+  });
+
+  it("preserves a queued waiting update when an unrelated terminal preview row ages out", () => {
+    const completedAt = 10_000;
+    const queuedAt = completedAt + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS - 1_000;
+    const deliveredAt = completedAt + TERMINAL_AGENT_ACTIVITY_DISPLAY_TTL_MS + 1_000;
+    const waiting: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("waiting"),
+      phase: "waiting_for_approval",
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(queuedAt)),
+    };
+    const completed: RelayAgentActivityState = {
+      ...state,
+      threadId: ThreadId.make("completed"),
+      phase: "completed",
+      updatedAt: DateTime.formatIso(DateTime.makeUnsafe(completedAt)),
+    };
+    const queued = makeAggregateState({
+      activeStates: [waiting, completed],
+      terminalState: null,
+      nowMs: queuedAt,
+    })!;
+    expect(queued.activities.map((row) => row.threadId)).toEqual(["waiting", "completed"]);
+
+    const refreshed = currentQueuedAggregate(queued, [waiting, completed], deliveredAt);
+    expect(refreshed).toMatchObject({ activeCount: 1, attentionCount: 1 });
+    expect(refreshed?.activities.map((row) => row.threadId)).toEqual(["waiting"]);
+
+    // Changed or revoked queued rows are still rejected.
+    expect(currentQueuedAggregate(queued, [waiting], deliveredAt)).toBeNull();
+    expect(
+      currentQueuedAggregate(
+        queued,
+        [
+          {
+            ...waiting,
+            phase: "running",
+            updatedAt: DateTime.formatIso(DateTime.makeUnsafe(deliveredAt)),
+          },
+          completed,
+        ],
+        deliveredAt,
+      ),
+    ).toBeNull();
   });
 });
