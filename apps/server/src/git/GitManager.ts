@@ -215,6 +215,7 @@ export class GitManager extends Context.Service<
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
+      readonly interruptedOnly?: boolean | undefined;
     }) => Effect.Effect<void>;
     readonly status: (
       input: VcsStatusInput,
@@ -1200,7 +1201,10 @@ export const make = Effect.gen(function* () {
       Effect.map(({ settings }) => settings.worktreeSubmodules),
       Effect.orElseSucceed(() => null),
     );
-    yield* gitCore.updateWorktreeSubmodules(input.worktreePath, { submodules });
+    yield* gitCore.updateWorktreeSubmodules(input.worktreePath, {
+      submodules,
+      interruptedOnly: input.interruptedOnly,
+    });
   });
 
   const readRepositoryInstructions = Effect.fn("GitManager.readRepositoryInstructions")(

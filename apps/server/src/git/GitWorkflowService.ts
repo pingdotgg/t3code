@@ -111,6 +111,7 @@ export class GitWorkflowService extends Context.Service<
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
+      readonly interruptedOnly?: boolean | undefined;
     }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
     readonly fetchRemote: (input: {
@@ -686,7 +687,10 @@ export const layerGitOnly = Layer.effect(
       runStackedAction: () => unsupported("runStackedAction"),
       createWorktree: (input, options) => git.createWorktree(input, options),
       prepareWorktreeCheckout: git.prepareWorktreeCheckout,
-      updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),
+      updateWorktreeSubmodules: (input) =>
+        git.updateWorktreeSubmodules(input.worktreePath, {
+          interruptedOnly: input.interruptedOnly,
+        }),
     });
   }),
 );

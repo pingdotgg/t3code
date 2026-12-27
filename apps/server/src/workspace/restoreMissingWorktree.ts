@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -206,7 +206,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
-  // Every turn start asks, so one listing of the small admin folder answers for both marks.
+  // Every turn start asks, so one listing of the small admin folder answers for all marks.
   const findInterrupted = Effect.fn("restoreMissingWorktree.findInterrupted")(
     function* (worktreePath: string) {
       const adminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
@@ -216,6 +216,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         adminDir,
         removal: names.includes(REMOVAL_MARK),
         submodules: names.includes(PENDING_SUBMODULES_MARK),
+        reference: names.includes(GitVcsDriver.SUBMODULE_REFERENCE_MARK),
       };
     },
     Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -230,7 +231,15 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-      if (!interrupted?.submodules) return;
+      if (!interrupted?.submodules) {
+        // Any worktree creation can stop here, and a copy that fails is tried again next turn. By
+        // then a submodule can hold newer commits, so this finishes only the stopped clone.
+        if (interrupted?.reference)
+          yield* gitWorkflow
+            .updateWorktreeSubmodules({ ...checkout, interruptedOnly: true })
+            .pipe(Effect.ignore({ log: true }));
+        return;
+      }
       const mark = path.join(interrupted.adminDir, PENDING_SUBMODULES_MARK);
       yield* Effect.logWarning("finishing an interrupted worktree checkout", checkout);
       yield* gitWorkflow.updateWorktreeSubmodules(checkout);
@@ -425,16 +434,21 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       );
     }
     const pending = interrupted?.submodules === true;
-    if ((exists && !leftover && !pending) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    const borrowed = !pending && interrupted?.reference === true;
+    if (exists && !leftover && !pending && !borrowed) return;
+    // The reference mark is T3's own, wherever the worktree is.
+    if (!borrowed && !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    if (pending) {
+    if (pending || borrowed) {
       yield* finishInterrupted({ cwd: project.workspaceRoot, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),
       );
+      // Only the clone was unfinished, so the checkout does not need its setup again.
+      if (borrowed) return;
     } else {
       yield* Effect.logWarning("recreating missing worktree", {
         threadId: thread.id,

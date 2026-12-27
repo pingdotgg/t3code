@@ -9469,8 +9469,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             .pipe(Effect.forkChild);
           yield* Deferred.await(updateStarted);
           yield* TestClock.adjust("6 minutes");
+          // Recovery must not take a clone that is still running for one that was stopped.
+          yield* driver.updateWorktreeSubmodules(worktreePath, { interruptedOnly: true });
+          const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+          const mark = pathService.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK);
+          assert.equal(yield* fileSystem.exists(mark), gitAtLeast(18));
           yield* Deferred.succeed(releaseUpdate, undefined);
           yield* Fiber.join(creation);
+          assert.isFalse(yield* fileSystem.exists(mark));
 
           assert.deepEqual(yield* Ref.get(finished), [{ ok: true, detail: null }]);
           assert.equal(
@@ -9604,7 +9610,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const contents = borrowed.split(pathService.sep).join("/") + "\n";
         yield* fileSystem.writeFileString(alternates, contents);
         yield* fileSystem.writeFileString(
-          pathService.join(admin, "t3-submodule-reference"),
+          pathService.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK),
           "lib[1]\0" + contents,
         );
 

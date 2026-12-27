@@ -460,6 +460,73 @@ it.effect("keeps files written since a worktree removal was stopped", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("finishes a submodule clone stopped while it still borrowed the source's objects", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const file = ["-c", "protocol.file.allow=always", "submodule"];
+    for (const name of ["borrowed", "used"]) {
+      const source = path.join(baseDir, name);
+      yield* git(baseDir, ["clone", workspaceRoot, source]);
+      yield* fs.writeFileString(path.join(source, "file.txt"), name);
+      yield* git(source, ["add", "."]);
+      yield* git(source, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        name,
+      ]);
+      yield* git(workspaceRoot, [...file, "add", source, name]);
+    }
+    yield* git(workspaceRoot, ["commit", "-m", "submodules"]);
+    yield* git(workspaceRoot, ["worktree", "add", "-b", thread.branch, worktreePath]);
+    yield* git(worktreePath, [...file, "update", "--init"]);
+    // A rollback recreates the worktree without the submodules mark, so a server killed while Git
+    // copies the borrowed objects leaves only the driver's own mark.
+    const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+    const store = path.join(admin, "modules", "borrowed");
+    const lender = path.join(baseDir, "lender");
+    const alternates = path.join(store, "objects", "info", "alternates");
+    const contents = `${lender.split(path.sep).join("/")}\n`;
+    yield* fs.rename(path.join(store, "objects"), lender);
+    yield* fs.makeDirectory(path.dirname(alternates), { recursive: true });
+    yield* fs.writeFileString(alternates, contents);
+    yield* fs.remove(path.join(store, "index"));
+    yield* fs.remove(path.join(worktreePath, "borrowed", "file.txt"));
+    const mark = path.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK);
+    yield* fs.writeFileString(mark, `borrowed\0${contents}`);
+    const used = path.join(worktreePath, "used");
+    yield* git(used, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "thread work",
+    ]);
+    const usedHead = yield* git(used, ["rev-parse", "HEAD"]);
+
+    // A copy that fails must neither block the turn nor be forgotten.
+    yield* fs.rename(lender, `${lender}-away`);
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(mark));
+
+    yield* fs.rename(`${lender}-away`, lender);
+    yield* restore.restore(thread);
+    assert.isFalse(yield* fs.exists(mark));
+    yield* fs.remove(lender, { recursive: true });
+    const borrowed = path.join(worktreePath, "borrowed");
+    yield* git(borrowed, ["fsck", "--full"]);
+    assert.equal(yield* fs.readFileString(path.join(borrowed, "file.txt")), "borrowed");
+    assert.equal(yield* git(used, ["rev-parse", "HEAD"]), usedHead);
+    assert.isUndefined(yield* restore.pendingSetup(thread));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves setup pending when a task folder's own folder is recreated", () =>
   Effect.gen(function* () {
     const { fs, path, workspaceRoot, worktreePath, restore, thread } = yield* fixture;

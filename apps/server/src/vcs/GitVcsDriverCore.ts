@@ -172,6 +172,8 @@ const REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES = 120_000;
 // Each borrowed clone runs its own update and repack. For a history of a few MiB that can take
 // longer than cloning normally, so many small submodules would slow worktree creation down.
 const SUBMODULE_REFERENCE_MIN_PACK_BYTES = 4 * 1024 * 1024;
+// A clone still running holds the same mark as a stopped one. Shared by every driver in the server.
+const worktreesInCreation = new Set<string>();
 const REVIEW_METADATA_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 // Temporary-index git add scales poorly (50k files took ~30 s); report incomplete totals above this cap.
 const REVIEW_UNTRACKED_MAX_FILES = 5_000;
@@ -10756,13 +10758,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const candidate = moduleStore(gitDir, name);
     if (!candidate || /[\r\n]/.test(candidate)) return;
     const objects = path.join(candidate, "objects");
-    if (path.relative(objects, yield* fileSystem.realPath(objects)) !== "") return;
     const packDir = path.join(objects, "pack");
     const packFiles = yield* fileSystem.readDirectory(packDir);
     if (packFiles.some((file) => file.endsWith(".promisor"))) return;
     const packSizes = yield* Effect.forEach(
       packFiles.filter((file) => file.endsWith(".pack")),
       (file) => fileSystem.stat(path.join(packDir, file)),
+      { concurrency: 8 },
     );
     if (
       packSizes.reduce((total, { size }) => total + Number(size), 0) <
@@ -10770,36 +10772,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     )
       return;
     if (
+      path.relative(objects, yield* fileSystem.realPath(objects)) !== "" ||
       (yield* fileSystem.exists(path.join(candidate, "shallow"))) ||
-      (yield* fileSystem.exists(path.join(objects, "info", "alternates"))) ||
-      (yield* readConfigValue(worktreePath, "submodule.alternateLocation"))
+      (yield* fileSystem.exists(path.join(objects, "info", "alternates")))
     )
       return;
-    const url = yield* readConfigValue(worktreePath, `submodule.${name}.url`);
-    // Local path clones already reuse objects via hard links.
-    if (!url || path.isAbsolute(url)) return;
-    const remote = yield* runGitStdout(
-      "GitVcsDriver.createWorktree.submoduleOrigin",
-      worktreePath,
+    const [alternateLocation, url, remote] = yield* Effect.all(
       [
-        "--git-dir",
-        candidate,
-        "config",
-        "--local",
-        "--null",
-        "--get-regexp",
-        "^(remote\\.origin\\.url|remote\\..*\\.promisor|extensions\\.partialclone)$",
+        readConfigValue(worktreePath, "submodule.alternateLocation"),
+        readConfigValue(worktreePath, `submodule.${name}.url`),
+        runGitStdout("GitVcsDriver.createWorktree.submoduleOrigin", worktreePath, [
+          "--git-dir",
+          candidate,
+          "config",
+          "--local",
+          "--null",
+          "--get-regexp",
+          "^(remote\\.origin\\.url|remote\\..*\\.promisor|extensions\\.partialclone)$",
+        ]),
       ],
+      { concurrency: "unbounded" },
     );
+    // Local path clones already reuse objects via hard links.
+    if (alternateLocation || !url || path.isAbsolute(url)) return;
     // One matching URL and no promisor remote or partial clone configuration.
     return remote === `remote.origin.url\n${url}\0` ? candidate : undefined;
   });
 
   const updateWorktreeSubmodules = Effect.fn("updateWorktreeSubmodules")(function* (
     worktreePath: string,
-    options?: Pick<GitVcsDriver.CreateWorktreeOptions, "progress" | "submodules">,
+    options?: Parameters<GitVcsDriver.GitVcsDriver["Service"]["updateWorktreeSubmodules"]>[1],
     source?: string,
   ) {
+    if (options?.interruptedOnly && worktreesInCreation.has(path.resolve(worktreePath))) return;
     const progress = options?.progress;
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
     const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
@@ -10836,62 +10841,68 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         source: submoduleMode.source === "t3.json" ? "t3.json" : "settings",
       });
     }
+    // Git can be killed during --dissociate. Track the one clone in progress outside
+    // the checkout. Never detach an existing store or alternates the user changed.
+    const findAdmin = resolveRepositoryPaths(worktreePath).pipe(
+      Effect.map((repository) => repository?.gitDir ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+    // Reported only after the ordinary update, so one bad clone cannot leave the others missing.
+    let deferredFailure: GitCommandError | undefined;
+    const finishReference = Effect.gen(function* () {
+      const admin = yield* findAdmin;
+      if (admin === null) return;
+      const marker = path.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK);
+      if (!(yield* fileSystem.exists(marker))) return;
+      const pending = yield* readBoundedMetadataFile(marker, 65536);
+      const [name, expected] = pending?.split("\0") ?? [];
+      const store = name && moduleStore(admin, name);
+      // Written before the clone starts, so an incomplete record has nothing to finish.
+      if (!store || !expected) return yield* fileSystem.remove(marker, { force: true });
+      const alternates = path.join(store, "objects", "info", "alternates");
+      const matches = Effect.gen(function* () {
+        return (
+          (yield* fileSystem.exists(alternates)) &&
+          path.relative(alternates, yield* fileSystem.realPath(alternates)) === "" &&
+          (yield* readBoundedMetadataFile(alternates, 65536)) === expected
+        );
+      });
+      if (yield* matches) {
+        yield* runGit(
+          "GitVcsDriver.createWorktree.dissociateSubmodule",
+          worktreePath,
+          ["--git-dir", store, "repack", "-a"],
+          { timeoutMs: null },
+        );
+        if (yield* matches) yield* fileSystem.remove(alternates);
+      }
+      yield* fileSystem.remove(marker, { force: true });
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "GitCommandError"
+          ? error
+          : new GitCommandError({
+              operation: "GitVcsDriver.createWorktree.dissociateSubmodule",
+              command: "git repack -a",
+              cwd: worktreePath,
+              detail: "Could not finish copying the submodule's borrowed objects.",
+              cause: error,
+            }),
+      ),
+      Effect.catch((cause) => {
+        deferredFailure ??= cause;
+        return Effect.logWarning("could not copy the submodule's borrowed objects", {
+          worktreePath,
+          cause,
+        });
+      }),
+    );
+    // The setting or branch can change after a clone was stopped; a new worktree has none.
+    if (submoduleMode.value === "none" && source === undefined) yield* finishReference;
     if (submoduleMode.value !== "none") {
       if (progress?.onSubmodulesStarted) {
         yield* progress.onSubmodulesStarted();
       }
-      // Git can be killed during --dissociate. Track the one clone in progress outside
-      // the checkout. Never detach an existing store or alternates the user changed.
-      const admin = (yield* resolveRepositoryPaths(worktreePath).pipe(
-        Effect.orElseSucceed(() => null),
-      ))?.gitDir;
-      const marker = admin && path.join(admin, "t3-submodule-reference");
-      // Reported only after the ordinary update, so one bad clone cannot leave the others missing.
-      let deferredFailure: GitCommandError | undefined;
-      const finishReference = Effect.gen(function* () {
-        if (!admin || !marker || !(yield* fileSystem.exists(marker))) return;
-        const pending = yield* readBoundedMetadataFile(marker, 65536);
-        const [name, expected] = pending?.split("\0") ?? [];
-        const store = name && moduleStore(admin, name);
-        if (!store || !expected) return;
-        const alternates = path.join(store, "objects", "info", "alternates");
-        const matches = Effect.gen(function* () {
-          return (
-            (yield* fileSystem.exists(alternates)) &&
-            path.relative(alternates, yield* fileSystem.realPath(alternates)) === "" &&
-            (yield* readBoundedMetadataFile(alternates, 65536)) === expected
-          );
-        });
-        if (yield* matches) {
-          yield* runGit(
-            "GitVcsDriver.createWorktree.dissociateSubmodule",
-            worktreePath,
-            ["--git-dir", store, "repack", "-a"],
-            { timeoutMs: null },
-          );
-          if (yield* matches) yield* fileSystem.remove(alternates);
-        }
-        yield* fileSystem.remove(marker, { force: true });
-      }).pipe(
-        Effect.mapError((error) =>
-          error._tag === "GitCommandError"
-            ? error
-            : new GitCommandError({
-                operation: "GitVcsDriver.createWorktree.dissociateSubmodule",
-                command: "git repack -a",
-                cwd: worktreePath,
-                detail: "Could not finish copying the submodule's borrowed objects.",
-                cause: error,
-              }),
-        ),
-        Effect.catch((cause) => {
-          deferredFailure ??= cause;
-          return Effect.logWarning("could not copy the submodule's borrowed objects", {
-            worktreePath,
-            cause,
-          });
-        }),
-      );
       const onSubmoduleLine = progress?.onSubmoduleLine;
       const updateSubmodules = (paths: readonly string[], cwd = worktreePath, reference?: string) =>
         runGit(
@@ -11050,11 +11061,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ? updateSubmodules(uncheckedPaths, repositoryPath)
             : Effect.void,
         );
-        if (repositoryPath === worktreePath) yield* finishReference;
+        if (repositoryPath === worktreePath && !referenceSource) yield* finishReference;
         if (Result.isFailure(checkout)) return yield* checkout.failure;
         // Reference just this top-level clone. The normal update below handles
         // nested modules and any paths for which a local copy is unavailable.
-        if (admin && marker && referenceSource) {
+        if (referenceSource) {
           for (const { state, submodulePath, submoduleDir } of states) {
             const name = names.get(submodulePath);
             if (state !== "absent" || !name) continue;
@@ -11062,6 +11073,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.orElseSucceed(() => undefined),
             );
             if (!reference) continue;
+            const admin = yield* findAdmin;
+            if (admin === null) break;
+            const marker = path.join(admin, GitVcsDriver.SUBMODULE_REFERENCE_MARK);
             const destination = moduleStore(admin, name);
             if (
               !destination ||
@@ -11103,6 +11117,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           );
         }
       });
+      if (options?.interruptedOnly) {
+        yield* checkOutUncheckedSubmodules(worktreePath).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("could not check out an interrupted submodule clone", {
+              worktreePath,
+              cause,
+            }),
+          ),
+        );
+        return;
+      }
       // Registering submodule URLs writes the shared config; the clones that follow do not.
       yield* runGit(
         "GitVcsDriver.createWorktree.initSubmodules",
@@ -11501,7 +11526,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    yield* updateWorktreeSubmodules(worktreePath, options, input.cwd);
+    const creating = path.resolve(worktreePath);
+    yield* Effect.sync(() => worktreesInCreation.add(creating)).pipe(
+      Effect.andThen(updateWorktreeSubmodules(worktreePath, options, input.cwd)),
+      Effect.ensuring(Effect.sync(() => worktreesInCreation.delete(creating))),
+    );
 
     // Git re-reads only the files a cloned checkout had to write, so its refresh can come later.
     // A full checkout refreshes before the worktree is returned: a refresh holds index.lock, so
