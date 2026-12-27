@@ -5945,14 +5945,27 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
       yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
       yield* release;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const taskUpdates = yield* Stream.toPull(tasks.subscribeList());
+      yield* taskUpdates;
+      // The queue and its failure handler both need the projection after the move commits.
+      const readFailure = Effect.fail(new ProjectionStore.ProjectionStoreReadError({ threadId }));
+      const records = vi.spyOn(projections, "getThreadRecords");
+      yield* Effect.addFinalizer(() => Effect.sync(() => records.mockRestore()));
+      const queueRead = vi.spyOn(projections, "canStartQueuedRun").mockImplementationOnce(() => {
+        records.mockReturnValueOnce(readFailure);
+        return readFailure;
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(() => queueRead.mockRestore()));
       const moved = yield* workspace.moveWorkspace({ threadId, target });
+      assert.isTrue(queueRead.mock.calls.length > 0);
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
       assert.isNull(shell?.worktreePath);
-      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      const saved = (yield* taskUpdates)[0].tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
 
@@ -5982,7 +5995,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const move = workspace.moveWorkspace({ threadId, target: { type: "project", projectId } });
       assert.isTrue((yield* move).deferred);
       assert.equal((yield* shellOf(threadId))?.pendingProjectMove?.projectId, projectId);
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
       assert.deepEqual(yield* projections.getRecoveryThreadIds("workspace-moves"), [threadId]);
       yield* workspace.moveWorkspace({ threadId, target: { type: "cancel", projectId } });
       assert.isUndefined((yield* shellOf(threadId))?.pendingProjectMove);
@@ -6043,6 +6055,20 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         threadId,
         worktreePath: folder,
       });
+      // Change the worktree again after the watcher reads it, just before apply takes the lock.
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const dispatch = threads.dispatch;
+      const apply = vi.spyOn(threads, "dispatch").mockImplementationOnce((command) =>
+        orchestrator
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("move-after-turn-concurrent-rebind"),
+            threadId,
+            worktreePath: destination,
+          })
+          .pipe(Effect.andThen(dispatch(command))),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => apply.mockRestore()));
       const afterSequence = yield* eventSink.latestSequence({ threadId });
       yield* outbox.signalCancellations(
         yield* outbox.cancelUnsettled({

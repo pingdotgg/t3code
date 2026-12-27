@@ -250,13 +250,19 @@ const make = Effect.gen(function* () {
             continue;
           }
           // Keep the queue blocked on failure. The user can pick another project or cancel.
-          yield* moves.withLock(
+          const result = yield* moves.withLock(
             threadId,
             commitMove(thread, projectId, null, "apply").pipe(
+              Effect.asVoid,
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   const current = yield* threads.getThreadShell(threadId);
                   if (current?.pendingProjectMove?.projectId === projectId) {
+                    if (
+                      current.projectId !== thread.projectId ||
+                      current.worktreePath !== thread.worktreePath
+                    )
+                      return "retry" as const;
                     yield* commitMove(current, projectId, null, "fail");
                   }
                   yield* Effect.logWarning("Could not apply a pending project move", {
@@ -267,6 +273,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+          if (result === "retry") continue;
           return;
         }
         yield* events.stream({ threadId, afterSequence }).pipe(

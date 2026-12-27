@@ -20753,8 +20753,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
     }
 
+    if (command.type === "thread.workspace.move" && command.afterTurn !== undefined) {
+      // The move and its scheduled tasks have committed. Subscribers still need the new project.
+      yield* startNextQueuedRun(command.threadId, { latestRunEnded: true }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Failed to start the queue after a workspace move", {
+                threadId: command.threadId,
+                cause,
+              }),
+        ),
+      );
+    }
     if (
-      (command.type === "thread.workspace.move" && command.afterTurn !== undefined) ||
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
         command.expected === "pending" &&
