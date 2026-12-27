@@ -166,8 +166,11 @@ const FRENCH_KEYS: DeviceKeyboardKeys = {
 describe("iOS key protocol", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  let lastPid = 0;
   const connectKeyboard = async (initialKeys: DeviceKeyboardKeys | null) => {
     let keys = initialKeys;
+    const pid = (lastPid += 1);
+    let foregroundPid = pid;
     const packets: Uint8Array[] = [];
     let opened!: (socket: Socket) => void;
     const connected = new Promise<Socket>((resolve) => {
@@ -192,6 +195,8 @@ describe("iOS key protocol", () => {
       answerLayout = resolve;
     });
     vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/helper/keypad-device/foreground"))
+        return Response.json({ pid: foregroundPid });
       if (!url.startsWith("https://device.test/keyboard-layout?device=keypad-device"))
         return new Response("frame");
       await layoutAsked;
@@ -255,6 +260,7 @@ describe("iOS key protocol", () => {
     };
     const readPackets = () =>
       packets.map((packet) => {
+        if (packet[0] === 0x03) return "touch";
         expect(packet[0]).toBe(0x06);
         const { type, usage } = JSON.parse(new TextDecoder().decode(packet.subarray(1)));
         return `${type === "down" ? "+" : "-"}${usage.toString(16)}`;
@@ -263,15 +269,24 @@ describe("iOS key protocol", () => {
       ...key("down", code, character, held),
       ...key("up", code, character, held),
     ];
-    expect(tap("Enter", "Enter")).toEqual([]);
     client.sendTouch("begin", 0, 0);
-    expect(packets).toHaveLength(1);
+    expect(readPackets()).toEqual(["touch"]);
+    expect(tap("Enter", "Enter")).toEqual([]);
+    client.sendTouch("end", 0, 0);
+    expect(readPackets()).toEqual([]);
     answerLayout();
-    await vi.waitFor(() => expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]));
+    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28", "touch"]));
+    // The touch could have opened another app.
+    expect(tap("Enter", "Enter")).toEqual([]);
+    await vi.waitFor(() => expect(readPackets()).toEqual(["+28", "-28"]));
+    const openApp = (app: number) => {
+      foregroundPid = app;
+      client.sendTouch("begin", 0, 0);
+    };
     const setKeys = (changed: DeviceKeyboardKeys) => {
       keys = changed;
     };
-    return { client, key, tap, readPackets, setInputAvailable, setKeys };
+    return { client, key, tap, readPackets, setInputAvailable, openApp, setKeys, pid };
   };
 
   it("sends the keypad and named keys by position", async () => {
@@ -370,7 +385,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the keys of the simulator's own layout", async () => {
-    const { client, key, tap, readPackets, setKeys } = await connectKeyboard(FRENCH_KEYS);
+    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
     try {
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
@@ -408,10 +423,42 @@ describe("iOS key protocol", () => {
       key("down", "AltLeft", "Alt", ["Alt"]);
       expect(key("down", "KeyA", "a", ["Alt"])).toEqual(["-e2", "+14"]);
       expect(key("up", "AltLeft", "Alt")).toEqual(["-14"]);
+    } finally {
+      client.stop();
+    }
+  });
 
+  it("types on the layout each app got its first key with", async () => {
+    const { client, key, tap, readPackets, openApp, setKeys, pid } =
+      await connectKeyboard(FRENCH_KEYS);
+    const newApp = (lastPid += 1);
+    const newerApp = (lastPid += 1);
+    const expectTyped = async (packets: ReadonlyArray<string>) => {
+      expect(readPackets()).toEqual([]);
+      await vi.waitFor(() => expect(readPackets()).toEqual(packets));
+    };
+    try {
       setKeys(US_KEYS);
-      client.sendTouch("begin", 0, 0);
-      await vi.waitFor(() => expect(tap("KeyA", "a")).toEqual(["+4", "-4"]));
+      openApp(pid);
+      tap("KeyA", "a");
+      await expectTyped(["+14", "-14"]);
+      openApp(newApp);
+      tap("KeyA", "a");
+      await expectTyped(["+4", "-4"]);
+
+      setKeys(FRENCH_KEYS);
+      openApp(newApp);
+      tap("KeyA", "a");
+      await expectTyped(["+4", "-4"]);
+
+      // iOS saves a keyboard picked just before the first key only once it gets a character.
+      setKeys(US_KEYS);
+      openApp(newerApp);
+      key("down", "ShiftLeft", "Shift", ["Shift"]);
+      await expectTyped(["+e1"]);
+      setKeys(FRENCH_KEYS);
+      expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
+      await vi.waitFor(() => expect(tap("KeyA", "A", ["Shift"])).toEqual(["+14", "-14"]));
     } finally {
       client.stop();
     }
@@ -806,7 +853,6 @@ describe("WebRTC device streams", () => {
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "https://test/api/device-hub/keyboard-layout?device=session-1&hostId=eas",
       // The input socket primes serve-sim's capture with one aborted MJPEG request.
       mjpegUrl,
       `${serveSim}/api?device=session-1&hostId=eas`,

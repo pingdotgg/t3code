@@ -61,6 +61,7 @@ const controlReplySchema = Schema.Struct({
 });
 const decodeScreenConfig = Schema.decodeUnknownOption(screenConfigSchema);
 const decodeKeyboardLayout = Schema.decodeUnknownOption(DeviceKeyboardLayout);
+const decodeForegroundApp = Schema.decodeUnknownOption(Schema.Struct({ pid: Schema.Int }));
 const decodeControlReply = Schema.decodeUnknownOption(controlReplySchema);
 const iceServerSchema = Schema.Struct({
   urls: Schema.Union([Schema.String, Schema.Array(Schema.String)]),
@@ -421,6 +422,10 @@ const IOS_ORIENTATIONS: ReadonlyArray<DeviceScreenSize["orientation"]> = [
   "landscape_right",
 ];
 
+// iOS fixes an app's layout at its first hardware key, until the app restarts, and does not report
+// it. Kept outside the client, so an app is still known after the panel closes and opens.
+const iosAppLayouts = new Map<string, KeyboardLayout | null>();
+
 export function createDeviceStreamClient(
   target: DeviceStreamTarget,
   output: HTMLCanvasElement | DeviceFrameSink,
@@ -450,11 +455,15 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
-  // Undefined until the simulator answers. Keys are dropped then, because they could type other
-  // characters. Null when it does not know its layout, so keys go by position.
+  // Undefined until the first key asks for it. Null when it is not known, so keys go by position.
   let iosKeyboardLayout: KeyboardLayout | null | undefined;
-  let iosLayoutRequest: AbortController | null = null;
-  let iosLayoutMayHaveChanged = false;
+  let iosApp: string | null = null;
+  let iosAppMayHaveChanged = platform === "ios";
+  let unconfirmedIosApp: string | null = null;
+  let iosKeyboardRequest: AbortController | null = null;
+  // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
+  // does not end up in a field the user taps next.
+  const waitingInput: Array<{ run: () => void; types: boolean }> = [];
   let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
   let deadKeyBefore: KeyboardEvent | null = null;
@@ -1203,42 +1212,73 @@ export function createDeviceStreamClient(
     for (const panel of panelClients) panel.start();
   };
 
-  const readIosKeyboardLayout = async () => {
-    iosLayoutRequest?.abort();
-    const request = new AbortController();
-    iosLayoutRequest = request;
-    iosLayoutMayHaveChanged = false;
-    const isFirstRead = iosKeyboardLayout === undefined;
+  const fetchJson = async (url: string, signal: AbortSignal): Promise<unknown> => {
     try {
-      const response = await fetch(
-        withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
-        {
-          credentials: access.credentials ? "include" : "same-origin",
-          // The first keys wait for this, so a stuck host must not hold them back for long.
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
-        },
-      );
-      const read = decodeKeyboardLayout(await response.json());
-      if (iosLayoutRequest !== request || Option.isNone(read)) return;
-      iosKeyboardLayout = read.value && createKeyboardLayout(read.value);
+      const response = await fetch(url, {
+        credentials: access.credentials ? "include" : "same-origin",
+        signal,
+      });
+      return await response.json();
     } catch {
-    } finally {
-      if (iosLayoutRequest === request) {
-        iosLayoutRequest = null;
-        if (isFirstRead) {
-          iosKeyboardLayout ??= null;
-          if (inputOpen()) iosKeyboard.reopen();
-        }
+      return undefined;
+    }
+  };
+
+  const readIosKeyboardLayout = async (cancel?: AbortSignal) => {
+    const url = withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access);
+    // Typing waits for this, so a stuck host must not hold it back for long.
+    const timeout = AbortSignal.timeout(10_000);
+    const read = decodeKeyboardLayout(
+      await fetchJson(url, cancel ? AbortSignal.any([cancel, timeout]) : timeout),
+    );
+    return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
+  };
+
+  const findIosKeyboardLayout = async () => {
+    const request = new AbortController();
+    iosKeyboardRequest = request;
+    iosAppMayHaveChanged = false;
+    const foreground = decodeForegroundApp(
+      await fetchJson(
+        httpUrl(`/helper/${device}/foreground`),
+        AbortSignal.any([request.signal, AbortSignal.timeout(2_000)]),
+      ),
+    );
+    if (request.signal.aborted) return;
+    iosApp = Option.isSome(foreground) ? `${deviceId} ${foreground.value.pid}` : null;
+    unconfirmedIosApp = null;
+    let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
+    if (layout === undefined) {
+      layout = await readIosKeyboardLayout(request.signal);
+      if (request.signal.aborted) return;
+      if (iosApp !== null && layout !== undefined) {
+        iosAppLayouts.set(iosApp, layout);
+        unconfirmedIosApp = iosApp;
       }
     }
+    iosKeyboardLayout = layout === undefined ? (iosKeyboardLayout ?? null) : layout;
+    iosKeyboardRequest = null;
+    runWaitingInput();
+  };
+
+  // iOS saves a newly picked keyboard after 2 seconds, or as soon as it gets a character. So the
+  // setting read before an app's first key can be old, and is right after its first character.
+  const confirmIosKeyboardLayout = async () => {
+    const app = unconfirmedIosApp;
+    if (app === null) return;
+    unconfirmedIosApp = null;
+    const layout = await readIosKeyboardLayout();
+    if (layout === undefined) return;
+    iosAppLayouts.set(app, layout);
+    if (iosApp === app) iosKeyboardLayout = layout;
   };
 
   const connectIosInput = async () => {
     if (stopped) return;
     const session = generation;
     if (platform === "ios") {
-      iosKeyboardLayout = undefined;
-      void readIosKeyboardLayout();
+      dropWaitingInput();
+      iosAppMayHaveChanged = true;
     }
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
@@ -1473,8 +1513,7 @@ export function createDeviceStreamClient(
     retryTimers.clear();
     primeController?.abort();
     primeController = null;
-    iosLayoutRequest?.abort();
-    iosLayoutRequest = null;
+    dropWaitingInput();
     controller?.abort();
     controller = null;
     closePeer();
@@ -1489,13 +1528,41 @@ export function createDeviceStreamClient(
     (!avcc || (iosInputAdmitted && !iosInputUnavailable)) &&
     socket?.readyState === WebSocket.OPEN;
 
-  const send = (payload: Uint8Array<ArrayBuffer> | string) => {
-    if (inputOpen()) socket?.send(payload);
+  const runWaitingInput = () => {
+    while (iosKeyboardRequest === null) {
+      const [next] = waitingInput;
+      if (!next) return;
+      if (next.types && iosAppMayHaveChanged && inputOpen()) {
+        void findIosKeyboardLayout();
+        return;
+      }
+      waitingInput.shift();
+      next.run();
+    }
+  };
+  const runInOrder = (run: () => void, types = false) => {
+    waitingInput.push({ run, types });
+    runWaitingInput();
+  };
+  /** Runs while input is closed, so this sends nothing and only tracks which keys are held. */
+  const dropWaitingInput = () => {
+    iosKeyboardRequest?.abort();
+    iosKeyboardRequest = null;
+    for (const { run } of waitingInput.splice(0)) run();
   };
 
+  const sendNow = (payload: Uint8Array<ArrayBuffer> | string) => {
+    if (inputOpen()) socket?.send(payload);
+  };
+  const send = (payload: Uint8Array<ArrayBuffer> | string) =>
+    runInOrder(() => {
+      iosAppMayHaveChanged = platform === "ios";
+      sendNow(payload);
+    });
+
   const iosKeyboard = createIosKeyboard(
-    (type, usage) => send(taggedJson(IOS_MSG_KEY, { type, usage })),
-    () => inputOpen() && (platform !== "ios" || iosKeyboardLayout !== undefined),
+    (type, usage) => sendNow(taggedJson(IOS_MSG_KEY, { type, usage })),
+    inputOpen,
   );
 
   // After a dead key, `keydown` can still name the bare letter. Only the typed text has the accent.
@@ -1519,9 +1586,7 @@ export function createDeviceStreamClient(
 
   // A Mac browser can leave the accent out of the typed text. A dead key the simulator has in the
   // same place then adds it there.
-  const tapSimulatorDeadKey = (character: string) => {
-    const event = deadKeyBefore;
-    deadKeyBefore = null;
+  const tapSimulatorDeadKey = (event: KeyboardEvent | null, character: string) => {
     if (!event || platform !== "ios" || !isMacPlatform(navigator.platform)) return;
     const usage = hidUsageForCode(event.code);
     const key = usage !== null && { usage, shift: event.shiftKey, option: event.altKey };
@@ -1537,6 +1602,9 @@ export function createDeviceStreamClient(
     }
     const usage = hidUsageForCode(event.code);
     iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
+    // Ctrl+Space picks another keyboard, but this app keeps its own.
+    if (event.code === "Space" && event.ctrlKey) unconfirmedIosApp = null;
+    else if (character.length === 1 && !isKeyChord(event)) void confirmIosKeyboardLayout();
   };
 
   const sendAndroidKey = (event: KeyboardEvent, character: string) => {
@@ -1592,7 +1660,6 @@ export function createDeviceStreamClient(
     controlDuo: duoControl.enqueue,
     sendRawTouch: (phase, x, y) => {
       if (platform !== "ios") return;
-      iosLayoutMayHaveChanged = true;
       send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }));
     },
     setDuoPanels(panels) {
@@ -1622,7 +1689,6 @@ export function createDeviceStreamClient(
     },
     sendTouch: (phase, x, y) => {
       if (avcc) {
-        iosLayoutMayHaveChanged = true;
         send(taggedJson(IOS_MSG_TOUCH, { type: phase, ...rawPoint(x, y) }));
         return;
       }
@@ -1632,29 +1698,39 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       const usage = hidUsageForCode(event.code);
       if (phase === "up") {
-        if (avcc) iosKeyboard.keyUp(event, usage);
+        if (avcc) runInOrder(() => iosKeyboard.keyUp(event, usage));
         return true;
       }
-      if (phase === "down" && platform === "ios" && !isModifierUsage(usage)) {
-        // The user can pick another keyboard with a touch or Ctrl+Space, and iOS does not report it.
-        // Waiting for the answer here would delay the first key after every touch.
-        if (iosLayoutMayHaveChanged && iosLayoutRequest === null) void readIosKeyboardLayout();
-        if (event.code === "Space" && event.ctrlKey) iosLayoutMayHaveChanged = true;
-      }
-      const sendsCharacters = !avcc || !!iosKeyboardLayout;
-      if (phase === "down" && sendsCharacters && waitsForAccent(event, usage)) return false;
       if (phase === "press") {
         if (event.code !== accentedKey?.code) return false;
-        tapSimulatorDeadKey(event.key);
+        const deadKeyEvent = deadKeyBefore;
+        deadKeyBefore = null;
+        runInOrder(() => {
+          tapSimulatorDeadKey(deadKeyEvent, event.key);
+          sendKeyDown(event, event.key);
+        }, true);
+        return true;
       }
-      sendKeyDown(event, event.key);
+      const sendsCharacters = platform === "ios" ? iosKeyboardLayout !== null : !avcc;
+      if (sendsCharacters && waitsForAccent(event, usage)) return false;
+      runInOrder(() => sendKeyDown(event, event.key), true);
       return true;
     },
     typeText: (text) => {
       if (!avcc) sendText(text);
-      else if (iosKeyboardLayout) iosKeyboard.typeText(text, iosKeyboardLayout);
+      else
+        runInOrder(() => {
+          if (!iosKeyboardLayout) return;
+          iosKeyboard.typeText(text, iosKeyboardLayout);
+          void confirmIosKeyboardLayout();
+        }, true);
     },
-    releaseKeys: iosKeyboard.releaseAll,
+    releaseKeys: () =>
+      runInOrder(() => {
+        iosKeyboard.releaseAll();
+        // The user can start another app from outside the panel.
+        iosAppMayHaveChanged = platform === "ios";
+      }),
     sendText,
     pressButton: (pressed) => {
       const now = Date.now();

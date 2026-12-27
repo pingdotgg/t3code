@@ -382,11 +382,13 @@ export function DeviceStreamView(props: {
             return;
           }
           if (IS_MAC && !event.repeat && !event.metaKey && event.key.length === 1) {
-            forgetHeldCharacter();
             const host = event.currentTarget;
+            // Another key can still be down that moved focus here.
+            const leftTextField = heldCharacter.current?.leftTextField ?? false;
+            forgetHeldCharacter();
             const held = {
               code: event.code,
-              leftTextField: false,
+              leftTextField,
               timer: window.setTimeout(() => {
                 held.leftTextField = true;
                 host.focus();
