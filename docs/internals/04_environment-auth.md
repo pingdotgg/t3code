@@ -62,8 +62,8 @@ model.
   of their access level, whatever they ask for at token exchange. `connect` is `orchestration:read`
   alone: `filesystem:read` would add every file the server's OS user can read. The host signs the
   person and level back to the cloud, which refuses the credential otherwise, because a host from
-  before these sessions would have issued the owner's access. The first stage ships only the
-  contracts. Until a host enforces them, a grantee still signs in with the owner's access. See
+  before these sessions would have issued the owner's access. When a grant ends, the cloud's signed
+  `revoke-actor` request ends that person's sessions here, open sockets included. See
   [TRD.md](../../TRD.md).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
   PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client

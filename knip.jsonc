@@ -206,15 +206,10 @@
         "src/cloudLink.ts": ["exports"],
         "src/relay/cloudAccountService.ts": ["exports"],
         "src/relay/managedRelayState.ts": ["exports"],
-        // Temporary: remove both once the Phase 3 clients use them.
-        "src/state/cabricodeSharedThreads.ts": ["exports"],
-        "src/state/cabricodeThreadAuthors.ts": ["exports"],
       },
     },
     "packages/contracts": {
       "includeEntryExports": true,
-      // Temporary: remove once cloud and server sign and verify the revoke proof.
-      "ignoreIssues": { "src/cabricodeEnvironment.ts": ["exports"] },
     },
     "packages/issue-tracker-cabricode": {
       "includeEntryExports": true,

@@ -91,7 +91,7 @@ CabriCode simplifies the deployment into **two runtime planes**:
 - **Phase 0:** Fork baseline (`ElCabrii/CabriCode` public fork of `pingdotgg/t3code`), branding/trademark scrub, Docker Compose + Postgres + `apps/cloud` (Better Auth + compatible Relay API + `cabricode_tunnel` over wildcard subdomains), Better Auth adapters for web, desktop, CLI, `apps/mobile`, and `apps/mobile-nitro`, two machines connected behind NAT.
 - **Phase 1:** Org-scoped native Issue Tracker API in `apps/cloud`, `packages/issue-tracker-cabricode` driver (including MCP tools & cross-machine `(canonicalRepoKey, environmentId, threadId)` links), auto-connect for linked environments.
 - **Phase 2:** Organization/RBAC policy enforcement across environments and issues + standalone `apps/admin` dashboard + audit log viewer.
-- **Phase 3:** Opt-in shared conversation snapshots (`cabricode_shared_thread_snapshots`), and multi-user environment sharing with per-message `userId` attribution and scope ceilings per access level. It lands in stages: contracts, migration and shared builders first, during which the new cloud routes answer `404` and the new host route `403`; then the cloud and host services; then the clients.
+- **Phase 3:** Opt-in shared conversation snapshots (`cabricode_shared_thread_snapshots`), and multi-user environment sharing with per-message `userId` attribution and scope ceilings per access level. Implemented.
 
 ### Upstream runtime fetches
 
@@ -179,7 +179,7 @@ A snapshot is a cleaned copy a person chose to publish. Clients build it with `b
 
 ### 6. Cloud to host, and attribution (`packages/contracts/src/cabricodeEnvironment.ts`, Phase 3)
 
-- `POST /api/cabricode/cloud/revoke-actor` on `apps/server`: ends the sessions and unredeemed pairing links of one grantee, or of every grantee when the proof names nobody. Its only authorization is a proof signed by the pinned mint key (`typ: cabricode-cloud-revoke+jwt`, `scope: ["environment:revoke-actor"]`). It never touches the owner's sessions.
+- `POST /api/cabricode/cloud/revoke-actor` on `apps/server`: ends the sessions and unredeemed pairing links of the account the proof names, or of every grantee when it names nobody. Its only authorization is a proof signed by the pinned mint key (`typ: cabricode-cloud-revoke+jwt`, `scope: ["environment:revoke-actor"]`). Naming the link's owner ends the owner's `cloud-connect` sessions; a proof that names nobody never does. Devices paired without the cloud are never touched. The cloud today names grantees only.
 - `cabricode.subscribeThreadAuthors` (WebSocket RPC, `orchestration:read`): a snapshot of who sent each message of a thread, then one event per new message. Offered only where the environment has the `cabricodeThreadAuthors` capability.
 
 ## Data model
@@ -216,11 +216,21 @@ Every org-owned root table carries `org_id` from day 1. Instance-wide or pre-org
 - An org's `admin` cannot grant access to a machine whose owner is an org `owner`, and nobody can grant themselves access to someone else's machine, by name or through their own role. A grant signs its holder in as the link's owner, so either would hand out more authority than the grantor has.
 - Grants end in the same transaction as the link they were given on: when the machine is unlinked, taken over, or moved to another org, and when its owner is removed from the org. Linking it again starts without any.
 - The host knows one cloud identity: the link owner's. It rejects a relay proof whose `sub` is anyone else, so `sub` stays the link owner's id for grantees too; from Phase 3 the proof names them in `actorUserId`. The cloud records the person who really connected (`actorUserId`) and their `accessLevel` in `cabricode_audit_logs`.
-- Two limits follow until the host side of Phase 3 ships. The host gives every connected client the same access whatever the `accessLevel`, so a grant of any level means trusting that person with the machine. Revoking a grant refuses new connections at once, but does not end a session the host already issued, which can last up to 1 hour; unlinking the environment drops the tunnel for everyone. The Admin Dashboard says so wherever it revokes access.
+- What each `accessLevel` allows on the host, and how a revoked grant ends the sessions the host already issued, is under "Grantee sessions".
 
 ### Grantee sessions (Phase 3)
 
-- A grantee's session on the host has the subject `cabricode-actor:<userId>` and never more scopes than their access level allows. `connect` is `orchestration:read` alone. It leaves out `filesystem:read`, which reads any file the host's OS user can.
+- A grantee's session on the host has the subject `cabricode-actor:<userId>` and exactly the scopes of their access level (`GRANTEE_SCOPES` in `apps/server/src/cloud/cabricodeActors.ts`):
+
+  | Level     | Scopes                                                                                                                                                         |
+  | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `connect` | `orchestration:read`. Not `filesystem:read`, which reads any file the host's OS user can                                                                       |
+  | `operate` | `connect`, plus `orchestration:operate`, `terminal:read`, `terminal:operate`, `filesystem:read`, `filesystem:write`, `preview:operate`, `source-control:write` |
+  | `admin`   | `operate`, plus `settings:write`, `providers:manage`, `environment:maintain`, `diagnostics:read`                                                               |
+
+  No level includes an `access:*` or `relay:*` scope: with those a grantee could pair devices that outlive the grant, or change the owner's link. `operate` still means trusting that person with the machine, because turns and terminals run commands as the host's OS user.
+
+- The host accepts three shapes of mint request and rejects every other: no `actorUserId`, or the owner's own, without a level (the owner); and someone else's `actorUserId` with a level (a grantee).
 - The cloud signs the grantee and level into the mint request, and the host signs both back. The cloud refuses to hand out a credential whose response lacks them or differs, because a host from before Phase 3 ignores the request's fields and answers with an owner-level credential.
 - When a grant ends, the cloud sends the host a signed `revoke-actor`. A host that was offline would miss it, so the cloud also sends the form that covers every grantee each time the machine's tunnel attaches; whoever still has a grant connects again.
 - The proofs carry the grantee's display name and never their email address.
@@ -341,11 +351,11 @@ Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 - `2026-12-27` — Request bodies are capped at 1 MiB, and at 2 MiB for creating a shared conversation — the text of long threads fits, and nobody can fill memory or the database with one request — rejected one higher limit for every route.
 - `2026-12-27` — The mobile apps open a shared conversation in the browser, on the web app's reader page — one reader to keep safe and correct, and recipients of a link often have no app — rejected a native reader in each mobile app.
 - `2026-12-27` — `connect` grants `orchestration:read` only, without `filesystem:read` — that scope reads any file of the host's OS user, such as SSH keys — rejected treating file reads as part of watching a thread.
+- `2026-12-27` — `operate` allows working on the machine (turns, terminals, files, previews, source control) and `admin` adds its settings, providers, maintenance, and diagnostics, but neither any `access:*` or `relay:*` scope — those would let a grantee outlive the grant or change the owner's link — rejected giving `admin` everything the owner has.
 - `2026-12-27` — The host signs the grantee and access level back, and the cloud fails closed without them — an old host would otherwise hand a grantee the owner's access — rejected trusting a version number or capability flag, which the host does not sign for this credential.
 - `2026-12-27` — End a grantee's access with `POST /api/cabricode/cloud/revoke-actor`, repeated for all grantees when the tunnel attaches — the host's sessions outlive the grant and an offline host misses the first call — rejected waiting out the session's lifetime and dropping the tunnel for everyone.
 - `2026-12-27` — Attribution lives in a private `<stateDir>/cabricode-attribution.sqlite`, streamed by `cabricode.subscribeThreadAuthors` — `statev2.sqlite` and `orchestration-v2/` stay pure upstream — rejected author columns on upstream's messages and events.
 
 ## Open questions
 
-- Which scopes `operate` and `admin` allow a grantee on the host. Decide before the host enforces the ceilings: `orchestration:operate` and `terminal:operate` already run commands as the host's OS user.
 - Enterprise SAML/OIDC provider presets, before planning that phase.
