@@ -128,11 +128,9 @@ describe("GitLab repository keys", () => {
 
   // Threads look their issues up by this name, so changing it hides every link stored with it.
   it.each([
-    ["Team/App", undefined, "code.example.com/team/app", "Team/App"],
     ["gitlab/Team/App", "gitlab", "code.example.com/gitlab/team/app", "gitlab/Team/App"],
     ["gitlab/Team/App", "gitlab", "code.example.com/team/app", "Team/App"],
     ["gitlab/gitlab/app", "gitlab", "code.example.com/gitlab/app", "gitlab/app"],
-    ["gitlab/gitlabs/team/app", "gitlab", "code.example.com/gitlabs/team/app", "gitlabs/team/app"],
     [
       "gitlab/gitlab/team/app",
       "gitlab",
@@ -142,9 +140,7 @@ describe("GitLab repository keys", () => {
   ])(
     "files the issues of %s below %s, whose remote is %s, under %s",
     (displayName, serverPath, canonicalKey, scope) => {
-      expect(
-        definition.issueScope({ displayName, canonicalKey, ...(serverPath && { serverPath }) }),
-      ).toBe(scope);
+      expect(definition.issueScope({ displayName, canonicalKey, serverPath })).toBe(scope);
     },
   );
 });

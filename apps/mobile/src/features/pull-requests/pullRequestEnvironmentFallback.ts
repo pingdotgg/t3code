@@ -39,14 +39,13 @@ export function pullRequestFallbackEnvironment(
   );
   const host = target.host ?? own?.repositoryIdentity?.canonicalKey.split("/")[0];
   if (!host) return null;
-  const copy = findProjectForChangeRequest(
-    projects.filter(
-      (project) =>
-        project.environmentId !== target.environmentId &&
-        connectedEnvironmentIds.has(project.environmentId),
-    ),
-    // Any number: only the repository is matched.
-    { host, repository: target.repository.toLowerCase(), number: 0 },
+  // Any number: only the repository is matched.
+  const link = { host, repository: target.repository.toLowerCase(), number: 0 };
+  const copy = projects.find(
+    (project) =>
+      project.environmentId !== target.environmentId &&
+      connectedEnvironmentIds.has(project.environmentId) &&
+      findProjectForChangeRequest([project], link) !== undefined,
   );
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }

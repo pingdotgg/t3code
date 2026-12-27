@@ -647,10 +647,13 @@ export const make = Effect.gen(function* () {
         runCommand({ cwd: homeDirectory, host, args: ["config", "get", key, "--host", host] }).pipe(
           Effect.map(({ stdout }) => stdout.trim()),
         );
-      let path = yield* setting("subfolder");
+      // Most servers have no path and need both answers, so neither read waits for the other.
+      const [subfolder, apiHost] = yield* Effect.all([setting("subfolder"), setting("api_host")], {
+        concurrency: 2,
+      });
+      let path = subfolder;
       if (path === "") {
         // Before glab 1.87 only `api_host` could have the path. It can also name another server.
-        const apiHost = yield* setting("api_host");
         const hostname = (value: string) => hostOf(value).replace(/:\d+$/, "");
         if (hostname(apiHost) === hostname(host)) {
           path = apiHost.replace(/^(?:[a-z]+:\/\/)?[^/]*/iu, "");

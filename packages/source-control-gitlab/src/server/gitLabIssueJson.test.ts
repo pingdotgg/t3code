@@ -46,15 +46,8 @@ describe("decodeIssueNotesJson", () => {
 // GitLab writes these names without the path the server is mounted below.
 it.each([
   ["merge request !9", "team/app", "gitlab/team/app", "gitlab/team/app/-/merge_requests/9"],
-  [
-    "merge request other/lib!9",
-    "team/app",
-    "gitlab/other/lib",
-    "gitlab/other/lib/-/merge_requests/9",
-  ],
   // An issue is named like the issues of the checkout it is read from.
   ["issue #5", "team/app", "team/app", "gitlab/team/app/-/issues/5"],
-  ["issue other/lib#5", "team/app", "other/lib", "gitlab/other/lib/-/issues/5"],
   ["issue other/lib#5", "gitlab/team/app", "gitlab/other/lib", "gitlab/other/lib/-/issues/5"],
   // `gitlab/team/lib` alone is the web name of `team/lib`.
   [

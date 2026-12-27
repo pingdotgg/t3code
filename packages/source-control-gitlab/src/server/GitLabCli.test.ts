@@ -449,6 +449,6 @@ it.effect.each([
       [sent, sent],
     );
     // glab's settings are read once, not for every request.
-    assert.lengthOf(calls, row.setting === "subfolder" ? 3 : 4);
+    assert.lengthOf(calls, 4);
   }),
 );
