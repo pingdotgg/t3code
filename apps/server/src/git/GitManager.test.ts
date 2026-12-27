@@ -4024,8 +4024,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "first.txt"), "first\n");
       yield* runGit(repoDir, ["add", "first.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "First commit"]);
-      const remoteHead = (branch: string) =>
-        runGit(repoDir, ["ls-remote", "origin", `refs/heads/${branch}`]).pipe(
+      const remoteHead = (branch: string, remote = "origin") =>
+        runGit(repoDir, ["ls-remote", remote, `refs/heads/${branch}`]).pipe(
           Effect.map((result) => result.stdout.split("\t")[0]),
         );
       const localHead = () =>
@@ -4082,7 +4082,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         (yield* runGit(repoDir, ["config", "--get", `branch.${selected}.merge`], true)).exitCode,
       ).toBe(1);
 
-      // A fork PR's checkout is level with the PR's own head, so its local name stays local.
+      // The local name of a fork PR stays local, even after committing to it.
       const forkDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
       yield* runGit(repoDir, ["push", "fork", "HEAD:refs/heads/topic"]);
@@ -4108,16 +4108,36 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const fork = yield* makeManager({
           providerScenario: { prListByHeadSelector: { topic: [forkPr] } },
         });
+        const open = fork.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Fork PR",
+          body: "Body",
+        });
+        expect(yield* open).toMatchObject({ status: "opened_existing", number: 91 });
+        yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Update the fork PR"]);
+        expect(yield* open).toMatchObject({
+          status: "opened_existing",
+          number: 91,
+          headBranch: "topic",
+        });
+        expect(yield* remoteHead("topic", "fork")).toBe(yield* localHead());
         expect(
-          yield* fork.manager.createPullRequest({
-            cwd: repoDir,
-            projectId: ProjectId.make("project-1"),
-            title: "Fork PR",
-            body: "Body",
-          }),
-        ).toMatchObject({ status: "opened_existing", number: 91 });
+          (yield* runGit(repoDir, ["rev-parse", "--abbrev-ref", "@{upstream}"])).stdout.trim(),
+        ).toBe("fork/topic");
         expect(yield* remoteHead(alias)).toBe("");
       }
+      // A matching suffix on its own doesn't identify a fork PR.
+      yield* runGit(repoDir, ["checkout", "--track", "-b", "feature/topic", "fork/topic"]);
+      const feature = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
+      yield* feature.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+      });
+      expect(created(feature.providerCalls)).toMatchObject([{ headSelector: "feature/topic" }]);
+      expect(yield* remoteHead("feature/topic")).toBe(yield* localHead());
       yield* runGit(repoDir, ["remote", "remove", "fork"]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);
 
