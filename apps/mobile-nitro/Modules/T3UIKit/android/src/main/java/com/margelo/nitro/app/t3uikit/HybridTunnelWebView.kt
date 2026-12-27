@@ -137,9 +137,15 @@ private class TunnelWebViewHost(context: Context) : FrameLayout(context) {
         WebViewCompat.setProfile(wv, profile)
       }
     }
+    // Keep the themed pane visible while the tunnel connects, without recoloring unstyled pages.
+    wv.visibility = INVISIBLE
     wv.settings.javaScriptEnabled = true
     wv.settings.domStorageEnabled = true
     wv.webViewClient = object : WebViewClient() {
+      override fun onPageCommitVisible(view: WebView, url: String?) {
+        view.visibility = VISIBLE
+      }
+
       override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
         lastFailedUrl = null
         report(true)

@@ -88,6 +88,11 @@ export function credentialAccessHint(input: {
   }
 }
 
+export function missingCredentialMessage(host: string): string {
+  const variables = isGitHubDotCom(host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
+  return `No GitHub credential for ${host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${host}\`.`;
+}
+
 /** A saved token outranks GH_TOKEN and the gh login, so neither of those replaces it. */
 export function savedTokenRefusedDetail(host: string): string {
   return `GitHub refused the token saved in Settings for ${host}. Replace or remove it in ${SETTINGS}.`;
@@ -98,8 +103,7 @@ export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingEr
   { host: Schema.String },
 ) {
   override get message(): string {
-    const variables = isGitHubDotCom(this.host) ? "GH_TOKEN" : "GH_ENTERPRISE_TOKEN and GH_HOST";
-    return `No GitHub credential for ${this.host}: set ${variables}, or install the GitHub CLI and run \`gh auth login --hostname ${this.host}\`.`;
+    return missingCredentialMessage(this.host);
   }
 
   get userFacingDetail(): string {
