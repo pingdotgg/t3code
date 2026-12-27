@@ -3,6 +3,7 @@ import {
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
+  prepareFirstSupportedLocale,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
   type PreparedVoiceTranscription,
@@ -59,10 +60,10 @@ function normalizeDecibels(decibels: number): number {
 /** The first of the user's languages Apple's on-device model supports. */
 async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   const voice = getNativeVoice();
-  for (const locale of voice.preferredLocales()) {
-    let supported: string | undefined;
+  const supported = await prepareFirstSupportedLocale(voice.preferredLocales(), async (locale) => {
+    let prepared: string | undefined;
     try {
-      supported = await voice.prepareAppleSpeech(locale);
+      prepared = await voice.prepareAppleSpeech(locale);
     } catch (cause) {
       throwIfVoiceTranscriptionAborted(signal);
       throw new VoiceTranscriptionError({
@@ -72,8 +73,9 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
       });
     }
     throwIfVoiceTranscriptionAborted(signal);
-    if (supported !== undefined) return supported;
-  }
+    return prepared ?? null;
+  });
+  if (supported !== null) return supported;
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",
     ...translatableMessage(msg("Voice transcription does not support any of your languages.")),

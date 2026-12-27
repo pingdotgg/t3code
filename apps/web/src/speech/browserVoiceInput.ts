@@ -9,6 +9,7 @@ import {
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   openSpeechStream,
+  prepareFirstSupportedLocale,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
   type VoiceInputFailure,
@@ -191,28 +192,28 @@ export function createAppleSpeechVoiceInputPlatform(input: {
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     if (!appleSpeech) throw new Error("Apple Speech is not available.");
     signal.throwIfAborted();
-    const [first = navigator.language, ...rest] = new Set(
-      speechLanguage === "auto" ? system : [speechLanguage, ...system],
+    const preferred = speechLanguage === "auto" ? system : [speechLanguage, ...system];
+    // Only `prepare` knows every model a language has; the helper's list covers one of them.
+    const locale = await prepareFirstSupportedLocale(
+      new Set(preferred.length > 0 ? preferred : [navigator.language]),
+      async (language) => {
+        const prepared = await waitForAppleSpeech(appleSpeech.prepare(language), signal);
+        throwIfVoiceTranscriptionAborted(signal);
+        if (prepared.ok) return prepared.value;
+        if (prepared.code === "unsupported-locale") return null;
+        if (prepared.code === "failed") throw new Error("Apple Speech could not prepare.");
+        throw new VoiceTranscriptionError({
+          code: prepared.code,
+          ...translatableMessage(msg("Apple Speech is not available on this Mac.")),
+        });
+      },
     );
-    // Only `prepare` knows every model a language has, so ask for each language in order.
-    let prepared = await waitForAppleSpeech(appleSpeech.prepare(first), signal);
-    for (const language of rest) {
-      if (prepared.ok || prepared.code !== "unsupported-locale") break;
-      prepared = await waitForAppleSpeech(appleSpeech.prepare(language), signal);
-    }
-    throwIfVoiceTranscriptionAborted(signal);
-    if (!prepared.ok) {
-      if (prepared.code === "failed") throw new Error("Apple Speech could not prepare.");
+    if (locale === null) {
       throw new VoiceTranscriptionError({
-        code: prepared.code,
-        ...translatableMessage(
-          prepared.code === "unsupported-locale"
-            ? msg("Apple Speech does not support this language.")
-            : msg("Apple Speech is not available on this Mac."),
-        ),
+        code: "unsupported-locale",
+        ...translatableMessage(msg("Apple Speech does not support this language.")),
       });
     }
-    const locale = prepared.value;
     return {
       locale,
       transcribe: async (uri, { signal: transcriptionSignal }) => {
