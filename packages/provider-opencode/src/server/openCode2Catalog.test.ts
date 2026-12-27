@@ -9,7 +9,11 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe } from "vite-plus/test";
 
-import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import {
+  awaitOpenCode2Plugins,
+  loadOpenCode2Catalog,
+  loadOpenCode2DirectoryCatalog,
+} from "./openCode2Catalog.ts";
 import { makeOpenCode2ModelLoader, readSettledOpenCode2Catalog } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
@@ -19,6 +23,11 @@ const PROVIDERS_BODY = `{"location":{"directory":"/project"},"data":[{"id":"open
 
 const PLUGINS_ACTIVATING_BODY =
   '{"_tag":"ServiceUnavailableError","message":"Location plugins did not finish activating","service":"plugin"}';
+
+const NO_PLUGINS_BODY = '{"location":{"directory":"/project"},"data":[]}';
+// Recorded from OpenCode 2.6.7, cut to one built-in plugin.
+const PLUGINS_BODY =
+  '{"location":{"directory":"/project"},"data":[{"id":"opencode.tool.input.repair","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}]}';
 
 type Reply = string | { readonly status: number; readonly body: string };
 
@@ -122,6 +131,72 @@ describe("loadOpenCode2Catalog", () => {
       yield* TestClock.adjust("2 minutes");
 
       assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
+    }),
+  );
+});
+
+const settleProjectCatalog = (
+  bodies: Readonly<Record<string, Reply | Effect.Effect<Reply>>>,
+  hanging: ReadonlyArray<string> = [],
+) =>
+  Effect.gen(function* () {
+    const opencode = yield* OpenCode2Client.OpenCode2Client;
+    const { client } = yield* opencode.connect({
+      baseUrl: "http://127.0.0.1:4096",
+      password: "secret",
+    });
+    return yield* readSettledOpenCode2Catalog(
+      loadOpenCode2DirectoryCatalog(client, "/project"),
+      undefined,
+      awaitOpenCode2Plugins(client, "/project"),
+    );
+  }).pipe(
+    Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(layerServerReplying(bodies, hanging)))),
+  );
+
+describe("readSettledOpenCode2Catalog", () => {
+  // regression: #66526 a cold location repeats its unfiltered startup catalog for about 2 seconds
+  it.effect("waits out the startup catalog a cold location lists before its plugins activate", () =>
+    Effect.gen(function* () {
+      const activatedAt = (yield* Clock.currentTimeMillis) + 2_000;
+      const once = (cold: string, active: string) =>
+        Effect.map(Clock.currentTimeMillis, (now) => (now < activatedAt ? cold : active));
+      const activeModels = JSON.stringify({
+        location: { directory: "/project" },
+        data: [JSON.parse(MODELS_BODY).data[1]],
+      });
+      const fiber = yield* Effect.forkChild(
+        settleProjectCatalog({
+          "/api/model": once(MODELS_BODY, activeModels),
+          "/api/provider": PROVIDERS_BODY,
+          "/api/plugin": once(NO_PLUGINS_BODY, PLUGINS_BODY),
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      assert.deepStrictEqual(
+        Option.getOrThrow(yield* Fiber.join(fiber)).map((model) => model.providerID),
+        ["opencode"],
+      );
+    }),
+  );
+
+  it.effect("settles inside its budget when the plugin list and each read are slow", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        settleProjectCatalog(
+          {
+            "/api/model": MODELS_BODY,
+            "/api/provider": PROVIDERS_BODY,
+            "/api/plugin": Effect.as(Effect.sleep("3900 millis"), PLUGINS_BODY),
+          },
+          // Each read then lasts the default model's 1 second timeout.
+          ["/api/model/default"],
+        ),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(fiber)).length, 2);
     }),
   );
 });

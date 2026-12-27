@@ -317,6 +317,10 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
           case "/api/model/default":
             return afterScan('{"location":{"directory":"/work"}}');
+          case "/api/plugin":
+            return afterScan(
+              '{"location":{"directory":"/work"},"data":[{"id":"opencode.tool.input.repair","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}]}',
+            );
           case "/api/command":
             return json(OPENCODE_2_WORKSPACE_RESPONSES["/api/command"].body);
           case "/api/skill":

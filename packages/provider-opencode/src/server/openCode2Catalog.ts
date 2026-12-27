@@ -1,5 +1,6 @@
 import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { openCodePrice, type OpenCode2Model } from "./status.ts";
@@ -21,6 +22,18 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
     Effect.map((result) => result.data),
     Effect.timeout(DEFAULT_MODEL_TIMEOUT),
     Effect.orElseSucceed(() => undefined),
+  );
+
+/**
+ * A cold location lists no plugins while it serves its unfiltered startup catalog, and at least
+ * its built-in ones afterwards. A server that cannot list them is not held back.
+ */
+export const awaitOpenCode2Plugins = (client: OpenCodeClient, directory: string | undefined) =>
+  client.plugin.list(locationOf(directory)).pipe(
+    Effect.map((list) => list.data.length > 0),
+    Effect.orElseSucceed(() => true),
+    Effect.repeat({ until: (active) => active, schedule: Schedule.spaced("250 millis") }),
+    Effect.asVoid,
   );
 
 const readCatalog = <E>(

@@ -574,23 +574,31 @@ const isActivatingPlugins = (error: unknown): boolean =>
       error._tag === "ServiceUnavailableError" &&
       error.service === "plugin";
 
-/** A cold server can list a partial catalog; two agreeing reads reduce that startup race. */
+/**
+ * A cold server can list a partial catalog; two agreeing reads reduce that startup race. A cold
+ * location also repeats one unfiltered startup catalog until its plugins activate, so the reads
+ * compared last start after `activated`, which runs beside the first read and its spacing.
+ */
 const settleOpenCode2Catalog = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
+  activated: Effect.Effect<void>,
   first?: ReadonlyArray<OpenCode2Model>,
 ) =>
   Effect.suspend(() => {
-    let previous = first && first.length > 0 ? catalogFingerprint(first) : undefined;
-    return (first ? Effect.delay(list, "250 millis") : list).pipe(
-      Effect.repeat({
-        until: (models) => {
-          const fingerprint = models.length > 0 ? catalogFingerprint(models) : undefined;
-          const settled = fingerprint !== undefined && fingerprint === previous;
-          previous = fingerprint;
-          return settled;
-        },
-        schedule: Schedule.spaced("250 millis"),
-      }),
+    let previous: string | undefined;
+    const settled = (models: ReadonlyArray<OpenCode2Model>) => {
+      const fingerprint = models.length > 0 ? catalogFingerprint(models) : undefined;
+      const agreed = fingerprint !== undefined && fingerprint === previous;
+      previous = fingerprint;
+      return agreed;
+    };
+    return (first ? Effect.succeed(first) : list).pipe(
+      Effect.tap((models) => Effect.sync(() => settled(models))),
+      Effect.andThen(Effect.sleep("250 millis")),
+      (spaced) => Effect.all([spaced, activated], { concurrency: "unbounded", discard: true }),
+      Effect.andThen(
+        list.pipe(Effect.repeat({ until: settled, schedule: Schedule.spaced("250 millis") })),
+      ),
     );
   });
 
@@ -599,6 +607,7 @@ const OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS = 5_000;
 export const makeOpenCode2ModelLoader = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
   environment?: NodeJS.ProcessEnv,
+  activated: Effect.Effect<void> = Effect.void,
 ) =>
   Effect.sync(() => {
     let lastLoaded: ReadonlyArray<OpenCode2Model> = [];
@@ -619,7 +628,7 @@ export const makeOpenCode2ModelLoader = <E>(
         Effect.flatMap((first) =>
           Option.isNone(first)
             ? Effect.succeedNone
-            : settleOpenCode2Catalog(tracked, first.value).pipe(
+            : settleOpenCode2Catalog(tracked, activated, first.value).pipe(
                 Effect.timeoutOption(
                   resolveProviderProbeTimeoutMs(
                     "opencode",
@@ -646,8 +655,9 @@ export const makeOpenCode2ModelLoader = <E>(
 export const readSettledOpenCode2Catalog = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
   environment?: NodeJS.ProcessEnv,
+  activated: Effect.Effect<void> = Effect.void,
 ) =>
-  settleOpenCode2Catalog(list).pipe(
+  settleOpenCode2Catalog(list, activated).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("opencode", OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS, environment),
     ),
@@ -678,8 +688,10 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
   let following:
     | {
         readonly server: string;
-        machine: WatchedCatalog | undefined;
+        machine: (WatchedCatalog & { readonly activated: Effect.Effect<void> }) | undefined;
         readonly directories: Map<string, WatchedCatalog>;
+        /** Locations whose plugins this server has activated; they stay active while it runs. */
+        readonly activated: Set<string>;
       }
     | undefined;
   const reread = (
@@ -709,23 +721,47 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     /** Directories whose catalog no longer matches the one their scan was given. */
     rescans: Stream.fromQueue(rescans),
     /**
+     * Runs `check` only until it first passes for a location of the followed server, so a
+     * location known to be active costs its later reads nothing.
+     */
+    activated: (server: string, directory: string | undefined, check: Effect.Effect<void>) =>
+      Effect.suspend(() => {
+        const location = directory ?? "";
+        return following?.server === server && following.activated.has(location)
+          ? Effect.void
+          : check.pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (following?.server === server) following.activated.add(location);
+                }),
+              ),
+            );
+      }),
+    /**
      * Call beside each catalog read. `read` must not borrow the server. A `directory` read
      * reports the catalog its scan settled on, if any, and is rescanned once that changes.
+     * `activated` gates the machine catalog a new server is settled on.
      */
     follow: <E, SE>(
       server: string,
       subscribe: Effect.Effect<Stream.Stream<{ readonly type: string }, SE>, E, Scope.Scope>,
       read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>,
       directory?: { readonly cwd: string; readonly settled?: ReadonlyArray<OpenCode2Model> },
+      activated: Effect.Effect<void> = Effect.void,
     ) =>
       Effect.suspend(() => {
         const started = following?.server !== server;
         const watching = started
-          ? { server, machine: undefined, directories: new Map<string, WatchedCatalog>() }
+          ? {
+              server,
+              machine: undefined,
+              directories: new Map<string, WatchedCatalog>(),
+              activated: new Set<string>(),
+            }
           : following!;
         following = watching;
         if (directory === undefined) {
-          watching.machine = { read, previous: watching.machine?.previous };
+          watching.machine = { read, activated, previous: watching.machine?.previous };
         } else {
           const { cwd, settled } = directory;
           const previous = settled?.length
@@ -762,7 +798,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             : reread(
                 machine,
                 (catalog) => SubscriptionRef.set(latest, catalog),
-                readSettledOpenCode2Catalog(machine.read, environment).pipe(
+                readSettledOpenCode2Catalog(machine.read, environment, machine.activated).pipe(
                   Effect.map(Option.getOrElse((): ReadonlyArray<OpenCode2Model> => [])),
                 ),
               );
