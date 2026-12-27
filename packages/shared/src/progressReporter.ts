@@ -341,13 +341,16 @@ export function aggregateProgressResources(
 
 export function summarizeProgress(rows: readonly ProgressLaneSnapshot[], weighted = true) {
   const useTotals = weighted && rows.every((row) => (row.total ?? 0) > 0);
+  const allComplete = rows.length > 0 && rows.every((row) => row.state === "completed");
   let sum = 0;
   let weights = 0;
+  let hasDeterminate = false;
   let etaSeconds: number | null = null;
   const active = rows.filter((row) => row.state !== "completed");
   for (const row of rows) {
     const percent = row.state === "completed" ? 100 : row.percent;
     if (percent == null) continue;
+    hasDeterminate = true;
     const weight = useTotals ? row.total! : 1;
     sum += percent * weight;
     weights += weight;
@@ -355,32 +358,43 @@ export function summarizeProgress(rows: readonly ProgressLaneSnapshot[], weighte
   for (const row of active) {
     if (row.etaSeconds != null) etaSeconds = Math.max(etaSeconds ?? 0, row.etaSeconds);
   }
+  const rawPercent = hasDeterminate && weights > 0 ? clampPercent(sum / weights) : null;
+  const percent = allComplete ? 100 : rawPercent == null ? null : Math.min(99.9, rawPercent);
   return {
-    percent: weights ? clampPercent(sum / weights) : null,
+    percent,
     etaSeconds,
     resources: aggregateProgressResources(active.map((row) => row.resources)),
   };
 }
 
 export function isProgressComplete(task: ProgressTaskSnapshot) {
-  return (
-    task.state === "completed" ||
-    (task.lanes.length > 0 && task.lanes.every((lane) => lane.state === "completed"))
-  );
+  if (task.lanes.length > 0) {
+    return task.lanes.every((lane) => lane.state === "completed");
+  }
+  return task.state === "completed";
 }
 
 export function rollupProgressTask(task: ProgressTaskSnapshot): ProgressTaskSnapshot {
   if (!task.lanes.length) return task;
   const summary = summarizeProgress(task.lanes);
   const done = isProgressComplete(task);
-  const percent = done ? 100 : (task.percent ?? summary.percent);
+  const hasError = task.lanes.some((lane) => lane.state === "error");
+  const allPausedOrDone =
+    !done && task.lanes.every((lane) => lane.state === "paused" || lane.state === "completed");
+  const explicitPercent = task.percent == null ? null : done ? 100 : Math.min(99.9, task.percent);
+  const percent = done ? 100 : (explicitPercent ?? summary.percent);
+  const state: ProgressTaskSnapshot["state"] = done
+    ? "completed"
+    : hasError || task.state === "error"
+      ? "error"
+      : allPausedOrDone || task.state === "paused"
+        ? "paused"
+        : percent !== null
+          ? "normal"
+          : "indeterminate";
   return {
     ...task,
-    state: done
-      ? "completed"
-      : task.state === "indeterminate" && percent !== null
-        ? "normal"
-        : task.state,
+    state,
     percent,
     etaSeconds: done ? 0 : (task.etaSeconds ?? summary.etaSeconds),
     resources: task.resources ?? summary.resources,

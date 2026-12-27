@@ -207,6 +207,11 @@ describe("t3 pair", () => {
         ready: false,
         reason: "tailscale-off",
       });
+      expect(yield* check({ ...connected, BackendState: "NeedsLogin" })).toMatchObject({
+        ready: false,
+        reason: "tailscale-off",
+        tailscaleRunning: false,
+      });
       expect(yield* check({ BackendState: "Running" })).toMatchObject({
         ready: false,
         reason: "magicdns-missing",

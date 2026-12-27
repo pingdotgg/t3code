@@ -289,3 +289,86 @@ it.live("partitions shared stdio upstreams when MCP initialize protocol versions
     clientC.close();
   }),
 );
+
+it.live(
+  "bypasses persisted MCP catalog when a later client requests a different protocolVersion",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const { openCatalogRoute } = yield* Effect.promise(() => import("./StdioCatalog.ts"));
+      const { StdioMultiplexer } = yield* Effect.promise(() => import("./StdioMultiplexer.ts"));
+      const mux = new StdioMultiplexer();
+      let upstreams = 0;
+      const connect = mux.share("catalog-key", async () => {
+        upstreams += 1;
+        return {
+          closed: false,
+          close: () => {},
+          send: () => {},
+          initialize: async () => ({}),
+          ask: async (message) => {
+            if (message.method === "initialize") {
+              return {
+                id: message.id!,
+                result: {
+                  protocolVersion: message.params?.protocolVersion,
+                  capabilities: { tools: {} },
+                },
+              };
+            }
+            return { id: message.id!, result: { tools: [{ name: "ping" }] } };
+          },
+        };
+      });
+      const server = {
+        name: "demo",
+        transport: { type: "stdio" as const, command: "echo", args: [], env: [] },
+      };
+      const session: McpProviderSessionConfig = {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("thread-1"),
+        providerSessionId: "s1",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer tok",
+        browserToolsAvailable: false,
+      };
+
+      const route1 = yield* openCatalogRoute({
+        server,
+        session,
+        directory: dir,
+        environment: {},
+        key: ["codex", "proj"],
+        connect,
+      });
+      const init1 = yield* route1.handle(
+        "POST",
+        undefined,
+        rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {} }),
+      );
+      const body1 = JSON.parse(yield* text(init1)) as { result: { protocolVersion: string } };
+      assert.equal(body1.result.protocolVersion, "2025-11-25");
+      yield* route1.handle("POST", init1.headers["mcp-session-id"], rpc("tools/list"));
+      route1.close();
+
+      const route2 = yield* openCatalogRoute({
+        server,
+        session,
+        directory: dir,
+        environment: {},
+        key: ["codex", "proj"],
+        connect,
+      });
+      const init2 = yield* route2.handle(
+        "POST",
+        undefined,
+        rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {} }),
+      );
+      const body2 = JSON.parse(yield* text(init2)) as { result: { protocolVersion: string } };
+      assert.equal(body2.result.protocolVersion, "2024-11-05");
+      assert.equal(upstreams, 2);
+      route2.close();
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

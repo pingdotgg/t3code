@@ -155,3 +155,60 @@ it.effect("uses fresh reports before falling back to cached Linux process sample
     assert.isAtLeast(second?.peakMemoryBytes ?? 0, first?.memoryBytes ?? 0);
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect(
+  "keeps unfinished lanes active, resets reused build ids, and propagates lane errors",
+  () =>
+    Effect.gen(function* () {
+      const svc = yield* ProgressReporterService.ProgressReporterService;
+
+      // 1. 9,999 / 10,000 must NOT round up to completed 100%
+      const almostDone = yield* svc.reportHttp({
+        id: "build-edge",
+        label: "Edge Build",
+        laneId: "compile",
+        laneLabel: "Compile",
+        current: 9_999,
+        total: 10_000,
+      });
+      assert.strictEqual(almostDone.state, "normal");
+      assert.strictEqual(almostDone.percent, 99.9);
+      assert.strictEqual(almostDone.lanes[0]?.state, "normal");
+      assert.strictEqual(almostDone.lanes[0]?.percent, 99.9);
+
+      // 2. Reusing a completed build ID with a newly active lane at 18% must become active again
+      yield* svc.reportHttp({
+        id: "build-reuse",
+        label: "Reuse Build",
+        percent: 100,
+        state: "completed",
+      });
+      const restarted = yield* svc.reportHttp({
+        id: "build-reuse",
+        label: "Reuse Build",
+        laneId: "package",
+        laneLabel: "Package",
+        percent: 18,
+      });
+      assert.strictEqual(restarted.state, "normal");
+      assert.strictEqual(restarted.percent, 18);
+
+      // 3. One completed lane + one failed lane without percentage must report error and <100%
+      yield* svc.reportHttp({
+        id: "build-err",
+        label: "Err Build",
+        laneId: "ok",
+        laneLabel: "OK",
+        state: "completed",
+      });
+      const failed = yield* svc.reportHttp({
+        id: "build-err",
+        label: "Err Build",
+        laneId: "broken",
+        laneLabel: "Broken",
+        state: "error",
+      });
+      assert.strictEqual(failed.state, "error");
+      assert.isBelow(failed.percent ?? 0, 100);
+    }).pipe(Effect.provide(testLayer)),
+);

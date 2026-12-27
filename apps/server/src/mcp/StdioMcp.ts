@@ -43,10 +43,43 @@ export const Catalog = Schema.Struct({
   handshake: Schema.StructWithRest(Schema.Struct({ capabilities: fields }), [fields]),
   stateless: Schema.Boolean,
   pages: Schema.Record(Schema.String, fields),
+  requestFingerprint: Schema.optionalKey(Schema.String),
 });
 const parseCatalog = Schema.decodeUnknownOption(Catalog);
 type Catalog = typeof Catalog.Type;
 const pageKey = (message: Message) => JSON.stringify([message.method, message.params?.cursor]);
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (Predicate.isReadonlyObject(value)) {
+    const keys = Object.keys(value).toSorted();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function handshakeRequestFingerprint(message: Message): string {
+  const params = Predicate.isReadonlyObject(message.params) ? message.params : {};
+  return canonicalJson({
+    protocolVersion: params.protocolVersion ?? null,
+    capabilities: params.capabilities ?? null,
+  });
+}
+
+function catalogMatchesHandshake(catalog: Catalog, message: Message): boolean {
+  if (message.method !== "initialize") return true;
+  if (catalog.requestFingerprint !== undefined) {
+    return catalog.requestFingerprint === handshakeRequestFingerprint(message);
+  }
+  const requested = message.params?.protocolVersion;
+  const cached = catalog.handshake.protocolVersion;
+  if (typeof requested === "string" && typeof cached === "string") {
+    return requested === cached;
+  }
+  return requested === undefined;
+}
 
 export function connectStdio(
   child: ReturnType<LaunchedChild.Spawn | typeof SpawnWorker.spawnPiped>,
@@ -216,7 +249,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
   let disposed = false;
   let latest = initial;
   const open = Effect.gen(function* () {
-    const catalog = latest;
+    let catalog = latest;
     const session = nextSession();
     const events = yield* Queue.dropping<Uint8Array, Cause.Done>(256);
     const notices = new Map<string, Uint8Array>();
@@ -257,7 +290,16 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
     const snapshot = Effect.gen(function* () {
       if (closed || pending.size || !learning) return;
-      const value = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
+      const requestFingerprint =
+        hello?.method === "initialize" ? handshakeRequestFingerprint(hello) : undefined;
+      const value = Option.getOrUndefined(
+        parseCatalog({
+          handshake,
+          stateless,
+          pages,
+          ...(requestFingerprint !== undefined ? { requestFingerprint } : {}),
+        }),
+      );
       if (!value) return yield* forget;
       const complete = unrefreshed.size === 0;
       const saved = yield* Effect.isSuccess(learning(value, complete));
@@ -445,6 +487,14 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         );
       if (message.method === "server/discover" || message.method === "initialize") {
         const discover = message.method === "server/discover";
+        if (catalog && !discover && !catalogMatchesHandshake(catalog, message)) {
+          // Persisted handshake was negotiated for a different protocol version or capability set;
+          // negotiate live without reusing or clobbering the incompatible cached catalog.
+          catalog = undefined;
+          lastHandshake = undefined;
+          stateless = false;
+          learning = undefined;
+        }
         if (catalog || (discover && hello)) {
           if (discover !== stateless)
             return HttpServerResponse.jsonUnsafe({
@@ -552,7 +602,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           ),
         );
       }
-      const page = latest?.pages[pageKey(message)];
+      const page = catalog ? latest?.pages[pageKey(message)] : undefined;
       if (page && (!live || live.closed)) {
         if (refresh && learning) pending.set(message.method, message);
         return reply(page);

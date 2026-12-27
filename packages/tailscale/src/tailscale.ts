@@ -172,6 +172,8 @@ export interface TailscaleStatus {
   readonly running: boolean | null;
   /** Narrower than `running === false`: `tailscale serve` still works while Tailscale is starting. */
   readonly stopped: boolean;
+  /** True when the daemon requires user login or machine approval before tailnet access works. */
+  readonly needsLogin?: boolean;
   readonly magicDnsName: string | null;
   readonly tailnetIpv4Addresses: readonly string[];
   /**
@@ -240,9 +242,12 @@ export const parseTailscaleStatus = (
       }
 
       const capMap = parsed.Self?.CapMap;
+      const needsLogin =
+        parsed.BackendState === "NeedsLogin" || parsed.BackendState === "NeedsMachineAuth";
       return {
         running: parsed.BackendState === undefined ? null : parsed.BackendState === "Running",
         stopped: parsed.BackendState === "Stopped",
+        ...(needsLogin ? { needsLogin: true } : {}),
         magicDnsName: normalizeMagicDnsName(parsed),
         tailnetIpv4Addresses,
         httpsServeEnabled:

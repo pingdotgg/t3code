@@ -486,7 +486,7 @@ const inspectTailscalePairingRoute = Effect.fn("pair.inspectTailscalePairingRout
     if (status.stopped) {
       return yield* new TailscaleStoppedError();
     }
-    if (status.running === false && status.magicDnsName === null) {
+    if (status.needsLogin || (status.running === false && status.magicDnsName === null)) {
       return yield* new TailscaleOffError();
     }
     if (status.magicDnsName === null) {

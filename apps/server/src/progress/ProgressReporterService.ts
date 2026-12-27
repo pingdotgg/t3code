@@ -127,15 +127,21 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
         (!hasLanes && report.current != null && report.total && report.total > 0
           ? (report.current * 100) / report.total
           : null);
-      const percent =
-        report.state === "completed"
-          ? 100
-          : raw == null
-            ? null
-            : Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+      // Decide completion before rounding so 9,999/10,000 stays active at 99.9% instead of completing early.
+      const isExactlyDone =
+        report.state === "completed" ||
+        (report.percent != null && report.percent >= 100) ||
+        (report.percent == null &&
+          !hasLanes &&
+          report.current != null &&
+          report.total != null &&
+          report.total > 0 &&
+          report.current >= report.total);
+      const rounded = raw == null ? null : Math.max(0, Math.min(100, Math.round(raw * 10) / 10));
+      const percent = isExactlyDone ? 100 : rounded == null ? null : Math.min(99.9, rounded);
       const state =
         report.state ??
-        (percent === 100 ? "completed" : percent == null ? "indeterminate" : "normal");
+        (isExactlyDone ? "completed" : percent == null ? "indeterminate" : "normal");
       const estimate =
         percent == null || hasLanes ? null : updateEwmaEta(tracker.ewma, percent, nowMs);
       tracker.ewma = estimate?.next ?? null;
@@ -185,7 +191,15 @@ export const makeProgressReporterService = Effect.fn("ProgressReporterService.ma
       nextLanes = [...sync.values()].map(updateLane);
     }
     const parent = input.laneId
-      ? (previous ?? update({ id: input.id, label: input.label }, undefined, build))
+      ? previous
+        ? {
+            ...previous,
+            // Clear stale build-level completion/percentage so lane rollups reflect restarted work.
+            state: previous.state === "completed" ? ("normal" as const) : previous.state,
+            percent: null,
+            etaSeconds: null,
+          }
+        : update({ id: input.id, label: input.label }, undefined, build, true)
       : update(input, previous, build, nextLanes.length > 0);
     const snapshot: ProgressTaskSnapshot = {
       ...parent,
