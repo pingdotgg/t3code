@@ -138,6 +138,24 @@ describe("startComposerDraftSync", () => {
     expect(device.writes.at(-1)).toEqual({ threadId, text: "", baseRevision: 2 });
   });
 
+  it("a message sent before its save was answered stays sent after a restart", async () => {
+    let saved = "";
+    {
+      using device = await openDevice({}, {});
+      device.receive({ snapshot: true, drafts: [] });
+      device.type("fix");
+      device.sync.flush();
+      device.type("");
+      device.sync.flush();
+      saved = device.saves.at(-1) ?? "";
+    }
+    using device = await openDevice({}, JSON.parse(saved));
+    device.receive({ snapshot: true, drafts: [{ threadId, text: "fix", revision: 1 }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(device.text() ?? "").toBe("");
+    expect(device.writes).toEqual([{ threadId, text: "", baseRevision: 1 }]);
+  });
+
   it("forgets a removed environment's drafts, even disabled or still saving", async () => {
     using saving = await openDevice({}, {});
     saving.receive({ snapshot: true, drafts: [] });

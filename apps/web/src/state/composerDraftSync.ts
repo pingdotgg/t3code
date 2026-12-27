@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   createComposerDraftAtoms,
   startComposerDraftSync,
@@ -8,7 +8,6 @@ import * as Atom from "effect/reactivity/Atom";
 import {
   composerDraftHasNonPromptContent,
   flushComposerDrafts,
-  resolveComposerDraftKey,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
@@ -17,21 +16,29 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 
 const STORAGE_KEY = "t3code:composer-draft-sync:v1";
 
-const readTexts = () =>
-  Object.fromEntries(
-    Object.entries(useComposerDraftStore.getState().draftsByThreadKey).map(([key, draft]) => [
-      key,
-      composerDraftHasNonPromptContent(draft) ? null : draft.prompt,
-    ]),
-  );
+const readTexts = () => {
+  const { draftsByThreadKey, draftThreadsByThreadKey } = useComposerDraftStore.getState();
+  const texts: Record<string, string | null> = {};
+  // A new thread still being created keeps its composer under the draft's own key.
+  for (const { environmentId, threadId } of Object.values(draftThreadsByThreadKey)) {
+    texts[scopedThreadKey(scopeThreadRef(environmentId, threadId))] = null;
+  }
+  for (const [key, draft] of Object.entries(draftsByThreadKey)) {
+    texts[key] = composerDraftHasNonPromptContent(draft) ? null : draft.prompt;
+  }
+  return texts;
+};
 
 /** Keeps unsent text in step with the user's other devices; see `startComposerDraftSync`. */
 export function startWebComposerDraftSync(): void {
   const draftsAtom = Atom.make(readTexts()).pipe(Atom.keepAlive);
-  let drafts = useComposerDraftStore.getState().draftsByThreadKey;
-  useComposerDraftStore.subscribe((state) => {
-    if (state.draftsByThreadKey === drafts) return;
-    drafts = state.draftsByThreadKey;
+  useComposerDraftStore.subscribe((state, previous) => {
+    if (
+      state.draftsByThreadKey === previous.draftsByThreadKey &&
+      state.draftThreadsByThreadKey === previous.draftThreadsByThreadKey
+    ) {
+      return;
+    }
     appAtomRegistry.set(draftsAtom, readTexts());
   });
   const sync = startComposerDraftSync({
@@ -39,12 +46,7 @@ export function startWebComposerDraftSync(): void {
     atoms: createComposerDraftAtoms(connectionAtomRuntime),
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     draftsAtom,
-    apply: (thread, text) => {
-      const store = useComposerDraftStore.getState();
-      // A new thread still being created keeps its composer under the draft's own key.
-      if (resolveComposerDraftKey(store, thread) !== scopedThreadKey(thread)) return;
-      store.setPrompt(thread, text);
-    },
+    apply: (thread, text) => useComposerDraftStore.getState().setPrompt(thread, text),
     load: async () => {
       try {
         return window.localStorage.getItem(STORAGE_KEY);

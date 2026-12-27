@@ -28,7 +28,11 @@ const SyncedDraft = Schema.Struct({ text: Schema.String, revision: Schema.Int })
 type SyncedDraft = typeof SyncedDraft.Type;
 const NO_DRAFT: SyncedDraft = { text: "", revision: 0 };
 
-const SyncedDrafts = Schema.fromJsonString(Schema.Record(Schema.String, SyncedDraft));
+const SavedDraft = Schema.Struct({
+  ...SyncedDraft.fields,
+  unanswered: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+const SyncedDrafts = Schema.fromJsonString(Schema.Record(Schema.String, SavedDraft));
 const decodeSyncedDrafts = Schema.decodeUnknownOption(SyncedDrafts);
 const encodeSyncedDrafts = Schema.encodeSync(SyncedDrafts);
 
@@ -76,7 +80,8 @@ export interface ComposerDraftSync {
   readonly flush: () => void;
   /**
    * Stops syncing environments whose drafts are about to leave this device, so that is no clear.
-   * Returns how to pick them up again if the drafts stay after all.
+   * Returns how to pick them up again if the environments stay after all. What was last agreed is
+   * forgotten either way: a draft already archived would otherwise read as cleared.
    */
   readonly release: (environmentIds: Iterable<EnvironmentId>) => () => void;
   readonly dispose: () => void;
@@ -121,15 +126,23 @@ export function startComposerDraftSync(input: {
   const save = () => {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    const unsent = [...bases].filter(([, base]) => base.text !== "");
-    input.save(encodeSyncedDrafts(Object.fromEntries(unsent)));
+    const saved: Record<string, typeof SavedDraft.Type> = {};
+    for (const [key, base] of bases) if (base.text !== "") saved[key] = base;
+    for (const [key, texts] of unanswered) {
+      saved[key] = { ...(bases.get(key) ?? NO_DRAFT), unanswered: [...texts] };
+    }
+    input.save(encodeSyncedDrafts(saved));
+  };
+
+  const saveSoon = () => {
+    // oxlint-disable-next-line effecttsgo/global-timers -- a plain store callback, outside Effect.
+    saveTimer ??= setTimeout(save, SYNC_DELAY_MS);
   };
 
   const setBase = (key: string, base: SyncedDraft) => {
     if (bases.get(key) === base) return;
     bases.set(key, base);
-    // oxlint-disable-next-line effecttsgo/global-timers -- a plain store callback, outside Effect.
-    saveTimer ??= setTimeout(save, SYNC_DELAY_MS);
+    saveSoon();
   };
 
   const sync = (key: string) => {
@@ -160,6 +173,7 @@ export function startComposerDraftSync(input: {
     const attempt = Symbol(key);
     writing.set(key, attempt);
     unanswered.set(key, new Set(unanswered.get(key)).add(text));
+    saveSoon();
     const result = await runAtomCommand(
       registry,
       input.atoms.write,
@@ -257,10 +271,11 @@ export function startComposerDraftSync(input: {
 
   void input.load().then((saved) => {
     if (disposed) return;
-    for (const [key, base] of Object.entries(
+    for (const [key, { unanswered: texts, ...base }] of Object.entries(
       Option.getOrElse(decodeSyncedDrafts(saved), () => ({})),
     )) {
       bases.set(key, base);
+      if (texts !== undefined) unanswered.set(key, new Set(texts));
     }
     let previous = registry.get(input.draftsAtom);
     stops.push(
