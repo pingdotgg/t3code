@@ -291,13 +291,22 @@ it.effect("a queued run frees the next send before its dispatch reply arrives", 
       checkpointId: null,
       contextHandoffId: null,
     };
-    const update = (sequence: number, status: "live" | "cached", userMessageId: MessageId) =>
+    const update = (
+      sequence: number,
+      status: "live" | "cached",
+      userMessageId: MessageId,
+      runStatus: "queued" | "running" = "queued",
+    ) =>
       Queue.offer(updates, {
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
         sequence,
         status,
-        data: Option.some({ ...v2Projection, runs: [{ ...queued, userMessageId }] }),
+        data: Option.some({
+          ...v2Projection,
+          runs: [{ ...queued, userMessageId, status: runStatus }],
+        }),
       });
+    yield* update(0, "live", messageId, "running");
     yield* update(1, "cached", messageId);
     yield* update(2, "live", MessageId.make("unrelated"));
     yield* update(3, "live", messageId);

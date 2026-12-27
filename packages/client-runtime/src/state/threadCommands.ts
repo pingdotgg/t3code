@@ -156,8 +156,9 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
+
   const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
-    if (input.bootstrap) return yield* startThreadTurn(input);
+    if (input.bootstrap || input.dispatchMode !== "queue") return yield* startThreadTurn(input);
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
     const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
@@ -168,7 +169,9 @@ export function createThreadEnvironmentAtoms<R, E>(
         (state) =>
           state.status === "live" &&
           Option.exists(state.data, (thread) =>
-            thread.runs.some((run) => run.userMessageId === input.message.messageId),
+            thread.runs.some(
+              (run) => run.status === "queued" && run.userMessageId === input.message.messageId,
+            ),
           ),
       ),
       Stream.runHead,
