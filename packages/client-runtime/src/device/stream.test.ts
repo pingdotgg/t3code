@@ -508,6 +508,22 @@ describe("iOS key protocol", () => {
         key("up", "KeyE", "e");
         await vi.waitFor(() => expect(readPackets()).toEqual(["+2f", "-2f", "+8", "-8"]));
 
+        // The text field also reports accents whose keys already went out by position.
+        expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
+        expect(key("down", "KeyE", "e", ["Composing"])).toEqual(["+8"]);
+        client.typeText("\u00ea");
+        expect(readPackets()).toEqual(["+8"]);
+        expect(key("up", "KeyE", "e")).toEqual(["-8"]);
+
+        // The lookup for "a" ends between the dead key and its letter.
+        openApp((lastPid += 1));
+        expect(tap("KeyQ", "a")).toEqual([]);
+        expect(tap("BracketLeft", "Dead")).toEqual([]);
+        await vi.waitFor(() => expect(readPackets()).toEqual(["+14", "-14"]));
+        expect(key("down", "KeyE", "e")).toEqual([]);
+        typeAccent();
+        expect([...readPackets(), ...key("up", "KeyE", "e")]).toEqual(["+2f", "-2f", "+8", "-8"]);
+
         setKeys(US_KEYS);
         openApp((lastPid += 1));
         expect(tap("BracketLeft", "Dead")).toEqual([]);
@@ -518,6 +534,18 @@ describe("iOS key protocol", () => {
           expect(readPackets()).toEqual(["+e2", "+c", "-c", "-e2", "+8", "-8"]),
         );
       }
+
+      // The second dead key types the first one's accent, then waits for the letter.
+      setKeys(null);
+      openApp((lastPid += 1));
+      expect(tap("BracketLeft", "Dead")).toEqual([]);
+      expect(tap("BracketLeft", "Dead")).toEqual([]);
+      client.typeText("^");
+      expect(tap("KeyE", "e")).toEqual([]);
+      client.typeText("\u00ea");
+      await vi.waitFor(() =>
+        expect(readPackets()).toEqual(["+2f", "-2f", "+2f", "-2f", "+8", "-8"]),
+      );
     } finally {
       client.stop();
     }

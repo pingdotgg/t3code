@@ -474,6 +474,7 @@ export function createDeviceStreamClient(
   let deadKey: KeyboardEvent | null = null;
   let accentedKey: KeyboardEvent | null = null;
   let deadKeyBefore: KeyboardEvent | null = null;
+  let tappedByPosition: KeyboardEvent | null = null;
   let timestamp = 0;
   let awaitingKeyframe = true;
   let screen: DeviceScreenSize | null = null;
@@ -1623,6 +1624,9 @@ export function createDeviceStreamClient(
   };
 
   const tapByPosition = (event: KeyboardEvent) => {
+    // A second dead key ends the first one's accent and starts the next, so it can come twice.
+    if (event === tappedByPosition) return;
+    tappedByPosition = event;
     const usage = hidUsageForCode(event.code);
     iosKeyboard.keyDown(event, usage, event.key, null);
     iosKeyboard.keyUp(event, usage);
@@ -1759,8 +1763,12 @@ export function createDeviceStreamClient(
       }
       const isLookupDue = iosAppMayHaveChanged || waitingInput.length > 0;
       const sendsCharacters =
-        platform === "ios" ? iosKeyboardLayout !== null || isLookupDue : !avcc;
-      if (sendsCharacters && waitsForAccent(event, usage)) return false;
+        platform === "ios" ? iosKeyboardLayout !== null || isLookupDue || deadKey !== null : !avcc;
+      if (!sendsCharacters) {
+        // The text field can still report this accent, which must not replay an earlier one's keys.
+        accentedKey = null;
+        deadKeyBefore = null;
+      } else if (waitsForAccent(event, usage)) return false;
       runInOrder(() => sendKeyDown(event, event.key), "typing");
       return true;
     },
