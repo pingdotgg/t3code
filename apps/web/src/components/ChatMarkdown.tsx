@@ -2303,6 +2303,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return (
         <MarkdownMermaidCodeBlock
           code={codeBlock.code}
+          language={language}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
           isStreaming={isStreaming && !isClosedCodeFence(node, text, codeBlock.code)}
