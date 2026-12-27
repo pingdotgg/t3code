@@ -54,41 +54,28 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
-/** The account's current allowances, without readings from before a reset. */
-export function currentUsageWindows(provider: ServerProvider | undefined, now: number) {
-  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
-  // Claude's monthly spend cap covers extra usage when the account has plan windows.
-  const hasClaudePlanWindows =
-    provider?.driver === "claudeAgent" &&
-    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
-  // Cursor's total only repeats its two pools, and can run out while one still has usage.
-  const hasCursorPools =
-    windows.some((window) => window.id === "apiPercentUsed") &&
-    windows.some((window) => window.id === "autoPercentUsed");
-  return windows.filter(
-    (window) =>
-      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
-      !(hasCursorPools && window.id === "totalPercentUsed") &&
-      (!window.resetsAt ||
-        !Number.isFinite(Date.parse(window.resetsAt)) ||
-        Date.parse(window.resetsAt) > now),
-  );
-}
-
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
   model?: string | null,
 ) {
-  const windows = provider?.usageLimits?.windows ?? [];
-  const exhausted = currentUsageWindows(provider, now).filter(
+  const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
+  // Claude's monthly spend cap covers extra usage when the account has plan windows.
+  const hasClaudePlanWindows =
+    provider?.driver === "claudeAgent" &&
+    windows.some((window) => window.id === "five_hour" || window.id === "seven_day");
+  const exhausted = windows.filter(
     (window) =>
+      !(hasClaudePlanWindows && window.id === "monthly_spend") &&
       window.overageAllowed !== true &&
       (window.usedPercent ?? 0) >= 100 &&
       (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
       (model == null ||
         window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")),
+        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (!window.resetsAt ||
+        !Number.isFinite(Date.parse(window.resetsAt)) ||
+        Date.parse(window.resetsAt) > now),
   );
   if (model === undefined) return exhausted[0];
   // A null model asks when the first usable pool reopens for the account.
@@ -98,13 +85,20 @@ export function exhaustedUsageWindow(
       .filter((window) => !window.modelIds && !window.providerIds)
       .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
-      case "claudeAgent":
-        return limits.find(({ id }) => !id.startsWith("seven_day_"));
-      case "cursor":
-        return (
-          limits.find(({ id }) => id === "totalPercentUsed") ??
-          limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1]
+      case "claudeAgent": {
+        // Extra spend is a fallback when the subscription includes rolling allowances.
+        const rolling = windows.some(({ id }) => id === "five_hour" || id === "seven_day");
+        return limits.find(
+          ({ id }) => !id.startsWith("seven_day_") && !(rolling && id === "monthly_spend"),
         );
+      }
+      case "cursor":
+        if (
+          !windows.some(({ id }) => id === "apiPercentUsed") ||
+          !windows.some(({ id }) => id === "autoPercentUsed")
+        )
+          return limits.find(({ id }) => id === "totalPercentUsed");
+        return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {
         const requiredPools =
           windows.some(({ id }) => id.startsWith("gemini-")) &&
@@ -129,7 +123,11 @@ export function exhaustedUsageWindow(
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      const total = exhausted.find((window) => window.id === "totalPercentUsed");
+      const total =
+        !windows.some(({ id }) => id === "apiPercentUsed") ||
+        !windows.some(({ id }) => id === "autoPercentUsed")
+          ? exhausted.find((window) => window.id === "totalPercentUsed")
+          : undefined;
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {
@@ -925,7 +923,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
       ),
       usedPercent: Math.round(clampedUsed),
-      remainingPercent: remainingPercent({ usedPercent }),
+      remainingPercent: Math.round(100 - clampedUsed),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
       resets,
@@ -1015,11 +1013,8 @@ export function collectLimitNotices(
   return [...notices];
 }
 
-/** 0 only when used up, so a nearly spent allowance still reads as usable. */
-export function remainingPercent({
-  usedPercent,
-}: Pick<ServerProviderUsageWindow, "usedPercent">): number {
-  return usedPercent >= 100 ? 0 : Math.max(1, Math.round(100 - Math.max(0, usedPercent)));
+export function remainingPercent(window: ServerProviderUsageWindow): number {
+  return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }
 
 export function usageLimitDisplayPercent(remaining: number, showUsed: boolean): number {

@@ -551,12 +551,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
-    id: "agent-usage-limits",
-    title: msg("Agents see usage limits"),
-    to: "/settings/threads",
-    searchTerms: [msg("usage quota rate limit remaining delegate subagent")],
-  },
-  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",
@@ -658,6 +652,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+  },
+  {
+    id: "shared-threads",
+    title: msg("Shared threads"),
+    to: "/settings/access",
+    searchTerms: [msg("guest link stop sharing revoke end access")],
   },
   {
     id: "workflows-beta",

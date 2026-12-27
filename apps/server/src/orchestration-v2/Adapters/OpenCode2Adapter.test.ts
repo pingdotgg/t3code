@@ -2914,6 +2914,46 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([
+    { answer: "refused", status: 400, tag: "InvalidRequestError" },
+    { answer: "lost", status: 502, tag: "UnknownError" },
+  ])("ends a turn whose first steer was $answer and second was read unseen", ({ status, tag }) =>
+    Effect.gen(function* () {
+      const lostMessage = MessageId.make("message:opencode2-adapter:lost-steer");
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...req("session.prompt", "<any>", { status, body: { _tag: tag, message: "failed" } }),
+        ...steerSeq(STEER_ID, "steered"),
+        execOk(),
+        ...reqData("session.inbox.list", { sessionID: SESSION }, []),
+        ...msgList(
+          [
+            {
+              id: "msg_sessionexecutionsucceeded0000",
+              time: { created: 4 },
+              type: "idle",
+              outcome: "succeeded",
+            },
+            { id: STEER_ID, time: { created: 2 }, type: "user", text: "steered" },
+          ],
+          { limit: "50" },
+        ),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      const lost = yield* turn.steer("lost", { messageId: lostMessage }).pipe(Effect.result);
+      assert.deepInclude(lost, { _tag: "Failure" });
+      yield* turn.steer("steered");
+      yield* harness
+        .awaitEventOf(
+          "steer.updated",
+          (event) => event.messageId === STEER_MSG_ID && event.status === "completed",
+        )
+        .pipe(Effect.timeout("5 seconds"), TestClock.withLive);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
   it.effect("checks a second steer without restarting the current inbox read", () =>
     Effect.gen(function* () {
       const inboxRead = yield* Deferred.make<void>();
