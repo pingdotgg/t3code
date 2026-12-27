@@ -109,6 +109,8 @@ const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 const CPP_CLASS_TEST_NAME = /Tests?\.(cc|cpp|cxx)$/;
 const CPP_CLASS_TEST_DIR = /^(ut|ft|unittests|localtests)_/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
+// Perl keeps its tests in `t/`, and tests only the author runs in `xt/`.
+const PERL_TEST_PATH = /(^|\/)x?t\/(?:.+\/)?[^/]+\.t$/;
 // Gradle source sets such as `src/androidTest/kotlin`. `src/speedTest/index.ts` can be product code.
 const GRADLE_TEST_PATH =
   /(^|\/)src\/[a-z]\w*Test\/(?:(?:assets|groovy|java|kotlin|res|resources|scala)\/|AndroidManifest\.xml$)/;
@@ -129,7 +131,7 @@ const DOCS_NAME =
 const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
 const NOT_DOCS_NAME =
-  /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
+  /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|meson_options|conanfile|baseline-prof|robots|llms)\.txt$/i;
 const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
 // Tapioca writes these Ruby type files. People write the ones in `sorbet/rbi/shims`.
 const TAPIOCA_RBI_PATH = /(^|\/)sorbet\/rbi\/(?:gems|dsl|annotations)\/.+\.rbi$/;
@@ -188,6 +190,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS) ||
     (inDir(SPEC_DIRS) && !SPEC_DOC_NAME.test(name)) ||
     segments.some((segment) => DOTNET_TEST_DIR.test(segment)) ||
+    PERL_TEST_PATH.test(path) ||
     GRADLE_TEST_PATH.test(path) ||
     XCODE_TEST_PATH.test(path) ||
     isCppTest(name, dirs)
