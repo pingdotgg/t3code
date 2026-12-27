@@ -322,6 +322,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
   );
 
+  const proofError = (detail: string) => () =>
+    new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
+
+  const createSocketProof = (proof: Parameters<typeof signer.createProof>[0]) =>
+    signer
+      .createProof(proof)
+      .pipe(
+        Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
+      );
+
   const createDpopSocketUrl = Effect.fn("clientRuntime.connection.remote.createDpopSocketUrl")(
     function* (
       token: TokenStore.RemoteDpopAccessToken,
@@ -333,16 +343,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         wsBaseUrl: endpoint.wsBaseUrl,
         httpBaseUrl: endpoint.httpBaseUrl,
         accessToken: token.accessToken,
-        createProof: (proof) =>
-          signer.createProof(proof).pipe(
-            Effect.mapError(
-              () =>
-                new ConnectionBlockedError({
-                  reason: "configuration",
-                  ...translatableDetail(msg("Could not create the websocket authorization proof.")),
-                }),
-            ),
-          ),
+        createProof: createSocketProof,
         clientMetadata: presentation.metadata,
         connectionMethod: directEndpoint === undefined ? "relay" : "direct",
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
@@ -628,9 +629,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     return { ...issued, fromCache: selected.fromCache, identity };
   });
 
-  const proofError = (detail: string) => () =>
-    new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
-
   // Requests for the same credential share a renewal without waiting on other hosts.
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
@@ -688,12 +686,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     resolveDirectDpopWebSocketConnection({
       wsBaseUrl,
       accessToken,
-      createProof: (proof) =>
-        signer
-          .createProof(proof)
-          .pipe(
-            Effect.mapError(proofError(msg("Could not create the websocket authorization proof."))),
-          ),
+      createProof: createSocketProof,
       clientMetadata: presentation.metadata,
       connectionMethod: "direct",
     });
@@ -735,14 +728,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           wsBaseUrl: input.wsBaseUrl,
           httpBaseUrl: input.httpBaseUrl,
           accessToken: credential.accessToken,
-          createProof: (proof) =>
-            signer
-              .createProof(proof)
-              .pipe(
-                Effect.mapError(
-                  proofError(msg("Could not create the websocket authorization proof.")),
-                ),
-              ),
+          createProof: createSocketProof,
           clientMetadata: presentation.metadata,
           connectionMethod: "direct",
         }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient), Effect.result);
@@ -808,6 +794,10 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       socketUrl: string,
       descriptor: ExecutionEnvironmentDescriptor,
     ) => ({ ...httpAuthorization(token, endpoint?.httpBaseUrl), socketUrl, descriptor });
+    const request = {
+      expectedEnvironmentId: input.expectedEnvironmentId,
+      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
+    };
     // Only on a direct address. On a tunnel, the ticket request is what finds a retired
     // tunnel or a refused token before a socket opens, without waiting on the descriptor.
     if (
@@ -816,10 +806,14 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       dpopSocketHeaders &&
       input.socketTicket !== true
     ) {
-      const { token, identity } = yield* getDpopToken(input);
+      const { token, identity, descriptor } = yield* getDpopToken(request);
       const socket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, token.accessToken);
       yield* assertSession(identity);
-      return { ...authorized(token, socket.socketUrl, directDescriptor), ...socket };
+      return {
+        ...httpAuthorization(token, endpoint.httpBaseUrl),
+        ...socket,
+        descriptor: descriptor ?? directDescriptor,
+      };
     }
     // A cached token comes without a descriptor. That read needs no ticket, so
     // it runs beside the ticket request, and a failed ticket abandons it.
@@ -859,10 +853,6 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       return Result.succeed(authorized(issued.token, opened.success, descriptor));
     });
-    const request = {
-      expectedEnvironmentId: input.expectedEnvironmentId,
-      ...(endpoint === undefined ? {} : { directHttpBaseUrl: endpoint.httpBaseUrl }),
-    };
     let selected = yield* getDpopToken(request);
     if (selected.fromCache) {
       const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);

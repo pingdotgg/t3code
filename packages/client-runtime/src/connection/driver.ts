@@ -420,6 +420,9 @@ export const make = Effect.gen(function* () {
   // as behind a proxy that drops them. Later connects there skip the upgrade that fails.
   const ticketOrigins = new Set<string>();
 
+  const dpopToken = ({ httpAuthorization }: PreparedConnection) =>
+    httpAuthorization?._tag === "Dpop" ? httpAuthorization.accessToken : undefined;
+
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
     bearerToken: string,
@@ -494,9 +497,13 @@ export const make = Effect.gen(function* () {
           transportError: ConnectionAttemptError,
         ) {
           if (yield* failed.socketOpened) return yield* transportError;
+          yield* reportProgress({ stage: "preparing" });
           const ticketed = yield* open(yield* resolver.prepare(routed, { socketTicket: true }));
           yield* ticketed.session.ready;
-          if (address !== null) ticketOrigins.add(address);
+          // A token that had to be replaced was the reason, not the headers.
+          if (address !== null && dpopToken(ticketed.prepared) === dpopToken(first)) {
+            ticketOrigins.add(address);
+          }
           return ticketed;
         });
         const { prepared, session } = yield* Effect.gen(function* () {
@@ -506,7 +513,7 @@ export const make = Effect.gen(function* () {
             Effect.catchIf(
               (error) =>
                 sentHeaders &&
-                first.httpAuthorization?._tag === "Dpop" &&
+                dpopToken(first) !== undefined &&
                 error._tag === "ConnectionTransientError" &&
                 error.reason === "transport",
               (transportError) => retryWithTicket(opened.session, transportError),
