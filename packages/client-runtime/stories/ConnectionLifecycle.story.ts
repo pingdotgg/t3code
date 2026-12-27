@@ -1,5 +1,6 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
+import type * as Duration from "effect/Duration";
 
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import * as Story from "../testkit/story/Story.ts";
@@ -1043,64 +1044,93 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect("connects for 30 s after the app is left, then not until it is opened again", () => {
+  it.effect("connects for 30 s after the app is used, then not until it is opened again", () => {
     const box = Story.Host.define("env-left-app", {
       label: "Workstation",
       httpBaseUrl: "https://left-app.example.test",
     });
+    const other = Story.Host.define("env-left-app-other", {
+      label: "Laptop",
+      httpBaseUrl: "https://left-app-other.example.test",
+    });
     const setAppState = (appState: string) =>
       Story.do(`the app becomes ${appState}`, (state) => state.platform.appState.set(appState));
+    const readAloudFrom = (...hosts: ReadonlyArray<typeof box>) =>
+      Story.do(`${hosts.length} hosts read aloud`, () =>
+        setBackgroundUse(
+          "read-aloud",
+          hosts.map((host) => host.environmentId),
+        ),
+      );
+    const dropAndWait = (duration: Duration.Input) => [
+      Story.Host.dropSockets(box),
+      Story.Host.dropSockets(other),
+      Story.advance(duration),
+    ];
 
     return Story.make({
       name: "left-app-rests",
       initialCloudAccount: { accountId: "account-1" },
-      hosts: [box],
+      hosts: [box, other],
     })(
       Story.Relay.linkHost(box),
+      Story.Relay.linkHost(other),
       Story.Client.registerRelay(box),
+      Story.Client.registerRelay(other),
       Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Client.awaitConnected(other, { minGeneration: 1 }),
 
       // Control Center leaves the app on screen.
       setAppState("inactive"),
       Story.advance("1 minute"),
-      Story.Host.dropSockets(box),
-      Story.advance("2 seconds"),
+      ...dropAndWait("2 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 2 }),
 
       Story.advance("1 minute"),
       setAppState("background"),
       Story.advance("20 seconds"),
-      Story.Host.dropSockets(box),
-      Story.advance("2 seconds"),
+      ...dropAndWait("2 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 3 }),
+      Story.Client.awaitConnected(other, { minGeneration: 3 }),
 
       Story.advance("20 seconds"),
       Connection.remember(box),
-      Story.Host.dropSockets(box),
-      Story.advance("5 minutes"),
+      Connection.remember(other),
+      ...dropAndWait("5 minutes"),
       Story.Network.setStatus("offline"),
       Story.Network.setStatus("online"),
       Story.advance("5 minutes"),
+      // A server update retries on its own while the server restarts.
+      Story.Client.retryNow(box),
+      Story.advance("1 minute"),
       Connection.expectTransport(box, { socketCountUnchanged: true }),
 
-      // Reading aloud goes on behind the lock screen and asks its environment for each part.
-      Story.do("reading aloud resumes", () => setBackgroundUse("read-aloud", true)),
+      // Reading aloud goes on behind the lock screen, and its environment makes each part.
+      readAloudFrom(box),
       Story.advance("100 millis"),
       Story.Client.awaitConnected(box, { minGeneration: 4 }),
       Story.advance("1 minute"),
-      Story.Host.dropSockets(box),
-      Story.advance("2 seconds"),
+      ...dropAndWait("2 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 5 }),
-      Story.do("reading aloud ends", () => setBackgroundUse("read-aloud", false)),
+      Connection.expectTransport(other, { socketCountUnchanged: true }),
+
+      // The 30 s start over when that work ends.
+      Story.advance("1 minute"),
+      readAloudFrom(),
+      Story.advance("20 seconds"),
+      ...dropAndWait("2 seconds"),
+      Story.Client.awaitConnected(box, { minGeneration: 6 }),
+      Story.advance("20 seconds"),
       Connection.remember(box),
-      Story.Host.dropSockets(box),
-      Story.advance("5 minutes"),
+      ...dropAndWait("5 minutes"),
       Connection.expectTransport(box, { socketCountUnchanged: true }),
+      Connection.expectTransport(other, { socketCountUnchanged: true }),
 
       setAppState("active"),
       Story.Network.wakeup("application-active-long"),
       Story.advance("100 millis"),
-      Story.Client.awaitConnected(box, { minGeneration: 6 }),
+      Story.Client.awaitConnected(box, { minGeneration: 7 }),
+      Story.Client.awaitConnected(other, { minGeneration: 4 }),
     );
   });
 });

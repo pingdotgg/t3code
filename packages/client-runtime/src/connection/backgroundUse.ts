@@ -1,17 +1,27 @@
-import * as Latch from "effect/Latch";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
-const running = new Set<string>();
-
-/** Open while work marked by `setBackgroundUse` runs. */
-export const backgroundUse = Latch.makeUnsafe(false);
+const environmentsByWork = new Map<string, ReadonlySet<EnvironmentId>>();
+const listeners = new Set<() => void>();
 
 /**
- * Marks work that goes on after the user leaves a phone app and still needs its environments, such
- * as reading a reply aloud. While any runs, a lost connection comes back as if the app were open.
+ * The environments that `work` needs while it runs, even after the user leaves a phone app, such as
+ * the one that speaks a reply. Their lost connections come back as if the app were open.
  */
-export function setBackgroundUse(work: "read-aloud" | "uploads", isRunning: boolean): void {
-  if (isRunning) running.add(work);
-  else running.delete(work);
-  if (running.size > 0) Latch.openUnsafe(backgroundUse);
-  else Latch.closeUnsafe(backgroundUse);
+export function setBackgroundUse(
+  work: "read-aloud" | "uploads",
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): void {
+  environmentsByWork.set(work, new Set(environmentIds));
+  for (const listener of Array.from(listeners)) listener();
+}
+
+export function isUsedInBackground(environmentId: EnvironmentId): boolean {
+  return Array.from(environmentsByWork.values()).some((ids) => ids.has(environmentId));
+}
+
+export function onBackgroundUseChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }

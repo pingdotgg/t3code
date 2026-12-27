@@ -10,7 +10,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -22,7 +21,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 
-import { backgroundUse } from "./backgroundUse.ts";
+import { isUsedInBackground, onBackgroundUseChange } from "./backgroundUse.ts";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
@@ -99,8 +98,8 @@ const REMOTE_SILENT_SOCKET_MIN_NANOS = Duration.toNanosUnsafe("1 second");
 const REMOTE_SILENT_SOCKET_HOST_CHECKS = 5n;
 const REMOTE_SILENT_SOCKET_MAX_NANOS = Duration.toNanosUnsafe("2500 millis");
 const BACKOFF_RESET_AFTER_MS = 30_000;
-// Long enough for a message sent right before leaving the app.
-const CONNECTS_AFTER_LEAVING_MS = 30_000;
+// Long enough for a message sent right before leaving the app, or once its upload is done.
+const CONNECTS_AFTER_USE_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
@@ -405,16 +404,36 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
-  let leftAtMs: number | null = null;
+  // Set while a phone app is closed and no work in it needs this environment.
+  let unusedSinceMs: number | null = null;
   const { appState } = wakeups;
   if (appState !== undefined) {
     const clock = yield* Clock.Clock;
-    const track = (current: string | null | undefined) => {
-      leftAtMs = current === "background" ? (leftAtMs ?? clock.currentTimeMillisUnsafe()) : null;
+    let closed = appState.current() === "background";
+    const track = () => {
+      if (closed && !isUsedInBackground(target.environmentId)) {
+        unusedSinceMs ??= clock.currentTimeMillisUnsafe();
+        return;
+      }
+      // Work that begins in a closed app connects at once. Opening the app is a wakeup.
+      if (closed && unusedSinceMs !== null) {
+        Queue.offerUnsafe(signals, { _tag: "ConnectRequested" });
+      }
+      unusedSinceMs = null;
     };
-    track(appState.current());
     yield* Effect.acquireRelease(
-      Effect.sync(() => appState.onChange(track)),
+      Effect.sync(() => {
+        track();
+        const stopAppState = appState.onChange((current) => {
+          closed = current === "background";
+          track();
+        });
+        const stopUse = onBackgroundUseChange(track);
+        return () => {
+          stopAppState();
+          stopUse();
+        };
+      }),
       (stop) => Effect.sync(stop),
     );
   }
@@ -1857,24 +1876,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       // The system can cut a closed app's sockets whenever it suspends it, so a new one may not
-      // last and serves nobody. The return is a wakeup, which connects at once. A move to a
-      // better route goes on, since its live session waits for the replacement.
+      // last and serves nobody. The return is a wakeup, which connects at once. Retries wait too:
+      // nobody can ask for one in a closed app, so they are automatic. A move to a better route
+      // goes on, since its live session waits for the replacement.
       if (
-        !retryRequested &&
         replacement === undefined &&
-        leftAtMs !== null &&
-        !Latch.isOpen(backgroundUse) &&
-        (yield* Clock.currentTimeMillis) - leftAtMs >= CONNECTS_AFTER_LEAVING_MS
+        unusedSinceMs !== null &&
+        (yield* Clock.currentTimeMillis) - unusedSinceMs >= CONNECTS_AFTER_USE_MS
       ) {
         yield* clearLease;
         yield* setState(
           connectingState(currentIntent, generation, failureCount + 1, latestFailure),
         );
-        const applicationActivated = yield* Effect.raceFirst(
-          waitForSignal,
-          backgroundUse.await.pipe(Effect.as(false)),
-        );
-        if (applicationActivated) resetRetryLadder();
+        if (yield* waitForSignal) resetRetryLadder();
         continue;
       }
 
