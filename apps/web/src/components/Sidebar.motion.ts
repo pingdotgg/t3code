@@ -1,3 +1,5 @@
+import { observeResize } from "~/lib/observeResize";
+
 const motionTiming = { duration: 150, easing: "ease-out" };
 const SKIPS_OFFSCREEN = "[data-skips-offscreen]";
 const rowTravel = (height: number) => Math.min(height, 40);
@@ -56,8 +58,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   };
   // The browser decides a content-visibility:auto row's visibility one frame after a scroll, so
   // a jump past the rows it keeps rendered around the viewport first paints them empty. Rows the
-  // jump lands on are rendered in the frame of the scroll, until the next jump moves on.
+  // jump lands on are rendered in the frame of the scroll, for the two frames the browser needs.
+  const view = parent.ownerDocument.defaultView;
   const shown = new Set<HTMLElement>();
+  let hideFrame = 0;
   const hideShownRows = () => {
     for (const element of shown) {
       element.style.contentVisibility = "";
@@ -65,33 +69,49 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     }
     shown.clear();
   };
-  const showRowsInView = (view: DOMRect) => {
-    hideShownRows();
+  const showRowsInView = (viewport: HTMLElement) => {
+    const bounds = viewport.getBoundingClientRect();
     const rows = parent.children;
     let low = 0;
     let high = rows.length - exiting.size;
     while (low < high) {
       const middle = (low + high) >> 1;
-      if (rows[middle]!.getBoundingClientRect().bottom <= view.top) low = middle + 1;
+      if (rows[middle]!.getBoundingClientRect().bottom <= bounds.top) low = middle + 1;
       else high = middle;
     }
+    // Every read comes before the first write, so the jump lays the list out once.
+    const landed: HTMLElement[] = [];
     for (let index = low; index < rows.length; index++) {
       const row = rows[index]!;
-      if (row.getBoundingClientRect().top >= view.bottom) break;
+      if (row.getBoundingClientRect().top >= bounds.bottom) break;
       const skipped = row.matches(SKIPS_OFFSCREEN) ? row : row.querySelector(SKIPS_OFFSCREEN);
-      if (!(skipped instanceof HTMLElement)) continue;
-      skipped.style.contentVisibility = "visible";
-      // What content-visibility:auto applies to a row it renders, so the row clips the same.
-      skipped.style.contain = "layout style paint";
-      shown.add(skipped);
+      if (skipped instanceof HTMLElement) landed.push(skipped);
     }
+    hideShownRows();
+    for (const element of landed) {
+      element.style.contentVisibility = "visible";
+      // What content-visibility:auto applies to a row it renders, so the row clips the same.
+      element.style.contain = "layout style paint";
+      shown.add(element);
+    }
+    if (view === null) return;
+    view.cancelAnimationFrame(hideFrame);
+    hideFrame = view.requestAnimationFrame(() => {
+      hideFrame = view.requestAnimationFrame(hideShownRows);
+    });
   };
+  // Kept from resize events, so a scroll reads no layout to tell a jump from a step.
+  let viewHeight = scroller?.clientHeight ?? 0;
+  const stopObservingHeight =
+    scroller === null
+      ? undefined
+      : observeResize(scroller, (entries) => {
+          viewHeight = entries.at(-1)?.contentRect.height ?? viewHeight;
+        });
   const trackScroll = () => {
     const nextTop = scroller?.scrollTop ?? 0;
     if (nextTop < scrollTop) trimReleasePadding();
-    if (scroller !== null && Math.abs(nextTop - scrollTop) > scroller.clientHeight) {
-      showRowsInView(scroller.getBoundingClientRect());
-    }
+    if (scroller !== null && Math.abs(nextTop - scrollTop) > viewHeight) showRowsInView(scroller);
     scrollTop = nextTop;
   };
   scroller?.addEventListener("scroll", trackScroll, { passive: true });
@@ -368,7 +388,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         released = null;
       }
       positions = next;
-      if (scroller !== null) scrollTop = scroller.scrollTop;
+      if (scroller !== null) {
+        // A jump whose scroll event has not fired yet would be missed once this records it.
+        if (Math.abs(scroller.scrollTop - scrollTop) > viewHeight) showRowsInView(scroller);
+        scrollTop = scroller.scrollTop;
+      }
     },
     release(labelHeight: number) {
       suspend();
@@ -389,6 +413,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     dispose() {
       suspend();
       scroller?.removeEventListener("scroll", trackScroll);
+      stopObservingHeight?.();
+      view?.cancelAnimationFrame(hideFrame);
       hideShownRows();
       parent.style.paddingBottom = originalPaddingBottom;
       disposed = true;

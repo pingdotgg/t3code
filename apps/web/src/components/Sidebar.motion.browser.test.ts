@@ -62,13 +62,14 @@ describe("sidebar list motion", () => {
     expect(rows[0]!.getAnimations()).toHaveLength(1);
     expect(rows[50]!.getAnimations()).toHaveLength(0);
 
+    // Rendered for the frames the browser needs, then left to skip offscreen again.
+    const landed: string[] = [];
+    const observer = new MutationObserver(() => landed.push(rows[50]!.style.contentVisibility));
+    observer.observe(rows[50]!, { attributes: true, attributeFilter: ["style"] });
     viewport.scrollTop = 2000;
-    await vi.waitFor(() => expect(rows[50]!.style.contentVisibility).toBe("visible"));
+    await vi.waitFor(() => expect(landed).toEqual(["visible", ""]));
     expect(rows[40]!.style.contentVisibility).toBe("");
-    viewport.scrollTop = 0;
-    await vi.waitFor(() => expect(rows[0]!.style.contentVisibility).toBe("visible"));
-    expect(rows[50]!.style.contentVisibility).toBe("");
+    observer.disconnect();
     motion.dispose();
-    expect(rows[0]!.style.contentVisibility).toBe("");
   });
 });

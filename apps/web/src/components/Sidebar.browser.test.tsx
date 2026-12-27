@@ -1695,7 +1695,7 @@ describe("sidebar thread group collapse", () => {
   });
 
   // regression: #66758 expanding a large group mounted every row in the commit of the click
-  it("expands a large group in two commits around the open thread's row", async () => {
+  it("expands a large group a few rows per commit around the open thread's row", async () => {
     using stack = new DisposableStack();
     const previous = window.localStorage.getItem("t3code:sidebar:collapsed-groups");
     stack.defer(() =>
@@ -1758,15 +1758,45 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading());
     await vi.waitFor(() => expect(rows()).toEqual([openKey]));
 
-    // A click commits before it returns, so this is the first commit of the expansion.
+    // Rows added per commit: each commit's mutations are delivered before the next one.
+    const added: number[] = [];
+    const observer = new MutationObserver((records) =>
+      added.push(
+        records
+          .flatMap((record) => Array.from(record.addedNodes))
+          .filter((node) => node instanceof HTMLElement && node.matches("li[data-thread-item]"))
+          .length,
+      ),
+    );
+    observer.observe(heading().closest("ul")!, { childList: true });
+    // React commits a click in a microtask, so this is the first commit of the expansion.
     heading().click();
+    await Promise.resolve();
     const first = rows();
+    expect(first.length).toBeGreaterThan(1);
     // The open row sits past the rows this commit mounts, with members waiting on both sides.
     expect(first.length).toBeLessThan(order.indexOf(openKey));
     expect(order.indexOf(openKey)).toBeLessThan(order.length - 1);
     expect(first).toEqual([...order.slice(0, first.length - 1), openKey]);
     await vi.waitFor(() => expect(rows()).toEqual(order));
     expect(openRow()).toBe(mounted);
+    observer.disconnect();
+    expect(added.length).toBeGreaterThan(2);
+    expect(Math.max(...added)).toBeLessThan(first.length);
+
+    // A key pressed while rows are still waiting acts on the whole group, as it does when
+    // every row mounts with the click.
+    await userEvent.click(heading());
+    await vi.waitFor(() => expect(rows()).toEqual([openKey]));
+    heading().click();
+    await Promise.resolve();
+    expect(rows().length).toBeGreaterThan(1);
+    expect(rows().length).toBeLessThan(order.length);
+    heading().dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    expect(rows()).toEqual(order);
+    expect(
+      document.activeElement?.closest("li[data-thread-item]")?.getAttribute("data-thread-item"),
+    ).toBe(order.at(-1));
   });
 });
 
