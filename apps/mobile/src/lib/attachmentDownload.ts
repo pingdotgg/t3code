@@ -283,7 +283,7 @@ export async function downloadAttachmentForPreview(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
-  /** On iOS, keeps the download going while the app is suspended. */
+  /** For a video going to Photos: on iOS, the download goes on while the app is suspended. */
   readonly background?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
@@ -320,6 +320,9 @@ export async function downloadAttachmentForPreview(input: {
         await cached.file.write(Uint8Array.from(bytes));
       }
     } else if (input.background && Platform.OS === "ios") {
+      // Asked before the download: it can end in the background, where iOS shows no prompt.
+      const { requestMediaLibraryPermissionsAsync } = await import("expo-image-picker");
+      await requestMediaLibraryPermissionsAsync(true);
       const task = File.createDownloadTask(input.url, cached.file, {
         signal: input.signal,
         deferBackgroundSessionCompletion: true,

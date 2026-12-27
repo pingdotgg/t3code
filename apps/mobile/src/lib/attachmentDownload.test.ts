@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   uuid: vi.fn(),
   createDownloadTask: vi.fn(),
+  requestPhotos: vi.fn(async () => {}),
 }));
 
 vi.mock("expo-file-system", () => {
@@ -64,6 +65,9 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
+vi.mock("expo-image-picker", () => ({
+  requestMediaLibraryPermissionsAsync: mocks.requestPhotos,
+}));
 vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
 
 vi.mock("expo-sharing", () => ({
@@ -180,7 +184,7 @@ describe("attachment preview files", () => {
     expect(mocks.deleted).not.toHaveBeenCalled();
   });
 
-  it("keeps iOS awake for a background video until the caller is done with it", async () => {
+  it("asks for Photos before a background video, then keeps iOS awake until disposal", async () => {
     const acknowledge = vi.fn(async () => {});
     mocks.createDownloadTask.mockReturnValue({
       downloadAsync: async () => {},
@@ -194,6 +198,7 @@ describe("attachment preview files", () => {
       background: true,
     });
 
+    expect(mocks.requestPhotos).toHaveBeenCalledBefore(mocks.createDownloadTask);
     expect(mocks.createDownloadTask).toHaveBeenCalledOnce();
     expect(mocks.download).not.toHaveBeenCalled();
     expect(acknowledge).not.toHaveBeenCalled();
