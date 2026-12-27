@@ -641,6 +641,30 @@ it("notifies when a side chat finishes", async () => {
   });
 });
 
+it("notifies a side chat follow-up that ran entirely while disconnected", async () => {
+  await using app = setup();
+  const finished = (turnId: string, completedAt: string) =>
+    sideChat({ turnId, state: "completed", completedAt });
+  // Already finished when first seen, so there is nothing to announce yet.
+  state.shells.set("one", finished("first-turn", "2026-09-13T07:00:01.000Z"));
+  app.start();
+  state.shells.set("one", {
+    ...finished("first-turn", "2026-09-13T07:00:01.000Z"),
+    status: "cached",
+  });
+  state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+  // A replay of the same result stays quiet.
+  state.shells.set("one", {
+    ...finished("second-turn", "2026-09-13T07:05:00.000Z"),
+    status: "cached",
+  });
+  state.shells.set("one", finished("second-turn", "2026-09-13T07:05:00.000Z"));
+  await Promise.resolve();
+  expect(TestNotification.sent).toHaveLength(1);
+});
+
 it.each(["macOS notification", "toast"])(
   "closes a side chat's %s when its parent opens with it in the panel",
   async (surface) => {
