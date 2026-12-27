@@ -23,6 +23,8 @@ export interface MarkdownLinkBase {
 /** The file a link, image or inline code span links to, as ChatMarkdown renders it as a chip. */
 function fileChipMeta(node: Element, base: MarkdownLinkBase): MarkdownFileLinkMeta | null {
   if (node.tagName === "a" && typeof node.properties.href === "string") {
+    // ChatMarkdown keeps prose `C:\x` as text on a host that cannot open drive paths.
+    if (base.windowsDrivePaths === false && node.properties.dataBareDrivePath != null) return null;
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
