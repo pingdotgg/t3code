@@ -1,6 +1,5 @@
 import { Service } from "@opencode/client/effect/service";
 import { AgentScope } from "@t3tools/shared/AgentScope";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +7,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { resolveOpenCodeHome } from "../home.ts";
 import { probeOpenCodeBinary } from "../versionProbe.ts";
 
 const decodeServiceConfig = Schema.decodeUnknownOption(
@@ -50,7 +50,7 @@ export const replaceOutdatedService = Effect.fn("OpenCode2Service.replaceOutdate
 
     const path = yield* Path.Path;
     const fileSystem = yield* FileSystem.FileSystem;
-    const home = input.environment.HOME ?? (yield* HostProcess.HomeDirectory);
+    const home = yield* resolveOpenCodeHome(input.environment);
     const file = path.join(
       input.environment.XDG_STATE_HOME ?? path.join(home, ".local", "state"),
       "opencode",
