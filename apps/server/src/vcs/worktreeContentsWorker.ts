@@ -44,12 +44,17 @@ function deleteTree(target: string) {
   const fs = unpatchedFs();
   const remove = () => fs.rmSync(target, { recursive: true, force: true, maxRetries: 3 });
   const clearReadOnly = (path: string) => {
-    const stat = fs.lstatSync(path);
-    const readOnly = !(stat.mode & 0o200);
-    if (stat.isDirectory()) {
-      if (readOnly) fs.chmodSync(path, stat.mode | 0o200);
-      for (const name of fs.readdirSync(path)) clearReadOnly(NodePath.join(path, name));
-    } else if (readOnly) fs.unlinkSync(path);
+    try {
+      const stat = fs.lstatSync(path);
+      const readOnly = !(stat.mode & 0o200);
+      if (stat.isDirectory()) {
+        if (readOnly) fs.chmodSync(path, stat.mode | 0o200);
+        for (const name of fs.readdirSync(path)) clearReadOnly(NodePath.join(path, name));
+      } else if (readOnly) fs.unlinkSync(path);
+    } catch (cause) {
+      // Another program deleted it first.
+      if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
+    }
   };
   try {
     remove();
