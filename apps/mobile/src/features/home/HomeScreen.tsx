@@ -99,8 +99,10 @@ import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import { useThreadRowLayout, useThreadSwipes } from "../threads/thread-row-layout";
 import {
   renderThreadListProjectFolderRow,
+  ThreadListActiveShelfHeader,
   ThreadListGroupHeader,
   ThreadListPendingRow,
+  ThreadListPinnedShelfHeader,
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
@@ -547,6 +549,10 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListSnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
+  const [pinnedShelfExpanded, setPinnedShelfExpanded] = useState(true);
+  const [activeShelfExpanded, setActiveShelfExpanded] = useState(true);
+  const togglePinnedShelf = () => setPinnedShelfExpanded((current) => !current);
+  const toggleActiveShelf = () => setActiveShelfExpanded((current) => !current);
   const {
     layout: threadListLayout,
     items: threadListItems,
@@ -574,6 +580,8 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
+    pinnedShelfExpanded,
+    activeShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -788,6 +796,28 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
+    }
+    if (item.type === "list-pinned-shelf") {
+      return (
+        <ThreadListPinnedShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={togglePinnedShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
+    }
+    if (item.type === "list-active-shelf") {
+      return (
+        <ThreadListActiveShelfHeader
+          count={item.count}
+          disabled={item.disabled}
+          expanded={item.expanded}
+          onToggle={toggleActiveShelf}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
     }
     if (item.type === "list-working-shelf") {
       return (

@@ -42,6 +42,8 @@ import {
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
+  pinned: msg({ context: "thread list section" })`Pinned threads`,
+  active: msg({ context: "thread list section" })`Threads`,
   working: msg({ context: "thread list section" })`Working`,
   snoozed: msg({ context: "thread list section" })`Snoozed`,
   settled: msg({ context: "thread list section" })`Settled`,
@@ -66,13 +68,22 @@ export function ShelfHeader(props: {
   return (
     <Pressable
       onPress={props.onToggle}
+      style={{
+        background: themeColorWithAlpha(theme.foreground, 0.04),
+        borderColor: themeColorWithAlpha(theme.border, 0.6),
+        cornerRadius: 12,
+      }}
       layout={{
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
-        minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        minHeight: SHELF_MIN_HEIGHT + 4,
+        borderWidth: 1,
+        marginTop: 8,
+        marginLeft: props.sidebarPane === true ? 8 : 12,
+        marginRight: props.sidebarPane === true ? 8 : 12,
+        paddingLeft: props.sidebarPane === true ? 12 : 14,
+        paddingRight: props.sidebarPane === true ? 12 : 14,
       }}
     >
       <Text

@@ -491,6 +491,32 @@ type ThreadListShelfHeaderProps = {
 const TRIAGE_MENU_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
 const SHELF_COPY = {
+  pinned: {
+    label: msg({ context: "thread list section" })`Pinned threads`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} pinned thread`,
+          other: part`${{ count }} pinned threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the pinned threads."),
+    expand: msg("Expands the pinned threads."),
+  },
+  active: {
+    label: msg({ context: "thread list section" })`Threads`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} thread`,
+          other: part`${{ count }} threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the threads."),
+    expand: msg("Expands the threads."),
+  },
   working: {
     label: msg({ context: "thread list section" })`Working`,
     count: ({ count }: { count: number }) =>
@@ -548,7 +574,10 @@ function ThreadListShelfHeader(
         disabled: props.disabled,
         expanded: props.expanded,
       }}
-      className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
+      className={cn(
+        "mt-2 min-h-9 flex-row items-center gap-2 rounded-t-xl border-x border-t border-border/60 bg-foreground/[0.04]",
+        sidebarPane ? "mx-2 px-3" : "mx-3 px-3.5",
+      )}
       disabled={props.disabled}
       onPress={props.onToggle}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -572,6 +601,18 @@ function ThreadListShelfHeader(
     </Pressable>
   );
 }
+
+export const ThreadListPinnedShelfHeader = memo(function ThreadListPinnedShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="pinned" />;
+});
+
+export const ThreadListActiveShelfHeader = memo(function ThreadListActiveShelfHeader(
+  props: ThreadListShelfHeaderProps,
+) {
+  return <ThreadListShelfHeader {...props} kind="active" />;
+});
 
 export const ThreadListWorkingShelfHeader = memo(function ThreadListWorkingShelfHeader(
   props: ThreadListShelfHeaderProps,
