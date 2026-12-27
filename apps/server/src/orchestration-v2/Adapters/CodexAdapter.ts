@@ -11123,6 +11123,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
               }
 
+              // Stop ends only runs whose turn was still active; a completed run keeps reading.
+              const forgetStoppedRunReaders = (contexts: ReadonlyArray<ActiveCodexTurnContext>) =>
+                forgetRunReaders(
+                  contexts.filter((context) => !settledTurnContexts.includes(context)),
+                );
+
               const cleanupInterruptState = Effect.gen(function* () {
                 yield* Ref.update(turnWaiters, (current) => {
                   const updated = new Map(current);
@@ -11146,7 +11152,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                   return updated;
                 });
-                forgetRunReaders(interruptTargets.map((target) => target.context));
+                forgetStoppedRunReaders(interruptTargets.map((target) => target.context));
                 yield* publishAwaitedCommandRosters();
               });
 
@@ -11336,7 +11342,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         updated.delete(context.nativeTurnId);
                         return updated;
                       });
-                      forgetRunReaders([context]);
+                      forgetStoppedRunReaders([context]);
                       yield* publishAwaitedCommandRosters();
                       yield* clearImageWork(context);
                       yield* releaseSettledTurnIfIdle(context.nativeTurnId);

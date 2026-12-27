@@ -5894,6 +5894,31 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("clears a roster on the run that read it when Stop follows its turn", () =>
+    Effect.gen(function* () {
+      const endTurn = yield* Deferred.make<void>();
+      const { thread, harness, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
+        "codex-bg-awaited-stopped-settled",
+        "4242",
+        endTurn,
+      );
+      const turn = yield* thread.startTurn("Start bg.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "running",
+      );
+      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
+      assert.isUndefined((yield* nextRosterEvent()).sessionScoped);
+      yield* Deferred.succeed(endTurn, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      // No terminal ends a completed run on Stop, so it still reads the clear.
+      const cleared = yield* nextRosterEvent();
+      assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
+      assert.isUndefined(cleared.sessionScoped);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("resolves the session id of a command Codex started without one", () =>
     Effect.gen(function* () {
       // A command that waited on approval starts with no processId.
