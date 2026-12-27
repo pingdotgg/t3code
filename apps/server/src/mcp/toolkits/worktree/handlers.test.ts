@@ -7,15 +7,14 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-  type ManagedPolicySummary,
-  type OrchestrationV2DomainEvent,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  type WorktreeMcpHandoffResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { WorktreeMcpHandoffResult } from "@t3tools/contracts/worktreeMcp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -27,7 +26,6 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as BackgroundPolicy from "../../../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../../../background/HostPowerMonitor.ts";
-import * as GitWorkflowService from "../../../git/GitWorkflowService.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import type * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -146,23 +144,6 @@ const handoffFrom = <A, E>(
   const layerWithSetupRecorder = Layer.mergeAll(
     layerTaskFolders,
     ...(managedPolicy === undefined ? [] : [ServerSettings.layerTest({}, managedPolicy)]),
-    Layer.effect(
-      GitWorkflowService.GitWorkflowService,
-      Effect.map(GitWorkflowService.GitWorkflowService, (real) =>
-        GitWorkflowService.GitWorkflowService.of({
-          ...real,
-          localStatus: () =>
-            Effect.succeed({
-              isRepo: options?.plainFolderRepositories === undefined,
-              hasPrimaryRemote: false,
-              isDefaultRef: options?.plainFolderRepositories === undefined,
-              refName: options?.plainFolderRepositories === undefined ? "main" : null,
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-            }),
-        }),
-      ),
-    ).pipe(Layer.provide(layerTaskFolders)),
     Layer.effect(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
       Effect.map(ProjectSetupScriptRunner.ProjectSetupScriptRunner, (real) =>

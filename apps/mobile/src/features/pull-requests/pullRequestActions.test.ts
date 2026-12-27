@@ -5,7 +5,7 @@ import { mergeUnavailableReason, resolveMergeMethod } from "./pullRequestActions
 
 const GITHUB = sourceControlClients.get("github").changeRequest;
 
-import type { PullRequestAction } from "@t3tools/contracts";
+import type { PullRequestAction } from "@t3tools/contracts/pullRequest";
 
 const ALL_PR_ACTIONS: readonly PullRequestAction[] = [
   "merge",

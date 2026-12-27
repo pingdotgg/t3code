@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { PositiveInt, type PullRequestChecks } from "@t3tools/contracts";
+import { PositiveInt } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestChecks } from "@t3tools/contracts/pullRequest";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -74,6 +75,7 @@ export const makeChecksRevalidator = Effect.gen(function* () {
     read: Effect.Effect<
       Pick<GitHubPullRequestDetail, "state" | "checks" | "headSha"> & {
         workflowApprovalsRequired?: number;
+        checksMergeSha?: string;
       },
       GitHubPullRequestApiError
     >,
@@ -199,8 +201,11 @@ export const makeChecksRevalidator = Effect.gen(function* () {
               ? {}
               : { workflowApprovalsRequired: fresh.workflowApprovalsRequired }),
           };
+          // The validators above only describe the head, not a test merge commit's checks.
           entry.value =
-            fresh.workflowApprovalsRequired !== undefined && fresh.headSha === head.head.sha
+            fresh.checksMergeSha === undefined &&
+            fresh.workflowApprovalsRequired !== undefined &&
+            fresh.headSha === head.head.sha
               ? value
               : null;
           entry.readAt = now;

@@ -1,9 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  askedAgo,
-  formatRelativeTimeSentence,
-  workflowStartedAgo,
-} from "@t3tools/client-runtime/relative-time";
+import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
@@ -18,8 +14,9 @@ import {
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -32,6 +29,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { RelativeTimeText } from "../../ui/RelativeTimeText.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -112,9 +110,12 @@ function QuestionCard(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.warningForeground}>
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
-          <Text fontSize={12} color={theme.muted}>
-            {formatRelativeTimeSentence(question.askedAt, askedAgo, m)}
-          </Text>
+          <RelativeTimeText
+            timestamp={question.askedAt}
+            sentence={askedAgo}
+            fontSize={12}
+            color={theme.muted}
+          />
         </View>
       )}
       <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
@@ -329,15 +330,15 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         </View>
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text
+          <RelativeTimeText
+            timestamp={run.startedAt}
+            sentence={workflowStartedAgo(run.workflow)}
             fontSize={12}
             color={theme.muted}
             numberOfLines={1}
             iosRenderer="label"
             layout={{ flexShrink: 1 }}
-          >
-            {formatRelativeTimeSentence(run.startedAt, workflowStartedAgo(run.workflow), m)}
-          </Text>
+          />
         </View>
         {run.subject === undefined ? null : (
           <Pressable
