@@ -726,37 +726,28 @@ const make = Effect.gen(function* () {
       if (Option.isNone(settings) || Option.isNone(oauth)) {
         return yield* fail(input.server, "This environment's sign-ins aren't available.");
       }
+      const current = yield* settings.value.getSettings.pipe(
+        Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
+      );
       const { server: name, removingFrom } = input;
       const projectId = removingFrom === undefined ? input.projectId : removingFrom;
-      const signedOut = yield* settings.value
-        .withSettingsSnapshot((current) =>
-          Effect.gen(function* () {
-            const transport =
-              projectId == null
-                ? current.mcpServers[name]?.transport
-                : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
-            if (!transport) return yield* fail(name, `${name} isn't configured here.`);
-            if (
-              removingFrom !== undefined &&
-              (yield* otherConfigUses(current, name, transport, removingFrom))
-            )
-              return false;
-            const [server] = yield* expanded([{ name, transport }]);
-            if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
-            yield* oauth.value
-              .signOut(server)
-              .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-            return true;
-          }),
-        )
-        .pipe(
-          Effect.catchTags({
-            ServerSettingsError: () =>
-              fail(input.server, "Couldn't read this environment's settings."),
-          }),
-        );
+      const transport =
+        projectId == null
+          ? current.mcpServers[name]?.transport
+          : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
+      if (!transport) return yield* fail(name, `${name} isn't configured here.`);
+      if (
+        removingFrom !== undefined &&
+        (yield* otherConfigUses(current, name, transport, removingFrom))
+      )
+        return;
+      const [server] = yield* expanded([{ name, transport }]);
+      if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
+      yield* oauth.value
+        .signOut(server)
+        .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
       // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-      if (signedOut && Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
+      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
     },
     (effect, input) => serverLocks.withLock(input.server, effect),
   );
@@ -801,18 +792,14 @@ const make = Effect.gen(function* () {
     if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
     const [added] = yield* expanded([{ name: input.name, transport: after }]);
     if (added === undefined) return;
-    yield* settings.value.withSettingsSnapshot((latest) =>
-      Effect.gen(function* () {
-        // A server configured there now shares the grant, which is in use, not left over.
-        if (yield* otherConfigUses(latest, input.name, after)) return;
-        if (!(yield* oauth.value.holdsToken(added))) return;
-        yield* oauth.value.signOut(added).pipe(
-          Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
-          Effect.mapError((error) =>
-            fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
-          ),
-        );
-      }),
+    // A server configured there now shares the grant, which is in use, not left over.
+    if (yield* otherConfigUses(yield* settings.value.getSettings, input.name, after)) return;
+    if (!(yield* oauth.value.holdsToken(added))) return;
+    yield* oauth.value.signOut(added).pipe(
+      Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
+      Effect.mapError((error) =>
+        fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
+      ),
     );
   });
 
@@ -831,21 +818,19 @@ const make = Effect.gen(function* () {
       (after === undefined || !(yield* sameAddress(input.name, before, after)))
     ) {
       const [previous] = yield* expanded([{ name: input.name, transport: before }]);
-      if (previous !== undefined) {
-        yield* settings.value.withSettingsSnapshot((latest) =>
-          Effect.gen(function* () {
-            // A server configured there now, one restored since the save included, uses the grant.
-            if (yield* otherConfigUses(latest, input.name, before)) return;
-            yield* oauth.value.signOut(previous).pipe(
-              Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
-              Effect.mapError((error) =>
-                fail(
-                  input.name,
-                  `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
-                ),
-              ),
-            );
-          }),
+      // A server configured there now, one restored since the save included, uses the grant.
+      if (
+        previous !== undefined &&
+        !(yield* otherConfigUses(yield* settings.value.getSettings, input.name, before))
+      ) {
+        yield* oauth.value.signOut(previous).pipe(
+          Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
+          Effect.mapError((error) =>
+            fail(
+              input.name,
+              `Saved, but T3 Code couldn't sign out of the old address: ${error.detail}`,
+            ),
+          ),
         );
       }
       if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
