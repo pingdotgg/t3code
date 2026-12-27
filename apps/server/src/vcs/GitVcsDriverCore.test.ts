@@ -356,6 +356,11 @@ describe("Git output collection", () => {
       const error = yield* driver.execute(input).pipe(Effect.flip);
       assert.equal(error.outputLength, 4);
       assert.include(error.detail, "exceeded 3 bytes");
+
+      // The three-byte cap splits the second character of GBK-encoded 中文.
+      const gbk = yield* makeDriver({ stdout: Buffer.from("d6d0cec4", "hex") });
+      const cut = yield* gbk.execute({ ...input, appendTruncationMarker: true });
+      assert.equal(cut.stdout, "中\uFFFD");
     }).pipe(
       Effect.provide(
         layerServerConfig.pipe(
@@ -12020,6 +12025,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(error.message, "pre-push hook exited with status 1");
           assert.notInclude(error.message, "script");
         }
+      }),
+    );
+
+    // regression: #66240
+    it.effect("finishes a push or branch switch whose hook prints more than the output cap", () =>
+      Effect.gen(function* () {
+        const { cwd, driver } = yield* repoToPush();
+        const hooks = NodePath.join(cwd, ".git", "hooks");
+        const noisyHook = (name: string, exitCode: number) =>
+          NodeFS.writeFileSync(
+            NodePath.join(hooks, name),
+            `#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' x >&2\nexit ${exitCode}\n`,
+            { mode: 0o755 },
+          );
+        NodeFS.mkdirSync(hooks, { recursive: true });
+        yield* git(cwd, ["branch", "other"]);
+
+        noisyHook("pre-push", 1);
+        const refused = yield* driver.pushCurrentBranch(cwd, null).pipe(Effect.flip);
+        assert.deepInclude(refused, { reason: "push_hook_failed" });
+        noisyHook("pre-push", 0);
+        assert.deepInclude(yield* driver.pushCurrentBranch(cwd, null), { status: "pushed" });
+        assert.include(
+          yield* git(cwd, ["ls-remote", "origin", "refs/heads/topic"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
+
+        noisyHook("post-checkout", 0);
+        assert.equal((yield* driver.switchRef({ cwd, refName: "other" })).refName, "other");
       }),
     );
 
