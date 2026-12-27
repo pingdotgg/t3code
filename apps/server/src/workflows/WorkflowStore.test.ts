@@ -20,6 +20,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
@@ -51,6 +52,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunReferenceLookupMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
@@ -650,6 +652,19 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         if (status !== "running") yield* store.runEnded(`r${index}`, status as never, null, null);
       }
       yield* store.runTags("r2", ["pr"]);
+      const pr = { kind: "pullRequest", key: "me/app#1", address: { n: 1 }, title: "Fix" };
+      yield* store.runSubject("r2", { ...pr, url: "https://x/pr/1" });
+      // A run that only touched the subject: a run keeps its references when its subject changes.
+      yield* store.runStarted({
+        runId: "r4",
+        workflow: "review",
+        version: 1,
+        engineTag: "review@1",
+        idempotencyKey: "r4",
+        input: {},
+      });
+      yield* store.referenceNoted("r4", null, { ...pr, url: "https://x/pr/1" });
+      yield* store.runEnded("r4", "completed", null, null);
       const reads = {
         list: store.runs(undefined),
         listOfStatus: store.runs("skipped"),
@@ -658,6 +673,15 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
         listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         listPage: store.runsWhere({ workflow: "intake", before: "r2", limit: 1 }),
+        listOfCompletedSubjectUrl: store.runsWhere({
+          status: "completed",
+          subject: "https://x/pr/1",
+        }),
+        listOfCompletedSubjectKey: store.runsWhere({
+          status: "completed",
+          subject: { kind: pr.kind, key: pr.key },
+          before: "r3",
+        }),
         counts: store.counts,
         unfinished: store.unfinished,
         untold: store.untold,
@@ -702,6 +726,23 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       assert.deepStrictEqual(
         (yield* store.runsWhere({ status: "completed", tag: "pr" })).map((run) => run.run_id),
         ["r2"],
+      );
+      // A subject's completed runs come in status-index order, tested against rowids read from the
+      // subject's indexes, so no run's row (and its result) is read unless it is on the page.
+      for (const plan of [plans.listOfCompletedSubjectUrl!, plans.listOfCompletedSubjectKey!]) {
+        assert.isTrue(
+          plan.some((detail) => detail.includes("workflow_runs_status_started")) &&
+            plan.some((detail) => detail.includes("INDEX workflow_runs_subject")) &&
+            plan.some((detail) => detail.includes("INDEX workflow_run_references_key")) &&
+            !plan.some((detail) => detail.includes("TEMP B-TREE")),
+          JSON.stringify(plan),
+        );
+      }
+      assert.deepStrictEqual(
+        (yield* store.runsWhere({ status: "completed", subject: "https://x/pr/1" })).map(
+          (run) => run.run_id,
+        ),
+        ["r4", "r2"],
       );
       // The list leaves skipped runs to their own index-ordered half.
       assert.isTrue(
