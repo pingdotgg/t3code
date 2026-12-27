@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  isCreditWindow,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -207,6 +208,7 @@ function SegmentPopover({
             className="w-fit"
           />
         ) : null}
+        {isCreditWindow(window) ? <span className="tabular-nums">{window.label}</span> : null}
       </div>
       <dl className="flex flex-col gap-1 border-t border-border/60 pt-2.5">
         {account.plan ? (
@@ -427,6 +429,7 @@ function SegmentTriggers({
     showUsed
       ? gt`${{ name }}: ${{ used: displayed }}% used`
       : gt`${{ name }}: ${{ remaining }}% left`,
+    isCreditWindow(window) ? window.label : null,
     resetsIn,
     timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
     credits

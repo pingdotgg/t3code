@@ -425,7 +425,7 @@ describe("CLIProxyAPI built-in management API", () => {
       } = yield* (yield* test.api).readAccounts(config);
       expect(account).toMatchObject({ driver: "claudeAgent" });
       expect(account?.usageLimits.windows).toMatchObject([
-        { id, kind: "other", label, usedPercent: 20 },
+        { id, kind: "monthly", label, usedPercent: 20, spendLimitUsd: 5 },
       ]);
     }),
   );
