@@ -128,8 +128,9 @@ const XCODE_TEST_PATH = /[^/]Tests\/.*\.(?:swift|mm?|h|plist)$/;
 // Org files have a plain name. `www.example.org` is a site's config or DNS zone.
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|^[^.]+\.org$|\.(md|mdx|markdown|rst|adoc|asciidoc|pod|rdoc|textile|txt)$/i;
-// Nginx and Apache keep a site's config in a file named after its domain, such as `example.org`.
-const SITE_CONFIG_ORG_PATH = /(^|\/)sites-(?:available|enabled)\/.+\.org$/i;
+// Web servers and DNS servers name a config or zone file after its domain, such as `example.org`.
+const DOMAIN_CONFIG_ORG_PATH =
+  /(^|\/)(?:sites-(?:available|enabled)|zones?|bind9?|named|dns)\/.+\.org$/i;
 // `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
 const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
@@ -206,7 +207,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
-    !SITE_CONFIG_ORG_PATH.test(path) &&
+    !DOMAIN_CONFIG_ORG_PATH.test(path) &&
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
