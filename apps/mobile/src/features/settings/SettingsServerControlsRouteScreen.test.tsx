@@ -12,6 +12,7 @@ const { Children, mocks } = vi.hoisted(() => ({
   mocks: {
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     updateSettings: vi.fn(),
+    savePreferences: vi.fn(),
     alert: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
@@ -44,7 +45,7 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/preferences", () => ({
   mobilePreferencesAtom: {},
-  saveMobilePreferences: {},
+  saveMobilePreferences: mocks.savePreferences,
 }));
 vi.mock("./components/AutoSettleDaysField", () => ({ AutoSettleDaysField: () => null }));
 vi.mock("./components/IssueTrackerSection", () => ({ IssueTrackerSection: () => null }));
@@ -63,9 +64,17 @@ vi.mock("../../state/session", () => ({
     ),
 }));
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({
+    environments: mocks.targets,
+    presentationById: new Map(
+      mocks.targets.map((target) => [target.environmentId, { entry: { target } }]),
+    ),
+  }),
+}));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mocks.updateSettings,
+  useAtomCommand: (command: unknown) =>
+    command === mocks.savePreferences ? mocks.savePreferences : mocks.updateSettings,
 }));
 vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
@@ -100,7 +109,21 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));
-vi.mock("../../components/ui/ListChoiceRow", () => ({ ListChoiceRow: () => null }));
+vi.mock("../../components/ui/ListChoiceRow", () => ({
+  ListChoiceRow: ({
+    label,
+    onPress,
+    disabled,
+  }: {
+    label: string;
+    onPress: () => void;
+    disabled: boolean;
+  }) => (
+    <button disabled={disabled} onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
 vi.mock("./components/SettingsSwitchRow", () => ({
   SettingsSwitchRow: ({
     label,
@@ -183,6 +206,7 @@ beforeEach(() => {
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
   mocks.updateSettings.mockReset();
+  mocks.savePreferences.mockReset();
   mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
 });
 
@@ -191,6 +215,21 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
+  it("saves a machine once per project on this device without editing either server", () => {
+    mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+    const remote = [...container.querySelectorAll("button")].filter(
+      (button) => button.textContent === "Remote",
+    );
+    expect(remote).toHaveLength(1);
+    act(() => remote[0]!.click());
+    expect(mocks.savePreferences).toHaveBeenCalledExactlyOnceWith({
+      projectDefaultEnvironmentIds: { project: "remote" },
+    });
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+  });
+
   it("sends a draft saved during a pending write once that write settles", async () => {
     const pending = Promise.withResolvers<AsyncResult.Success<void>>();
     mocks.updateSettings.mockReturnValueOnce(pending.promise);

@@ -5379,6 +5379,8 @@
   "68a6002c522ab033": ["Läste fil +", ["count"], " till"],
   "27b24e3e8eaada60": ["Läste ", ["path"], " +", ["count"], " till"],
   "1eda8f0046341481": ["Läste ", ["path"]],
+  "c53a265b6fc88071": "Standardmaskin",
+  "d67ebaf10d6a1de6": "Föredra den här maskinen för nya trådar i projektet. Inställningen sparas på den här enheten.",
   "15166c1be00d83be": "Inte tillgänglig",
   "9934be8a15d616f3": [["amount"], " (delvis)"],
   "730cbd27813906fc": [["count", "plural", { "one": [["count"], " felaktig eller inkonsekvent användningspost hoppades över; användningen kan vara ofullständig."], "other": [["count"], " felaktiga eller inkonsekventa användningsposter hoppades över; användningen kan vara ofullständig."] }]],

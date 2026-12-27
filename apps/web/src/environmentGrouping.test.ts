@@ -169,6 +169,13 @@ describe("environment grouping", () => {
     });
     expect(pickerEntry?.isPreferred).toBe(true);
     expect(pickerEntry?.targetProject.id).toBe(canonical.id);
+    const [newThreadEntry] = buildSidebarProjectPickerEntries({
+      groups: snapshots,
+      preferredProjectRef: { environmentId: primaryEnvironmentId, projectId: canonical.id },
+      projectDefaultEnvironmentIds: { [repositoryIdentity.canonicalKey]: remoteEnvironmentId },
+      hasReadyProvider: () => true,
+    });
+    expect(newThreadEntry?.targetProject.id).toBe(remote.id);
   });
 
   it("keeps the current environment when available and falls back otherwise", () => {

@@ -520,6 +520,23 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
   return resolved;
 }
 
+/** The same winning physical checkouts used by the sidebar, without computing display labels. */
+export function projectGroupMembers<TProject extends EnvironmentProject>(
+  project: TProject,
+  projects: ReadonlyArray<TProject>,
+  settings: ProjectGroupingSettings,
+) {
+  const physical = resolvePhysicalProjects(projects, settings);
+  const groupKey =
+    physical.get(derivePhysicalProjectKey(project))?.logicalKey ??
+    deriveLogicalProjectKeyFromSettings(project, settings);
+  const members: TProject[] = [];
+  for (const entry of physical.values()) {
+    if (entry.logicalKey === groupKey) members.push(entry.winner);
+  }
+  return { groupKey, members };
+}
+
 function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   entry: ResolvedPhysicalProject<TProject>,
 ): Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot"> {

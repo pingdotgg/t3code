@@ -6005,6 +6005,8 @@
   "68a6002c522ab033": ["Przeczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Przeczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Przeczytano ", ["path"]],
+  "c53a265b6fc88071": "Domyślna maszyna",
+  "d67ebaf10d6a1de6": "Preferuj tę maszynę dla nowych wątków w tym projekcie. Ustawienie jest zapisywane na tym urządzeniu.",
   "15166c1be00d83be": "Niedostępne",
   "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [

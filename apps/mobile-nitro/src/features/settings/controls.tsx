@@ -136,6 +136,7 @@ export function ChoiceRow(props: {
   readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const body = (
     <RowBody
@@ -149,7 +150,15 @@ export function ChoiceRow(props: {
       }
     />
   );
-  return props.disabled === true ? body : <Pressable onPress={props.onPress}>{body}</Pressable>;
+  return (
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled === true}
+      {...(props.selected ? { accessibilityTitle: m(msg("Selected")) } : {})}
+    >
+      {body}
+    </Pressable>
+  );
 }
 
 /** A row with a switch. `null` reads as mixed or unknown. */

@@ -29,7 +29,7 @@ const photo = {
 };
 
 vi.mock("../platform/native.ts", () => ({
-  randomUUID: () => "thread",
+  randomUUID: vi.fn(() => "thread"),
   t3Platform: () => ({
     readCacheFile: async () => {
       const draft = appAtomRegistry.get(newChatDraftAtom);
@@ -69,7 +69,41 @@ vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
-vi.mock("./newThreadProject.ts", () => ({ readNewChatSeed: (seed: object) => seed }));
+vi.mock("./environments.ts", () => ({
+  environmentCatalog: { catalogValueAtom: Atom.make({ entries: new Map([["env", {}]]) }) },
+}));
+vi.mock("./threadList.ts", () => ({
+  get connectedEnvironmentIdsAtom() {
+    return connectedIds;
+  },
+  environmentOperateScopesAtom: Atom.make(
+    new Map([
+      ["env", { canOperate: true }],
+      ["other", { canOperate: true }],
+    ]),
+  ),
+  environmentServerConfigsAtom: Atom.make(
+    new Map([
+      ["env", { providers: [] }],
+      [
+        "other",
+        {
+          providers: [
+            {
+              driver: "codex",
+              instanceId: "codex",
+              enabled: true,
+              installed: true,
+              status: "ready",
+              auth: { status: "authenticated" },
+              models: [],
+            },
+          ],
+        },
+      ],
+    ]),
+  ),
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => saved.preferences,
   savePreferences: async (patch: object) => {
@@ -87,6 +121,7 @@ vi.mock("./threadOutbox.ts", () => ({
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
+    navigationThreadShellsAtom: Atom.make([]),
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
   },
@@ -99,18 +134,24 @@ vi.mock("./threads.ts", () => ({
           ? Atom.make({ modelSelection: lastUsed })
           : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
+    get projectsAtom() {
+      return projectsAtom;
+    },
     projectAtom: () =>
       Atom.make({ id: "project", title: "Project", workspaceRoot: "/repo", scripts: [] }),
   },
 }));
 
+import { randomUUID } from "../platform/native.ts";
 import * as drafts from "./composerDrafts.ts";
 import {
+  beginNewChat,
   beginNewChatFromPullRequest,
   moveUnsentNewChats,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
+  pickNewChatProject,
   resetNewChat,
   selectNewChatProject,
   restoreUnsentNewChats,
@@ -119,6 +160,8 @@ import {
   updateNewChat,
 } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { readNewThreadProject } from "./newThreadProject.ts";
+import { environmentProjects } from "./threads.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const lastUsed = {
@@ -129,6 +172,15 @@ const lastUsed = {
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
+const connectedIds = Atom.make(["env", "other"]);
+const projectsAtom = Atom.make(
+  ["env", "other"].map((environmentId) => ({
+    environmentId,
+    id: environmentId === "env" ? "project" : "remote",
+    workspaceRoot: "/demo",
+    repositoryIdentity: { canonicalKey: "repo" },
+  })),
+);
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
@@ -283,6 +335,85 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("routes a late project seed and only restricts folder fallback for a configured project", () => {
+  const previous = saved.preferences;
+  const projects = appAtomRegistry.get(projectsAtom);
+  const preferences = {
+    projectGroupingMode: "repository",
+    useLastProjectForNewThreads: true,
+    lastThreadProject: { environmentId: "env", projectId: "project" },
+  };
+  try {
+    saved.preferences = { ...preferences, projectDefaultEnvironmentIds: { repo: "other" } };
+    appAtomRegistry.set(projectsAtom, []);
+    vi.mocked(randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000001");
+    beginNewChat();
+    const draft = appAtomRegistry.get(newChatDraftAtom)!;
+    expect(draft.awaitingProject).toBe(true);
+    appAtomRegistry.set(projectsAtom, projects);
+    const local = appAtomRegistry.get(environmentProjects.projectsAtom)[0]!;
+    const target = readNewThreadProject(local);
+    selectNewChatProject(target.environmentId, target.id, draft.environmentId);
+    expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject({
+      environmentId: "other",
+      projectId: "remote",
+    });
+    expect(appAtomRegistry.get(newChatDraftAtom)?.awaitingProject).toBeUndefined();
+    expect(readNewThreadProject(local, { projects: [local] })).toBe(local);
+    saved.preferences = preferences;
+    expect(readNewThreadProject(local, { projects: [local] }).environmentId).toBe("other");
+  } finally {
+    appAtomRegistry.set(projectsAtom, projects);
+    saved.preferences = previous;
+  }
+});
+
+it("routes the next chat after sending to the default instead of repeating a manual pick", () => {
+  const previous = saved.preferences;
+  saved.preferences = {
+    projectGroupingMode: "repository",
+    useLastProjectForNewThreads: true,
+    lastThreadProject: { environmentId: "env", projectId: "project" },
+    projectDefaultEnvironmentIds: { repo: "other" },
+  };
+  try {
+    const local = appAtomRegistry.get(environmentProjects.projectsAtom)[0]!;
+    const remote = appAtomRegistry.get(environmentProjects.projectsAtom)[1]!;
+    appAtomRegistry.set(connectedIds, [remote.environmentId]);
+    updateNewChat({ projectId: null });
+    expect(readNewThreadProject(local)).toBe(remote);
+    updateNewChat({ environmentId: local.environmentId, manualEnvironment: true });
+    pickNewChatProject(remote, null, local.environmentId);
+    const sent = appAtomRegistry.get(newChatDraftAtom)!;
+    expect(sent).toMatchObject({
+      environmentId: "env",
+      projectId: "project",
+      manualEnvironment: true,
+    });
+    resetNewChat(sent);
+    expect(appAtomRegistry.get(newChatDraftAtom)?.manualEnvironment).toBeFalsy();
+    const target = { environmentId: "other", projectId: "remote" };
+    expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject(target);
+    beginNewChat();
+    expect(appAtomRegistry.get(newChatDraftAtom)).toMatchObject(target);
+  } finally {
+    appAtomRegistry.set(connectedIds, ["env", "other"]);
+    saved.preferences = previous;
+  }
+});
+
+it("keeps the prompt when picking a project opens it on another machine", () => {
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const source = `env:${draft.threadId}`;
+  const destination = `other:${draft.threadId}`;
+  drafts.setComposerDraftText(source, "Read this");
+  selectNewChatProject(EnvironmentId.make("other"), ProjectId.make("remote"), draft.environmentId);
+  expect(drafts.readComposerDraft(destination).text).toBe("Read this");
+  expect(drafts.readComposerDraft(source).text).toBe("");
+  expect(appAtomRegistry.get(newChatDraftAtom)?.pullRequestReference).toBeUndefined();
+  drafts.clearComposerDraft(destination);
 });
 
 it("starts a new chat on the model and options the last one was sent with", async () => {

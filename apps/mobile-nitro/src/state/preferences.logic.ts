@@ -15,7 +15,11 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
-import { SidebarProjectGroupingMode, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  ProjectDefaultEnvironmentIds,
+  SidebarProjectGroupingMode,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/mobileTheme";
@@ -257,6 +261,7 @@ const Preferences = Schema.Struct({
   reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
+  projectDefaultEnvironmentIds: ProjectDefaultEnvironmentIds,
   threadListFilters: ThreadListFilters,
   /** Recent Chats searches, newest first, as apps/mobile saves them. */
   threadSearchHistory: Schema.Array(Schema.String),
@@ -337,6 +342,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
+  projectDefaultEnvironmentIds: {},
   threadListFilters: { environmentId: null, projectKey: null },
   threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
@@ -495,6 +501,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       SidebarProjectGroupingMode,
       record.projectGroupingMode,
       DEFAULT_PREFERENCES.projectGroupingMode,
+    ),
+    projectDefaultEnvironmentIds: fieldOr(
+      ProjectDefaultEnvironmentIds,
+      record.projectDefaultEnvironmentIds,
+      DEFAULT_PREFERENCES.projectDefaultEnvironmentIds,
     ),
     threadListFilters: fieldOr(
       ThreadListFilters,

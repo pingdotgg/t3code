@@ -114,8 +114,23 @@ describe("new thread commands", () => {
     expect(openPicker).not.toHaveBeenCalled();
     expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
 
-    const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
-    _projects.mockReturnValue([project("idle"), remote]);
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/idle",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/idle.git",
+      },
+    };
+    const local = { ...project("idle"), repositoryIdentity };
+    const remote = {
+      ...project("remote"),
+      environmentId: EnvironmentId.make("studio"),
+      repositoryIdentity,
+    };
+    const sibling = { ...remote, environmentId: EnvironmentId.make("laptop") };
+    _projects.mockReturnValue([local, remote, sibling]);
+    using _project = vi.spyOn(entities, "readProject").mockReturnValue(remote);
     useUiStateStore.setState({
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
@@ -125,5 +140,14 @@ describe("new thread commands", () => {
       environmentId: "studio",
       projectId: "remote",
     });
+    _settings.mockReturnValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      projectDefaultEnvironmentIds: { [repositoryIdentity.canonicalKey]: local.environmentId },
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith(
+      { environmentId: "studio", projectId: "remote" },
+      { environmentSelection: "filter" },
+    );
   });
 });

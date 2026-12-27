@@ -5635,6 +5635,8 @@
   "68a6002c522ab033": ["Lecture d’un fichier +", ["count"], " autres"],
   "27b24e3e8eaada60": ["Lecture de ", ["path"], " +", ["count"], " autres"],
   "1eda8f0046341481": ["Lecture de ", ["path"]],
+  "c53a265b6fc88071": "Machine par défaut",
+  "d67ebaf10d6a1de6": "Privilégier cette machine pour les nouveaux fils de ce projet. Ce choix est enregistré sur cet appareil.",
   "15166c1be00d83be": "Indisponible",
   "9934be8a15d616f3": [["amount"], " (partiel)"],
   "730cbd27813906fc": [["count", "plural", { "one": [["count"], " enregistrement d’utilisation mal formé ou incohérent a été ignoré ; l’utilisation peut être incomplète."], "other": [["count"], " enregistrements d’utilisation mal formés ou incohérents ont été ignorés ; l’utilisation peut être incomplète."] }]],

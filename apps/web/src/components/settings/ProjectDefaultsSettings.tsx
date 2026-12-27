@@ -1,4 +1,8 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import {
+  projectMachineSetting,
+  withProjectDefaultEnvironment,
+} from "@t3tools/client-runtime/state/new-thread-project";
 import type { WorktreeSubmodules } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -7,7 +11,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 
-import { useClientSettings } from "../../hooks/useSettings";
+import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import {
   defaultModelSelectionsAreMixed,
   getCustomModelOptionsByInstance,
@@ -49,6 +53,65 @@ import {
 const WORKTREE_SUBMODULES_OPTIONS = ["recursive", "top-level", "none"] as const;
 function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules {
   return value !== null && (WORKTREE_SUBMODULES_OPTIONS as readonly string[]).includes(value);
+}
+
+function ProjectMachineRow() {
+  const { scope } = useSettingsScope();
+  const { projectDefaultEnvironmentIds } = useClientSettings();
+  const m = useMessages();
+  const gt = useGT();
+  if (scope.kind !== "project" && scope.kind !== "checkout") return null;
+  const { projectKey, memberProjects } = scope.group;
+  const setting = projectMachineSetting(
+    { groupKey: projectKey, members: memberProjects, projectDefaultEnvironmentIds },
+    (id) => memberProjects.find((member) => member.environmentId === id)?.environmentLabel,
+    m,
+  );
+  if (!setting) return null;
+  const selected = setting.choices.find(
+    (choice) => choice.environmentId === setting.defaultEnvironmentId,
+  );
+  return (
+    <SettingsRow
+      title={setting.title}
+      description={setting.description}
+      control={
+        <Select<(typeof setting.choices)[number]>
+          value={selected ?? null}
+          isItemEqualToValue={(a, b) => a.environmentId === b.environmentId}
+          itemToStringValue={(item) => item.environmentId ?? "automatic"}
+          onValueChange={(choice) => {
+            if (!choice || choice.disabled) return;
+            persistClientSettingsUpdate((current) => ({
+              ...current,
+              projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
+                current.projectDefaultEnvironmentIds,
+                projectKey,
+                choice.environmentId,
+              ),
+            })).catch(() => {
+              toastManager.add({ type: "error", title: gt`Could not save default machine` });
+            });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={setting.title}>
+            <SelectValue>{selected?.label}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {setting.choices.map((choice) => (
+              <SelectItem
+                key={choice.environmentId ?? ""}
+                value={choice}
+                disabled={choice.disabled}
+              >
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
 }
 
 export function ProjectDefaultsSettings({ category }: { category: ProjectSettingsCategory }) {
@@ -372,6 +435,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         <>
           {modelRow}
           {fallbackRow}
+          <ProjectMachineRow />
           {workspaceRow}
         </>
       ) : category === "general" ? (
@@ -450,6 +514,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
               </Select>
             }
           />
+          <ProjectMachineRow />
           {workspaceRow}
         </>
       ) : (

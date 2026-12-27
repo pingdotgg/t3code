@@ -5609,6 +5609,8 @@
   "68a6002c522ab033": ["Leyó un archivo y ", ["count"], " más"],
   "27b24e3e8eaada60": ["Leyó ", ["path"], " y ", ["count"], " más"],
   "1eda8f0046341481": ["Leyó ", ["path"]],
+  "c53a265b6fc88071": "Máquina predeterminada",
+  "d67ebaf10d6a1de6": "Dar preferencia a esta máquina para los hilos nuevos de este proyecto. La preferencia se guarda en este dispositivo.",
   "15166c1be00d83be": "No disponible",
   "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [["count", "plural", { "one": ["Se omitió ", ["count"], " registro de uso mal formado o incoherente; el uso puede estar incompleto."], "other": ["Se omitieron ", ["count"], " registros de uso mal formados o incoherentes; el uso puede estar incompleto."] }]],

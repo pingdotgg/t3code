@@ -25,6 +25,7 @@ const SECTIONS = [
     title: "Server settings",
     rows: [
       { id: "SettingsProviderAccounts", label: "Provider accounts" },
+      { id: "SettingsThreads", label: "Threads" },
       { id: "SettingsEnvironmentSourceControl", label: "Source control & issues" },
     ],
   },
@@ -55,9 +56,10 @@ describe("filterSettingsSections", () => {
     { query: "automatic updates", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "status checks", expected: [["Server settings", ["Provider accounts"]]] },
     { query: "compact idle threads", expected: [["Server settings", ["Provider accounts"]]] },
+    { query: "default machine", expected: [["Server settings", ["Threads"]]] },
     {
       query: "server settings",
-      expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],
+      expected: [["Server settings", ["Provider accounts", "Threads", "Source control & issues"]]],
     },
   ])("$query", ({ query, expected }) => {
     expect(visible(query)).toEqual(expected);

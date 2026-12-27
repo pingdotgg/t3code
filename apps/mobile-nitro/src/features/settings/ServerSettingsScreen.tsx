@@ -1,3 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  projectMachineSetting,
+  withProjectDefaultEnvironment,
+} from "@t3tools/client-runtime/state/new-thread-project";
+import type { ProjectGroup } from "@t3tools/client-runtime/state/project-grouping";
+import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -63,6 +71,44 @@ import {
 } from "./scopedServerSettings.ts";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+
+function ProjectMachineSection({ group }: { group: ProjectGroup }) {
+  const m = useMessages();
+  const preferences = useAtomValue(preferencesAtom);
+  const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
+  const { projectDefaultEnvironmentIds } = preferences;
+  const setting = projectMachineSetting(
+    {
+      groupKey: group.key,
+      members: group.members.map((member) => member.project),
+      projectDefaultEnvironmentIds,
+    },
+    (id) => presentationById.get(id)?.entry.target.label,
+    m,
+  );
+  if (!setting) return null;
+  return (
+    <GroupedSection title={setting.title} footer={setting.description}>
+      {setting.choices.map((choice) => (
+        <ChoiceRow
+          key={choice.environmentId ?? ""}
+          title={choice.label}
+          selected={setting.defaultEnvironmentId === choice.environmentId}
+          disabled={choice.disabled}
+          onPress={() =>
+            void savePreferences({
+              projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
+                projectDefaultEnvironmentIds,
+                group.key,
+                choice.environmentId,
+              ),
+            })
+          }
+        />
+      ))}
+    </GroupedSection>
+  );
+}
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -716,6 +762,7 @@ export function ServerSettingsScreen() {
 
         {page === "threads" ? (
           <>
+            {selectedProject ? <ProjectMachineSection group={selectedProject} /> : null}
             {choices("defaultThreadEnvMode", m(msg("Default workspace")), WORKSPACE_CHOICES, true)}
             {choices("defaultRuntimeMode", m(msg("Default permissions")), RUNTIME_MODE_CHOICES)}
             {choices("responseStreamingMode", m(msg("Response streaming")), STREAMING_CHOICES)}

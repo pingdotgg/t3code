@@ -660,6 +660,7 @@ function AdaptiveWorkspaceLayoutContent(
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
+      filteredEnvironmentId: listEnvironmentId,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
             filteredScope,

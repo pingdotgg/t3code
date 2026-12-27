@@ -18,7 +18,6 @@ import {
 import { useRememberThreadSearch } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
-import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
@@ -276,8 +275,7 @@ export function HomeRouteScreen() {
             },
           })
         }
-        onNewThreadInProject={(folderProject) => {
-          const project = readNewThreadProject(folderProject);
+        onNewThreadInProject={(project) => {
           selectThreadRoute({
             draft: {
               requestId: uuidv4(),

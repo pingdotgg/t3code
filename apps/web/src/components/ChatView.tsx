@@ -314,6 +314,7 @@ import {
 } from "../sidebarPendingFileDropStore";
 import {
   composerDraftHasNonPromptContent,
+  isAutomaticDraftEnvironment,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftThreadEnvMode,
@@ -1629,10 +1630,8 @@ export default function ChatView(props: ChatViewProps) {
   const automaticEnvironment = Boolean(
     clientSettingsHydrated &&
     canAutoBalanceDraft &&
-    draftThread?.environmentSelection !== "manual" &&
-    (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
-    (!draftThread?.branch || draftThread.environmentSelection === "auto") &&
-    !draftThread?.worktreePath,
+    isAutomaticDraftEnvironment(draftThread) &&
+    (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)),
   );
   const referencedThreadContexts = useComposerDraftStore(
     useShallow((store) => {
@@ -2226,6 +2225,7 @@ export default function ChatView(props: ChatViewProps) {
   } = useDraftEnvironmentRouting({
     draftId,
     draftThread,
+    projectDefaultEnvironmentIds: settings.projectDefaultEnvironmentIds,
     envLocked: machineLocked,
     automaticEnvironment,
     logicalProjectEnvironments,

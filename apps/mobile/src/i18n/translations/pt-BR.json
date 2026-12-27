@@ -5573,6 +5573,8 @@
   "68a6002c522ab033": ["Leu um arquivo e mais ", ["count"]],
   "27b24e3e8eaada60": ["Leu ", ["path"], " e mais ", ["count"]],
   "1eda8f0046341481": ["Leu ", ["path"]],
+  "c53a265b6fc88071": "Máquina padrão",
+  "d67ebaf10d6a1de6": "Preferir esta máquina para novas conversas neste projeto. A preferência é salva neste dispositivo.",
   "15166c1be00d83be": "Indisponível",
   "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [["count", "plural", { "one": [["count"], " registro de uso malformado ou inconsistente foi ignorado; o uso pode estar incompleto."], "other": [["count"], " registros de uso malformados ou inconsistentes foram ignorados; o uso pode estar incompleto."] }]],

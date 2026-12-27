@@ -13,6 +13,12 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - Where environments disagree, the same menu groups them by value. **Apply to all** copies a group's value to every other connected environment.
 - **Per-project providers**: With a project selected in **Settings → Providers**, toggling a provider enables or disables it for that project only (in either direction). Running turns finish; no new turns start on a disabled provider.
 
+## Choose a default machine for a project
+
+When a project is grouped across machines, select the project in **Settings → Threads** and choose a **Default machine**. The choice applies to the whole project on this device, even when you narrow Settings to one checkout.
+
+New threads prefer that machine when it can run them. If it's unavailable, T3 Code can use another machine without forgetting your choice. You can still pick a different machine or worktree for an individual thread. Choose **Automatic** in Settings to clear the preference.
+
 ## Pin and archive projects
 
 - **Pin**: Pinned projects sort first in project pickers, the command palette, the sidebar filter, and mobile (`mod+shift+p` on a highlighted row, or **Settings → Projects**).

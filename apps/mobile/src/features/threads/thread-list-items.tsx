@@ -22,6 +22,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -668,7 +669,9 @@ const ThreadListProjectFolderHeader = memo(function ThreadListProjectFolderHeade
           accessibilityLabel={gt`New thread in ${{ project: scope.title }}`}
           accessibilityRole="button"
           className="h-10 w-8 items-center justify-center"
-          onPress={() => onNewThreadInProject(targetProject)}
+          onPress={() =>
+            onNewThreadInProject(readNewThreadProject(targetProject, { projects: scope.projects }))
+          }
           style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
         >
           <SymbolView name="plus" size={14} tintColorClassName={mutedTint} type="monochrome" />

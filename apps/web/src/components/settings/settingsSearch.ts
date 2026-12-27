@@ -1106,7 +1106,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("New threads"),
     to: "/settings/threads",
     scope: "project-defaults",
-    searchTerms: [msg("default workspace mode draft local worktree")],
+    searchTerms: [msg("Default machine"), msg("default workspace mode draft local worktree")],
   },
   {
     id: "worktree-submodules",

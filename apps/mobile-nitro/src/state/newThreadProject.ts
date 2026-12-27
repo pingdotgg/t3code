@@ -1,6 +1,7 @@
 import {
+  type NewThreadProjectScope,
   projectHasReadyProvider,
-  resolveNewThreadProject,
+  resolveDraftProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type {
@@ -20,17 +21,29 @@ import {
 import { environmentProjects, environmentThreadShells } from "./threads.ts";
 
 /** Where a new thread opens when the user named `project` but not a machine. */
-export function readNewThreadProject(project: EnvironmentProject): EnvironmentProject {
+export function readNewThreadProject(
+  project: EnvironmentProject,
+  scope: NewThreadProjectScope = {},
+): EnvironmentProject {
+  return readDraftProject(project, scope).project;
+}
+
+export function readDraftProject(project: EnvironmentProject, scope: NewThreadProjectScope) {
   const configs = appAtomRegistry.get(environmentServerConfigsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const operateScopes = appAtomRegistry.get(environmentOperateScopesAtom);
-  return resolveNewThreadProject({
+  const preferences = readPreferences();
+  return resolveDraftProject({
     project,
+    manualEnvironmentId: scope.manualEnvironmentId ?? null,
+    draftProject: scope.draftProject ?? null,
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
+    visibleProjects: scope.projects,
     settings: {
-      sidebarProjectGroupingMode: readPreferences().projectGroupingMode,
+      sidebarProjectGroupingMode: preferences.projectGroupingMode,
       sidebarProjectGroupingOverrides: {},
     },
+    projectDefaultEnvironmentIds: preferences.projectDefaultEnvironmentIds,
     hasReadyProvider: ({ environmentId, id }) =>
       projectHasReadyProvider(
         connectedIds.includes(environmentId) &&
@@ -63,9 +76,10 @@ export function newChatFallbackProject(input: {
 interface NewChatSeed {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: EnvironmentProject["id"] | null;
+  readonly awaitingProject?: true;
 }
 
-/** `seed`, moved to another machine when the project the draft would open on has no provider. */
+/** Defer routing until the project list arrives if no checkout is available yet. */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
   const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
@@ -91,7 +105,7 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
       threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
       useLastProject: readPreferences().useLastProjectForNewThreads,
     });
-  if (project === null) return seed;
+  if (project === null) return { ...seed, awaitingProject: true };
   const target = readNewThreadProject(project);
-  return target === project ? seed : { environmentId: target.environmentId, projectId: target.id };
+  return { environmentId: target.environmentId, projectId: target.id };
 }

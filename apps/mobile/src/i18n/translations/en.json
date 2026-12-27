@@ -5127,6 +5127,8 @@
   "68a6002c522ab033": ["Read file +", ["count"], " more"],
   "27b24e3e8eaada60": ["Read ", ["path"], " +", ["count"], " more"],
   "1eda8f0046341481": ["Read ", ["path"]],
+  "c53a265b6fc88071": "Default machine",
+  "d67ebaf10d6a1de6": "Prefer this machine for new threads in this project. Saved on this device.",
   "15166c1be00d83be": "Unavailable",
   "9934be8a15d616f3": [["amount"], " (partial)"],
   "730cbd27813906fc": [["count", "plural", { "one": [["count"], " malformed or inconsistent usage record was skipped; usage may be incomplete."], "other": [["count"], " malformed or inconsistent usage records were skipped; usage may be incomplete."] }]],

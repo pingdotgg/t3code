@@ -12,12 +12,20 @@ import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { PullRequestSpeedActions, PullRequestSpeedModeProvider } from "./PullRequestSpeedActions";
-import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
+import {
+  openPullRequestQuestion,
+  usePullRequestActionRunner,
+  usePullRequestHandoffs,
+} from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
   runAction: vi.fn(),
   newThread: vi.fn(),
   prepareThread: vi.fn(),
+  preferred: { environmentId: "preferred", projectId: "preferred-project" },
+}));
+vi.mock("~/lib/newThreadProject", () => ({
+  readNewThreadProjectRef: () => state.preferred,
 }));
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
@@ -292,6 +300,29 @@ function CheckOutButton({
     </button>
   );
 }
+
+it.each([false, true])(
+  "routes PR questions to the project default unless a machine was picked (%s)",
+  async (picked) => {
+    setup();
+    const projectRef = {
+      environmentId: EnvironmentId.make("environment"),
+      projectId: ProjectId.make("project"),
+    };
+    const draftId = DraftId.make(`question-${picked}`);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(draftId, "Existing notes");
+    state.newThread.mockResolvedValue({ draftId, threadId: ThreadId.make(`thread-${draftId}`) });
+    await openPullRequestQuestion(state.newThread, projectRef, picked, {
+      prompt: "Explain the change",
+    });
+    expect(state.newThread).toHaveBeenCalledExactlyOnceWith(
+      ...(picked ? [projectRef, { environmentSelection: "manual" }] : [state.preferred]),
+    );
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Existing notes\n\nExplain the change");
+    expect(state.prepareThread).not.toHaveBeenCalled();
+  },
+);
 
 it("moves the draft the user typed into during a checkout onto the checkout", async () => {
   setup();

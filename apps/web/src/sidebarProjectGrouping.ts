@@ -1,6 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import type {
+  ProjectDefaultEnvironmentIds,
+  SidebarProjectGroupingMode,
+} from "@t3tools/contracts/settings";
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
@@ -293,6 +296,7 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  projectDefaultEnvironmentIds?: ProjectDefaultEnvironmentIds;
   /** Moves an entry off a machine that has no provider when another of its machines has one. */
   hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
@@ -324,7 +328,12 @@ export function buildSidebarProjectPickerEntries(input: {
       members[0];
     if (!defaultProject) return [];
     const targetProject = input.hasReadyProvider
-      ? selectProjectWithProvider(defaultProject, members, input.hasReadyProvider)
+      ? selectProjectWithProvider(
+          defaultProject,
+          members,
+          input.hasReadyProvider,
+          input.projectDefaultEnvironmentIds?.[group.projectKey],
+        )
       : defaultProject;
 
     return [{ group, targetProject, isPreferred }];

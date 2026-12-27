@@ -51,7 +51,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { readNewChatSeed } from "./newThreadProject.ts";
+import { readDraftProject, readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
@@ -77,6 +77,8 @@ export type NewChatDraft = {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
+  readonly awaitingProject?: true;
+  readonly manualEnvironment?: boolean;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
   /** The new worktree's base branch; null takes the checkout's current branch. */
@@ -91,20 +93,72 @@ export type NewChatDraft = {
   readonly group?: ThreadGroup;
 };
 
-const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
+const freshDraft = (): NewChatDraft => ({
   threadId: ThreadId.make(randomUUID()),
-  environmentId: previous?.environmentId ?? null,
-  projectId: previous?.projectId ?? null,
+  environmentId: null,
+  projectId: null,
   workspaceMode: null,
   baseBranch: null,
   startFromOrigin: null,
   repositories: null,
 });
 
+function moveNewChatContent(
+  threadId: ThreadId,
+  fromEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId,
+) {
+  const from = `${fromEnvironmentId}:${threadId}`;
+  const to = `${environmentId}:${threadId}`;
+  moveComposerDraft(from, to);
+  moveDraftAttachments(from, to, environmentId);
+  moveReviewComments({ environmentId: fromEnvironmentId, threadId }, { environmentId, threadId });
+  forgetNewChatTarget(from);
+  forgetNewChatTarget(to);
+}
+
+export function pickNewChatProject(
+  picked: EnvironmentProject,
+  current: EnvironmentProject | null,
+  environmentId: EnvironmentId | null,
+) {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (!draft) return;
+  const { project, manualEnvironment } = readDraftProject(picked, {
+    draftProject: draft.projectId === null ? null : current,
+    manualEnvironmentId: draft.manualEnvironment ? draft.environmentId : null,
+  });
+  if (project.environmentId !== draft.environmentId || project.id !== draft.projectId) {
+    selectNewChatProject(project.environmentId, project.id, environmentId, manualEnvironment);
+  }
+}
+
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
-export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
+export function selectNewChatProject(
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  fromEnvironmentId?: EnvironmentId | null,
+  manualEnvironment = false,
+): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
-  updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  Atom.batch(() => {
+    if (draft && fromEnvironmentId && fromEnvironmentId !== environmentId) {
+      const threadId = draft.threadId;
+      const to = `${environmentId}:${threadId}`;
+      // Manual machine switches can leave a separate, unsent composer on the destination.
+      if (!appAtomRegistry.get(composerDraftsAtom)[to] && !readDraftAttachments(to).length) {
+        moveNewChatContent(threadId, fromEnvironmentId, environmentId);
+      }
+    }
+    updateNewChat({
+      environmentId,
+      projectId,
+      baseBranch: null,
+      repositories: null,
+      manualEnvironment,
+    });
+  });
 }
 
 /** Clears a removed project from the draft, unless the draft has since moved to another one. */
@@ -244,13 +298,12 @@ export async function moveUnsentNewChats(
 ): Promise<void> {
   await restoreUnsentNewChats();
   const readUnsent = () =>
-    Object.entries(appAtomRegistry.get(composerDraftsAtom)).flatMap(
-      ([key, { newChat, newChatPicks }]) =>
-        newChat?.environmentId === from.environmentId &&
-        newChat.projectId === from.projectId &&
-        !appAtomRegistry.get(creationStartedAtom(newChat))
-          ? [{ key, newChat, picks: newChatPicks ?? { attachments: [] } }]
-          : [],
+    Object.values(appAtomRegistry.get(composerDraftsAtom)).flatMap(({ newChat, newChatPicks }) =>
+      newChat?.environmentId === from.environmentId &&
+      newChat.projectId === from.projectId &&
+      !appAtomRegistry.get(creationStartedAtom(newChat))
+        ? [{ newChat, picks: newChatPicks ?? { attachments: [] } }]
+        : [],
     );
   // A send that fails puts its content back, so it moves only once settled.
   await Promise.all(readUnsent().map(({ newChat }) => newChatSent(newChat.threadId)));
@@ -260,7 +313,7 @@ export async function moveUnsentNewChats(
   const models = buildModelOptions(config, null, to.projectId);
   const unsent = readUnsent();
   Atom.batch(() => {
-    for (const { key, newChat, picks } of unsent) {
+    for (const { newChat, picks } of unsent) {
       const moved = {
         ...newChat,
         ...to,
@@ -278,18 +331,24 @@ export async function moveUnsentNewChats(
             ? { modelSelection }
             : {}),
         };
-        const movedKey = `${to.environmentId}:${newChat.threadId}`;
-        moveComposerDraft(key, movedKey);
-        moveDraftAttachments(key, movedKey, to.environmentId);
-        moveReviewComments(newChat, moved);
+        moveNewChatContent(newChat.threadId, newChat.environmentId, to.environmentId);
         appAtomRegistry.set(composerSettingsAtom(moved), settings);
         setNewChatTarget(moved, { ...settings, attachments });
-        forgetNewChatTarget(key);
       }
       if (appAtomRegistry.get(newChatDraftAtom)?.threadId === newChat.threadId) {
         appAtomRegistry.set(newChatDraftAtom, moved);
       }
     }
+  });
+}
+
+function openNewChatSeed(seed: Pick<NewChatDraft, "environmentId" | "projectId"> | null) {
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...freshDraft(),
+    ...readNewChatSeed({
+      environmentId: seed?.environmentId ?? null,
+      projectId: seed?.projectId ?? null,
+    }),
   });
 }
 
@@ -306,13 +365,7 @@ export function beginNewChat(): void {
           projectId: ProjectId.make(remembered.projectId),
         }
       : previous;
-  appAtomRegistry.set(newChatDraftAtom, {
-    ...freshDraft(),
-    ...readNewChatSeed({
-      environmentId: seed?.environmentId ?? null,
-      projectId: seed?.projectId ?? null,
-    }),
-  });
+  openNewChatSeed(seed);
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
@@ -345,13 +398,18 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
-  const { pullRequestReference, ...rest } = current;
+  const { pullRequestReference, awaitingProject, manualEnvironment, ...rest } = current;
   // A pull request belongs to the project it was opened on.
+  const sameMachine =
+    patch.environmentId === undefined || patch.environmentId === current.environmentId;
   const sameProject =
-    (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
-    (patch.projectId === undefined || patch.projectId === current.projectId);
+    sameMachine && (patch.projectId === undefined || patch.projectId === current.projectId);
   appAtomRegistry.set(newChatDraftAtom, {
     ...rest,
+    ...(sameMachine && manualEnvironment ? { manualEnvironment } : {}),
+    ...(awaitingProject && patch.environmentId === undefined && patch.projectId === undefined
+      ? { awaitingProject }
+      : {}),
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
   });
@@ -559,8 +617,5 @@ export function resetNewChat(sent: NewChatDraft): void {
   void flushComposerDrafts();
   // A draft opened since is the user's next thread; only the one sent is replaced.
   if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
-  appAtomRegistry.set(
-    newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
-  );
+  openNewChatSeed(readPreferences().useLastProjectForNewThreads ? sent : null);
 }

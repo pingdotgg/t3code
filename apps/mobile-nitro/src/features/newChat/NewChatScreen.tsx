@@ -39,10 +39,12 @@ import {
   newChatDraftAtom,
   newChatReadyAtom,
   resetNewChat,
+  selectNewChatProject,
   sendNewChat,
   startNewChat,
   updateNewChat,
 } from "../../state/newChat.ts";
+import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -187,13 +189,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // The model chip and picker read the draft's project for its default model. A pushed picker may
   // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
-    if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
+    if (!screenFocused || openingScratch || appAtomRegistry.get(newChatDraftAtom) !== draft) return;
+    if (draft.awaitingProject && project) {
+      const target = readNewThreadProject(project);
+      selectNewChatProject(target.environmentId, target.id, environmentId);
+    } else if (draft.projectId === null && fallbackProject !== null) {
       updateNewChat({
         environmentId: fallbackProject.environmentId,
         projectId: fallbackProject.id,
       });
     }
-  }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
+  }, [draft, project, environmentId, fallbackProject, screenFocused, openingScratch]);
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
@@ -210,11 +216,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const hasContent = hasText || attachments.length > 0 || importsPending;
   const draftReady = useAtomValue(newChatReadyAtom(draftKey));
   useEffect(() => {
-    if (submitting || !draftReady) return;
+    if (submitting || !draftReady || draft.awaitingProject) return;
     // An emptied draft leaves Unsent, so removed attachments do not return on relaunch.
     if (!hasContent) forgetNewChatTarget(draftKey);
     else if (environmentId !== null && projectId !== undefined) {
-      setNewChatTarget({ ...draft, environmentId, projectId }, { ...settings, attachments });
+      const { manualEnvironment: _, ...target } = draft;
+      setNewChatTarget({ ...target, environmentId, projectId }, { ...settings, attachments });
     }
   }, [
     draft,

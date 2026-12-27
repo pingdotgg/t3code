@@ -1381,12 +1381,15 @@ function ChatsContent() {
       return next;
     });
   }, []);
-  const startNewThreadInProject = useCallback((picked: HomeProjectScope["representative"]) => {
-    const project = readNewThreadProject(picked);
-    beginNewChat();
-    selectNewChatProject(project.environmentId, project.id);
-    openNewChatWithDraft();
-  }, []);
+  const startNewThreadInProject = useCallback(
+    (picked: HomeProjectScope["representative"], scope: HomeProjectScope) => {
+      const project = readNewThreadProject(picked, { projects: scope.projects });
+      beginNewChat();
+      selectNewChatProject(project.environmentId, project.id);
+      openNewChatWithDraft();
+    },
+    [],
+  );
   const olderSettledState = olderSettledShelf.loading
     ? "loading"
     : olderSettledFailed
@@ -1595,7 +1598,7 @@ function ChatsContent() {
             ...(targetProject
               ? {
                   newThreadProjectKey: `${targetProject.environmentId}:${targetProject.id}`,
-                  onNewThread: () => startNewThreadInProject(targetProject),
+                  onNewThread: () => startNewThreadInProject(targetProject, scope),
                 }
               : {}),
           },

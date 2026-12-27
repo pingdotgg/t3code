@@ -67,7 +67,9 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
+  openPullRequestQuestion,
   prepareDraftCheckout,
+  type PullRequestThreadTask,
   usePullRequestDefaultMergeMethodResolver,
   writeHandoffToComposer,
 } from "./usePullRequestActions";
@@ -76,7 +78,6 @@ import { usePreparePullRequestThreadAction } from "~/state/sourceControlActions"
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
-import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
@@ -1108,11 +1109,6 @@ export function PullRequestDetailPanel({
     return { commentPosted: true };
   };
 
-  type ThreadTask = {
-    prompt: string;
-    reviewComments?: ReadonlyArray<ReviewCommentContext>;
-  };
-
   const attachTarget = composerDraftTarget ?? null;
   const canPrepareWorktree = prepareThread.isAllowed && canOperateThread;
   const canFixFindings = attachTarget !== null || canPrepareWorktree;
@@ -1127,26 +1123,9 @@ export function PullRequestDetailPanel({
     if (guideWriter.data?.guide == null) selectTab("guide");
   };
 
-  const openThreadWithTask = async (
-    projectRef: ReturnType<typeof scopeProjectRef>,
-    task: ThreadTask | null,
-    opened?: { draftId: DraftId },
-  ): Promise<{ draftId: DraftId } | null> => {
-    const session =
-      opened ??
-      (await newThread(projectRef).then(
-        (result) => result,
-        () => null,
-      ));
-    if (session === null) return null;
-    if (task === null) return session;
-    writeHandoffToComposer(session.draftId, task);
-    return session;
-  };
-
   const startAsk = async (
     kind: string,
-    task: ThreadTask,
+    task: PullRequestThreadTask,
     options?: { readonly keepGuide?: boolean },
   ) => {
     if (!detail || handoff !== null) return;
@@ -1173,7 +1152,12 @@ export function PullRequestDetailPanel({
     }
     setHandoff(kind);
     const projectRef = scopeProjectRef(actingEnvironmentId, acting?.projectId ?? detail.projectId);
-    const opened = await openThreadWithTask(projectRef, task);
+    const opened = await openPullRequestQuestion(
+      newThread,
+      projectRef,
+      actingScope?.pullRequestKey === pullRequestKey,
+      task,
+    );
     setHandoff(null);
     if (opened !== null && options?.keepGuide === true) {
       const draft = useComposerDraftStore.getState().getDraftSession(opened.draftId);
@@ -1220,7 +1204,7 @@ export function PullRequestDetailPanel({
 
   const startHandoff = async (
     kind: string,
-    task: { prompt: string; reviewComments?: ReadonlyArray<ReviewCommentContext> } | null,
+    task: PullRequestThreadTask | null,
     mode: "worktree" | "local" = "worktree",
     options?: { readonly preclaimed?: boolean },
   ) => {
@@ -1377,7 +1361,7 @@ export function PullRequestDetailPanel({
       );
       return;
     }
-    await openThreadWithTask(projectRef, task, opened);
+    writeHandoffToComposer(opened.draftId, task);
     toastManager.update(
       toastId,
       prepared.value.isOnPullRequestHead

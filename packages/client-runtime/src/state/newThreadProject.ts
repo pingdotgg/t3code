@@ -1,13 +1,17 @@
-import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
-import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import {
+  type ProjectDefaultEnvironmentIds,
+  resolveReportedProviderEnabled,
+} from "@t3tools/contracts/settings";
+import { msg, type M } from "gt-i18n";
 
 import type { EnvironmentProject } from "./models.ts";
 import {
-  deriveLogicalProjectKeyFromSettings,
   isPickableProjectMember,
+  projectGroupMembers,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
@@ -56,15 +60,152 @@ export function projectHasReadyProvider(
   return usable.some(isAwaitingFirstCheck) ? null : false;
 }
 
-/**
- * The checkout a new thread opens on when nobody picked a machine: `project`, unless its machine
- * has no ready provider and another of the group's `members` is on one that does.
- */
+interface ProjectMachineInput<TProject extends EnvironmentProject> {
+  readonly project: TProject;
+  readonly projects: ReadonlyArray<TProject>;
+  readonly settings: ProjectGroupingSettings;
+  readonly projectDefaultEnvironmentIds?: ProjectDefaultEnvironmentIds | undefined;
+  readonly draftProject?: TProject | null;
+  readonly manualEnvironmentId?: EnvironmentId | null;
+  readonly visibleProjects?: ReadonlyArray<EnvironmentProject> | undefined;
+  readonly hasReadyProvider: (project: TProject) => boolean | null;
+}
+
+export interface NewThreadProjectScope {
+  /** Limits saved-machine routing. Legacy provider fallback searches all machines. */
+  readonly projects?: ReadonlyArray<EnvironmentProject>;
+  readonly draftProject?: EnvironmentProject | null;
+  readonly manualEnvironmentId?: EnvironmentId | null;
+}
+
+export function withProjectDefaultEnvironment(
+  current: ProjectDefaultEnvironmentIds | undefined,
+  groupKey: string,
+  environmentId: EnvironmentId | null,
+): ProjectDefaultEnvironmentIds {
+  const next = { ...current };
+  if (environmentId === null) delete next[groupKey];
+  else next[groupKey] = environmentId;
+  return next;
+}
+
+export function isMachineCandidate(project: EnvironmentProject) {
+  return !project.isScratch && isPickableProjectMember(project);
+}
+
+/** A settings scope can be narrowed to one machine. Always offer the full group's machines. */
+export function projectMachineOptions(input: {
+  readonly groupKey: string;
+  readonly members: ReadonlyArray<EnvironmentProject>;
+  readonly projectDefaultEnvironmentIds?: ProjectDefaultEnvironmentIds | undefined;
+}) {
+  const { groupKey, members, projectDefaultEnvironmentIds } = input;
+  const environmentIds = [
+    ...new Set(members.filter(isMachineCandidate).map((member) => member.environmentId)),
+  ];
+  const defaultEnvironmentId = projectDefaultEnvironmentIds?.[groupKey] ?? null;
+  return {
+    groupKey,
+    environmentIds,
+    defaultEnvironmentId,
+    visible:
+      members.some((member) => !member.isScratch) &&
+      (environmentIds.length > 1 || defaultEnvironmentId !== null),
+  };
+}
+
+export function projectMachineSetting(
+  input: Parameters<typeof projectMachineOptions>[0],
+  labelFor: (id: EnvironmentId) => string | null | undefined,
+  m: M,
+) {
+  const { environmentIds, defaultEnvironmentId, visible } = projectMachineOptions(input);
+  if (!visible) return null;
+  const labels = environmentIds.map(labelFor);
+  const choices = [
+    { environmentId: null, label: m(msg("Automatic")), disabled: false },
+    ...environmentIds.map((environmentId, index) => {
+      const label = labels[index];
+      return {
+        environmentId,
+        label: !label
+          ? String(environmentId)
+          : labels.indexOf(label) === labels.lastIndexOf(label)
+            ? label
+            : `${label} (${environmentId})`,
+        disabled: false,
+      };
+    }),
+  ];
+  if (defaultEnvironmentId !== null && !environmentIds.includes(defaultEnvironmentId)) {
+    choices.push({
+      environmentId: defaultEnvironmentId,
+      label: m(msg("Unavailable")),
+      disabled: true,
+    });
+  }
+  return {
+    title: m(msg("Default machine")),
+    description: m(
+      msg("Prefer this machine for new threads in this project. Saved on this device."),
+    ),
+    choices,
+    defaultEnvironmentId,
+  };
+}
+
+/** Keep the selected checkout when eligible, otherwise prefer a repository root. */
+function selectCheckout<TProject extends EnvironmentProject>(
+  project: TProject,
+  candidates: ReadonlyArray<TProject>,
+) {
+  return (
+    candidates.find(
+      (member) => member.environmentId === project.environmentId && member.id === project.id,
+    ) ?? selectGroupDefaultProject(candidates)
+  );
+}
+
+export function selectReadyMachineProject<TProject extends EnvironmentProject>(
+  project: TProject,
+  members: ReadonlyArray<TProject>,
+  environmentId: EnvironmentId,
+  hasReadyProvider: (project: TProject) => boolean | null,
+  selection: "default" | "manual" = "default",
+) {
+  return selectCheckout(
+    project,
+    members.filter((member) => {
+      if (member.environmentId !== environmentId || !isMachineCandidate(member)) return false;
+      const ready = hasReadyProvider(member);
+      return selection === "manual" ? ready !== false : ready === true;
+    }),
+  );
+}
+
+/** A saved machine needs positive readiness. With no preference an unknown provider still waits. */
 export function selectProjectWithProvider<TProject extends EnvironmentProject>(
   project: TProject,
   members: ReadonlyArray<TProject>,
   hasReadyProvider: (project: TProject) => boolean | null,
+  defaultEnvironmentId?: EnvironmentId,
 ): TProject {
+  if (defaultEnvironmentId !== undefined && !project.isScratch) {
+    const preferred = selectReadyMachineProject(
+      project,
+      members,
+      defaultEnvironmentId,
+      hasReadyProvider,
+    );
+    if (preferred) return preferred;
+    const ready = members.filter(
+      (member) =>
+        member.environmentId !== defaultEnvironmentId &&
+        isMachineCandidate(member) &&
+        hasReadyProvider(member) === true,
+    );
+    return selectCheckout(project, ready) ?? project;
+  }
   if (hasReadyProvider(project) !== false) return project;
   return (
     selectGroupDefaultProject(
@@ -79,20 +220,67 @@ export function selectProjectWithProvider<TProject extends EnvironmentProject>(
 }
 
 /** `selectProjectWithProvider` over the checkouts `settings` group with `project`. */
-export function resolveNewThreadProject<TProject extends EnvironmentProject>(input: {
-  readonly project: TProject;
-  readonly projects: ReadonlyArray<TProject>;
-  readonly settings: ProjectGroupingSettings;
-  readonly hasReadyProvider: (project: TProject) => boolean | null;
-}): TProject {
-  const { hasReadyProvider, project, projects, settings } = input;
-  if (hasReadyProvider(project) !== false) return project;
-  const groupKey = deriveLogicalProjectKeyFromSettings(project, settings);
-  return selectProjectWithProvider(
-    project,
-    projects.filter(
-      (candidate) => deriveLogicalProjectKeyFromSettings(candidate, settings) === groupKey,
-    ),
-    hasReadyProvider,
-  );
+export function resolveNewThreadProject<TProject extends EnvironmentProject>(
+  input: ProjectMachineInput<TProject>,
+): TProject {
+  return resolveDraftProject(input).project;
+}
+
+function draftProjectCandidates<TProject extends EnvironmentProject>(
+  input: ProjectMachineInput<TProject>,
+) {
+  const { project, projects, settings, projectDefaultEnvironmentIds } = input;
+  const { groupKey, members: allMembers } = projectGroupMembers(project, projects, settings);
+  const defaultEnvironmentId = project.isScratch
+    ? undefined
+    : projectDefaultEnvironmentIds?.[groupKey];
+  const visible =
+    defaultEnvironmentId && input.visibleProjects
+      ? new Set(input.visibleProjects.map((entry) => entry.environmentId))
+      : null;
+  const members = visible
+    ? allMembers.filter((entry) => visible.has(entry.environmentId))
+    : allMembers;
+  return { members, defaultEnvironmentId };
+}
+
+/** Only a usable explicit choice stays pinned, even if fallback returns the same machine. */
+export function resolveDraftProject<TProject extends EnvironmentProject>(
+  input: ProjectMachineInput<TProject>,
+) {
+  const { hasReadyProvider, project, draftProject: current, projectDefaultEnvironmentIds } = input;
+  const manualEnvironmentId = project.isScratch ? null : input.manualEnvironmentId;
+  if (
+    !manualEnvironmentId &&
+    (!projectDefaultEnvironmentIds ||
+      !Object.keys(projectDefaultEnvironmentIds).length ||
+      project.isScratch) &&
+    hasReadyProvider(project) !== false
+  )
+    return { project, manualEnvironment: false };
+  const { members, defaultEnvironmentId } = draftProjectCandidates(input);
+  if (
+    defaultEnvironmentId &&
+    current &&
+    isMachineCandidate(current) &&
+    members.some(
+      (member) => member.environmentId === current.environmentId && member.id === current.id,
+    )
+  ) {
+    return { project: current, manualEnvironment: manualEnvironmentId === current.environmentId };
+  }
+  if (manualEnvironmentId) {
+    const picked = selectReadyMachineProject(
+      project,
+      members,
+      manualEnvironmentId,
+      hasReadyProvider,
+      "manual",
+    );
+    if (picked) return { project: picked, manualEnvironment: true };
+  }
+  return {
+    project: selectProjectWithProvider(project, members, hasReadyProvider, defaultEnvironmentId),
+    manualEnvironment: false,
+  };
 }

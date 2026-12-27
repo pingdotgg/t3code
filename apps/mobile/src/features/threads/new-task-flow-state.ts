@@ -28,6 +28,7 @@ export function newTaskFlowKey(route: {
 
 export interface NewTaskFlowState {
   readonly environmentId: EnvironmentId | null;
+  readonly manualEnvironment: boolean;
   readonly projectKey: string | null;
   readonly draftKey: string | null;
   readonly submitting: boolean;
@@ -36,6 +37,7 @@ export interface NewTaskFlowState {
 
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   environmentId: null,
+  manualEnvironment: false,
   projectKey: null,
   draftKey: null,
   submitting: false,

@@ -1,6 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  type NewThreadProjectScope,
+  resolveNewThreadProject,
+} from "@t3tools/client-runtime/state/new-thread-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
 import {
@@ -203,6 +207,46 @@ describe("newTaskDestination", () => {
     ).toEqual({
       draft: { requestId: "request", environmentId: "other-environment", projectId: "chosen" },
     });
+  });
+
+  it("keeps a filtered machine but routes an unscoped project to its preferred checkout", () => {
+    const local = makeProject("local", "environment", { repositoryKey: "repo" });
+    const remote = makeProject("remote", "other-environment", { repositoryKey: "repo" });
+    const projects = [local, remote];
+    const route =
+      (group: string, localReady: boolean | null) =>
+      (project: EnvironmentProject, scope: NewThreadProjectScope = {}) =>
+        resolveNewThreadProject({
+          project,
+          projects,
+          visibleProjects: scope.projects,
+          settings: {
+            sidebarProjectGroupingMode: "repository",
+            sidebarProjectGroupingOverrides: {},
+          },
+          projectDefaultEnvironmentIds: { [group]: remote.environmentId },
+          hasReadyProvider: (candidate) => (candidate === local ? localReady : true),
+        });
+    const input = {
+      projects,
+      requestId: "request",
+      useLastProject: true,
+      currentProject: undefined,
+      lastProject: undefined,
+      filteredProject: { environmentId: local.environmentId, projectId: local.id },
+      onReadyMachine: route("repo", true),
+    };
+    expect(newTaskDestination(input).draft.projectId).toBe(remote.id);
+    expect(
+      newTaskDestination({ ...input, filteredEnvironmentId: local.environmentId }).draft.projectId,
+    ).toBe(local.id);
+    const filtered = { ...input, filteredEnvironmentId: local.environmentId };
+    expect(
+      newTaskDestination({ ...filtered, onReadyMachine: route("other", false) }).draft.projectId,
+    ).toBe(remote.id);
+    expect(
+      newTaskDestination({ ...filtered, onReadyMachine: route("other", null) }).draft.projectId,
+    ).toBe(local.id);
   });
 
   it("always opens the picker when the preference is off", () => {

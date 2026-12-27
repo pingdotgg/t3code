@@ -20,6 +20,12 @@ export function useMobileProjectGroupingSettings() {
   return settingsOf(useAtomValue(mobilePreferencesAtom));
 }
 
-export function readMobileProjectGroupingSettings() {
-  return settingsOf(appAtomRegistry.get(mobilePreferencesAtom));
+export function readMobileNewThreadSettings() {
+  const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+  return {
+    settings: settingsOf(preferences),
+    projectDefaultEnvironmentIds: AsyncResult.isSuccess(preferences)
+      ? preferences.value.projectDefaultEnvironmentIds
+      : undefined,
+  };
 }

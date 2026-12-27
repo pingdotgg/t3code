@@ -9,6 +9,7 @@ import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { MessageResolver } from "../i18n/messages";
+import type { DraftEnvironmentSelection } from "../composerDraftStore";
 import { deriveCanInterruptRunningThread } from "../session-logic";
 export { deriveLocalBranchNameFromRemoteRef, sanitizeNewRefName } from "@t3tools/shared/git";
 
@@ -225,8 +226,8 @@ export function resolveDraftEnvModeAfterBranchChange(input: {
 export function resolveEnvironmentSelectionAfterBranchChange(input: {
   automatic: boolean;
   remoteBase: boolean;
-  current: "auto" | "manual" | undefined;
-}): "auto" | "manual" {
+  current: DraftEnvironmentSelection | undefined;
+}): DraftEnvironmentSelection {
   const { automatic, remoteBase, current } = input;
   return automatic || remoteBase ? (current ?? "auto") : "manual";
 }

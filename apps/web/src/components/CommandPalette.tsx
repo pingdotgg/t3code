@@ -679,7 +679,7 @@ function OpenCommandPaletteDialog(props: {
     project: EnvironmentProject,
     pathnameAtSubmit: string,
   ): Promise<boolean> => {
-    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) {
+    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project, true)) {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
@@ -692,7 +692,10 @@ function OpenCommandPaletteDialog(props: {
       addProjectDraftId === null
         ? undefined
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    return handleNewThread(projectRef, {
+      environmentSelection: "manual",
+      ...(group ? { group } : {}),
+    });
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
@@ -741,6 +744,7 @@ function OpenCommandPaletteDialog(props: {
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
+    projectDefaultEnvironmentIds: clientSettings.projectDefaultEnvironmentIds,
     hasReadyProvider: ({ environmentId, id }) => {
       const providers = providersByEnvironment.get(environmentId);
       return projectHasReadyProvider(
