@@ -4074,6 +4074,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         });
       const selected = "release-fix";
       yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
+      // Without the creation record, the upstream could also be an existing published head.
+      yield* runGit(repoDir, ["reflog", "expire", "--expire=all", "refs/heads/release-fix"]);
+      const ambiguous = yield* Effect.flip(openLevel(selected, { prListSequence: [[], []] }));
+      expect(ambiguous.message).toContain("git push -u");
+      expect(yield* remoteHead(selected)).toBe("");
+      yield* runGit(repoDir, ["config", `branch.${selected}.t3-merge-base`, "feature/unpushed"]);
       // Git refuses to overwrite duplicate entries, so recording the new remote fails.
       yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "origin"]);
       const tracked = yield* openLevel(selected, { prListSequence: [[], []] });

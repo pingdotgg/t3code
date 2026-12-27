@@ -6901,6 +6901,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { allowNonZeroExit: true },
     );
     const start = trimAsciiWhitespace(created.stdout).replace(/^branch: Created from /u, "");
+    // An expired reflog proves neither a base nor an existing head under another name.
+    if (!start || created.stdoutTruncated || created.exitCode !== 0) return null;
     return [upstreamRef, `remotes/${upstreamRef}`, `refs/remotes/${upstreamRef}`].includes(start);
   });
 

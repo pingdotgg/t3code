@@ -261,8 +261,8 @@ export interface GitPushResult {
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
-  /** HEAD matches the tracked upstream, yet this target can lack it. */
-  needsPushWhenCurrent: boolean;
+  /** Null when the upstream could be either the base or an already published head. */
+  needsPushWhenCurrent: boolean | null;
 }
 
 export interface GitRangeContext {

@@ -1139,9 +1139,18 @@ export const make = Effect.gen(function* () {
     if (!status.branch) return false;
     if (!status.hasUpstream || status.aheadCount > 0) return true;
     // A current upstream says nothing about a separate push remote or a branch that tracks its base.
-    const target = yield* gitCore
-      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true, matchesUpstream: true })
-      .pipe(Effect.orElseSucceed(() => null));
+    const target = yield* gitCore.resolvePushTarget(cwd, {
+      branch: status.branch,
+      hasUpstream: true,
+      matchesUpstream: true,
+    });
+    if (target?.needsPushWhenCurrent === null) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        detail: `Cannot tell whether ${status.branch} tracks its base or its published head. Set the branch base or use git push -u with the intended remote and branch, then try again.`,
+      });
+    }
     return target?.needsPushWhenCurrent === true;
   });
   const readWorktreeCreationSettings = serverSettingsService.getSettings.pipe(
@@ -5191,6 +5200,10 @@ export const make = Effect.gen(function* () {
               ),
             )
           : { status: "skipped_not_requested" as const };
+        // With no new commit, the combined action can also end up opening a level upstream.
+        if (input.action === "commit_push_pr" && commitStep.status === "skipped_no_changes") {
+          yield* createPrNeedsPush(input.cwd, initialStatus);
+        }
         return {
           branchStep,
           commitStep,
