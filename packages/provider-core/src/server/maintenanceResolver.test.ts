@@ -1517,6 +1517,7 @@ it.layer(
         // Without a release to compare, a lookup would always read as a failed check.
         const unversioned = yield* resolve(unversionedBinary);
         expect(unversioned.lookupLatestVersion).toBeUndefined();
+        expect(unversioned.refreshLatestVersionSource).toBeUndefined();
         expect(unversioned.latestVersion).toBeNull();
       }),
   );

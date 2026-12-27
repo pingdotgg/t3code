@@ -168,7 +168,9 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await check();
   });
   // A model refresh always drops the server's cached latest provider versions.
-  expect(state.checks).toEqual([{ environmentId: writableId, input: { refreshModels: true } }]);
+  expect(state.checks).toEqual([
+    { environmentId: writableId, input: { refreshModels: true, omitProviders: false } },
+  ]);
 
   using toast = vi.spyOn(toastManager, "add");
   state.checkResult = AsyncResult.failure(Cause.interrupt());
@@ -176,6 +178,17 @@ it("provider updates and checks exclude connections without a confirmed manageme
     await check();
   });
   expect(toast).not.toHaveBeenCalled();
+  // The machine answered, but could not look up the latest version itself.
+  const unchecked = {
+    ...provider,
+    versionAdvisory: { ...provider.versionAdvisory!, status: "unknown", checkFailed: true },
+  };
+  state.checkResult = AsyncResult.success({ providers: [unchecked] });
+  await act(async () => {
+    await check();
+  });
+  expect(toast).toHaveBeenCalledOnce();
+  toast.mockClear();
   state.checkResult = AsyncResult.failure(Cause.fail(new Error("offline")));
   await act(async () => {
     await check({ quiet: true });

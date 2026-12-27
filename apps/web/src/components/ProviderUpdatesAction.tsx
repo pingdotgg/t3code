@@ -49,8 +49,7 @@ export function useCheckProviderUpdates() {
   const setCheckFailed = useAtomSet(providerUpdateCheckFailedAtom);
 
   const check = async (quiet: boolean) => {
-    const unchecked: string[] = [];
-    const failures = await Promise.all(
+    const results = await Promise.all(
       environments
         .filter(
           (environment) =>
@@ -58,23 +57,28 @@ export function useCheckProviderUpdates() {
             manageableIds.has(environment.environmentId),
         )
         .map(async ({ environmentId, label }) => {
-          const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
+          const result = await refreshProviders({
+            environmentId,
+            // The pushed state lags this reply, so a check that reports failures reads the reply.
+            input: { refreshModels: true, ...(quiet ? {} : { omitProviders: false }) },
+          });
           if (result._tag !== "Failure") {
-            const names = uncheckedProviderNames(result.value.providers);
-            if (names !== "") unchecked.push(`${label}: ${names}`);
-            return [];
+            const names = quiet ? "" : uncheckedProviderNames(result.value.providers);
+            return { failed: [], unchecked: names === "" ? [] : [`${label}: ${names}`] };
           }
           if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
-          return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];
+          return {
+            failed: [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`],
+            unchecked: [],
+          };
         }),
     );
-    const lines = failures.flatMap((failure) => failure ?? []);
-    if (lines.length > 0 || (failures.length > 0 && !failures.includes(null))) {
-      setCheckFailed(lines.length > 0);
+    const failed = results.flatMap((result) => result?.failed ?? []);
+    if (failed.length > 0 || (results.length > 0 && !results.includes(null))) {
+      setCheckFailed(failed.length > 0);
     }
-    // The server answered for these, so they do not count as a failed refresh above.
-    lines.push(...unchecked);
+    const lines = [...failed, ...results.flatMap((result) => result?.unchecked ?? [])];
     if (quiet || lines.length === 0) return;
     toastManager.add(
       stackedThreadToast({
