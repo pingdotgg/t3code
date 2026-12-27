@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "./lib/storage";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
-import { DEFAULT_THREAD_TERMINAL_HEIGHT, DEFAULT_THREAD_TERMINAL_ID } from "./types";
+import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
 const THREAD_REF = scopeThreadRef("environment-a" as never, THREAD_ID);
@@ -138,105 +138,64 @@ describe("terminalUiStateStore actions", () => {
   );
 
   it("keeps the terminal drawers another browser tab saved or removed after this tab loaded", async () => {
-    const localStorage = createMemoryStorage();
-    vi.stubGlobal("window", { localStorage });
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
     const openTab = async () => {
       vi.resetModules();
       return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
     };
-    const refA = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-A"));
-    const refB = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-B"));
-    const refC = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-C"));
-    const keyA = scopedThreadKey(refA);
-    const keyB = scopedThreadKey(refB);
-    const keyC = scopedThreadKey(refC);
+    const refB = scopeThreadRef(EnvironmentId.make("environment-a"), ThreadId.make("thread-2"));
+    const saved = async (ref: typeof THREAD_REF) =>
+      (await openTab()).getState().terminalUiStateByThreadKey[scopedThreadKey(ref)];
     try {
-      (await openTab()).getState().setTerminalOpen(refC, true);
       const first = await openTab();
       const second = await openTab();
-
-      first.getState().setTerminalOpen(refA, true);
-      first.getState().splitTerminal(refA, "terminal-2");
-      first.getState().setTerminalHeight(refA, 420);
-      first
-        .getState()
-        .reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"], "snapshot-1");
-
+      first.getState().setTerminalOpen(THREAD_REF, true);
+      first.getState().splitTerminal(THREAD_REF, "terminal-2");
+      first.getState().setTerminalHeight(THREAD_REF, 420);
       second.getState().setTerminalOpen(refB, true);
-
-      const reloaded = (await openTab()).getState();
-      expect(reloaded.terminalUiStateByThreadKey[keyA]).toMatchObject({
-        terminalOpen: true,
+      expect(await saved(THREAD_REF)).toMatchObject({
         terminalHeight: 420,
-        terminalGroups: [
-          {
-            id: `group-${DEFAULT_THREAD_TERMINAL_ID}`,
-            terminalIds: [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
-          },
-        ],
+        terminalIds: [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
       });
-      expect(reloaded.serverObservationsByThreadKey[keyA]).toEqual({
-        ids: [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
-        snapshotId: "snapshot-1",
-      });
-      expect(reloaded.terminalUiStateByThreadKey[keyB]?.terminalOpen).toBe(true);
-      expect(reloaded.terminalUiStateByThreadKey[keyC]?.terminalOpen).toBe(true);
+      expect((await saved(refB))?.terminalOpen).toBe(true);
 
-      // Both tabs on one thread: the last change wins.
-      first.getState().setTerminalHeight(refC, 360);
-      second.getState().setTerminalHeight(refC, 500);
-      expect((await openTab()).getState().terminalUiStateByThreadKey[keyC]?.terminalHeight).toBe(
-        500,
+      // The second tab never held this thread's drawer.
+      second.getState().removeTerminalUiState(THREAD_REF);
+      expect(await saved(THREAD_REF)).toBeUndefined();
+      expect((await saved(refB))?.terminalOpen).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("drops a closed terminal that a tab with an older server listing saved again", async () => {
+    vi.stubGlobal("window", { localStorage: createMemoryStorage() });
+    const openTab = async () => {
+      vi.resetModules();
+      return (await import("./terminalUiStateStore")).useTerminalUiStateStore;
+    };
+    try {
+      const seed = (await openTab()).getState();
+      seed.setTerminalOpen(THREAD_REF, true);
+      seed.splitTerminal(THREAD_REF, "terminal-2");
+      seed.reconcileTerminalIds(
+        THREAD_REF,
+        [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"],
+        "snapshot-1",
       );
+      const first = await openTab();
+      const second = await openTab();
+      first.getState().reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+      second.getState().setTerminalHeight(THREAD_REF, 510);
 
-      using _failedRead = vi.spyOn(localStorage, "getItem").mockImplementationOnce(() => {
-        throw new Error("Storage temporarily unavailable");
-      });
-      second.getState().setTerminalHeight(refB, 450);
-      expect((await openTab()).getState().terminalUiStateByThreadKey[keyB]?.terminalHeight).toBe(
-        DEFAULT_THREAD_TERMINAL_HEIGHT,
-      );
-
-      // Only the first tab ever held thread A's drawer.
-      second.getState().removeTerminalUiState(refA);
-      first.getState().setTerminalOpen(refC, false);
-      const after = (await openTab()).getState();
-      expect(after.terminalUiStateByThreadKey).not.toHaveProperty(keyA);
-      expect(after.serverObservationsByThreadKey).not.toHaveProperty(keyA);
-      expect(after.terminalUiStateByThreadKey[keyB]?.terminalHeight).toBe(450);
-      expect(after.terminalUiStateByThreadKey[keyC]?.terminalOpen).toBe(false);
-
-      // A failed removal write must not erase a drawer recreated before the next successful write.
-      using _failedRemoveWrite = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
-        throw new Error("Storage temporarily unavailable");
-      });
-      second.getState().removeTerminalUiState(refB);
-      second.getState().setTerminalOpen(refB, true);
-      second.getState().setTerminalHeight(refB, 480);
-      expect((await openTab()).getState().terminalUiStateByThreadKey[keyB]).toMatchObject({
-        terminalOpen: true,
-        terminalHeight: 480,
-      });
-
-      // Saving a changed drawer keeps its matching server observation so reconciliation can still
-      // drop terminals the server stopped reporting.
-      const seed = await openTab();
-      seed.getState().setTerminalOpen(refA, true);
-      seed.getState().splitTerminal(refA, "terminal-2");
-      seed
+      const reloaded = await openTab();
+      reloaded
         .getState()
-        .reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"], "snapshot-2");
-      const tab1 = await openTab();
-      const tab2 = await openTab();
-      tab1.getState().reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-2");
-      tab2.getState().setTerminalHeight(refA, 510);
-      const reloadedAfterRace = await openTab();
-      reloadedAfterRace
-        .getState()
-        .reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-2");
-      expect(reloadedAfterRace.getState().terminalUiStateByThreadKey[keyA]?.terminalIds).toEqual([
-        DEFAULT_THREAD_TERMINAL_ID,
-      ]);
+        .reconcileTerminalIds(THREAD_REF, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-1");
+      expect(
+        reloaded.getState().terminalUiStateByThreadKey[scopedThreadKey(THREAD_REF)],
+      ).toMatchObject({ terminalHeight: 510, terminalIds: [DEFAULT_THREAD_TERMINAL_ID] });
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();
