@@ -5,7 +5,7 @@ import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
-import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import { listAgentTools, listInstalledSkills, resolveAgentTools } from "./resolveAgentTools.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -102,4 +102,24 @@ describe("resolveAgentTools", () => {
       "figma",
     ]);
   });
+});
+
+it("lists every enabled install with its path, from machine and workspace scans", () => {
+  const scanned: ServerProvider = {
+    ...provider(claude, [skill("review"), skill("off-in-provider", false)]),
+    displayName: "Claude",
+    workspaceSnapshots: [
+      {
+        cwd: "/work",
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        slashCommands: [],
+        skills: [skill("review"), { ...skill("review"), path: "/work/skills/review" }],
+      },
+    ],
+  };
+  expect(listInstalledSkills([scanned, provider(codex, [skill("review")])])).toEqual([
+    { name: "review", provider: "Claude", path: "/skills/review" },
+    { name: "review", provider: "Claude", path: "/work/skills/review" },
+    { name: "review", provider: "codex", path: "/skills/review" },
+  ]);
 });

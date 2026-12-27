@@ -6,6 +6,7 @@ import type { StdioServer } from "./StdioMcp.ts";
 import type { McpGatewayUpstream } from "./McpGateway.ts";
 import { REFERENCE } from "./mcpEnvironmentReferences.ts";
 import { resolveAgentTools } from "./resolveAgentTools.ts";
+import type { McpProfileAccess } from "./mcpProfilePolicy.ts";
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -113,9 +114,10 @@ export const gatewayStillAllows = (
     readonly toolOverrides?: ThreadToolOverrides | undefined;
   } | null,
   upstream: McpGatewayUpstream | StdioServer,
+  profileId?: McpProfileAccess,
 ): boolean => {
   if (thread === null) return false;
-  const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+  const tools = resolveAgentTools(settings, thread.projectId, thread.toolOverrides, profileId);
   const server = tools.servers.find((candidate) => candidate.name === upstream.name);
   if (!server) return false;
   // The whole effective configuration, secrets included: a rotated or removed header or client
@@ -133,11 +135,15 @@ export const gatewayCandidate = (
   settings: ServerSettings,
   thread: Parameters<typeof gatewayStillAllows>[1],
   name: string,
+  profileId?: McpProfileAccess,
 ): McpGatewayUpstream | undefined => {
   if (thread === null) return undefined;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
-    (candidate) => candidate.name === name,
-  );
+  const server = resolveAgentTools(
+    settings,
+    thread.projectId,
+    thread.toolOverrides,
+    profileId,
+  ).servers.find((candidate) => candidate.name === name);
   return server?.transport.type === "http"
     ? { name: server.name, transport: server.transport }
     : undefined;

@@ -60,9 +60,11 @@ export function idleCompactionWindow(
     contextTransfers,
   }: IdleCompactionRecords,
   nowMs: number,
+  threshold?: number,
 ): {
   readonly runId: (typeof runs)[number]["id"];
   readonly startMs: number;
+  readonly profilePressure?: boolean;
   readonly endMs: number;
   readonly hasNativeBackgroundWork: boolean;
 } | null {
@@ -109,7 +111,8 @@ export function idleCompactionWindow(
   );
   // The thread's current selection receives the /compact, so it must still be this Claude session.
   if (
-    providerThread?.driver !== "claudeAgent" ||
+    (providerThread?.driver !== "claudeAgent" &&
+      !(threshold !== undefined && providerThread?.driver === "codex")) ||
     providerThread.id !== latestRun.providerThreadId ||
     providerThread.providerInstanceId !== thread.providerInstanceId ||
     latestRun.providerInstanceId !== thread.providerInstanceId ||
@@ -121,7 +124,33 @@ export function idleCompactionWindow(
     .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const usage = usages[0];
+  if (
+    threshold !== undefined &&
+    usage &&
+    Date.parse(usage.updatedAt) >= DateTime.toEpochMillis(latestRun.requestedAt)
+  ) {
+    const capacity = usage.maxTokens;
+    const safeLimit =
+      capacity && capacity > 0
+        ? Math.max(1, capacity - Math.min(8192, Math.ceil(capacity / 5)))
+        : Infinity;
+    if (
+      usage.usedTokens >= Math.min(threshold, safeLimit, usage.autoCompactThreshold ?? Infinity)
+    ) {
+      if (pendingNativeBackgroundWork.length || runs.some((r) => r.status === "queued"))
+        return null;
+      return {
+        runId: latestRun.id,
+        startMs: nowMs,
+        endMs: nowMs + 60000,
+        hasNativeBackgroundWork: false,
+        profilePressure: true,
+      };
+    }
+  }
+  if (providerThread.driver !== "claudeAgent" || (usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS)
+    return null;
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
   const expiresAt = usages[0]?.promptCacheExpiresAt;

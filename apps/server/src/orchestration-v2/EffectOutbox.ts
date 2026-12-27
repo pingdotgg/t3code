@@ -19,6 +19,7 @@ import {
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -417,6 +418,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const maxConcurrentTurns = yield* Config.schema(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 })),
+      "T3CODE_MAX_CONCURRENT_TURNS",
+    ).pipe(Effect.orElseSucceed(() => 4));
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
@@ -483,6 +488,44 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        -- Reserve both slots atomically. A start can overlap its projected run,
+        -- and a restart can replace an existing turn on the same thread.
+        AND (candidate.effect_type NOT IN ('provider-turn.start','provider-turn.restart')
+          OR (
+            -- The thread and the agents above it. They may be waiting for this start, so their
+            -- slots never block it. A launcher on another machine has no slot here.
+            WITH RECURSIVE own(thread_id) AS (
+              SELECT candidate.thread_id
+              UNION
+              SELECT CASE
+                WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  THEN json_extract(t.payload_json, '$.lineage.parentThreadId')
+                WHEN json_extract(t.payload_json, '$.launchedFrom.environmentId') IS NULL
+                  THEN json_extract(t.payload_json, '$.launchedFrom.threadId')
+                END
+              FROM own JOIN orchestration_v2_projection_threads t ON t.thread_id = own.thread_id
+            ),
+            occupied AS MATERIALIZED (
+              SELECT thread_id FROM (
+                SELECT thread_id FROM orchestration_v2_projection_runs WHERE status='running'
+                UNION
+                SELECT thread_id FROM orchestration_v2_effect_outbox
+                WHERE status='running'
+                  AND effect_type IN ('provider-turn.start','provider-turn.restart')
+              ) busy
+              WHERE NOT EXISTS (SELECT 1 FROM own WHERE own.thread_id = busy.thread_id)
+            )
+            SELECT (SELECT count(*) FROM occupied) < ${maxConcurrentTurns}
+              AND NOT EXISTS (
+                SELECT 1 FROM workspace_profile_threads owner
+                JOIN workspace_profiles p ON p.id=owner.profile_id
+                WHERE owner.thread_id=candidate.thread_id AND (
+                  SELECT count(*) FROM occupied
+                  JOIN workspace_profile_threads scope ON scope.thread_id=occupied.thread_id
+                  WHERE scope.profile_id=p.id
+                ) >= max(1,COALESCE(json_extract(p.settings_json,'$.concurrency'),1))
+              )
+          ))
         AND ${
           delegateFilter
             ? sql`NOT EXISTS (

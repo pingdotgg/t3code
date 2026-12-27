@@ -2,6 +2,7 @@ import {
   type AgentToolsList,
   type AgentToolsMcpServer,
   type AgentToolsSkill,
+  type InstalledSkill,
   type ResolvedMcpServer,
   type ThreadToolOverrides,
   mcpServerTransportSummary,
@@ -19,6 +20,26 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import {
+  profileAllowsServer,
+  profileDisabledSkills,
+  type McpProfileAccess,
+} from "./mcpProfilePolicy.ts";
+
+/** Clients get provider snapshots without their skills, so Settings asks for them here. */
+export function listInstalledSkills(providers: ReadonlyArray<ServerProvider>): InstalledSkill[] {
+  const installed = new Map<string, InstalledSkill>();
+  for (const provider of providers) {
+    for (const scan of [provider, ...(provider.workspaceSnapshots ?? [])]) {
+      for (const { name, path, enabled } of scan.skills) {
+        if (!enabled) continue;
+        const skill = { name, provider: provider.displayName ?? provider.instanceId, path };
+        installed.set(JSON.stringify([provider.instanceId, name, path]), skill);
+      }
+    }
+  }
+  return [...installed.values()];
+}
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -29,13 +50,14 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  profileId?: McpProfileAccess,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
     resolveProjectSettings(settings, projectId).settings,
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
+    .filter(([name, server]) => server.enabled && profileAllowsServer(settings, name, profileId))
     .map(([name, { transport }]) => ({
       name,
       transport,
@@ -48,7 +70,8 @@ export function resolveAgentTools(
   const agentServersOff = settings.disabledAgentMcpServers.filter(
     (name) => !isT3McpServer(settings, name),
   );
-  return agentTools(servers, effective.disabledSkills, agentServersOff);
+  const inherited = profileDisabledSkills(settings, profileId);
+  return agentTools(servers, [...effective.disabledSkills, ...inherited], agentServersOff);
 }
 
 export function agentTools(
@@ -79,6 +102,7 @@ const byName = (left: { readonly name: string }, right: { readonly name: string 
  * since T3 can only add "off" rules.
  */
 export function listAgentTools(input: {
+  readonly profileId?: McpProfileAccess | undefined;
   readonly settings: ServerSettings;
   readonly projectId: ProjectId | null;
   readonly overrides: ThreadToolOverrides | undefined;
@@ -87,12 +111,14 @@ export function listAgentTools(input: {
   readonly cwd?: string | undefined;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
+  const inherited = profileDisabledSkills(input.settings, input.profileId);
   const effective = applyThreadToolOverrides(project, input.overrides);
   const projectEntries =
     input.projectId === null
       ? undefined
       : input.settings.projectSettingsOverrides[input.projectId]?.mcpServers;
   const mcpServers = Object.entries(project.mcpServers)
+    .filter(([name]) => profileAllowsServer(input.settings, name, input.profileId))
     .map(([name, server]): AgentToolsMcpServer => {
       const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
       return {
@@ -111,7 +137,7 @@ export function listAgentTools(input: {
   for (const provider of input.providers) {
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
-      if (!skill.enabled) continue;
+      if (!skill.enabled || isSkillDisabled(inherited, skill.name)) continue;
       const key = skill.name.toLowerCase();
       const entry = skills.get(key) ?? {
         name: skill.name,

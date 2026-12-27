@@ -574,12 +574,48 @@ it.live(
             });
             const fullSettled = yield* preparationSettled(full.threadId);
             assert.equal(fullSettled.runs[0]?.status, "starting");
-            assert.equal(yield* readRan, "create\n");
+            // Windows cmd echoes the spaces before redirection and writes CRLF.
+            assert.match(yield* readRan, /^create *\r?\n$/u);
             assert.equal(fixture.setupCalls.length, 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
       }),
     ),
+);
+
+it.live("Ultracode worktree shares implementation changes with review only", () =>
+  withGitRepo("launch-ultracode-", ({ repo }) => {
+    const fixture = makeLaunchFixture({ workspaceRoot: repo });
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const worker = yield* launches.launch(
+        launchInput({
+          command: "launch:worker",
+          thread: "thread:worker",
+          message: "Implement",
+          workspace: { type: "worktree", baseRef: "HEAD", startFromOrigin: false },
+        }),
+      );
+      const checkout = (yield* preparationSettled(worker.threadId)).thread.worktreePath;
+      assert(checkout !== null && checkout !== repo);
+      yield* fs.writeFileString(path.join(checkout, "implementation.txt"), "change");
+      const review = yield* launches.launch(
+        launchInput({
+          command: "launch:review",
+          thread: "thread:review",
+          message: "Verify",
+          workspace: { type: "existing_worktree", worktreePath: checkout },
+        }),
+      );
+      const settled = yield* preparationSettled(review.threadId);
+      assert.equal(settled.runs[0]?.status, "starting");
+      assert.equal(settled.thread.worktreePath, checkout);
+      assert.equal(yield* fs.readFileString(path.join(checkout, "implementation.txt")), "change");
+      assert.isFalse(yield* fs.exists(path.join(repo, "implementation.txt")));
+    }).pipe(Effect.provide(fixture.layer));
+  }),
 );
 
 it.live("a plain worktree checkout skips project setup scripts for links below full access", () =>

@@ -17951,7 +17951,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               nativeSessionTitle: null,
               steeredSegmentUsage: [],
               steersClosed: false,
-              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0 },
+              steeredLedgerUsage: { inputTokens: 0, outputTokens: 0, reportedCostUsd: 0 },
               rootModels: new Set(),
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),

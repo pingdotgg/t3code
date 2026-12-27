@@ -283,10 +283,8 @@ export function addressLabelText(
     case "vpn":
       return "VPN";
     case "public":
-      return (
-        (httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null)) ??
-        resolve(msg("Remote link"))
-      );
+      if (httpBaseUrl === null) return resolve(msg("Remote link"));
+      return parseUrl(httpBaseUrl)?.hostname ?? resolve(msg("Remote link"));
   }
 }
 

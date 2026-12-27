@@ -18,6 +18,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -39,6 +40,7 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -77,13 +79,16 @@ export const make = Effect.gen(function* () {
       while (true) {
         const current = yield* settings.getSettings;
         const thread = yield* projections.getThread(threadId);
+        const threshold =
+          Option.isSome(projects) && projects.value.compactAt
+            ? yield* projects.value.compactAt(thread.projectId)
+            : undefined;
         const claudeInstance = Object.hasOwn(current.providerInstances, thread.providerInstanceId)
           ? current.providerInstances[thread.providerInstanceId]?.driver === "claudeAgent"
           : thread.providerInstanceId === "claudeAgent";
         const mode = resolveIdleCompaction(current, thread.providerInstanceId);
         if (
-          !claudeInstance ||
-          mode === "off" ||
+          (threshold === undefined && (!claudeInstance || mode === "off")) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,
@@ -94,7 +99,7 @@ export const make = Effect.gen(function* () {
         const scheduled = run.freshContext
           ? null
           : yield* scheduledContinuation(threadId, run.userMessageId);
-        if (mode !== "beforeCacheExpires" && scheduled === null) return;
+        if (threshold === undefined && mode !== "beforeCacheExpires" && scheduled === null) return;
         const activeProviderThreadIds =
           thread.activeProviderThreadId === null ? [] : [thread.activeProviderThreadId];
         const records = yield* projections.getThreadRecords(
@@ -126,8 +131,9 @@ export const make = Effect.gen(function* () {
         );
         const recordsMode = resolveIdleCompaction(current, records.thread.providerInstanceId);
         if (
-          recordsMode === "off" ||
-          (recordsMode !== "beforeCacheExpires" && scheduled === null) ||
+          (threshold === undefined &&
+            (recordsMode === "off" ||
+              (recordsMode !== "beforeCacheExpires" && scheduled === null))) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             records.thread.projectId,
@@ -147,8 +153,9 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const window = idleCompactionWindow(records, nowMs);
+        const window = idleCompactionWindow(records, nowMs, threshold);
         if (window?.runId !== run.id) return;
+        if (!window.profilePressure && recordsMode === "off") return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
         let compactNow =
@@ -161,6 +168,7 @@ export const make = Effect.gen(function* () {
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
           compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
+        if (window.profilePressure) compactNow = true;
         if (!compactNow && recordsMode !== "beforeCacheExpires") return;
         if (!compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));

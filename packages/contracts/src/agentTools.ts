@@ -223,6 +223,14 @@ export const AgentToolsList = Schema.Struct({
 });
 export type AgentToolsList = typeof AgentToolsList.Type;
 
+/** A skill as one provider installed it, whatever settings and profiles say about its name. */
+export const InstalledSkill = Schema.Struct({
+  name: Schema.String,
+  provider: Schema.String,
+  path: Schema.String,
+});
+export type InstalledSkill = typeof InstalledSkill.Type;
+
 export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>()(
   "AgentToolsListError",
   {

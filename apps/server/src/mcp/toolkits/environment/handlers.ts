@@ -20,6 +20,7 @@ import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { makeMcpProfileLookup, profileAllowsServer } from "../../mcpProfilePolicy.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
 import { EnvironmentToolkit } from "./tools.ts";
@@ -55,7 +56,11 @@ export function preferences(settings: ServerSettings) {
 type McpServerEntry = McpServerConfig | McpServerProjectOverride;
 
 /** MCP servers as `t3_mcp_servers_read` shows them: a secret only as `{ stored }`. */
-function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefined) {
+function mcpServersView(
+  settings: ServerSettings,
+  projectId: ProjectId | undefined,
+  isVisible: (name: string) => boolean = () => true,
+) {
   const servers: { readonly [name: string]: McpServerEntry } =
     projectId === undefined
       ? settings.mcpServers
@@ -69,38 +74,40 @@ function mcpServersView(settings: ServerSettings, projectId: ProjectId | undefin
     );
   return {
     servers: Object.fromEntries(
-      Object.entries(servers).map(([name, { enabled, transport }]) => [
-        name,
-        transport === undefined
-          ? { enabled }
-          : transport.type === "stdio"
-            ? {
-                enabled,
-                command: transport.command,
-                args: transport.args,
-                ...(mcpServerStartsEagerly(settings, projectId, name) ? { eager: true } : {}),
-                env: values(transport.env),
-              }
-            : {
-                enabled,
-                url: transport.url,
-                headers: values(transport.headers),
-                ...(transport.oauth === undefined
-                  ? {}
-                  : {
-                      oauth: {
-                        clientId: transport.oauth.clientId,
-                        ...(transport.oauth.clientSecret === undefined
-                          ? {}
-                          : {
-                              clientSecret: transport.oauth.clientSecret.sensitive
-                                ? { stored: transport.oauth.clientSecret.value !== "" }
-                                : transport.oauth.clientSecret.value,
-                            }),
-                      },
-                    }),
-              },
-      ]),
+      Object.entries(servers)
+        .filter(([name]) => isVisible(name))
+        .map(([name, { enabled, transport }]) => [
+          name,
+          transport === undefined
+            ? { enabled }
+            : transport.type === "stdio"
+              ? {
+                  enabled,
+                  command: transport.command,
+                  args: transport.args,
+                  ...(mcpServerStartsEagerly(settings, projectId, name) ? { eager: true } : {}),
+                  env: values(transport.env),
+                }
+              : {
+                  enabled,
+                  url: transport.url,
+                  headers: values(transport.headers),
+                  ...(transport.oauth === undefined
+                    ? {}
+                    : {
+                        oauth: {
+                          clientId: transport.oauth.clientId,
+                          ...(transport.oauth.clientSecret === undefined
+                            ? {}
+                            : {
+                                clientSecret: transport.oauth.clientSecret.sensitive
+                                  ? { stored: transport.oauth.clientSecret.value !== "" }
+                                  : transport.oauth.clientSecret.value,
+                              }),
+                        },
+                      }),
+                },
+        ]),
     ),
   };
 }
@@ -343,7 +350,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
       if (projectId !== undefined) yield* requireProject(projectId);
-      return mcpServersView(current, projectId);
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const profileFor = yield* makeMcpProfileLookup;
+      if (projectId !== undefined && scope.profileProjects?.has(projectId) === false)
+        return yield* unavailable();
+      const profile = yield* profileFor(current, scope.thread?.threadId);
+      return mcpServersView(current, projectId, (name) =>
+        profileAllowsServer(current, name, profile),
+      );
     }),
   ),
   t3_mcp_server_update: McpToolAccess.writesEnvironment(({ projectId, name, server }, check) =>
@@ -354,6 +368,15 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const { caller } = yield* check;
         const { settings } = yield* access;
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+        // An ungranted registration reaches no session, so changing one grants nothing.
+        const granted = Object.hasOwn(current.mcpProfileScopes ?? {}, name)
+          ? current.mcpProfileScopes?.[name]
+          : undefined;
+        if (granted !== undefined && granted !== "disabled") {
+          return yield* invalid(
+            "Only an administrator can update an MCP server that profiles already use.",
+          );
+        }
         if (
           server?.eager !== undefined &&
           isManagedSettingPath(settings.managedPolicy, "eagerMcpServers")

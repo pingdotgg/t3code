@@ -429,6 +429,38 @@ function setMembership(names: readonly string[], name: string, include: boolean)
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
 
+function registeredMcpNames(settings: ServerSettings) {
+  const names = new Set(Object.keys(settings.mcpServers));
+  for (const project of Object.values(settings.projectSettingsOverrides)) {
+    for (const [name, entry] of Object.entries(project.mcpServers ?? {})) {
+      if (entry.transport !== undefined) names.add(name);
+    }
+  }
+  return names;
+}
+
+function applyMcpScopes(current: ServerSettings, next: ServerSettings, patch: ServerSettingsPatch) {
+  const before = registeredMcpNames(current);
+  const after = registeredMcpNames(next);
+  if (
+    current.mcpProfileScopes === undefined &&
+    patch.mcpProfileScopes === undefined &&
+    [...after].every((name) => before.has(name))
+  )
+    return next;
+  const entries = [...after].map((name) => {
+    const explicit = Object.hasOwn(patch.mcpProfileScopes ?? {}, name)
+      ? patch.mcpProfileScopes?.[name]
+      : undefined;
+    const prior = Object.hasOwn(current.mcpProfileScopes ?? {}, name)
+      ? current.mcpProfileScopes?.[name]
+      : undefined;
+    const legacy = current.mcpProfileScopes === undefined && before.has(name);
+    return [name, explicit ?? prior ?? (legacy ? "global" : "disabled")] as const;
+  });
+  return { ...next, mcpProfileScopes: Object.fromEntries(entries) };
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -454,6 +486,8 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    mcpProfileScopes: _mcpProfileScopes,
+    skillProfileScopes,
     removeProjectMcpServer,
     setProjectMcpServer: projectMcpServer,
     rememberCodexMcpToolApproval,
@@ -740,6 +774,16 @@ export function applyServerSettingsPatch(
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
+    ...(skillProfileScopes === undefined
+      ? {}
+      : {
+          skillProfileScopes: Object.fromEntries(
+            [
+              ...Object.entries(current.skillProfileScopes ?? {}),
+              ...Object.entries(skillProfileScopes),
+            ].map(([name, scope]) => [name.toLowerCase(), scope] as const),
+          ),
+        }),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
@@ -767,7 +811,7 @@ export function applyServerSettingsPatch(
   };
   const projectServer =
     projectMcpServer ?? (removeProjectMcpServer && { ...removeProjectMcpServer, server: null });
-  const nextWithReplacements = projectServer
+  const withProjectServer = projectServer
     ? setProjectMcpServer(
         updated,
         projectServer.projectId,
@@ -775,6 +819,10 @@ export function applyServerSettingsPatch(
         projectServer.server,
       )
     : updated;
+  const nextWithReplacements =
+    mcpServersPatch || projectServer || projectSettingsOverridesPatch || patch.mcpProfileScopes
+      ? applyMcpScopes(current, withProjectServer, patch)
+      : withProjectServer;
   if (!selectionPatch) {
     return nextWithReplacements;
   }

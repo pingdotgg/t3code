@@ -277,6 +277,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { ProfileSwitcher, useSidebarProfileScope } from "./sidebar/ProfileSwitcher";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -930,15 +931,19 @@ function isOptimisticDropReleased(input: {
 
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
-  const projects = useProjects();
   const environments = useEnvironmentIdentities();
+  const profileScope = useSidebarProfileScope(environments.map((entry) => entry.environmentId));
+  const allProjects = useProjects();
+  const projects = profileScope.filtered
+    ? allProjects.filter((project) => profileScope.includes(project.environmentId, project.id))
+    : allProjects;
   const allServerConfigs = useServerConfigEnvironmentIds();
   const serverConfigs =
     excludedEnvironmentIds.size === 0
       ? allServerConfigs
       : new Set([...allServerConfigs].filter((id) => !excludedEnvironmentIds.has(id)));
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
-  const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds);
+  const projectGroups = useSidebarProjectGroups(excludedEnvironmentIds, projects);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
   const projectIconFallbacksByKey = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings));
   const environmentLabelById = new Map(
@@ -957,6 +962,7 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   );
   return {
     environments,
+    profileScope,
     projects,
     serverConfigs,
     projectGroups,
@@ -1018,6 +1024,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const excludedEnvironmentIds = new Set(excludedIds);
   const {
     environments,
+    profileScope,
     projects,
     serverConfigs,
     projectGroups,
@@ -1238,9 +1245,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
-    excludedEnvironmentIds.size === 0
+    excludedEnvironmentIds.size === 0 && !profileScope.filtered
       ? allThreads
-      : allThreads.filter((thread) => !excludedEnvironmentIds.has(thread.environmentId));
+      : allThreads.filter(
+          (thread) =>
+            !excludedEnvironmentIds.has(thread.environmentId) &&
+            profileScope.includes(thread.environmentId, thread.projectId),
+        );
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -1309,7 +1320,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } = widenedProjectScopeKeys === null
     ? chosenProjectScope
     : resolveProjectScope(widenedProjectScopeKeys);
-  const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds]);
+  const projectScopeKey = JSON.stringify([projectScopeKeys, excludedIds, profileScope.key]);
+  const previousProfileScope = useRef(profileScope.key);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- profile changes from Settings or the sidebar invalidate selections shared with keyboard actions
+  useEffect(() => {
+    if (previousProfileScope.current === profileScope.key) return;
+    previousProfileScope.current = profileScope.key;
+    clearSelection();
+    scrollSidebarToTop(sidebarContentRef.current);
+  }, [profileScope.key, clearSelection]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -1360,7 +1379,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const scopedProjectRefs =
+    scopedProjectGroups.length === 0 && profileScope.filtered
+      ? projects.map((project) => scopeProjectRef(project.environmentId, project.id))
+      : scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const searchEnvironmentLabels =
     environmentLabelById.size > 1
       ? Object.fromEntries(
@@ -1371,7 +1393,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         )
       : undefined;
   const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
+    ...(scopedProjectGroups.length === 0 && !profileScope.filtered
       ? {}
       : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
     ...(searchEnvironmentLabels === undefined
@@ -1514,7 +1536,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     activeKeys,
   } = useSidebarThreads({
     projectScopeKey,
-    scopedProjectKeys,
+    scopedProjectKeys:
+      scopedProjectKeys ?? (profileScope.filtered ? new Set(projectByKey.keys()) : null),
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
@@ -3741,7 +3764,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : null;
 
   const viewed = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
-  const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
+  const hasEnvironmentFilter = excludedEnvironmentIds.size > 0 || profileScope.filtered;
   const canReuseCurrentProject = shouldCreateNewThreadInCurrentProject(
     hasEnvironmentFilter,
     scopeGroups.length,
@@ -3763,7 +3786,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void handleNewThread(readNewThreadProjectRef(scopedProjectRef));
       return;
     }
-    if (event?.shiftKey || canReuseCurrentProject) {
+    if (
+      (event?.shiftKey || canReuseCurrentProject) &&
+      (!profileScope.filtered ||
+        (viewed && profileScope.includes(viewed.environmentId, viewed.projectId)))
+    ) {
       if (isMobile) setOpenMobile(false);
       // With no current or open project, such as when every project is archived, pick one.
       void startNewThreadFromContext({
@@ -3814,6 +3841,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
+            {primaryEnvironmentId && <ProfileSwitcher environmentId={primaryEnvironmentId} />}
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={

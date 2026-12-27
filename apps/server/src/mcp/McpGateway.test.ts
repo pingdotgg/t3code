@@ -23,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
@@ -352,7 +353,10 @@ const handlerFor = (
     | EventSink.EventSinkV2
     | IdAllocator.IdAllocatorV2
   >,
-  options: { readonly servers: ReadonlyArray<ResolvedMcpServer> },
+  options: {
+    readonly servers: ReadonlyArray<ResolvedMcpServer>;
+    readonly allowedProfiles?: readonly string[];
+  },
 ) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -364,6 +368,9 @@ const handlerFor = (
           Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
+              ...(options.allowedProfiles
+                ? { mcpProfileScopes: { logs: options.allowedProfiles } }
+                : {}),
               mcpServers: Object.fromEntries(
                 options.servers.map((server) => [
                   server.name,
@@ -643,6 +650,28 @@ it.live("unwraps the literal quotes Antigravity puts around argument keys", () =
     // Other agents' keys are their own.
     yield* send("session-a", quoted);
     assert.include(upstream.hits[2]!.body, quoted);
+  }).pipe(Effect.scoped),
+);
+
+it.live("checks server-side project ownership on a direct call with an existing route", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers } = yield* setup;
+    const sql = Context.get(services, SqlClient.SqlClient);
+    yield* sql`INSERT INTO projection_projects
+      (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES ('project:gateway-test','Test','/test','[]','2026-02-01','2026-02-01')`;
+    yield* route();
+    const invoke = Effect.fnUntraced(function* (allowedProfiles: readonly string[]) {
+      const { handler } = yield* handlerFor(services, { servers, allowedProfiles });
+      const response = yield* call(handler, "/mcp/up/logs", {
+        bearer: "session-a",
+        headers: { "x-profile-id": "other" },
+      });
+      return response.status;
+    });
+    assert.strictEqual(yield* invoke(["other", "default"]), 200);
+    assert.strictEqual(yield* invoke(["other"]), 404);
+    assert.strictEqual(upstream.hits.length, 1);
   }).pipe(Effect.scoped),
 );
 

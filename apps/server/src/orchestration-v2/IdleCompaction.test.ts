@@ -38,6 +38,8 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import { idleCompactionWindow, type IdleCompactionRecords } from "./IdleCompaction.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -355,6 +357,7 @@ function makeIdleCompactionRuntime(input: {
         ).pipe(Layer.provide(baseRuntime));
   return Layer.mergeAll(
     baseRuntime,
+    databaseLayer,
     ServerSettings.layerTest(input.settings),
     scheduledTaskLookupLayer(input.tasks ?? new Map()),
     layerProjectionStore,
@@ -363,6 +366,17 @@ function makeIdleCompactionRuntime(input: {
 }
 
 describe("idleCompactionWindow", () => {
+  it("uses active context pressure on Claude and Codex without deleting messages", () => {
+    expect(idleCompactionWindow(records({ usedTokens: 39999 }), NOW_MS, 40000)).toBeNull();
+    const large = records({ usedTokens: 40000 });
+    const original = [...large.messages];
+    expect(idleCompactionWindow(large, NOW_MS, 40000)?.profilePressure).toBe(true);
+    large.providerThreads = [
+      { ...large.providerThreads[0]!, driver: ProviderDriverKind.make("codex") },
+    ];
+    expect(idleCompactionWindow(large, NOW_MS, 40000)?.startMs).toBe(NOW_MS);
+    expect(large.messages).toEqual(original);
+  });
   it("skips small contexts, unknown expiry, other providers, switched threads or models, compactions, and side chats", () => {
     const cache = { cacheExpiresInMs: 60 * MINUTE_MS };
     expect(idleCompactionWindow(records({ ...cache, usedTokens: 199_999 }), NOW_MS)).toBeNull();
@@ -589,6 +603,43 @@ describe("IdleCompactionService", () => {
         yield* Deferred.await(dispatchedSignal);
       }).pipe(Effect.provide(runtimeLayer));
       expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-2"]);
+    }),
+  );
+
+  it.effect("dispatches a single profile compact at 40K even without a cache expiry", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = records({ usedTokens: 40000 });
+      const dispatched = yield* Deferred.make<CommandId>();
+      const runtime = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "off" },
+        onDispatch: (id) => Deferred.doneUnsafe(dispatched, Effect.succeed(id)),
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "profile") });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+          VALUES (${data.thread.projectId},'Project','/project','[]','1','1')`;
+        const service = yield* IdleCompactionService.make.pipe(
+          Effect.provideService(ProjectStore.ProjectStoreV2, yield* ProjectStore.make),
+        );
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("profile-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        expect(yield* Deferred.await(dispatched)).toBe("server:idle-compact:idle-thread:run-1");
+      }).pipe(Effect.provide(runtime));
     }),
   );
 

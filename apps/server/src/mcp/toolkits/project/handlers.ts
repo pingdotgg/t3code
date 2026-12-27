@@ -324,6 +324,7 @@ const launchesThread = McpToolAccess.startsThreads(
               ),
             )).projectId
           : yield* resolveProjectId(context, input.projectId);
+      if (context.scope.profileProjects?.has(projectId) === false) return yield* unavailable();
       // A retry of an accepted launch replays it: it keeps the model it started
       // with and skips the checks only a new launch needs, which the project
       // may no longer pass, such as a base branch deleted since.
@@ -834,9 +835,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const page = yield* projects
           .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
           .pipe(Effect.mapError(unavailable));
-        if (scope.thread !== undefined)
-          return { ...page, projects: page.projects.map(agentProjectRow) };
-        return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+        const visible = page.projects.filter(
+          (project) => scope.profileProjects?.has(project.id) !== false,
+        );
+        if (scope.thread !== undefined) return { ...page, projects: visible.map(agentProjectRow) };
+        return { ...page, projects: visible.map(yield* withSavedProjectSettings) };
       }),
     ),
     (_input, _environmentId, listed) =>
@@ -848,6 +851,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.profileProjects?.has(input.projectId) === false) return yield* unavailable();
       const projects = yield* access;
       const result = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
       if (Option.isNone(result))
@@ -921,6 +926,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_update: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.profileProjects?.has(input.projectId) === false) return yield* unavailable();
       const projects = yield* Project.ProjectService;
       const updated = yield* projects
         .update({ ...input, commandId: yield* newCommandId() })
@@ -930,6 +937,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.profileProjects?.has(input.projectId) === false) return yield* unavailable();
       const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
       if (yield* folders.isScratchProject(input.projectId))
         return yield* new OrchestratorMcpFailure({

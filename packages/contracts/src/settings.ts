@@ -1831,6 +1831,28 @@ export const ServerSettings = Schema.Struct({
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
   /** MCP servers T3 adds to every provider session, keyed by server name. */
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Host-managed allowlist. Omission preserves pre-profile installations. */
+  mcpProfileScopes: Schema.optionalKey(
+    Schema.Record(
+      McpServerName,
+      Schema.Union([
+        Schema.Literal("global"),
+        Schema.Literal("disabled"),
+        Schema.Array(TrimmedNonEmptyString),
+      ]),
+    ),
+  ),
+  /** Sparse by skill name. Unconfigured skills retain the provider's existing behavior. */
+  skillProfileScopes: Schema.optionalKey(
+    Schema.Record(
+      TrimmedNonEmptyString,
+      Schema.Union([
+        Schema.Literal("global"),
+        Schema.Literal("disabled"),
+        Schema.Array(TrimmedNonEmptyString),
+      ]),
+    ),
+  ),
   codexMcpToolApprovals: Schema.Array(CodexMcpToolApproval).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
@@ -2336,6 +2358,9 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  /** Per-server changes. The server merges against the latest settings under its write lock. */
+  mcpProfileScopes: ServerSettings.fields.mcpProfileScopes,
+  skillProfileScopes: ServerSettings.fields.skillProfileScopes,
   rememberCodexMcpToolApproval: Schema.optionalKey(CodexMcpToolApproval),
   revokeCodexMcpToolApprovals: Schema.optionalKey(Schema.Array(CodexMcpToolApproval)),
   setModelFavorites: Schema.optionalKey(
@@ -2605,7 +2630,13 @@ export function requiredScopesForServerSettingsPatch(
   let changesProviders =
     patch.removeProjectMcpServer !== undefined || patch.setProjectMcpServer !== undefined;
   let changesSettings = false;
-  let changesAccess = false;
+  let changesAccess =
+    patch.mcpProfileScopes !== undefined ||
+    patch.skillProfileScopes !== undefined ||
+    patch.disabledSkills !== undefined ||
+    patch.mcpServers !== undefined ||
+    patch.setProjectMcpServer !== undefined ||
+    patch.removeProjectMcpServer !== undefined;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
     if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
@@ -2618,7 +2649,9 @@ export function requiredScopesForServerSettingsPatch(
       key === "secretProviders" ||
       key === "autoUpdateProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.
-      key === "mcpServers"
+      key === "mcpServers" ||
+      key === "mcpProfileScopes" ||
+      key === "skillProfileScopes"
     ) {
       changesProviders = true;
     } else {
@@ -2638,6 +2671,7 @@ export function requiredScopesForServerSettingsPatch(
     )
   ) {
     changesProviders = true;
+    changesAccess = true;
   }
   return [
     ...(changesSettings || (!changesProviders && !changesAccess) ? [AuthSettingsWriteScope] : []),

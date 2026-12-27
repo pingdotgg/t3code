@@ -4403,7 +4403,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = held.filter(
+      (run) => !run.queueReviewRequired && unattended.has(run.userMessageId),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -6155,6 +6157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return yield* reject("The destination project is unavailable.");
       }
+      yield* requireSameProfile(command, thread.projectId);
       const cwd = command.worktreePath ?? target.value.workspaceRoot;
       if (
         !(yield* fileSystem.stat(cwd).pipe(
@@ -7609,6 +7612,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isNone(target) || target.value.deletedAt !== null) {
       return yield* reject(`cannot move to missing project ${command.projectId}.`);
     }
+    yield* requireSameProfile(command, thread.projectId);
     // The thread always lands in the project root, so the move must not change its cwd.
     const cwd = thread.worktreePath ?? Option.getOrUndefined(current)?.workspaceRoot;
     if (cwd !== target.value.workspaceRoot) {
@@ -9015,6 +9019,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
+  const requireSameProfile = Effect.fn("orchestrationV2.dispatch.requireSameProfile")(function* (
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.workspace.move" | "thread.project.adopt-folder" }
+    >,
+    source: ProjectId,
+  ) {
+    if (source === command.projectId) return;
+    if (
+      !projects.shareProfile ||
+      !(yield* projects.shareProfile(source, command.projectId).pipe(mapDispatchError(command)))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Threads cannot move between profiles.",
+      });
+    }
+  });
+
   const refuseMovedThread = Effect.fnUntraced(function* (
     command: { readonly commandId: CommandId; readonly threadId: ThreadId },
     handoff: OrchestrationV2ThreadProjection["thread"]["handoff"],
@@ -9320,7 +9344,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
+      (idleCompactionWindow(
+        projection,
+        DateTime.toEpochMillis(yield* DateTime.now),
+        projects.compactAt
+          ? yield* projects
+              .compactAt(projection.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined,
+      ) === null ||
         conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
         projection.runs.some(
           (run) =>
@@ -10129,7 +10161,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
-    // A client send resumes a held queue. Answering a question leaves it paused.
+    // Sending a new message never authorizes a prompt recovered after a restart.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
     const heldRunsToRelease =
@@ -10137,7 +10169,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !options?.preserveQueueHold &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) => run.status === "queued" && run.queueHeld === true && !run.queueReviewRequired,
+          )
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
@@ -14883,7 +14917,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Unlike Send now, a scheduled task's promotion never skips, stops, reorders or restarts.
     if (
       command.unattended === true &&
-      (parsedGoalCommand !== null ||
+      (queuedRun.queueReviewRequired === true ||
+        parsedGoalCommand !== null ||
         isSlashCommand(queuedMessage) ||
         !unattendedSteerAllowed(
           projection,
@@ -14910,7 +14945,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Retry worktree setup or choose a workspace before resuming the queue.",
         });
       }
-      return { ...queuedRun, queueHeld: false };
+      return { ...queuedRun, queueHeld: false, queueReviewRequired: undefined };
     });
     // The ended turn's reaction already skipped this message, so nothing else would start it.
     const startsReleased =
@@ -15978,7 +16013,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
     for (const run of projection.runs) {
-      if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
+      if (
+        !preparationOwnsQueue ||
+        run.status !== "queued" ||
+        run.queueHeld !== true ||
+        run.queueReviewRequired
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -18319,7 +18360,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       for (const run of held) {
-        if (!heldByRequest.has(run.id)) continue;
+        if (!heldByRequest.has(run.id) || run.queueReviewRequired) continue;
         yield* emit(
           events,
           command,
@@ -20278,6 +20319,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A turn-end capture can defer the start; the selected message stays next in line.
         const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
         for (const run of queued) {
+          const placed = moved.find(({ id }) => id === run.id) ?? run;
+          // Sending one message keeps the others that need review held, only moved behind it.
+          const staysHeld =
+            selectedRun !== undefined && run.id !== selectedRun.id && run.queueReviewRequired;
+          if (staysHeld && placed === run) continue;
           yield* emit(
             events,
             command,
@@ -20287,7 +20333,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...(moved.find(({ id }) => id === run.id) ?? run), queueHeld: false },
+            payload: staysHeld
+              ? placed
+              : { ...placed, queueHeld: false, queueReviewRequired: undefined },
           });
         }
         if (queued.length === 0) {

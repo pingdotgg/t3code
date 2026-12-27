@@ -1,3 +1,4 @@
+import { makeMcpProfileLookup } from "../mcp/mcpProfilePolicy.ts";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -571,6 +572,7 @@ export const layerWithOptions = (
       const agentPullRequestEnds = yield* AgentPullRequestEnds.AgentPullRequestEnds;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const profileFor = yield* makeMcpProfileLookup;
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -667,7 +669,12 @@ export const layerWithOptions = (
             const thread = yield* projectionStore.getThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
-              tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+              tools: resolveAgentTools(
+                settings,
+                thread.projectId,
+                thread.toolOverrides,
+                yield* profileFor(settings, threadId),
+              ),
             };
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
@@ -725,7 +732,15 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
-                  tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
+                  tools: agentTools(
+                    [],
+                    [
+                      ...lastKnown,
+                      ...threadOff,
+                      ...Object.keys(settingsRead?.skillProfileScopes ?? {}),
+                    ],
+                    serversOff,
+                  ),
                 };
               }),
             ),
@@ -877,7 +892,12 @@ export const layerWithOptions = (
               Effect.orElseSucceed(() => undefined),
             );
             if (!mcpGatewayEnabled || settings === undefined) return session;
-            const configured = resolveAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const configured = resolveAgentTools(
+              settings,
+              thread.projectId,
+              thread.toolOverrides,
+              yield* profileFor(settings, threadId),
+            );
             // Compare before shell expansion and OAuth routing so unchanged turns do neither.
             if (configured.fingerprint === fingerprint) return session;
             const tools = yield* withEnvironmentReferences(threadId, configured);

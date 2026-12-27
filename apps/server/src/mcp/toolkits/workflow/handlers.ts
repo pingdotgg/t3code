@@ -65,6 +65,8 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
         }
         if (input.action === "start") {
           const name = yield* required(input.workflow, "workflow");
+          if (name === "ocev-ultracode")
+            return yield* invalid("Start Ultracode from the linked profile's project controls.");
           const idempotencyKey = yield* required(input.idempotencyKey, "idempotencyKey");
           const { runId } = yield* workflows
             .start(name, input.input === undefined ? {} : input.input, { idempotencyKey })

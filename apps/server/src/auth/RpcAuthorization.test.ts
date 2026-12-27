@@ -134,6 +134,49 @@ it("requires operate permission for tool updates even alongside a read-only chec
 });
 
 describe("RPC scope middleware", () => {
+  it.effect(
+    "requires access administration, maintenance and conversation access for the Hermes archive",
+    () =>
+      Effect.gen(function* () {
+        const method = WS_METHODS.serverReadProfileArchive;
+        const archive = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> =>
+              tag !== method,
+          ),
+        );
+        let reads = 0;
+        const handler = archive.toLayerHandler(method, () =>
+          Effect.sync(() => {
+            reads++;
+            return { entries: [], more: false };
+          }),
+        );
+        const required = [
+          AuthAccessWriteScope,
+          AuthEnvironmentMaintainScope,
+          AuthOrchestrationReadScope,
+        ];
+        const input = { profileId: "hermes-owner", view: "sessions", offset: 0 } as const;
+        for (const missing of required) {
+          const denied = yield* RpcTest.makeClient(archive).pipe(
+            Effect.provide(
+              Layer.merge(handler, RpcAuthorization.layer(required.filter((s) => s !== missing))),
+            ),
+          );
+          expect(yield* denied[method](input).pipe(Effect.flip)).toMatchObject({
+            requiredPermission: missing,
+          });
+        }
+        expect(reads).toBe(0);
+        const owner = yield* RpcTest.makeClient(archive).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer(required))),
+        );
+        yield* owner[method](input);
+        expect(reads).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(
@@ -489,6 +532,16 @@ describe("settings mutation authorization", () => {
       expect(handled).toBe(2);
       expect(
         yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { mcpProfileScopes: { docs: "global" } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
+          patch: { skillProfileScopes: { docs: "global" } },
+        }).pipe(Effect.flip),
+      ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+      expect(
+        yield* client[WS_METHODS.serverUpdateSettings]({
           patch: { removeProjectMcpServer: { projectId: ProjectId.make("project"), name: "docs" } },
         }).pipe(Effect.flip),
       ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
@@ -563,6 +616,11 @@ describe("settings mutation authorization", () => {
             patch: { secretProviders: { [SecretProviderId.make("personal")]: null } },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthProvidersManageScope });
+        expect(
+          yield* client[WS_METHODS.serverUpdateSettings]({
+            patch: { disabledSkills: [] },
+          }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({
             patch: { requireConnectDeviceApproval: false },

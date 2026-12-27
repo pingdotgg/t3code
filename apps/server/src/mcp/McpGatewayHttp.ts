@@ -1,3 +1,4 @@
+import { makeMcpProfileLookup } from "./mcpProfilePolicy.ts";
 // HTTP routes relay bytes verbatim, except Antigravity's quoted argument keys, and add the upstream
 // token on the last hop.
 // Claude command routes use the same session check before bridging JSON-RPC to stdio.
@@ -88,6 +89,7 @@ const isHandshake = (body: Uint8Array) => {
 };
 
 const makeHandler = Effect.gen(function* () {
+  const profileFor = yield* makeMcpProfileLookup;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const gateway = yield* McpGateway.McpGateway;
@@ -101,10 +103,12 @@ const makeHandler = Effect.gen(function* () {
    */
   const stillAllowed = Effect.fn("McpGatewayHttp.stillAllowed")(
     function* (threadId: ThreadId, upstream: Parameters<typeof gatewayStillAllows>[2]) {
+      const current = yield* settings.getSettings;
       return gatewayStillAllows(
-        yield* settings.getSettings,
+        current,
         yield* projections.getThreadShell(threadId),
         upstream,
+        yield* profileFor(current, threadId),
       );
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),

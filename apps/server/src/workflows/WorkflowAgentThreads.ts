@@ -33,8 +33,12 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { UsageService } from "../usage/UsageService.ts";
+import { createOverrideRateTable } from "../usage/usagePricing.ts";
+import { turnSpend } from "./UltracodeBudget.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  type AgentTurn,
   agentMessageId,
   isProjectPath,
   launchOnContinue,
@@ -72,6 +76,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const usage = yield* Effect.serviceOption(UsageService);
   const linked = yield* WorkflowAgentLinks.make;
   const forge = yield* WorkflowForge;
   const threadIssues = yield* ThreadIssueService.ThreadIssueService;
@@ -164,6 +169,15 @@ const make = Effect.gen(function* () {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = agentMessageId(input.key);
       const environment = elsewhere(input.environment);
+      const worker = input.launch?.reviewWorktreeOf;
+      if (
+        worker !== undefined &&
+        (environment !== undefined || input.launch?.workspace !== undefined)
+      ) {
+        return yield* new WorkflowAgentError({
+          reason: "A worktree review requires the local implementation checkout.",
+        });
+      }
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
       const commandId = CommandId.make(id);
       const messageId = MessageId.make(id);
@@ -205,6 +219,28 @@ const make = Effect.gen(function* () {
         });
       }
       const projectId = yield* projectIdOf(input.project);
+      let workspace = input.launch?.workspace;
+      if (worker !== undefined) {
+        const shell = yield* threads
+          .getThreadShell(ThreadId.make(worker))
+          .pipe(Effect.mapError(failed("Could not read the implementation checkout")));
+        if (
+          !shell?.worktreePath ||
+          shell.deletedAt !== null ||
+          shell.archivedAt !== null ||
+          shell.activeRunId !== null ||
+          shell.projectId !== projectId ||
+          shell.workflowRun?.runId !== input.origin.runId ||
+          shell.workflowRun.environmentId !== here ||
+          shell.workflowRun.workflow !== input.origin.workflow ||
+          shell.workflowRun.step !== "implement"
+        ) {
+          return yield* new WorkflowAgentError({
+            reason: "No implementation worktree for this project and run.",
+          });
+        }
+        workspace = { type: "existing_worktree", worktreePath: shell.worktreePath };
+      }
       const defaults = yield* projectDefaults(projectId);
       const models = { settings: defaults, providers: yield* providers.getProviders };
       const modelSelection: ModelSelection | undefined =
@@ -244,7 +280,7 @@ const make = Effect.gen(function* () {
           modelSelection,
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
-          workspaceStrategy: input.launch?.workspace ?? { type: "root" },
+          workspaceStrategy: workspace ?? { type: "root" },
           initialMessage: { messageId, text: input.prompt, attachments: [], ...outputSchema },
           createdBy: "system",
           creationSource: "server",
@@ -390,6 +426,28 @@ const make = Effect.gen(function* () {
   });
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
   return WorkflowAgents.of({
+    measureTurn: Effect.fn("WorkflowAgentThreads.measureTurn")(
+      function* (turn: AgentTurn, price: boolean) {
+        if (elsewhere(turn.environment) !== undefined) return null;
+        const threadId = ThreadId.make(turn.threadId);
+        const records = yield* threads.getThreadRecords(threadId, ["attempts", "providerTurns"]);
+        const attempts = records.attempts.filter((attempt) => attempt.runId === turn.turnId);
+        const roots = new Map(attempts.map((attempt) => [attempt.id, attempt.rootNodeId]));
+        const turns = records.providerTurns.filter(
+          (item) => item.runAttemptId !== null && item.nodeId === roots.get(item.runAttemptId),
+        );
+        if (attempts.some((attempt) => !turns.some((item) => item.runAttemptId === attempt.id)))
+          return null;
+        const needsRates =
+          price && turns.some((item) => item.turnTokenUsage?.reportedCostUsd === undefined);
+        const rates = needsRates && Option.isSome(usage) ? yield* usage.value.readRates : null;
+        const overrides = needsRates
+          ? createOverrideRateTable((yield* settings.getSettings).usagePriceOverrides)
+          : new Map();
+        return turnSpend(turns, rates, overrides);
+      },
+      (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
+    ),
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),

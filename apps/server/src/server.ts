@@ -44,6 +44,7 @@ import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as HostTimeZone from "./scheduling/HostTimeZone.ts";
 import * as ServerConfig from "./config.ts";
+import * as VaultWriter from "./vault/VaultWriter.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import {
@@ -743,7 +744,7 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
   IdleCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
-).pipe(Layer.provide(ProjectionStoreV2.layer));
+).pipe(Layer.provide(ProjectionStoreV2.layer), Layer.provide(ProjectStore.layer));
 
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -1513,6 +1514,7 @@ export const layerApplication = Layer.unwrap(
     const layerServerApplication = Layer.mergeAll(
       // Discard unused forks before runtime shutdown closes the provider connections.
       layerBackgroundCompactionWorker,
+      VaultWriter.layer,
       layerRoutes,
       layerHttpListening,
       layerDesktopReadySignal,

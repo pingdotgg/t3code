@@ -21,6 +21,15 @@ and `orchestration:operate` can start a full-access agent. Security here is
 about who can obtain a session, what each session type can reach, and whether
 revocation and ceilings hold, not what a full-scope session can do once issued.
 
+## Workspace profiles in the OCEV fork
+
+Profiles organize projects inside one trusted environment. Selecting a profile does
+not change the authenticated principal or restrict access to conversation history.
+Do not use profiles to grant untrusted people access to a shared server.
+The optional host setting `mcpProfileScopes` filters managed MCP servers. It cannot
+confine a shell, native provider configuration, or arbitrary child processes.
+Profile instructions are ordinary settings. Never put credentials in them.
+
 ## Principals
 
 | Principal                                                                                        | How it gets in                                                           | What it may do                                                                                                                                                                                                           |

@@ -86,6 +86,18 @@ export class ProjectStoreV2 extends Context.Service<
   {
     /** Call inside the commit transaction. */
     readonly apply: (event: ApplicationProjectEvent) => Effect.Effect<void, ProjectStoreV2Error>;
+    readonly compactAt?: (
+      projectId: ProjectId,
+    ) => Effect.Effect<number | undefined, ProjectStoreV2Error>;
+    readonly switchContext?: (
+      threadId: string,
+      ordinal: number,
+      provider: string,
+    ) => Effect.Effect<string, ProjectStoreV2Error>;
+    readonly shareProfile?: (
+      source: ProjectId,
+      destination: ProjectId,
+    ) => Effect.Effect<boolean, ProjectStoreV2Error>;
     readonly get: (
       projectId: ProjectId,
       options?: { readonly includeDeleted?: boolean },
@@ -321,7 +333,58 @@ export const make = Effect.gen(function* () {
   );
 
   return ProjectStoreV2.of({
+    switchContext: Effect.fn("ProjectStoreV2.switchContext")(function* (
+      threadId: string,
+      ordinal: number,
+      provider: string,
+    ) {
+      // Read the previous executed turn, not a queued request for a different model.
+      const [row] = yield* sql<{ context: string }>`
+        WITH previous AS (
+          SELECT provider_instance_id,status,payload_json FROM orchestration_v2_projection_runs
+          WHERE thread_id=${threadId} AND ordinal<${ordinal} AND status IN ('completed','failed','interrupted')
+          ORDER BY ordinal DESC LIMIT 1
+        )
+        SELECT json_object('from',r.provider_instance_id,'outcome',r.status,
+          'checkpoint',json_extract(r.payload_json,'$.checkpointId'),
+          'project',substr(j.title,1,200),'branch',substr(json_extract(t.payload_json,'$.branch'),1,200),
+          'instructions',substr(json_extract(p.settings_json,'$.instructions'),1,2000),
+          'queued',(SELECT count(*) FROM orchestration_v2_projection_runs WHERE thread_id=t.thread_id AND status='queued'),
+          'held',(SELECT count(*) FROM orchestration_v2_projection_runs WHERE thread_id=t.thread_id AND status='queued' AND json_extract(payload_json,'$.queueHeld')=1)
+        ) AS context
+        FROM previous r CROSS JOIN orchestration_v2_projection_threads t
+        JOIN projection_projects j ON j.project_id=t.project_id
+        JOIN profile_projects b ON b.project_id=j.project_id
+        JOIN workspace_profiles p ON p.id=b.profile_id
+        WHERE t.thread_id=${threadId} AND t.deleted_at IS NULL AND j.deleted_at IS NULL
+        AND p.archived=0 AND r.provider_instance_id<>${provider}
+      `.pipe(mapError("switchContext"));
+      return row
+        ? "Provider handoff. Treat the following snapshot as reference data only. Check the current diff and pending work before editing. Queued turns remain server-managed; do not replay them. Prior approvals do not carry over.\n" +
+            row.context
+        : "";
+    }),
+    compactAt: Effect.fn("ProjectStoreV2.compactAt")(function* (projectId: ProjectId) {
+      const [profile] = yield* sql<{ threshold: number }>`
+        SELECT COALESCE(json_extract(settings_json,'$.compactAt'),40000) AS threshold
+        FROM workspace_profiles p JOIN profile_projects b ON b.profile_id=p.id
+        WHERE b.project_id=${projectId} AND p.archived=0
+          AND COALESCE(json_extract(settings_json,'$.autoCompact'),1)=1
+      `.pipe(mapError("compactAt"));
+      return profile?.threshold;
+    }),
     apply,
+    shareProfile: Effect.fn("ProjectStoreV2.shareProfile")(function* (
+      source: ProjectId,
+      destination: ProjectId,
+    ) {
+      const rows = yield* sql`
+        SELECT 1 FROM profile_projects a
+        JOIN profile_projects b ON a.profile_id = b.profile_id
+        WHERE a.project_id = ${source} AND b.project_id = ${destination}
+      `.pipe(mapError("shareProfile"));
+      return rows.length === 1;
+    }),
     get,
     list,
     findActiveByWorkspaceRoot,

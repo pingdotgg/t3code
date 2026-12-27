@@ -1911,6 +1911,8 @@ const make = Effect.gen(function* () {
       } as const;
     }
     const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
+    if (scope.profileProjects?.has(parent.thread.projectId) === false)
+      return yield* failure("thread_not_found", "The calling thread was not found.");
     return {
       parent,
       limits: {
@@ -1927,6 +1929,8 @@ const make = Effect.gen(function* () {
     yield* requireCapability(scope);
     const threadScope = yield* requireThreadScope(scope, operation);
     const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
+    if (scope.profileProjects?.has(parent.thread.projectId) === false)
+      return yield* failure("thread_not_found", "The calling thread was not found.");
     return { scope: threadScope, parent } as const;
   });
 
@@ -1936,11 +1940,13 @@ const make = Effect.gen(function* () {
     projectId: ProjectId | undefined,
     missing = targetRequired(scope, "projectId"),
   ) =>
-    projectId !== undefined
-      ? Effect.succeed(projectId)
-      : parent !== undefined
-        ? Effect.succeed(parent.thread.projectId)
-        : Effect.fail(missing);
+    projectId !== undefined && scope.profileProjects?.has(projectId) === false
+      ? Effect.fail(failure("invalid_request", "Project not found."))
+      : projectId !== undefined
+        ? Effect.succeed(projectId)
+        : parent !== undefined
+          ? Effect.succeed(parent.thread.projectId)
+          : Effect.fail(missing);
 
   const loadTargetThread = Effect.fn("OrchestratorMcpService.loadTargetThread")(function* (
     scope: McpInvocationScope,
@@ -1950,7 +1956,11 @@ const make = Effect.gen(function* () {
     const shell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
+    if (
+      shell === null ||
+      shell.deletedAt !== null ||
+      scope.profileProjects?.has(shell.projectId) === false
+    ) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -2062,7 +2072,11 @@ const make = Effect.gen(function* () {
         : yield* threadManagement
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
+    if (
+      shell === null ||
+      shell.deletedAt !== null ||
+      scope.profileProjects?.has(shell.projectId) === false
+    ) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -3000,6 +3014,7 @@ const make = Effect.gen(function* () {
    * the caller's limits.
    */
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
+    scope: McpInvocationScope,
     scheduledTaskId: ScheduledTask["id"],
     limits: {
       readonly runtimeMode: RuntimeMode;
@@ -3013,7 +3028,11 @@ const make = Effect.gen(function* () {
           failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
         ),
       );
-    const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
+    const task = tasks.find(
+      (candidate) =>
+        candidate.id === scheduledTaskId &&
+        scope.profileProjects?.has(candidate.projectId) !== false,
+    );
     if (task === undefined) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
@@ -3114,6 +3133,7 @@ const make = Effect.gen(function* () {
           tasks: tasks
             .filter(
               (task) =>
+                scope.profileProjects?.has(task.projectId) !== false &&
                 (projectId === undefined || task.projectId === projectId) &&
                 (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
             )
@@ -3129,7 +3149,7 @@ const make = Effect.gen(function* () {
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -3208,7 +3228,7 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(scope, input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })
@@ -4323,6 +4343,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       const excludeLocalSubagents = input.excludeLocalSubagents === true;
       const canPageFromIndex =
+        (projectId !== null || scope.profileProjects === undefined) &&
         !archived &&
         threadId === undefined &&
         input.includeSubagents !== false &&
@@ -4378,6 +4399,7 @@ const make = Effect.gen(function* () {
         const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
           snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
         const candidates = listing
+          .filter((thread) => scope.profileProjects?.has(thread.projectId) !== false)
           .filter(
             (thread) =>
               input.settled === undefined || threadSettlement(thread).settled === input.settled,

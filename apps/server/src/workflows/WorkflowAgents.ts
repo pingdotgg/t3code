@@ -11,6 +11,7 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { IssueAddress } from "./WorkflowForge.ts";
+import type { TurnSpend } from "./UltracodeBudget.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
   "WorkflowAgentError",
@@ -37,6 +38,7 @@ export interface AgentModel {
 export interface AgentLaunch {
   /** Where its files are: the project's checkout by default, or a worktree of its own. */
   readonly workspace?: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+  readonly reviewWorktreeOf?: string | undefined;
   readonly runtimeMode?: RuntimeMode | undefined;
   readonly interactionMode?: ProviderInteractionMode | undefined;
 }
@@ -90,6 +92,7 @@ export const agentMessageId = (key: string) =>
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
   {
+    readonly measureTurn?: (turn: AgentTurn, price: boolean) => Effect.Effect<TurnSpend>;
     /** Start a turn. The same `key` is the same turn, however often it is asked for. */
     readonly start: (input: {
       readonly key: string;

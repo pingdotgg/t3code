@@ -1,3 +1,4 @@
+import { makeMcpProfileLookup } from "./mcpProfilePolicy.ts";
 // Agents reach the HTTP MCP servers T3 signed in to through T3's own endpoint,
 // /mcp/up/<name>. Provider config holds only that URL and the session's T3 bearer; T3 adds
 // the upstream's token on the last hop (McpGatewayHttp).
@@ -129,6 +130,7 @@ const withoutConfiguredSecret = (server: ResolvedMcpServer): ResolvedMcpServer =
 const make = Effect.gen(function* () {
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const bindings = yield* Ref.make(new Map<ThreadId, ThreadBinding>());
+  const profileFor = yield* makeMcpProfileLookup;
   const policyEpoch = yield* Ref.make(yield* Deferred.make<void>());
   const serverEpochs = yield* Ref.make(new Map<string, Deferred.Deferred<void>>());
   const serverEpoch = Effect.fnUntraced(function* (name: string) {
@@ -284,7 +286,9 @@ const make = Effect.gen(function* () {
         for (const route of stdio.values()) yield* route.reset;
         continue;
       }
-      const refused = (command: StdioServer) => !gatewayStillAllows(settings, thread, command);
+      const profileId = yield* profileFor(settings, threadId);
+      const refused = (command: StdioServer) =>
+        !gatewayStillAllows(settings, thread, command, profileId);
       stdio.closeWhere((route) => !route.shared && refused(route));
       // Claude restarts without a route it lost. Other agents keep theirs, so only the process
       // stops: requests are refused until the server is switched on again.

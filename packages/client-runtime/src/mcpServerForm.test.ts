@@ -8,10 +8,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { newArgumentRow } from "./argumentRows.ts";
 import {
   draftConfig,
+  draftMcpScope,
   draftOf,
   draftProblem,
   initialDraft,
   saveServerDraft,
+  takenServerNames,
 } from "./mcpServerForm.ts";
 
 const saved: McpServerConfig = {
@@ -25,6 +27,47 @@ const saved: McpServerConfig = {
 };
 
 describe("MCP server form", () => {
+  it("reserves project transports on add and leaves project edits scoped as before", () => {
+    const projectId = ProjectId.make("project");
+    const projects = { [projectId]: { mcpServers: { tracker: saved } } };
+    expect(takenServerNames({ kind: "add" }, [], projects).has("tracker")).toBe(true);
+    const edit = { kind: "edit", name: "tracker", config: saved, projectId } as const;
+    expect(takenServerNames(edit, ["tracker"], projects).has("tracker")).toBe(false);
+    expect(draftMcpScope(edit, DEFAULT_SERVER_SETTINGS, "personal", undefined)).toEqual({
+      scope: "global",
+      changed: false,
+    });
+  });
+  it("limits new servers to the active profile and keeps unchanged edits out of scope writes", () => {
+    const settings = DEFAULT_SERVER_SETTINGS;
+    const edit = { kind: "edit", name: "tracker", config: saved } as const;
+    const add = { kind: "add" } as const;
+    expect(draftMcpScope(add, settings, undefined, undefined).scope).toEqual([]);
+    expect(draftMcpScope(add, settings, "idbot", undefined)).toEqual({
+      scope: ["idbot"],
+      changed: true,
+    });
+    expect(draftMcpScope(edit, settings, "idbot", undefined)).toEqual({
+      scope: "global",
+      changed: false,
+    });
+    const scoped = { ...settings, mcpProfileScopes: { tracker: ["idbot", "vylo"] } };
+    expect(draftMcpScope(edit, scoped, "personal", undefined)).toEqual({
+      scope: ["idbot", "vylo"],
+      changed: false,
+    });
+    expect(draftMcpScope(edit, scoped, "personal", ["vylo"])).toEqual({
+      scope: ["vylo"],
+      changed: true,
+    });
+    expect(draftMcpScope(edit, scoped, "personal", "disabled")).toEqual({
+      scope: "disabled",
+      changed: true,
+    });
+    expect(
+      draftMcpScope(edit, { ...settings, mcpProfileScopes: {} }, "idbot", undefined).scope,
+    ).toBe("disabled");
+  });
   it("keeps a saved secret, moves it on a rename, and keeps what the form doesn't edit", () => {
     const draft = draftOf("tracker", saved.transport);
     expect(draftConfig(draft, saved)).toEqual(saved);

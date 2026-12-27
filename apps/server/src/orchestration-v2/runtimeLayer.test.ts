@@ -409,26 +409,33 @@ const layerProjectionReplayTest = ProjectionReplay.layer.pipe(
   ),
 );
 
-const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
-  layerProjectionReplayTest,
-  RuntimeLayer.layerEventSink,
-  ProjectStore.layer,
-  ProjectionStore.layer,
-  EffectOutbox.layer,
-  ThreadCommandExecutor.layer,
-).pipe(
-  Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
-  Layer.provide(McpSessionRegistryTestkit.layer),
-  Layer.provide(McpProviderSessions.layer),
-  Layer.provide(SqlitePersistence.layerMemory),
-  Layer.provide(layerCheckpointStoreTest),
-  Layer.provide(layerServerConfig),
-  Layer.provideMerge(ServerSettings.layerTest()),
-  Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(layerPlatformTest),
-);
+const runtimeTestLayer = (dbPath?: string) =>
+  Layer.mergeAll(
+    RuntimeLayer.layer,
+    layerProjectionReplayTest,
+    RuntimeLayer.layerEventSink,
+    ProjectStore.layer,
+    ProjectionStore.layer,
+    EffectOutbox.layer,
+    ThreadCommandExecutor.layer,
+  ).pipe(
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerProjectServiceTest),
+    Layer.provide(McpSessionRegistryTestkit.layer),
+    Layer.provide(McpProviderSessions.layer),
+    Layer.provide(
+      dbPath === undefined
+        ? SqlitePersistence.layerMemory
+        : SqlitePersistence.layerFromPath(dbPath),
+    ),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(layerServerConfig),
+    Layer.provideMerge(ServerSettings.layerTest()),
+    Layer.provide(layerTestProviderInstanceRegistry),
+    Layer.provide(layerPlatformTest),
+  );
+
+const layerTest = runtimeTestLayer();
 
 const layerLegacyImportTest = Layer.merge(RuntimeLayer.layer, layerProjectionReplayTest).pipe(
   Layer.provide(layerGitWorkflowTest),
@@ -4638,6 +4645,102 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
+
+  it.effect(
+    "persists edited queue order across SQLite reopen and only releases reviewed prompts",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-queue-recovery-" });
+        const dbPath = path.join(dir, "statev2.sqlite");
+        const threadId = ThreadId.make("durable-queue");
+        const { first, second, third } = yield* Effect.gen(function* () {
+          const thread = yield* queueTestThread(threadId);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* thread.send("first", "user", true);
+          yield* thread.send("second", "user", false);
+          yield* thread.send("third", "user", false);
+          const second = yield* thread.runFor("second");
+          const third = yield* thread.runFor("third");
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit-second"),
+            threadId,
+            runId: second.id,
+            text: "Review deployment",
+            attachments: [],
+          });
+          yield* orchestrator.dispatch({
+            type: "queued-run.reorder",
+            commandId: CommandId.make("third-first"),
+            threadId,
+            runId: third.id,
+            beforeRunId: second.id,
+          });
+          return { first: yield* thread.runFor("first"), second, third };
+        }).pipe(Effect.scoped, Effect.provide(Layer.fresh(runtimeTestLayer(dbPath))));
+
+        yield* Effect.gen(function* () {
+          const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* recovery.recover;
+          yield* recovery.recover;
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          const recovered = projection.runs
+            .filter((run) => run.status === "queued")
+            .sort((a, b) => (a.queuePosition ?? 0) - (b.queuePosition ?? 0));
+          assert.deepEqual(
+            recovered.map((run) => run.id),
+            [first.id, third.id, second.id],
+          );
+          assert.isTrue(recovered.every((run) => run.queueHeld && run.queueReviewRequired));
+          assert.equal(
+            projection.messages.find((message) => message.id === second.userMessageId)?.text,
+            "Review deployment",
+          );
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          assert.isTrue(
+            Option.isNone(yield* outbox.claimNext({ workerId: "test", lane: "turns" })),
+          );
+          yield* orchestrator.dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("review-first"),
+            threadId,
+            runId: first.id,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("fresh"),
+            threadId,
+            messageId: MessageId.make("fresh"),
+            createdBy: "user",
+            creationSource: "web",
+            text: "New instructions",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+          });
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.include(
+            after.runs.find((run) => run.id === first.id),
+            { status: "starting" },
+          );
+          for (const id of [second.id, third.id]) {
+            assert.include(
+              after.runs.find((run) => run.id === id),
+              { status: "queued", queueHeld: true, queueReviewRequired: true },
+            );
+          }
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("review-rest"),
+            threadId,
+          });
+          const resumed = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(resumed.runs.some((run) => run.queueHeld || run.queueReviewRequired));
+        }).pipe(Effect.scoped, Effect.provide(Layer.fresh(runtimeTestLayer(dbPath))));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {

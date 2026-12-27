@@ -314,6 +314,11 @@ export function QueuedRunsControl({
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
       className="relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-4"
     >
+      {queued.some(({ run }) => run.queueReviewRequired) && (
+        <p className="text-xs text-muted-foreground">
+          {gt`Server restarted. Review these messages before resuming the queue or sending one now.`}
+        </p>
+      )}
       <span className="sr-only" aria-live="polite">
         {gt`${plural(
           { count: items.length },

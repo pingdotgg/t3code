@@ -7,6 +7,7 @@
   ],
   "type": "module",
   "exports": {
+    "./profiles": "./src/profiles.ts",
     "./acpRegistry": "./src/acpRegistry.ts",
     "./agentFeedback": "./src/agentFeedback.ts",
     "./agentSessions": "./src/agentSessions.ts",

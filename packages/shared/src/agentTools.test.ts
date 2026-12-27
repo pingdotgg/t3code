@@ -1,5 +1,9 @@
 import type { McpServerConfig } from "@t3tools/contracts/agentTools";
-import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthAccessWriteScope,
+  AuthProvidersManageScope,
+  AuthSettingsWriteScope,
+} from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -111,6 +115,44 @@ describe("thread tool overrides", () => {
 });
 
 describe("mcpServers patches", () => {
+  it("preserves existing grants and fails closed on a new or re-created registration", () => {
+    const initial = {
+      ...DEFAULT_SERVER_SETTINGS,
+      mcpServers: { linear },
+      projectSettingsOverrides: { [projectId]: { mcpServers: { docs: linear } } },
+    };
+    const first = applyServerSettingsPatch(initial, { mcpServers: { supabase } });
+    expect(first.mcpProfileScopes).toEqual({
+      linear: "global",
+      docs: "global",
+      supabase: "disabled",
+    });
+    const shared = applyServerSettingsPatch(first, { mcpProfileScopes: { supabase: ["a", "b"] } });
+    const concurrent = applyServerSettingsPatch(shared, {
+      mcpProfileScopes: { linear: "disabled" },
+    });
+    const revoked = applyServerSettingsPatch(concurrent, { mcpProfileScopes: { supabase: ["b"] } });
+    expect(revoked.mcpProfileScopes).toEqual({
+      linear: "disabled",
+      docs: "global",
+      supabase: ["b"],
+    });
+    const removed = applyServerSettingsPatch(revoked, { mcpServers: { supabase: null } });
+    expect(removed.mcpProfileScopes).not.toHaveProperty("supabase");
+    expect(
+      applyServerSettingsPatch(removed, { mcpServers: { supabase } }).mcpProfileScopes?.supabase,
+    ).toBe("disabled");
+  });
+
+  it("assigns a new server and its selected profiles in one update", () => {
+    const patch = { mcpServers: { linear }, mcpProfileScopes: { linear: ["default"] } };
+    expect(applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, patch).mcpProfileScopes).toEqual(
+      patch.mcpProfileScopes,
+    );
+    expect(
+      requiredScopesForServerSettingsPatch({ mcpProfileScopes: { linear: "global" } }),
+    ).toEqual([AuthProvidersManageScope, AuthAccessWriteScope]);
+  });
   it("replaces one server at a time and removes it with null", () => {
     const current = { ...DEFAULT_SERVER_SETTINGS, mcpServers: { linear, supabase } };
     const switched: McpServerConfig = {
@@ -129,19 +171,22 @@ describe("mcpServers patches", () => {
   it("needs provider management to define a server, not to switch one for a project", () => {
     expect(requiredScopesForServerSettingsPatch({ mcpServers: { linear } })).toEqual([
       AuthProvidersManageScope,
+      AuthAccessWriteScope,
     ]);
     expect(
       requiredScopesForServerSettingsPatch({
         projectSettingsOverrides: { [projectId]: { mcpServers: { linear } } },
       }),
-    ).toEqual([AuthSettingsWriteScope, AuthProvidersManageScope]);
+    ).toEqual([AuthSettingsWriteScope, AuthProvidersManageScope, AuthAccessWriteScope]);
     expect(
       requiredScopesForServerSettingsPatch({
         projectSettingsOverrides: { [projectId]: { mcpServers: { linear: { enabled: false } } } },
       }),
     ).toEqual([AuthSettingsWriteScope]);
+    // Shortening this list enables a skill, so it needs the same grant as a profile scope.
     expect(requiredScopesForServerSettingsPatch({ disabledSkills: ["grill-me"] })).toEqual([
       AuthSettingsWriteScope,
+      AuthAccessWriteScope,
     ]);
   });
 });

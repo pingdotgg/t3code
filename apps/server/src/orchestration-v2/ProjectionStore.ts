@@ -8041,9 +8041,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ELSE 0 END)
                 )
                 SELECT thread_id FROM (${recoveryRuns})
-                -- A held queue already went through recovery.
+                -- Stop and usage limits also hold queues. Only skip holds already classified by recovery.
                 WHERE status <> 'queued' OR CASE WHEN json_valid(payload_json)
                   THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
+                    OR json_extract(payload_json, '$.queueReviewRequired') IS NULL
                   ELSE 1 END
                 UNION ALL
                 SELECT thread_id FROM orchestration_v2_projection_runtime_requests

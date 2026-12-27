@@ -4496,6 +4496,25 @@ it.effect("control and workspace commands do not read finished runs or answered 
       threadId,
       modelSelection: { instanceId: otherInstanceId, model: modelSelection.model },
     });
+    yield* sql`INSERT INTO workspace_profiles (id, name, position, settings_json)
+      VALUES ('other', 'Other', 1, '{}')`;
+    yield* sql`UPDATE profile_projects SET profile_id = 'other' WHERE project_id = ${targetProjectId}`;
+    for (const type of ["thread.workspace.move", "thread.project.adopt-folder"] as const) {
+      const blocked = yield* orchestrator
+        .dispatch({
+          type,
+          commandId: CommandId.make(`cross-profile-${type}`),
+          threadId,
+          projectId: targetProjectId,
+          worktreePath: null,
+          expectedProjectId: sourceProjectId,
+          expectedWorktreePath: null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(blocked, Orchestrator.OrchestratorDispatchError);
+      assert.include(String(blocked.cause), "between profiles");
+    }
+    yield* sql`UPDATE profile_projects SET profile_id = 'default' WHERE project_id = ${targetProjectId}`;
     yield* orchestrator.dispatch({
       type: "thread.workspace.move",
       commandId: CommandId.make("workspace-move-control-guards"),

@@ -695,7 +695,10 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        readonly allowedProjects?: ReadonlySet<ProjectId> | undefined;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -1213,10 +1216,12 @@ export const make = Effect.gen(function* () {
     );
     titleCandidateSubjects = kept;
     const titleById = new Map(
-      candidates.map((subject) => [subject.base.id, subject.title] as const),
+      candidates
+        .filter((subject) => input.allowedProjects?.has(subject.projectId) !== false)
+        .map((subject) => [subject.base.id, subject.title] as const),
     );
     const titleRanked = yield* rankTitles({
-      candidates,
+      candidates: candidates.filter((subject) => titleById.has(subject.base.id)),
       normalizedQuery,
       now,
       // An agent's search has no use for the user's palette picks.
@@ -1234,7 +1239,12 @@ export const make = Effect.gen(function* () {
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,
-      projectIds: input.projectId === undefined ? null : [input.projectId],
+      projectIds:
+        input.projectId === undefined
+          ? input.allowedProjects === undefined
+            ? null
+            : [...input.allowedProjects]
+          : [input.projectId],
       excludedThreadIds: shown,
       picks: false,
     });

@@ -1,0 +1,18 @@
+[Unit]
+Description=OCEV AI Workspace
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.ocev
+Environment=T3CODE_HOME=%h/.ocev
+EnvironmentFile=%h/.ocev/service.env
+ExecStart=%h/.local/opt/ocev/current/t3 serve --host 127.0.0.1 --port 3773 --base-dir %h/.ocev
+UMask=0077
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

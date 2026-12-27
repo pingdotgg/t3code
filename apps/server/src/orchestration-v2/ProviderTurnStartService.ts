@@ -108,6 +108,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProfileMemory from "../memory/ProfileMemory.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -481,6 +482,7 @@ export const layer: Layer.Layer<
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProjectStore.ProjectStoreV2
+  | ProfileMemory.ProfileMemory
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | ProviderAuthService.ProviderAuthService
   | ProjectionStore.ProjectionStoreV2
@@ -502,6 +504,7 @@ export const layer: Layer.Layer<
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const profileMemory = yield* ProfileMemory.ProfileMemory;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -2095,10 +2098,48 @@ export const layer: Layer.Layer<
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      const switchContext =
+        projects.switchContext &&
+        followUp.ordinal > 1 &&
+        !run.freshContext &&
+        attempt.reason === "initial" &&
+        !manualResume &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        providerMessage.createdBy === "user" &&
+        !providerMessage.scheduledTaskId &&
+        !providerMessage.senderThreadId &&
+        projection.thread.lineage.relationshipToParent !== "subagent" &&
+        run.outputSchema === undefined
+          ? yield* projects
+              .switchContext(projection.thread.id, followUp.ordinal, run.providerInstanceId)
+              .pipe(Effect.orElseSucceed(() => ""))
+          : "";
+      const memoryContext =
+        attempt.reason === "initial" &&
+        !manualResume &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        run.outputSchema === undefined &&
+        run.restartContinuationOfRunId === undefined &&
+        providerMessage.createdBy === "user" &&
+        (providerMessage.creationSource === "web" || providerMessage.creationSource === "mobile") &&
+        providerMessage.scheduledTaskId === undefined &&
+        providerMessage.senderThreadId === undefined &&
+        projection.thread.lineage.relationshipToParent !== "subagent"
+          ? yield* profileMemory
+              .prepare({
+                threadId: projection.thread.id,
+                messageId: providerMessage.id,
+                text: providerMessage.text,
+                opensThread: opensThread || switchContext !== "",
+              })
+              .pipe(Effect.orElseSucceed(() => ""))
+          : "";
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
+          ? promptText + memoryContext
           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
@@ -2233,6 +2274,7 @@ export const layer: Layer.Layer<
             compactionMessageIds: compactionMessageIds(),
           });
       const turnContext = [
+        switchContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

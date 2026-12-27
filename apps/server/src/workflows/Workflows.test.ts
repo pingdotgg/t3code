@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
+import { ultracode } from "./Ultracode.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
 import {
@@ -2311,6 +2312,74 @@ it.effect("two agents run side by side, and one past its time limit is stopped",
           ["right", "failed"],
         ]);
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("Ultracode independently reviews, repairs in the original thread, then rechecks", () =>
+  Effect.gen(function* () {
+    const { boot, agents } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "ocev-ultracode",
+          {
+            project: "p1",
+            goal: "Fix",
+            worktree: true,
+            retries: 1,
+            reviewer: { instanceId: "codex", model: "review" },
+          },
+          { idempotencyKey: "review-once" },
+        );
+        const implementation = yield* agents.started(runId, "implement/0");
+        assert.deepEqual(implementation.launch?.workspace, {
+          type: "worktree",
+          baseRef: "HEAD",
+          startFromOrigin: false,
+        });
+        yield* agents.end(runId, "implement/0", { reply: "done" });
+        const review = yield* agents.started(runId, "verify-0/0");
+        assert.equal(review.launch?.reviewWorktreeOf, "thread-1");
+        assert.isUndefined(review.thread);
+        assert.equal(review.model?.model, "review");
+        yield* agents.end(runId, "verify-0/0", {
+          output: { passed: false, evidence: "missing check" },
+        });
+        const fix = yield* agents.started(runId, "repair-0/0");
+        assert.equal(fix.thread, "thread-1");
+        yield* agents.end(runId, "repair-0/0", { reply: "tested" });
+        const recheck = yield* agents.started(runId, "verify-1/0");
+        assert.equal(recheck.launch?.reviewWorktreeOf, "thread-1");
+        yield* agents.end(runId, "verify-1/0", {
+          output: { passed: true, evidence: "tests passed" },
+        });
+        yield* workflows.waitFor(runId, status("completed"));
+        const noRetry = yield* workflows.start(
+          "ocev-ultracode",
+          { project: "p1", goal: "Another fix", retries: 0 },
+          { idempotencyKey: "no-repairs" },
+        );
+        yield* agents.started(noRetry.runId, "implement/0");
+        yield* agents.end(noRetry.runId, "implement/0", { reply: "done" });
+        yield* agents.started(noRetry.runId, "verify-0/0");
+        yield* agents.end(noRetry.runId, "verify-0/0", {
+          output: { passed: false, evidence: "test failed" },
+        });
+        const halted = yield* workflows.waitFor(noRetry.runId, status("stopped"));
+        assert.include(halted.detail ?? "", "test failed");
+        const unmetered = yield* workflows.start(
+          "ocev-ultracode",
+          { project: "p1", goal: "Budgeted fix", retries: 1, tokenBudget: 500 },
+          { idempotencyKey: "unmetered" },
+        );
+        yield* agents.started(unmetered.runId, "implement/0");
+        yield* agents.end(unmetered.runId, "implement/0", { reply: "done" });
+        const blocked = yield* workflows.waitFor(unmetered.runId, status("stopped"));
+        assert.include(blocked.detail ?? "", "usage unavailable");
+      }),
+      [ultracode],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

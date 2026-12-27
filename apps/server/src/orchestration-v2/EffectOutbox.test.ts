@@ -12,6 +12,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -46,6 +47,17 @@ import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
+
+const withTurnLimit = (limit?: string) =>
+  layerIsolatedOutbox.pipe(
+    Layer.provide(
+      ConfigProvider.layer(
+        ConfigProvider.fromEnv({
+          env: limit === undefined ? {} : { T3CODE_MAX_CONCURRENT_TURNS: limit },
+        }),
+      ),
+    ),
+  );
 
 function makeWorkerLayer(
   workerId: string,
@@ -207,6 +219,111 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       assert.equal(yield* Ref.get(executionCount), 0);
       assert.equal(Option.getOrThrow(yield* outbox.get(effectId)).status, "cancelled");
     }),
+  );
+
+  it.effect("reserves slots per profile while starts are still in flight", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* sql`INSERT INTO workspace_profiles(id,name,position,settings_json) VALUES ('other','Other',2,'{}')`;
+      for (const id of ["a", "b", "c"]) {
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+      VALUES (${id},${id},${"/" + id},'[]','1','1')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${id},${id},'task','codex','default','default','1','1','{}')`;
+        yield* outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make(id),
+            threadId: ThreadId.make(id),
+            request: { type: "provider-turn.start", runId: RunId.make(id) },
+          },
+        ]);
+      }
+      yield* sql`UPDATE profile_projects SET profile_id='other' WHERE project_id='c'`;
+      const claim = () => outbox.claimNext({ workerId: "w" });
+      assert.equal(Option.getOrThrow(yield* claim()).id, "a");
+      assert.equal(Option.getOrThrow(yield* claim()).id, "c");
+      assert.isTrue(Option.isNone(yield* claim()));
+      yield* outbox.succeed({ effectId: "a", workerId: "w" });
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES ('busy-a','a',1,'codex','running','1','{}')`;
+      assert.isTrue(Option.isNone(yield* claim()));
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='busy-a'`;
+      assert.equal(Option.getOrThrow(yield* claim()).id, "b");
+      yield* outbox.succeed({ effectId: "b", workerId: "w" });
+      yield* outbox.succeed({ effectId: "c", workerId: "w" });
+    }),
+  );
+  it.effect.each([undefined, "0", "65", "1.5", "invalid", "1"] as const)(
+    "limits concurrent starts on unmapped threads with server setting %s",
+    (limit) =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const starts = Array.from({ length: 6 }, (_, index) => ({
+          id: `start:${index}`,
+          commandId: CommandId.make(`cmd:${index}`),
+          threadId: ThreadId.make(`thread:${index}`),
+          request: { type: "provider-turn.start" as const, runId: RunId.make(`run:${index}`) },
+        }));
+        yield* outbox.enqueue(starts);
+        const claims = yield* Effect.forEach(
+          starts,
+          ({ id }) => outbox.claimNext({ workerId: id, lane: "turns" }),
+          { concurrency: "unbounded" },
+        );
+        assert.equal(claims.filter(Option.isSome).length, limit === "1" ? 1 : 4);
+        assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt({ lane: "turns" })));
+      }).pipe(Effect.provide(withTurnLimit(limit))),
+  );
+
+  it.effect("counts each running thread once across profiles and lets it restart at capacity", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* sql`INSERT INTO workspace_profiles(id,name,position,settings_json) VALUES ('other','Other',2,'{}')`;
+      for (const id of ["a", "b"]) {
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+          VALUES (${id},${id},${"/" + id},'[]','1','1')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},${id},'task','codex','default','default','1','1','{}')`;
+      }
+      yield* sql`UPDATE profile_projects SET profile_id='other' WHERE project_id='b'`;
+      const start = (id: string) => ({
+        id,
+        commandId: CommandId.make(id),
+        threadId: ThreadId.make(id),
+        request: { type: "provider-turn.start" as const, runId: RunId.make(id) },
+      });
+      const claim = outbox.claimNext({ workerId: "w", lane: "turns" });
+      yield* outbox.enqueue([start("a"), start("b"), start("unmapped")]);
+      assert.equal(Option.getOrThrow(yield* claim).id, "a");
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+        VALUES ('busy-a','a',1,'codex','running','1','{}')`;
+      assert.equal(Option.getOrThrow(yield* claim).id, "b");
+      yield* outbox.succeed({ effectId: "a", workerId: "w" });
+      assert.isTrue(Option.isNone(yield* claim));
+      yield* outbox.enqueue([
+        {
+          id: "restart",
+          commandId: CommandId.make("restart"),
+          threadId: ThreadId.make("a"),
+          request: {
+            type: "provider-turn.restart",
+            runId: RunId.make("restart"),
+            providerSessionId: ProviderSessionId.make("session"),
+            providerThreadId: ProviderThreadId.make("thread"),
+            providerTurnId: ProviderTurnId.make("turn"),
+            interruptedAttemptId: RunAttemptId.make("attempt"),
+          },
+        },
+      ]);
+      assert.equal(Option.getOrThrow(yield* claim).id, "restart");
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='busy-a'`;
+      assert.isTrue(Option.isNone(yield* claim));
+      yield* outbox.succeed({ effectId: "restart", workerId: "w" });
+      assert.equal(Option.getOrThrow(yield* claim).id, "unmapped");
+    }).pipe(Effect.provide(withTurnLimit("2"))),
   );
 
   it.effect("allows only one worker to claim an available effect and wakes settle waiters", () =>
@@ -1116,7 +1233,55 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       }),
   );
 
-  it.effect("runs a batch of 16 turn starts concurrently without 4-slot wave serialization", () =>
+  it.effect("starts an agent's child threads past the slots of the agents above them", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at)
+        VALUES ('p','p','/p','[]','1','1')`;
+      const subagentOf = (parentThreadId: string) => ({
+        lineage: { parentThreadId, relationshipToParent: "subagent" },
+      });
+      const threads = {
+        parent: {},
+        remote: { launchedFrom: { threadId: "parent", environmentId: "elsewhere" } },
+        fork: { lineage: { parentThreadId: "parent", relationshipToParent: "fork" } },
+        unrelated: {},
+        child: subagentOf("parent"),
+        sibling: { launchedFrom: { threadId: "parent" } },
+        grandchild: subagentOf("child"),
+      };
+      for (const [id, payload] of Object.entries(threads)) {
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+          VALUES (${id},'p','task','codex','default','default','1','1',${JSON.stringify(payload)})`;
+      }
+      const start = (id: string) =>
+        outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make(id),
+            threadId: ThreadId.make(id),
+            request: { type: "provider-turn.start", runId: RunId.make(id) },
+          },
+        ]);
+      const claim = outbox
+        .claimNext({ workerId: "w", lane: "turns" })
+        .pipe(Effect.map((claimed) => Option.getOrUndefined(claimed)?.id));
+      yield* start("parent");
+      assert.equal(yield* claim, "parent");
+      for (const id of ["remote", "fork", "unrelated", "child", "sibling"]) yield* start(id);
+      assert.equal(yield* claim, "child");
+      assert.isUndefined(yield* claim);
+      yield* start("grandchild");
+      assert.equal(yield* claim, "grandchild");
+      yield* outbox.succeed({ effectId: "grandchild", workerId: "w" });
+      yield* outbox.succeed({ effectId: "child", workerId: "w" });
+      assert.equal(yield* claim, "sibling");
+      assert.isUndefined(yield* claim);
+    }).pipe(Effect.provide(withTurnLimit("1"))),
+  );
+
+  it.effect("runs a batch of 16 turn starts concurrently when the server allows 16", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const key = "outbox-swarm-batch";
@@ -1157,7 +1322,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           discard: true,
         });
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
-    }),
+    }).pipe(Effect.provide(withTurnLimit("16"))),
   );
 
   it.effect(

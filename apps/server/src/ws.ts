@@ -1,3 +1,4 @@
+import { makeMcpProfileLookup } from "./mcp/mcpProfilePolicy.ts";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -121,6 +122,7 @@ import {
 import {
   CLIENT_LABS_SETTING_KEYS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettingsError,
   diffServerSettingsWire,
   encodeSparseServerSettings,
   type ServerSettings as ContractServerSettings,
@@ -141,7 +143,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
-import { listAgentTools } from "./mcp/resolveAgentTools.ts";
+import { listAgentTools, listInstalledSkills } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -350,6 +352,9 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import { listLinkedPullRequestThreads } from "./pullRequest/linkedThreads.ts";
 import { pullRequestSyncKey } from "./pullRequest/pullRequestSyncKey.ts";
+import { ProfileRequestError } from "@t3tools/contracts/profiles";
+import * as ProfileStore from "./profiles/ProfileStore.ts";
+import * as ProfileMemory from "./memory/ProfileMemory.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as SourceControlDiscovery from "./sourceControl/SourceControlDiscovery.ts";
@@ -1291,6 +1296,10 @@ const pickServerWsRpcGroup = <const Tags extends ReadonlyArray<ServerWsRpc["_tag
 const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverGetConfig,
   WS_METHODS.subscribeServerConfig,
+  WS_METHODS.serverListProfiles,
+  WS_METHODS.serverProfileMemory,
+  WS_METHODS.serverReadProfileArchive,
+  WS_METHODS.serverMutateProfile,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
   WS_METHODS.serverSetTelemetryTier,
@@ -2493,6 +2502,8 @@ export const layerServerConfigWsRpc = (options: {
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          mcpProfileScopes: true,
+          skillProfileScopes: true,
           secretReferences: true,
           secretRequestReferences: true,
           pastedSecretFiles: true,
@@ -2510,7 +2521,19 @@ export const layerServerConfigWsRpc = (options: {
         };
       });
 
+      const profiles = yield* ProfileStore.ProfileStore.pipe(Effect.provide(ProfileStore.layer));
+      const profileError = (error: { readonly message: string }) =>
+        new ProfileRequestError({ message: error.message });
+
+      const memory = yield* ProfileMemory.ProfileMemory.pipe(Effect.provide(ProfileMemory.layer));
       return ServerConfigWsRpcGroup.of({
+        [WS_METHODS.serverReadProfileArchive]: (input) =>
+          profiles.readArchive(input).pipe(Effect.mapError(profileError)),
+        [WS_METHODS.serverProfileMemory]: (input) =>
+          memory.execute(input).pipe(Effect.mapError(profileError)),
+        [WS_METHODS.serverListProfiles]: () => profiles.list().pipe(Effect.mapError(profileError)),
+        [WS_METHODS.serverMutateProfile]: (input) =>
+          profiles.mutate(input).pipe(Effect.mapError(profileError)),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({
             usageLimitsCommand: false,
@@ -2535,6 +2558,28 @@ export const layerServerConfigWsRpc = (options: {
                   Effect.provide(deviceHostContext),
                 )
               : undefined;
+            for (const settingsPath of ["mcpProfileScopes", "skillProfileScopes"] as const) {
+              const scopes = patch[settingsPath];
+              if (scopes === undefined) continue;
+              const invalid = () =>
+                new ServerSettingsError({
+                  settingsPath,
+                  operation: "normalize",
+                });
+              const known = new Set(
+                (yield* profiles.list().pipe(Effect.mapError(invalid))).map((p) => p.id),
+              );
+              for (const scope of Object.values(scopes)) {
+                if (
+                  typeof scope !== "string" &&
+                  (!scope.length ||
+                    new Set(scope).size !== scope.length ||
+                    scope.some((id) => !known.has(id)))
+                ) {
+                  return yield* invalid();
+                }
+              }
+            }
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
@@ -3554,6 +3599,7 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const profileFor = yield* makeMcpProfileLookup;
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -4067,6 +4113,54 @@ const layerWsRpc = (
               ),
               Effect.mapError(toWorkflowRequestError),
             ),
+          [WS_METHODS.workflowsUltracode]: Effect.fnUntraced(function* ({
+            projectId,
+            profileId,
+            goal,
+            requestId,
+          }) {
+            const denied = () =>
+              new WorkflowRequestError({
+                message: "Enable Ultracode for this project's active profile.",
+              });
+            const store = yield* ProfileStore.ProfileStore.pipe(
+              Effect.provide(ProfileStore.layer),
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
+            const profile = (yield* store.list().pipe(Effect.mapError(denied))).find(
+              (p) => p.id === profileId && !p.archived && p.projectIds.includes(projectId),
+            );
+            if (!profile?.settings.ultracode || /^(?:\/|[A-Za-z]:)/u.test(projectId))
+              return yield* denied();
+            const {
+              reviewerProvider,
+              reviewerModel,
+              reviewRetries,
+              ultracodeWorktree,
+              tokenBudget,
+              costBudgetUsd,
+            } = profile.settings;
+            return yield* workflows
+              .start(
+                "ocev-ultracode",
+                {
+                  project: projectId,
+                  goal,
+                  retries: reviewRetries ?? 1,
+                  worktree: ultracodeWorktree ?? false,
+                  ...(tokenBudget === undefined ? {} : { tokenBudget }),
+                  ...(costBudgetUsd === undefined ? {} : { costBudgetUsd }),
+                  ...(reviewerProvider && reviewerModel
+                    ? { reviewer: { instanceId: reviewerProvider, model: reviewerModel } }
+                    : {}),
+                },
+                {
+                  version: 1,
+                  idempotencyKey: "ocev:" + profileId + ":" + projectId + ":" + requestId,
+                },
+              )
+              .pipe(Effect.mapError(toWorkflowRequestError));
+          }),
           [WS_METHODS.workflowsResume]: (input) =>
             workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
           [WS_METHODS.workflowsCancel]: (input) =>
@@ -4418,6 +4512,8 @@ const layerWsRpc = (
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
           [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+          [WS_METHODS.toolsInstalledSkills]: () =>
+            Effect.map(providerRegistry.getProviders, listInstalledSkills),
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =
               input.threadId === undefined
@@ -4458,8 +4554,10 @@ const layerWsRpc = (
                 { concurrency: "unbounded", discard: true },
               );
             }
+            const current = yield* serverSettings.getSettings;
             return listAgentTools({
-              settings: yield* serverSettings.getSettings,
+              settings: current,
+              profileId: yield* profileFor(current, input.threadId),
               projectId,
               overrides: thread?.toolOverrides,
               providers: yield* providerRegistry.getProviders,

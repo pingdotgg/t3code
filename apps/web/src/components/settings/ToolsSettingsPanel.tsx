@@ -5,7 +5,8 @@ import {
   type AgentMcpServerSource,
   type McpServerConfig,
 } from "@t3tools/contracts/agentTools";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthAccessWriteScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { savedMcpScope } from "@t3tools/client-runtime/mcp-server-form";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
@@ -51,6 +52,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
+import { WorkspaceSkills } from "./WorkspaceSkills";
+import { useProfiles } from "../sidebar/ProfileSwitcher";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -76,7 +79,6 @@ import {
   projectMcpServerConfigs,
   removeMcpServer,
   removeMcpServerCopy,
-  saveMcpServerPatch,
   type McpServerNote,
   type McpServerNoteTone,
   type McpServerSource,
@@ -92,7 +94,7 @@ const SUBGRID_ROW =
   "@min-[42rem]/tools-table:col-span-full @min-[42rem]/tools-table:grid-cols-subgrid @min-[42rem]/tools-table:gap-x-4";
 
 /**
- * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
+ * Settings → Tools: the environment's own MCP servers, the sign-ins
  * T3 holds for them, and the servers agents load from their own configs, ready to add. With a
  * project selected, the servers that project adds come first.
  */
@@ -157,14 +159,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canBind = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const supportsProfiles = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.mcpProfileScopes === true,
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const canChange = canManage && canWriteSettings && settings !== null;
+  const canChange =
+    canManage && canWriteSettings && canBind && supportsProfiles && settings !== null;
   // The environment's servers are environment-wide, like the other settings a project can't change.
   const canEdit = canChange && !projectScoped;
   const writeDisabledReason =
-    canManage && !canWriteSettings
-      ? gt`This connection lacks permission to change settings on the selected environment.`
-      : undefined;
+    canManage && !supportsProfiles
+      ? gt`Profile access is unavailable on this connection.`
+      : canManage && (!canWriteSettings || !canBind)
+        ? gt`This connection lacks permission to change settings on the selected environment.`
+        : undefined;
   const editDisabledReason =
     writeDisabledReason ??
     (canManage && projectScoped
@@ -234,9 +244,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                       <EditControl
                         lockedReason={locked}
                         disabledReason={
-                          definedBy === "project" && canWriteSettings
-                            ? undefined
-                            : editDisabledReason
+                          definedBy === "project" && canChange ? undefined : editDisabledReason
                         }
                       >
                         <RemoveMcpServer
@@ -250,7 +258,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                           }
                           disabled={
                             locked !== undefined ||
-                            (definedBy === "project" ? !canWriteSettings : !canEdit)
+                            (definedBy === "project" ? !canChange : !canEdit)
                           }
                         />
                       </EditControl>
@@ -314,6 +322,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           ) : null
         }
       />
+      {canManage && settings && !projectScoped && (
+        <WorkspaceSkills environmentId={environmentId} settings={settings} canEdit={canEdit} />
+      )}
       {canManage ? (
         <AgentMcpServerRows
           environmentId={environmentId}
@@ -701,8 +712,8 @@ function McpGatewayServerRow({
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
+  const [confirmReconnect, setConfirmReconnect] = useState(false);
   const projectId = project?.id;
   const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
   const { begin, dialog } = useMcpSignInDialog({
@@ -744,6 +755,9 @@ function McpGatewayServerRow({
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
   const note = mcpServerNote(server, config);
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const { profiles } = useProfiles(environmentId);
+  const access = settings && savedMcpScope(settings, server.name);
   const noteBadge =
     note === null ? null : <McpServerNoteBadge note={note} project={projectId !== undefined} />;
   const turnedOff = server.unavailable === "turned-off";
@@ -785,6 +799,16 @@ function McpGatewayServerRow({
 
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
+      {server.signIn === "signed-in" && server.unavailable === undefined && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={signingOut || !!lockedReason}
+          onClick={() => setConfirmReconnect(true)}
+        >
+          <T>Reconnect</T>
+        </Button>
+      )}
       {signInControl}
       {config === undefined ? (
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
@@ -794,18 +818,10 @@ function McpGatewayServerRow({
             <Button
               size="sm"
               variant="outline"
-              disabled={!canEdit}
-              aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
-              onClick={() =>
-                void save({
-                  environmentId,
-                  input: {
-                    patch: saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
-                  },
-                })
-              }
+              disabled={!canEdit || !!lockedReason}
+              onClick={() => onEdit(server.name, config)}
             >
-              <T context="lets agents load an MCP server again">Turn on</T>
+              <T>Review and enable</T>
             </Button>
           )}
           {onEdit && (
@@ -882,6 +898,22 @@ function McpGatewayServerRow({
           )}
         >
           <ServerAddressText summary={server.summary} />
+          {turnedOff && config?.transport.type === "http" && (
+            <p className="text-xs text-muted-foreground">
+              <T>Enable the registration and select profiles in Edit, then sign in.</T>
+            </p>
+          )}
+          {access !== null && (
+            <div className="truncate text-xs text-muted-foreground">
+              {access === "global"
+                ? gt`All profiles`
+                : access === "disabled" || access.length === 0
+                  ? gt`Disabled`
+                  : access
+                      .map((id) => profiles.find((profile) => profile.id === id)?.name ?? id)
+                      .join(", ")}
+            </div>
+          )}
         </div>
 
         {noteBadge === null ? null : (
@@ -894,6 +926,30 @@ function McpGatewayServerRow({
           </div>
         ) : null}
       </div>
+      <AlertDialog open={confirmReconnect} onOpenChange={setConfirmReconnect}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Reconnect ${{ server: server.name }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>Signing in again changes the account for every profile using this connection.</T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              onClick={() => {
+                setConfirmReconnect(false);
+                void begin();
+              }}
+              disabled={!canManage || !!lockedReason || server.unavailable !== undefined}
+            >
+              <T>Reconnect</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
       {dialog}
     </>
   );

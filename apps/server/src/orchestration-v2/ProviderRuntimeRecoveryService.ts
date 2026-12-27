@@ -702,12 +702,23 @@ export const make = Effect.gen(function* () {
         ...retryableRuns,
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
+      const automatic = new Set(
+        queuedMessages
+          .filter((message) => message.notification || message.delegatedCompletion)
+          .map((message) => message.id),
+      );
       for (const [index, run] of heldRuns.entries()) {
         if (bufferedMessageIds.has(run.userMessageId)) {
           runs.push(run);
           continue;
         }
-        if (run.queueHeld === true && retryableRuns.length === 0) continue;
+        const needsReview = !automatic.has(run.userMessageId);
+        if (
+          run.queueHeld === true &&
+          retryableRuns.length === 0 &&
+          run.queueReviewRequired === needsReview
+        )
+          continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -719,6 +730,7 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            queueReviewRequired: needsReview,
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });

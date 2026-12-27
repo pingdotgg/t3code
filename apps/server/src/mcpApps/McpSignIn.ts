@@ -1,3 +1,4 @@
+import { makeMcpProfileLookup } from "../mcp/mcpProfilePolicy.ts";
 import {
   type McpServerConfig,
   type McpServerTransport,
@@ -51,7 +52,7 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
-import { resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -121,6 +122,7 @@ const make = Effect.gen(function* () {
   const fail = (server: string, detail: string) => new ProviderMcpSignInError({ server, detail });
 
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const profileFor = yield* makeMcpProfileLookup;
   const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
   /**
    * Servers with `${NAME}` references expanded as agents' sessions expand them, so T3 signs in to
@@ -212,14 +214,15 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return undefined;
     const [current, thread] = read.value;
+    const profileId = yield* profileFor(current, input.threadId);
     // A route was recorded when the session was prepared; the server must still be configured the
     // same way now. One added since isn't routed yet: signed in, its session reopens with it.
     // Configured differently since, the route gives way to the server as it is now.
     const candidate =
-      routed !== undefined && gatewayStillAllows(current, thread, routed)
+      routed !== undefined && gatewayStillAllows(current, thread, routed, profileId)
         ? routed
-        : gatewayCandidate(current, thread, input.server);
-    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate)) {
+        : gatewayCandidate(current, thread, input.server, profileId);
+    if (candidate === undefined || !gatewayStillAllows(current, thread, candidate, profileId)) {
       return undefined;
     }
     const [server] = routed === candidate ? [candidate] : yield* expanded([candidate]);
@@ -391,7 +394,12 @@ const make = Effect.gen(function* () {
         settings.value.getSettings,
         projections.getThreadShell(input.threadId),
       ]);
-      return gatewayStillAllows(current, thread, routed);
+      return gatewayStillAllows(
+        current,
+        thread,
+        routed,
+        yield* profileFor(current, input.threadId),
+      );
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
@@ -468,8 +476,17 @@ const make = Effect.gen(function* () {
     // A failed read is reported: an empty list would look like no servers at all.
     const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
+    // An administrator manages the registered server even without a thread.
+    // A profile allowlist must not make an enabled server appear switched off.
     const switchedOn = new Set(
-      resolveAgentTools(current, projectId ?? null).servers.map((server) => server.name),
+      Object.entries(resolveProjectSettings(current, projectId ?? null).settings.mcpServers)
+        .filter(([name, server]) => {
+          if (!server.enabled) return false;
+          if (current.mcpProfileScopes === undefined) return true;
+          const scope = current.mcpProfileScopes[name];
+          return scope === "global" || (Array.isArray(scope) && scope.length > 0);
+        })
+        .map(([name]) => name),
     );
     const own =
       projectId === undefined
@@ -829,7 +846,8 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.option);
     if (Option.isNone(read)) return;
     const [current, thread] = read.value;
-    const candidate = gatewayCandidate(current, thread, input.name);
+    const profileId = yield* profileFor(current, input.threadId);
+    const candidate = gatewayCandidate(current, thread, input.name, profileId);
     if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
     const [server] = yield* expanded([candidate]);
     if (

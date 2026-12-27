@@ -37,7 +37,9 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSignIn from "./McpSignIn.ts";
 
@@ -533,6 +535,7 @@ const withToolsHarness = <A, E, R = never>(
     readonly projectSettingsOverrides?: NonNullable<
       Parameters<typeof ServerSettings.ServerSettingsService.layerTest>[0]
     >["projectSettingsOverrides"];
+    readonly mcpProfileScopes?: ServerSettingsValue["mcpProfileScopes"];
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
@@ -560,6 +563,9 @@ const withToolsHarness = <A, E, R = never>(
       ...(options.projectSettingsOverrides === undefined
         ? {}
         : { projectSettingsOverrides: options.projectSettingsOverrides }),
+      ...(options.mcpProfileScopes === undefined
+        ? {}
+        : { mcpProfileScopes: options.mcpProfileScopes }),
       mcpServers: {
         logs: {
           enabled: true,
@@ -670,10 +676,11 @@ const withToolsHarness = <A, E, R = never>(
         layerOAuth,
         layerSettings,
         layerCore,
+        layerDb,
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn, layerDb);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
@@ -791,35 +798,59 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
   }),
 );
 
-it.effect("asks an agent's thread to sign in to a server it adds, and forgets one it removes", () =>
-  withToolsHarness(true, {}, ({ service, calls, readNotices }) =>
+it.effect("keeps a server an agent adds switched off until someone grants it a profile", () =>
+  withToolsHarness(true, {}, ({ service, readNotices }) =>
     Effect.gen(function* () {
-      const name = McpServerName.make("added");
-      const added = {
-        enabled: true,
-        transport: { type: "http" as const, url: "https://added.example/mcp", headers: [] },
-      };
-      yield* service.saveServer({ threadId, name, config: added });
-      // `docs` takes no sign-in, so saving it again asks its thread nothing.
-      yield* service.saveServer({
+      const saved = yield* service.saveServer({
         threadId,
-        name: McpServerName.make("docs"),
+        name: McpServerName.make("added"),
         config: {
           enabled: true,
-          transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+          transport: { type: "http", url: "https://added.example/mcp", headers: [] },
         },
       });
-      assert.deepStrictEqual(yield* readNotices, ["added (requested)"]);
-
-      yield* service.gatewaySignInStart({ server: name });
-      yield* service.gatewaySignInComplete({ server: name, callbackUrl });
-      yield* service.saveServer({ threadId, name, config: null });
-      assert.deepStrictEqual(calls.serverChanged, ["added"]);
-      // Added back, it starts signed out: no grant outlives its server.
-      yield* service.saveServer({ threadId: undefined, name, config: added });
-      const readded = (yield* service.gatewayServers({})).servers.find((s) => s.name === "added");
-      assert.strictEqual(readded?.signIn, "signed-out");
+      assert.strictEqual(saved.mcpProfileScopes?.added, "disabled");
+      assert.deepStrictEqual(yield* readNotices, []);
     }),
+  ),
+);
+
+it.effect("asks a thread to sign in to a server its profile may use, and forgets one removed", () =>
+  withToolsHarness(
+    true,
+    { mcpProfileScopes: { added: "global", docs: "global" } },
+    ({ service, calls, readNotices }) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects
+        (project_id,title,workspace_root,scripts_json,created_at,updated_at)
+        VALUES (${projectId},'Test','/test','[]','2026-02-01','2026-02-01')`;
+        const name = McpServerName.make("added");
+        const added = {
+          enabled: true,
+          transport: { type: "http" as const, url: "https://added.example/mcp", headers: [] },
+        };
+        yield* service.saveServer({ threadId, name, config: added });
+        // `docs` takes no sign-in, so saving it again asks its thread nothing.
+        yield* service.saveServer({
+          threadId,
+          name: McpServerName.make("docs"),
+          config: {
+            enabled: true,
+            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+          },
+        });
+        assert.deepStrictEqual(yield* readNotices, ["added (requested)"]);
+
+        yield* service.gatewaySignInStart({ server: name });
+        yield* service.gatewaySignInComplete({ server: name, callbackUrl });
+        yield* service.saveServer({ threadId, name, config: null });
+        assert.deepStrictEqual(calls.serverChanged, ["added"]);
+        // Added back, it starts signed out: no grant outlives its server.
+        yield* service.saveServer({ threadId: undefined, name, config: added });
+        const readded = (yield* service.gatewayServers({})).servers.find((s) => s.name === "added");
+        assert.strictEqual(readded?.signIn, "signed-out");
+      }),
   ),
 );
 

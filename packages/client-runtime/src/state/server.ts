@@ -1317,6 +1317,8 @@ export function createServerEnvironmentAtoms<R, E>(
       const providers = get(providersValueAtom(environmentId));
       return {
         mcpServers: settings?.mcpServers ?? null,
+        mcpProfileScopes: settings?.mcpProfileScopes ?? null,
+        skillProfileScopes: settings?.skillProfileScopes ?? null,
         disabledSkills: settings?.disabledSkills ?? null,
         projectToolOverrides:
           settings === null
@@ -1348,6 +1350,17 @@ export function createServerEnvironmentAtoms<R, E>(
           })) ?? null,
       };
     }).pipe(Atom.withEquality(sameData)),
+  );
+  // The server sends a digest in place of the skills themselves.
+  const installedSkillsInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        get(providersValueAtom(environmentId))?.map((provider) => [
+          provider.instanceId,
+          provider.displayName,
+          provider.catalogDigest ?? provider.skills,
+        ]) ?? null,
+    ).pipe(Atom.withEquality(sameData)),
   );
   const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1600,6 +1613,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tools-list",
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    installedSkills: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:installed-skills",
+      tag: WS_METHODS.toolsInstalledSkills,
+      refreshTrigger: ({ environmentId }) => installedSkillsInputs(environmentId),
     }),
     /** The environment's MCP servers, or a project's own, as the gateway sees them. */
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
@@ -2102,6 +2120,26 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
+    readProfileArchive: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:read-profile-archive",
+      tag: WS_METHODS.serverReadProfileArchive,
+    }),
+    profileMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:profile-memory",
+      tag: WS_METHODS.serverProfileMemory,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    listProfiles: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:list-profiles",
+      tag: WS_METHODS.serverListProfiles,
+    }),
+    mutateProfile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mutate-profile",
+      tag: WS_METHODS.serverMutateProfile,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     updateSettings,
     mutateProviderInstance: updateSettings,
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
@@ -2244,6 +2282,14 @@ export function createServerEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.runId, input.name]),
+      },
+    }),
+    startUltracode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:workflows:ultracode",
+      tag: WS_METHODS.workflowsUltracode,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
       },
     }),
     resumeWorkflowRun: createEnvironmentRpcCommand(runtime, {

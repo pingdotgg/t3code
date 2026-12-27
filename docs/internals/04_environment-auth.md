@@ -5,6 +5,54 @@ credentials belong to a separate trust boundary, described in [T3 Connect](./06_
 token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
 model.
 
+## OCEV workspace profiles
+
+Migration 190 associates existing projects with the default profile. The host
+resolves a thread's profile through its project, independently of the client
+selector. Only empty projects can be rebound. The profile list requires settings
+write access and changes require environment maintenance access.
+
+The web MCP dialog sends per-name changes with the registration. A new server
+defaults to the selected profile. Registration without a scope starts disabled.
+The first scoped write preserves existing environment and project servers as
+global. Registrations with the same name share one policy across projects.
+Registry and scope changes through settings require both `providers:manage` and
+`access:write`. The equivalent host settings entry looks like
+`"mcpProfileScopes": {"github": ["default"], "docs": "global", "infra": "disabled"}`.
+Use stable profile IDs. Omitting the entire map retains legacy behavior. With a
+map, unlisted servers are denied and profile-specific entries require a resolved
+thread. Removing a grant does not undo calls already in flight. Do not assume
+that provider-native tools, delegated processes, or terminal commands are confined.
+
+### Memory and conversation notes
+
+In Settings, edit a profile to enable memory or Markdown notes. Both options
+start off. A memory request uses a thread in the profile. The server resolves
+the project and profile from its projection. Memory administration requires
+environment maintenance permission. A person with that permission can switch
+profiles, so give separate environments to mutually untrusted users.
+
+Use the profile memory editor to search, add, edit and remove entries. An
+eligible user turn can explicitly request capture with `Remember: ...` or
+`기억해줘: ...`. Only put information suitable for future model requests here.
+The budget is a conservative estimate. Removing an entry does not remove the
+original message or copies already delivered to a provider.
+
+The server writes generated session logs below
+`<stateDir>/Vault/Profiles/<profile hash>/Sessions/<thread hash>.md`.
+Open or sync the Vault folder separately. Use a trusted local filesystem,
+keep the server as its sole writer and put personal notes in separate files.
+Only newly projected user and finished assistant messages and selected run
+status transitions are recorded. Filtering of common credentials and personal
+data is best effort. Review the vault before sharing it.
+
+The same SQLite transaction records pending references. The writer retries
+failed appends with backoff. Check `vault_outbox` for rows with `next_try >= 0`
+and `attempts > 0`. If the generated header or final receipt was edited,
+preserve the edited note separately and restore the generated file from a
+known good copy. Disabling notes pauses pending writes. It leaves existing
+notes in place. A SQLite backup does not include the vault.
+
 ## Scoped sessions and delegation
 
 - **Narrowing only.** Pairing delegates a set of scopes. Exchanging a bootstrap credential can

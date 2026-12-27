@@ -1,11 +1,11 @@
 import {
   draftProblem,
   draftProblemCopy,
-  EVERY_AGENT_NOTE,
+  draftMcpScope,
+  type McpProfileScope,
   initialDraft,
   keepsSavedValue,
   newVariableDraft,
-  PROJECT_AGENTS_NOTE,
   saveServerDraft,
   siblingServers,
   STARTUP_HINT,
@@ -29,6 +29,7 @@ import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useProfiles } from "../sidebar/ProfileSwitcher";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -47,7 +48,7 @@ import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
 import { ArgumentRows } from "./ArgumentRows";
 
-/** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
+/** Adding, editing and importing an environment's MCP servers. */
 export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
   /** After a server is added, by hand or from an agent's config. */
@@ -107,13 +108,27 @@ function McpServerForm({
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const { active, profiles, query } = useProfiles(environmentId);
+  const supported = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.mcpProfileScopes === true,
+  );
+  const canMutate = useAtomValue(serverEnvironment.mutateProfile.permissionAtom(environmentId));
+  const [selection, setSelection] = useState<McpProfileScope>();
+  const [enabled, setEnabled] = useState(mode.kind === "edit" && mode.config.enabled);
+  const { scope, changed } = draftMcpScope(mode, settings, active?.id, selection);
+  const ready = supported && canMutate && settings !== null && !!active && !query.error;
+  const valid =
+    ready &&
+    (typeof scope === "string" ||
+      (scope.length > 0 && scope.every((id) => profiles.some((profile) => profile.id === id))));
   const names = new Set(Object.keys(siblingServers(settings, mode)));
   const [draft, setDraft] = useState(() => initialDraft(mode, settings));
   const canSetStartup = canSetMcpStartup(useManagedPolicy(environmentId));
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const taken = takenServerNames(mode, names);
+  const taken = takenServerNames(mode, names, settings?.projectSettingsOverrides);
   // Another client or an agent can remove the server while this is open, and saving would add it
   // back. Once gone it stays gone, so a replacement with the same name is never overwritten.
   const [removed, setRemoved] = useState(false);
@@ -131,12 +146,19 @@ function McpServerForm({
 
   const submit = async () => {
     setAttempted(true);
-    if (removed || draftProblem(draft, taken) !== undefined) return;
+    if (!valid || saving || removed || draftProblem(draft, taken) !== undefined) return;
     setSaving(true);
     setFailure(null);
-    const { name, config, result } = await saveServerDraft(mode, draft, {
+    const reviewed = mode.kind === "edit" ? { ...mode, config: { ...mode.config, enabled } } : mode;
+    const { name, config, result } = await saveServerDraft(reviewed, draft, {
       signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => save({ environmentId, input: { patch } }),
+      save: (patch) =>
+        save({
+          environmentId,
+          input: {
+            patch: changed ? { ...patch, mcpProfileScopes: { [draft.name.trim()]: scope } } : patch,
+          },
+        }),
       hasServer: (server) =>
         Object.hasOwn(
           siblingServers(
@@ -157,7 +179,7 @@ function McpServerForm({
       return;
     }
     onClose();
-    if (mode.kind !== "edit") onAdded?.(name, config);
+    if (mode.kind !== "edit" && config.enabled && scope !== "disabled") onAdded?.(name, config);
     toastManager.add({
       type: "success",
       title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,
@@ -176,11 +198,10 @@ function McpServerForm({
               : gt`Add ${{ server: mode.name }} to T3 Code`}
         </DialogTitle>
         <DialogDescription>
-          {mode.kind === "import" ? (
-            <T>Every agent gets it from T3 Code. The agent's own config stays as it is.</T>
-          ) : (
-            m(mode.kind === "edit" && mode.projectId ? PROJECT_AGENTS_NOTE : EVERY_AGENT_NOTE)
-          )}
+          <T>
+            Access applies to all registrations with this name. Provider settings and terminals can
+            still access tools independently.
+          </T>
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
@@ -203,6 +224,74 @@ function McpServerForm({
               onChange={(event) => update({ name: event.target.value })}
             />
           </Field>
+          {mode.kind === "edit" && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={enabled}
+                disabled={saving || !ready}
+                onCheckedChange={(checked) => setEnabled(Boolean(checked))}
+              />
+              <T>Enable this registration</T>
+            </label>
+          )}
+          <fieldset disabled={saving || !ready} className="grid gap-2">
+            <legend className="mb-2 text-sm font-medium">
+              <T>Profile access</T>
+            </legend>
+            <ToggleGroup
+              aria-label={gt`Profile access`}
+              value={[typeof scope === "string" ? scope : "selected"]}
+              onValueChange={([value]) => {
+                if (value === "global" || value === "disabled") setSelection(value);
+                else if (value === "selected" && active) setSelection([active.id]);
+              }}
+            >
+              <ToggleGroupItem value="selected">
+                <T>Selected profiles</T>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="global">
+                <T>All profiles</T>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="disabled">
+                <T>Disabled</T>
+              </ToggleGroupItem>
+            </ToggleGroup>
+            {typeof scope !== "string" && (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {profiles.map((profile) => (
+                  <label key={profile.id} className="flex min-w-0 items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={scope.includes(profile.id)}
+                      disabled={profile.archived && !scope.includes(profile.id)}
+                      onCheckedChange={(checked) =>
+                        setSelection(
+                          checked
+                            ? [...scope, profile.id]
+                            : scope.filter((id) => id !== profile.id),
+                        )
+                      }
+                    />
+                    <span className="truncate" dir="auto">
+                      {profile.icon} {profile.name}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            {!ready ? (
+              <p role="alert">
+                {query.error ?? gt`Profile access is unavailable on this connection.`}
+              </p>
+            ) : !valid ? (
+              <p role="alert">
+                <T>Select at least one available profile or disable access.</T>
+              </p>
+            ) : scope === "global" || (typeof scope !== "string" && scope.length > 1) ? (
+              <p className="text-xs text-muted-foreground">
+                <T>These profiles share the same server credentials.</T>
+              </p>
+            ) : null}
+          </fieldset>
           {mode.kind === "add" ? (
             <ToggleGroup
               aria-label={gt`How T3 Code reaches it`}
@@ -439,7 +528,12 @@ function McpServerForm({
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" form={formId} disabled={saving || removed} aria-busy={saving}>
+        <Button
+          type="submit"
+          form={formId}
+          disabled={saving || removed || !valid}
+          aria-busy={saving}
+        >
           {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
         </Button>
       </DialogFooter>

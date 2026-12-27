@@ -5009,6 +5009,23 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
+  it.effect("applies the caller's profile before filtering, counting and paging", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const scoped = { ...client, profileProjects: new Set([ProjectId.make("project:b")]) };
+      const listed = yield* mcp.listThreads(scoped, { allProjects: true, snoozed: true, limit: 1 });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.threadId),
+        ["thread:b-snoozed"],
+      );
+      assert.equal(listed.total, 1);
+      const hidden = yield* mcp
+        .listThreads(scoped, { projectId: ProjectId.make("project:a") })
+        .pipe(Effect.flip);
+      assert.equal(hidden.code, "invalid_request");
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("lists snoozed threads across every project with allProjects", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;

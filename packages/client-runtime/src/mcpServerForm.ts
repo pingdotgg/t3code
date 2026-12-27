@@ -34,6 +34,32 @@ export type McpServerFormMode =
   /** A server another environment has. Its saved secrets stay there, so they're asked for again. */
   | { readonly kind: "copy"; readonly name: string; readonly transport: McpServerTransport };
 
+export type McpProfileScope = NonNullable<ServerSettings["mcpProfileScopes"]>[string];
+
+export function savedMcpScope(settings: ServerSettings, name: string): McpProfileScope {
+  const scopes = settings.mcpProfileScopes;
+  if (scopes === undefined) return "global";
+  return Object.hasOwn(scopes, name) ? (scopes[name] ?? "disabled") : "disabled";
+}
+
+export function draftMcpScope(
+  mode: McpServerFormMode,
+  settings: ServerSettings | null,
+  activeId: string | undefined,
+  selection: McpProfileScope | undefined,
+) {
+  const scope =
+    selection ??
+    (mode.kind === "edit"
+      ? settings === null
+        ? "disabled"
+        : savedMcpScope(settings, mode.name)
+      : activeId === undefined
+        ? []
+        : [activeId]);
+  return { scope, changed: mode.kind !== "edit" || selection !== undefined };
+}
+
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {
   readonly id: number;
@@ -133,8 +159,18 @@ export const STARTUP_HINT = msg(
 export function takenServerNames(
   mode: McpServerFormMode,
   names: Iterable<string>,
+  projectOverrides?: ServerSettings["projectSettingsOverrides"],
 ): ReadonlySet<string> {
-  return new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+  const taken = new Set([...names].filter((name) => mode.kind !== "edit" || name !== mode.name));
+  // Granting a name on a new registration also grants its existing project transports.
+  if (mode.kind !== "edit") {
+    for (const project of Object.values(projectOverrides ?? {})) {
+      for (const [name, entry] of Object.entries(project.mcpServers ?? {})) {
+        if (entry.transport !== undefined) taken.add(name);
+      }
+    }
+  }
+  return taken;
 }
 
 export function draftOf(name: string, transport?: McpServerTransport): McpServerDraft {

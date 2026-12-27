@@ -1,4 +1,13 @@
 import {
+  ProfileMemoryAction,
+  ProfileArchiveRequest,
+  ProfileArchivePage,
+  ProfileMemoryEntry,
+  ProfileMutation,
+  ProfileRequestError,
+  WorkspaceProfile,
+} from "./profiles.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -11,6 +20,7 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  InstalledSkill,
 } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -654,6 +664,7 @@ export const WS_METHODS = {
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
+  toolsInstalledSkills: "tools.installedSkills",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
@@ -680,6 +691,10 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  serverProfileMemory: "server.profileMemory",
+  serverReadProfileArchive: "server.readProfileArchive",
+  serverListProfiles: "server.listProfiles",
+  serverMutateProfile: "server.mutateProfile",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -718,6 +733,7 @@ export const WS_METHODS = {
   workflowsAbout: "workflows.about",
   workflowsAnswer: "workflows.answer",
   workflowsResume: "workflows.resume",
+  workflowsUltracode: "workflows.ultracode",
   workflowsCancel: "workflows.cancel",
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
@@ -1039,6 +1055,13 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
+/** Every installed skill with its path, including those disabled or scoped to other profiles. */
+const WsToolsInstalledSkillsRpc = Rpc.make(WS_METHODS.toolsInstalledSkills, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(InstalledSkill),
+  error: EnvironmentAuthorizationError,
+});
+
 /** Servers the environment's agents load from their own configs, ready to add to T3's list. */
 const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
   payload: Schema.Struct({}),
@@ -1193,6 +1216,28 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
 });
 
 // No in-tree caller; installed Swift TestFlight builds still request it.
+
+const WsServerReadProfileArchiveRpc = Rpc.make(WS_METHODS.serverReadProfileArchive, {
+  payload: ProfileArchiveRequest,
+  success: ProfileArchivePage,
+  error: Schema.Union([ProfileRequestError, EnvironmentAuthorizationError]),
+});
+const WsServerProfileMemoryRpc = Rpc.make(WS_METHODS.serverProfileMemory, {
+  payload: ProfileMemoryAction,
+  success: Schema.Array(ProfileMemoryEntry),
+  error: Schema.Union([ProfileRequestError, EnvironmentAuthorizationError]),
+});
+const WsServerListProfilesRpc = Rpc.make(WS_METHODS.serverListProfiles, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(WorkspaceProfile),
+  error: Schema.Union([ProfileRequestError, EnvironmentAuthorizationError]),
+});
+const WsServerMutateProfileRpc = Rpc.make(WS_METHODS.serverMutateProfile, {
+  payload: ProfileMutation,
+  success: Schema.Array(WorkspaceProfile),
+  error: Schema.Union([ProfileRequestError, EnvironmentAuthorizationError]),
+});
+
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
   success: ServerSettings,
@@ -2659,6 +2704,16 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsUltracodeRpc = Rpc.make(WS_METHODS.workflowsUltracode, {
+  payload: Schema.Struct({
+    projectId: ProjectId,
+    profileId: TrimmedNonEmptyString,
+    goal: TrimmedNonEmptyString.check(Schema.isMaxLength(16000)),
+    requestId: TrimmedNonEmptyString,
+  }),
+  success: Schema.Struct({ runId: Schema.String }),
+  error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
+});
 const WsWorkflowsResumeRpc = Rpc.make(WS_METHODS.workflowsResume, {
   payload: WorkflowRunResumeInput,
   error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
@@ -2831,8 +2886,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsGuestShareListRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
+  WsServerListProfilesRpc,
+  WsServerProfileMemoryRpc,
+  WsServerReadProfileArchiveRpc,
+  WsServerMutateProfileRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
+  WsToolsInstalledSkillsRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
@@ -2911,6 +2971,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsAboutRpc,
   WsWorkflowsAnswerRpc,
   WsWorkflowsResumeRpc,
+  WsUltracodeRpc,
   WsWorkflowsCancelRpc,
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,

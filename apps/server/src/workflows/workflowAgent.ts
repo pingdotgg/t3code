@@ -15,6 +15,7 @@ import {
   claim,
   type InRun,
   journaled,
+  stop,
   jsonSchemaOf,
   type StepFailed,
   text,
@@ -32,6 +33,7 @@ import {
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { TurnSpend, type UltracodeBudget } from "./UltracodeBudget.ts";
 
 /** A thread an agent step ran in, to hand to a later step that should continue it. */
 export interface AgentThread {
@@ -86,6 +88,7 @@ const AGENT_OPTIONS = [
   "quiet",
   "title",
   "workspace",
+  "reviewWorktreeOf",
   "runtimeMode",
   "interactionMode",
 ];
@@ -97,6 +100,7 @@ const NEW_THREAD_OPTIONS = [
   "model",
   "title",
   "workspace",
+  "reviewWorktreeOf",
   "runtimeMode",
   "interactionMode",
 ] as const;
@@ -232,6 +236,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   options: AgentOptions<A, I>,
   /** What a failure does: pause the run at this step, or come back as the step's answer. */
   onFailure: "pause" | "return",
+  budget?: UltracodeBudget,
 ): Effect.fn.Return<Attempt<A>, StepFailed, InRun> {
   checkOptions(`agent("${name}")`, options, AGENT_OPTIONS);
   if (options.thread !== undefined) {
@@ -266,11 +271,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
   });
   const launch: AgentLaunch | undefined =
     options.workspace === undefined &&
+    options.reviewWorktreeOf === undefined &&
     options.runtimeMode === undefined &&
     options.interactionMode === undefined
       ? undefined
       : {
           workspace: options.workspace,
+          reviewWorktreeOf: options.reviewWorktreeOf,
           runtimeMode: options.runtimeMode,
           interactionMode: options.interactionMode,
         };
@@ -418,6 +425,22 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     let limited = false;
     for (let correction = 0; turn.failed === undefined; correction++) {
       const result = yield* ended(turn, startedAt, round, correction);
+      if (budget !== undefined) {
+        const spend = yield* journaled(
+          run,
+          name,
+          `agent/${name}/${round}/spend/${correction}`,
+          TurnSpend,
+          agents.measureTurn?.(turn, budget.price) ?? Effect.succeed(null),
+        );
+        const exhausted = budget.charge(spend);
+        if (exhausted) {
+          died = result.ending === "failed";
+          limited = true;
+          problem = exhausted;
+          break;
+        }
+      }
       if (result.ending !== "completed") {
         stopped = result.ending === "stopped";
         died = result.ending === "failed";
@@ -533,6 +556,15 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     if (limited && round % 2 === 0) round++;
   }
 });
+
+export const budgetedAgent =
+  (budget: UltracodeBudget) =>
+  <A = string, I = string>(name: string, options: AgentOptions<A, I>) =>
+    Effect.gen(function* () {
+      const result = yield* Effect.orDie(attempt(name, options, "return", budget));
+      if (result.outcome === "failed") return yield* stop(result.reason);
+      return { value: result.value, thread: result.thread };
+    });
 
 const orPause = <A = string, I = string>(
   name: string,

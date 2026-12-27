@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Option from "effect/Option";
@@ -547,6 +548,10 @@ const migrationEntries = [
     () => import("./Migrations/189_SharedSessionSubagentIndexes.ts"),
   ],
   [190, "LaunchNotices", () => import("./Migrations/190_LaunchNotices.ts")],
+  [191, "WorkspaceProfiles", () => import("./Migrations/191_WorkspaceProfiles.ts")],
+  [192, "ProfileMemory", () => import("./Migrations/192_ProfileMemory.ts")],
+  [193, "VaultOutbox", () => import("./Migrations/193_VaultOutbox.ts")],
+  [194, "HermesArchive", () => import("./Migrations/194_HermesArchive.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -730,6 +735,21 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
+  }
+  if (
+    latestRecordedId > 0 &&
+    latestRecordedId < 194 &&
+    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) &&
+    (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) >= 191
+  ) {
+    const sql = yield* SqlClient.SqlClient;
+    const files = yield* sql<{ file: string }>`PRAGMA database_list`;
+    const path = files[0]?.file;
+    if (path) {
+      // VACUUM INTO includes committed WAL pages and fails before migration on insufficient disk.
+      const backup = `${path}.pre-profiles-${yield* Clock.currentTimeMillis}.sqlite`;
+      yield* sql`VACUUM INTO ${backup}`;
+    }
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   const pending = migrationEntries.filter(

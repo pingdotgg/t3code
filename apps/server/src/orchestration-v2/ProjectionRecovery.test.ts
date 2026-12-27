@@ -169,6 +169,7 @@ it.effect.each(["startup", "shutdown"] as const)(
         const messageId = MessageId.make(`message:${threadId}`);
         const runId = yield* createRun(threadId, "queued", {
           userMessageId: messageId,
+          ...(kind === "user" ? { queueHeld: true } : {}),
           startedAt: null,
           queuePosition: 1,
         });
@@ -224,6 +225,7 @@ it.effect.each(["startup", "shutdown"] as const)(
         const projection = yield* projections.getThreadProjection(threadId);
         assert.equal(projection.runs[0]?.status, "queued");
         assert.isTrue(projection.runs[0]?.queueHeld);
+        assert.equal(projection.runs[0]?.queueReviewRequired, threadId.endsWith(":user"));
       }
       assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), []);
     }).pipe(Effect.provide(layerRecoveryTest)),

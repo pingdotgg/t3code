@@ -10,6 +10,65 @@ Turn on **Settings → Labs → Workflows** on the server that will run them (or
 
 ## Create a workflow
 
+### OCEV profile review workflow
+
+Enable Workflows in Labs. In Settings, edit a profile, turn on Ultracode and save.
+Reopen the profile and enter a task next to one of its linked projects. Choose
+**Start Ultracode** to authorize a run. The profile switch alone never launches a
+model. View progress, questions, failures and cancellation on the Workflows page.
+
+The built-in `ocev-ultracode` definition uses the project's selected agent for
+implementation. It asks the agent to inspect the project, implement the requested
+change and test it. A separate thread checks the same checkout. Supply both a
+reviewer provider instance ID and a model to override the project default.
+The reviewer must return a verdict and evidence. A failed check sends feedback
+to the original implementation thread, then starts a fresh reviewer. The default
+is one repair, configurable from zero to three. Unresolved verification stops
+the workflow. A provider failure can pause it for human review.
+
+The implementation, review and repair limits are 30, 15 and 20 minutes per
+step. The built-in workflow runs sequentially. The reviewer is instructed to
+avoid edits and uses approval-required mode, which is not a read-only sandbox.
+Review evidence before accepting changes. Optional token and estimated USD
+budgets apply per run. Leave either blank for no limit on that measure.
+The server checks usage between turns. An active turn can exceed a limit.
+Unavailable usage or missing required pricing prevents the next turn.
+Estimated charges can differ from your provider bill.
+
+Enable the Git worktree option to start from local HEAD. Commit any changes
+the agent needs first. Reviews use the implementation checkout in a new
+thread, and repairs continue in the original thread. Inspect and merge the
+branch yourself before removing the worktree. A separate checkout does
+not restrict filesystem access or isolate processes.
+Model calls can incur charges. Keep concurrent manual edits out of the checkout.
+The name `ocev-ultracode` is reserved in this fork.
+
+### Profiles and turn scheduling
+
+The server limits simultaneous provider starts and running threads per profile
+through the existing SQLite effect queue. The default is one per profile.
+The server also defaults to four across all profiles. Set
+`T3CODE_MAX_CONCURRENT_TURNS` to an integer from 1 to 64 in the server
+environment and restart to change that limit. A subagent, or a thread an agent
+launches, does not wait for the agents above it to finish, so a limit of one can
+still run an agent and one of its child threads together. Leave memory for that
+on a small server. A lower setting does not interrupt work already underway. External provider processes and tools
+started outside this queue have their own limits.
+
+Automatic profile compaction checks the latest active context usage after a
+completed Claude or Codex turn. The default threshold is 40,000 tokens. The
+server also respects a lower reported automatic threshold and reserves up to
+8,192 tokens or 20% of the model window for output. Native providers control
+the actual summary and retained history. The recent and summary targets are
+preferences only. Existing provider and cache-based compactions are independent.
+
+When changing providers, T3's existing conversation handoff is supplemented
+with the previous outcome, checkpoint, branch, profile instructions and queue
+counts. Pending prompts stay in the queue. A new provider must inspect the
+checkout to verify changes. No approval or native session is copied.
+
+### File-based workflows
+
 Place `.ts` files in `~/.t3/workflows/` (or the path in `T3CODE_WORKFLOWS`). The server watches the folder and hot-reloads valid edits.
 
 - **With an agent (recommended)**: Copy the [`t3-workflows` skill](https://github.com/pingdotgg/t3code/blob/main/skills/t3-workflows/SKILL.md) into your agent's skills folder (e.g. `~/.claude/skills/` or `~/.agents/skills/`) and describe what you want.

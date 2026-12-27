@@ -122,7 +122,11 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   let suggested: ThreadId | null = null;
   for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
     const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
-    if (shell !== null && shell.deletedAt === null) {
+    if (
+      shell !== null &&
+      shell.deletedAt === null &&
+      scope.profileProjects?.has(shell.projectId) !== false
+    ) {
       suggested = candidate;
       break;
     }
@@ -220,7 +224,11 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
   const caller = yield* threads
     .getThreadShell(scope.thread.threadId)
     .pipe(Effect.mapError(unavailable));
-  if (caller === null || caller.deletedAt !== null) {
+  if (
+    caller === null ||
+    caller.deletedAt !== null ||
+    scope.profileProjects?.has(caller.projectId) === false
+  ) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",
       message: "The calling thread was not found.",
@@ -345,11 +353,13 @@ export const targetRequired = (
   });
 
 export const resolveProjectId = (context: Caller, projectId: ProjectId | undefined) =>
-  projectId !== undefined
-    ? Effect.succeed(projectId)
-    : context.caller !== undefined
-      ? Effect.succeed(context.caller.projectId)
-      : Effect.fail(targetRequired(context.scope, "projectId"));
+  projectId !== undefined && context.scope.profileProjects?.has(projectId) === false
+    ? Effect.fail(unavailable())
+    : projectId !== undefined
+      ? Effect.succeed(projectId)
+      : context.caller !== undefined
+        ? Effect.succeed(context.caller.projectId)
+        : Effect.fail(targetRequired(context.scope, "projectId"));
 
 const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
   threadId !== undefined
@@ -364,7 +374,11 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (shell === null || shell.deletedAt !== null) {
+  if (
+    shell === null ||
+    shell.deletedAt !== null ||
+    context.scope.profileProjects?.has(shell.projectId) === false
+  ) {
     return yield* threadNotFound(
       context.threads,
       context.scope,

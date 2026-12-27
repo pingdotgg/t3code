@@ -527,6 +527,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
+    id: "workspace-profiles",
+    title: msg("Profiles"),
+    to: "/settings/general",
+    searchTerms: [msg("workspace profiles model instructions")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",
@@ -1402,6 +1410,13 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
+  },
+  {
+    id: "workspace-skills",
+    title: msg("Skills"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [msg("skill provider profile access")],
   },
   {
     id: "mcp-servers",
