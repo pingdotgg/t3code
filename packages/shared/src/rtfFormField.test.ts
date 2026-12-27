@@ -6,7 +6,7 @@ const FIELD = String.raw`{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype
 function shown(choice: string, result = "") {
   const source = FIELD.replace("CHOICE", choice).replace("RESULT", result);
   const entry = rtfDropDownChoices(source)(source.indexOf("\\fldinst ") + 9);
-  return entry === undefined ? undefined : source.slice(entry, source.indexOf("}", entry));
+  return typeof entry === "number" ? source.slice(entry, source.indexOf("}", entry)) : entry;
 }
 
 describe("RTF drop-down form fields", () => {

@@ -398,6 +398,22 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows an RTF check box form field as ticked or unticked", () => {
+    const box = (form: string, result = "") =>
+      String.raw`{\field{\*\fldinst FORMCHECKBOX {\*\formfield{\fftype1${form}}}}{\fldrslt ${result}}}`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi Paid ${box(String.raw`\ffres1\ffdefres0`)}, sent ${box(String.raw`\ffres0\ffdefres1`)}, ` +
+          String.raw`default ${box(String.raw`\ffres25\ffdefres1`)}${box(String.raw`\ffres25\ffdefres0`)}${box("")}, ` +
+          String.raw`cached ${box(String.raw`\ffres1`, "yes")}, hidden {\v${box(String.raw`\ffres1`)}}end\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Paid ☒, sent ☐, default ☒☐☐, cached yes, hidden end<br></p>",
+    );
+  });
+
   it("shows RTF runs that star their character style unless the style hides them", () => {
     const html = (source: string) => {
       const result = openRtf(bytes(source));

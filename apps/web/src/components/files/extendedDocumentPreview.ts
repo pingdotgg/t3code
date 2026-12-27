@@ -1123,7 +1123,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const dropDownChoice = rtfDropDownChoices(source);
-  let shownEntry: number | undefined;
+  let shownEntry: ReturnType<typeof dropDownChoice>;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1269,7 +1269,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           i += button[0].length;
         } else if (field && !hidden(field)) {
           shownEntry = dropDownChoice(i);
-          const glyph = rtfSymbolField(source, i);
+          const glyph = typeof shownEntry === "string" ? shownEntry : rtfSymbolField(source, i);
           if (glyph) emit(glyph, false);
           else if (RTF_EMPTY_EQ_FIELD.test(source.slice(i, i + 4096))) {
             startParagraph();
