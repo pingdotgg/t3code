@@ -1074,6 +1074,8 @@ function stableMessageId(input: {
   );
 }
 
+const THREAD_SEND_OPERATION = "thread-send";
+
 function stableOperationMessageId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
@@ -4661,7 +4663,7 @@ const make = Effect.gen(function* () {
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
-        operation: "thread-send",
+        operation: THREAD_SEND_OPERATION,
       });
       const result = yield* threadManagement
         .sendToThread({
@@ -4970,31 +4972,68 @@ const make = Effect.gen(function* () {
             "Only a linked environment cancelling its workflow run can stop a step's turn.",
           );
         }
-        const { limits, target } = yield* loadScopedThread(scope, input.threadId, []);
-        yield* assertTargetWithinLimits(limits, target.thread, scope.client);
-        yield* threadManagement
-          .stopRunDelegations({
-            projectId: target.thread.projectId,
-            threadId: input.threadId,
-            runIds: [input.runId],
-            commandId: stableCommandId({
-              scope,
-              requestKey: yield* requestKey(undefined),
-              operation: "workflow-turn-stop",
-            }),
-            reason: agentStopReason(input.reason),
-          })
-          .pipe(
-            Effect.provideService(DispatchModeLimit, limits),
-            Effect.mapError((error) =>
-              isThreadManagementError(error)
-                ? threadManagementFailure(error)
-                : failure(
-                    "orchestration_error",
-                    `Unable to stop what run ${input.runId} delegated: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
-            ),
-          );
+        // The ids `t3_thread_launch` and `t3_thread_send` gave what these requests made here.
+        const requestIds = input.requestIds ?? [];
+        const launchIds = yield* Effect.forEach(requestIds, (requestId) =>
+          launchCommandId(scope.requestNamespace, requestId).pipe(
+            Effect.provideService(Digest.Digest, digest),
+          ),
+        );
+        const messageIds = [
+          ...launchIds.map((id) => MessageId.make(id)),
+          ...requestIds.map((requestKey) =>
+            stableOperationMessageId({ scope, requestKey, operation: THREAD_SEND_OPERATION }),
+          ),
+        ];
+        const key = yield* requestKey(undefined);
+        // A retry starts a thread of its own, named after its launch.
+        for (const threadId of new Set([
+          input.threadId,
+          ...launchIds.map((id) => ThreadId.make(id)),
+        ])) {
+          if (threadId !== input.threadId) {
+            const shell = yield* threadManagement
+              .getThreadShell(threadId)
+              .pipe(Effect.mapError(threadManagementFailure));
+            if (shell === null || shell.deletedAt !== null) continue;
+          }
+          const { limits, target } = yield* loadScopedThread(scope, threadId, []);
+          yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+          const { messages } =
+            messageIds.length === 0
+              ? { messages: [] }
+              : yield* threadManagement
+                  .getThreadRecords(threadId, ["messages"], { messageIds })
+                  .pipe(Effect.mapError(threadManagementFailure));
+          const runIds = new Set([
+            ...(threadId === input.threadId ? [input.runId] : []),
+            ...messages.flatMap((message) => (message.runId === null ? [] : [message.runId])),
+          ]);
+          if (runIds.size === 0) continue;
+          yield* threadManagement
+            .stopRunDelegations({
+              projectId: target.thread.projectId,
+              threadId,
+              runIds: [...runIds],
+              commandId: stableCommandId({
+                scope,
+                requestKey: `${key}:${threadId}`,
+                operation: "workflow-turn-stop",
+              }),
+              reason: agentStopReason(input.reason),
+            })
+            .pipe(
+              Effect.provideService(DispatchModeLimit, limits),
+              Effect.mapError((error) =>
+                isThreadManagementError(error)
+                  ? threadManagementFailure(error)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to stop what run ${input.runId} delegated: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
+              ),
+            );
+        }
       },
     ),
     forceStopThread: Effect.fn("OrchestratorMcpService.forceStopThread")(function* (scope, input) {

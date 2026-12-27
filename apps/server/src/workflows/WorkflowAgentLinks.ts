@@ -373,6 +373,8 @@ export const make = Effect.gen(function* () {
         ? callPeer(environment, TURN_STOP_TOOL, OrchestratorMcpThreadInterruptResult, {
             threadId,
             runId,
+            // `start` sends each of these as its request id, which names the turn there.
+            requestIds: options.delegated.messageIds,
             reason,
           }).pipe(
             // A peer from before this tool stops the turn alone, as this call did then.

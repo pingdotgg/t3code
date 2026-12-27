@@ -5640,6 +5640,85 @@ describe("OrchestratorMcpService thread stop", () => {
     }),
   );
 
+  // regression: a linked step's cancel named only its current turn, so a task an earlier turn
+  // delegated here kept running after a correction replaced that turn
+  it.effect("a linked workflow cancel stops what the step's earlier turn delegated here", () =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("mcp-workflow-turn-stop");
+      const layerTest = layerIsolatedMcpEnvironment({
+        name: "mcp-workflow-turn-stop",
+        adapters: [liveAdapter(cwd, CodexProviderCapabilities)],
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const linked: McpInvocationScope = {
+          ...client,
+          client: { ...client.client!, linked: true },
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project:mcp-workflow-turn-stop"),
+          title: "Linked step",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        // As `WorkflowAgentLinks.start` sends a step's turns: the step's key is the request id.
+        const first = yield* service.sendToThread(linked, {
+          threadId,
+          message: "Delegate the work, then wait for it.",
+          mode: "queue",
+          clientRequestId: "step/0",
+        });
+        const firstRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === first.runId,
+        )!;
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          createdBy: "agent",
+          creationSource: "mcp",
+          commandId: CommandId.make("delegate"),
+          parentThreadId: threadId,
+          parentRunId: firstRun.id,
+          parentNodeId: firstRun.rootNodeId!,
+          task: "Do the long work.",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+        });
+        const correction = yield* service.sendToThread(linked, {
+          threadId,
+          message: "Submit your result.",
+          mode: "queue",
+          clientRequestId: "step/0/correct/0",
+        });
+        assert.notEqual(correction.runId, first.runId);
+
+        yield* service.stopRunDelegations(linked, {
+          threadId,
+          runId: RunId.make(correction.runId),
+          requestIds: ["step/0", "step/0/correct/0"],
+        });
+
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).subagents.map((task) => [
+            task.status,
+            task.completionDelivery?.state,
+          ]),
+          [["interrupted", "disposed"]],
+        );
+      }).pipe(Effect.provide(layerTest));
+    }),
+  );
+
   it.effect("t3_thread_send refuses a different message under a clientRequestId already used", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-send-reused-key");

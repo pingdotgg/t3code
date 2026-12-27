@@ -838,6 +838,11 @@ export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadI
 export const OrchestratorMcpWorkflowTurnStopInput = Schema.Struct({
   threadId: ThreadId,
   runId: RunId,
+  /**
+   * The `clientRequestId` of every launch and send the step made there, which name the turns
+   * before `runId`: a correction or a retry replaces the turn the step records.
+   */
+  requestIds: Schema.optional(Schema.Array(Schema.String)),
   reason: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
 });
 export type OrchestratorMcpWorkflowTurnStopInput = typeof OrchestratorMcpWorkflowTurnStopInput.Type;

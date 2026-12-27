@@ -570,7 +570,10 @@ it.effect("a cancel asks the other environment to stop what the turn delegated",
   Effect.gen(function* () {
     const ended = { threadId: "thread-1", runId: "turn-1", status: "completed" };
     const cancel = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-      links.interrupt("thread-1", "env-b", "turn-1", { once: true, delegated: { messageIds: [] } }),
+      links.interrupt("thread-1", "env-b", "turn-1", {
+        once: true,
+        delegated: { messageIds: ["request-0", "request-1"] },
+      }),
     );
     const there = peer({ t3_workflow_turn_stop: [ended] });
     assert.strictEqual(yield* cancel.pipe(Effect.provide(there.layer)), "ended");
@@ -579,7 +582,12 @@ it.effect("a cancel asks the other environment to stop what the turn delegated",
       [
         [
           "t3_workflow_turn_stop",
-          { threadId: "thread-1", runId: "turn-1", reason: "Its workflow run was cancelled" },
+          {
+            threadId: "thread-1",
+            runId: "turn-1",
+            requestIds: ["request-0", "request-1"],
+            reason: "Its workflow run was cancelled",
+          },
         ],
       ],
     );
