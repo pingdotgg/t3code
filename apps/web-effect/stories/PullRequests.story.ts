@@ -989,3 +989,23 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "a pull request linked without its host opens on the provider's public host, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Looks super clean!", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Could not load pull requests")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: `/pull-requests?repository=pingdotgg%2Ft3code&number=142&selectedEnvironmentId=${PRIMARY_ENVIRONMENT_ID}&selectedProjectId=proj-1`,
+            primary: { pullRequests: { hosted: hosted() } },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

@@ -25,7 +25,8 @@ export function toPullRequestRef(ref: PullRequestRefArgs): InEnvironment<PullReq
   return {
     environmentId: ref.environmentId,
     projectId: ref.projectId,
-    host: ref.host,
+    // The contract's host is non-empty or absent; absent means the provider's public host.
+    ...(ref.host.length === 0 ? {} : { host: ref.host }),
     repository: ref.repository,
     number: ref.number,
   };
