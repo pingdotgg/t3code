@@ -41,7 +41,7 @@ jobs:
   build:
     needs: discover
     if: needs.discover.outputs.version != ''
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       commit: ${{ steps.merge.outputs.commit }}
@@ -87,7 +87,7 @@ jobs:
 
   publish:
     needs: [discover, build]
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     environment: better-t3-production
     permissions:
@@ -125,10 +125,14 @@ jobs:
           fi
           git merge-base --is-ancestor "$target" "$CANDIDATE"
           gh release download "v$VERSION" -R pingdotgg/t3code -p "T3-Code-$VERSION-arm64.zip" -O "$RUNNER_TEMP/app.zip"
-          ditto -x -k "$RUNNER_TEMP/app.zip" "$RUNNER_TEMP/nightly"
+          unzip -q "$RUNNER_TEMP/app.zip" -d "$RUNNER_TEMP/nightly"
           mkdir -p "$T3CODE_CUSTOM_FRONTEND_STATE"
           echo "APP=$RUNNER_TEMP/nightly/T3 Code (Nightly).app" > "$T3CODE_CUSTOM_FRONTEND_STATE/config"
           node apps/web/scripts/custom-frontend/frontendSwitch.ts refresh-standard
+      # frontendPublish.ts packs with macOS's tar, which is bsdtar.
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libarchive-tools
+          sudo ln -sf bsdtar /usr/bin/tar
       - name: Sign release
         env:
           SIGNING_KEY: ${{ secrets.BETTER_T3_SIGNING_KEY }}
@@ -146,6 +150,12 @@ jobs:
             import {openRelease} from "./apps/web/scripts/custom-frontend/frontendRelease.ts";
             const release = openRelease(readFileSync(process.env.RUNNER_TEMP + "/pack/latest.json", "utf8"), readFileSync("scripts/custom-frontend/release-key.pub", "utf8"), process.env.VERSION);
             if (release.commit !== process.env.CANDIDATE) throw new Error("Wrong commit");'
+      - if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rehearsal
+          path: ${{ runner.temp }}/pack
+          retention-days: 1
       # The built-in token can't push upstream commits that change workflow files.
       - name: Push the release branch
         env:
