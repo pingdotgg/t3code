@@ -136,6 +136,48 @@ describe("preview stream control", () => {
     }
   });
 
+  it("takes new access on the open connection, and replaces only one that stays silent", () => {
+    vi.useFakeTimers();
+    try {
+      const onConnectedChange = vi.fn();
+      const onDownload = vi.fn();
+      const client = createPreviewStreamClient(target, {
+        onFrame: vi.fn(),
+        onDownload,
+        onViewport: vi.fn(),
+        onConnectedChange,
+        onUnauthorized: vi.fn(),
+      });
+      const socket = FakeSocket.current;
+      const renewed = (wsTicket: string) => ({ ...target.access, query: { wsTicket } });
+      // An older server cannot say it is alive, so the caller starts a new client as before.
+      expect(client.setAccess(renewed("old-server"))).toBe(false);
+      expect(socket.sent).toEqual([]);
+
+      socket.message(JSON.stringify({ type: "pingSupported" }));
+      expect(client.setAccess(renewed("second"))).toBe(true);
+      expect(socket.sent).toEqual(['{"type":"ping"}']);
+      socket.message(JSON.stringify({ type: "pong" }));
+      vi.advanceTimersByTime(60_000);
+      // Same socket, so the server still sees the viewer that holds control.
+      expect(FakeSocket.current).toBe(socket);
+      expect(onConnectedChange).not.toHaveBeenCalledWith(false);
+      socket.message(JSON.stringify({ type: "download", id: "d1", fileName: "a", sizeBytes: 1 }));
+      expect(onDownload.mock.calls[0]![0].url).toContain("wsTicket=second");
+
+      // No answer: the socket died with the app's own and gave no close event.
+      expect(client.setAccess(renewed("third"))).toBe(true);
+      vi.advanceTimersByTime(5_000);
+      expect(onConnectedChange).toHaveBeenLastCalledWith(false);
+      expect(socket.readyState).toBe(3);
+      expect(FakeSocket.current).not.toBe(socket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("wsTicket")).toBe("third");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("paints the latest frame an older server sent while paused on resume, never across reconnects", () => {
     vi.useFakeTimers();
     try {

@@ -46,6 +46,7 @@ const AGENT_CURSOR_SVG =
 interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
+  readonly setAccess: (access: PreviewStreamConfiguration["access"]) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -58,6 +59,11 @@ export function stop() {
 
 export function command(input: PreviewStreamInput) {
   activeViewer?.command(input);
+}
+
+/** Fresh access for the same address; the open stream keeps its connection and its control. */
+export function setAccess(access: PreviewStreamConfiguration["access"]) {
+  activeViewer?.setAccess(access);
 }
 
 export function pictureInPicture() {
@@ -96,6 +102,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   let size: { width: number; height: number } | null = null;
   let cap: { width: number; height: number } | null = null;
   let client: PreviewStreamClient | null = null;
+  let access = configuration.access;
   let control: PreviewStreamControl | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
   let wheelFrame: number | null = null;
@@ -164,7 +171,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (!cap || stopped) return;
     const next = createPreviewStreamClient(
       {
-        access: configuration.access,
+        access,
         threadId: configuration.threadId,
         tabId: configuration.tabId,
         maxWidth: cap.width,
@@ -713,6 +720,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     command: (message) => {
       probe = null;
       send(message);
+    },
+    setAccess: (next) => {
+      access = next;
+      if (!client?.setAccess(next)) connect();
     },
     togglePictureInPicture,
   };

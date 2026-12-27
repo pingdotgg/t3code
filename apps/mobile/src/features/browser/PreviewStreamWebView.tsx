@@ -6,6 +6,7 @@ import previewStreamScript from "@t3tools/mobile-preview-stream";
 import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
+  samePreviewStreamRoute,
   type PreviewStreamControl,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
@@ -15,6 +16,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewStreamHostSetup } from "@t3tools/contracts/preview";
 import {
+  useEffect,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
@@ -186,15 +188,19 @@ function AuthorizedPreviewStream({
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
-  // Wait for refreshed access, including cookie credentials with unchanged JSON.
+  const [streaming, setStreaming] = useState(false);
+  // A page that is showing frames takes new access for the same address as it is: starting it
+  // again makes it a new viewer, and the server hands control back to the agent. Any other page
+  // starts again, including on cookie credentials with unchanged JSON.
   if (props.access !== previousAccess) {
     setPreviousAccess(props.access);
-    setAttempt((current) => current + 1);
+    if (!streaming || !samePreviewStreamRoute(previousAccess, props.access)) {
+      setAttempt((current) => current + 1);
+    }
   }
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
-  const configuration = JSON.stringify({
-    access: props.access,
+  const page = {
     threadId: props.threadId,
     tabId: props.tabId,
     interactive: props.interactive,
@@ -205,13 +211,24 @@ function AuthorizedPreviewStream({
       pictureInPictureNotReady: gt`The page has not shown yet. Try again in a moment.`,
       pictureInPictureUnavailable: gt`Picture in picture is unavailable.`,
     },
+  };
+  const configuration = JSON.stringify({
+    access: props.access,
+    ...page,
   } satisfies PreviewStreamConfiguration);
+  // Without the ticket, which changes while the page stays.
+  const { httpBase, wsBase, credentials } = props.access;
+  const view = JSON.stringify({ httpBase, wsBase, credentials, ...page });
   return (
     <PreviewStreamDocumentView
-      key={`${attempt}:${configuration}`}
+      key={`${attempt}:${view}`}
       {...props}
       ref={ref}
       configuration={configuration}
+      onStreamingChange={(next) => {
+        setStreaming(next);
+        props.onStreamingChange?.(next);
+      }}
       onUnauthorized={() => {
         const refusals = ++unauthorized.current;
         if (refusals >= MAX_REFUSALS) return false;
@@ -239,6 +256,7 @@ function AuthorizedPreviewStream({
 
 function PreviewStreamDocumentView({
   ref,
+  access,
   configuration,
   interactive,
   background,
@@ -255,6 +273,7 @@ function PreviewStreamDocumentView({
   onStreaming,
   onRecoverProcess,
 }: Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
+  readonly access: PreviewStreamConfiguration["access"];
   readonly configuration: string;
   readonly interactive: boolean;
   readonly background: string;
@@ -351,14 +370,24 @@ function PreviewStreamDocumentView({
       streamEnded();
     };
   }, []);
-  const source = {
+  // The page loads once: access that changes later reaches it through `setAccess`.
+  const [source] = useState(() => ({
     html: previewStreamDocument(
       configuration,
       previewStreamScript,
       gt`Browser viewer stopped unexpectedly.`,
     ),
     baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
-  };
+  }));
+  const pageAccess = useRef(access);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the running WebView page its new stream access
+  useEffect(() => {
+    if (pageAccess.current === access) return;
+    pageAccess.current = access;
+    webView.current?.injectJavaScript(
+      `window.T3PreviewStream?.setAccess(${JSON.stringify(access)}); true;`,
+    );
+  }, [access]);
   useImperativeHandle(ref, () => ({
     command,
     paste,

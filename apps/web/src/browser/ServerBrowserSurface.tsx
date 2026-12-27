@@ -3,6 +3,7 @@ import {
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
+  samePreviewStreamRoute,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -274,6 +275,10 @@ export function ServerBrowserSurface(props: {
     getServerDocumentHidden,
   );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
+  // The access the stream was opened with. When the app reconnects to the same address the open
+  // stream takes the new access as it is and this stays, so the viewer keeps control of the page.
+  const [streamAccess, setStreamAccess] = useState(access);
+  const latestAccessRef = useRef(access);
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
@@ -523,10 +528,27 @@ export function ServerBrowserSurface(props: {
     return observeResize(bar, () => controlBarResized(bar.getBoundingClientRect().height));
   }, [measuresControlBar]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the open stream client its new access, or reopens the stream when it cannot keep the connection it has
+  useEffect(() => {
+    const previous = latestAccessRef.current;
+    if (access === previous) return;
+    latestAccessRef.current = access;
+    if (
+      !previous ||
+      !access ||
+      !samePreviewStreamRoute(previous, access) ||
+      !clientRef.current?.setAccess(access)
+    ) {
+      setStreamAccess(access);
+    }
+  }, [access]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
     const cap = capRef.current;
+    // A stream reopened for another reason must not go back to the ticket it was opened with.
+    const access = streamAccess && latestAccessRef.current;
     if (
       !visible ||
       accessDenied ||
@@ -662,7 +684,7 @@ export function ServerBrowserSurface(props: {
       clearInput();
     };
   }, [
-    access,
+    streamAccess,
     accessDenied,
     capGeneration,
     clearInput,

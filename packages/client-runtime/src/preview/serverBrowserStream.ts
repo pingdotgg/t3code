@@ -245,8 +245,24 @@ export interface PreviewStreamEvents {
   readonly onUnavailable?: (reason: string) => void;
 }
 
+/**
+ * True when `next` reaches the same server the same way as `current`, so a connected viewer can
+ * take it with `setAccess` and stay the viewer it is. Replacing the viewer hands control back.
+ */
+export const samePreviewStreamRoute = (current: DeviceHubAccess, next: DeviceHubAccess): boolean =>
+  current.wsBase === next.wsBase &&
+  current.httpBase === next.httpBase &&
+  current.credentials === next.credentials;
+
 export interface PreviewStreamClient {
   readonly send: (input: PreviewStreamInput) => boolean;
+  /**
+   * Takes new access for the same route (`samePreviewStreamRoute`) without reconnecting, since
+   * reconnecting drops control: later file transfers and reconnects use it. The app's own
+   * connection was just replaced, so this also asks the server for a sign of life and reconnects
+   * if none comes. False when it cannot (an older server, or not connected): start a new client.
+   */
+  readonly setAccess: (access: DeviceHubAccess) => boolean;
   readonly setPaused: (paused: boolean) => void;
   /**
    * Changes the frame size cap on the open connection, since reconnecting drops control.
@@ -259,14 +275,25 @@ export interface PreviewStreamClient {
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+const PING_MESSAGE = JSON.stringify({ type: "ping" });
+const PING_TIMEOUT_MS = 5_000;
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
 ): PreviewStreamClient {
   let paused = target.paused === true;
+  let access = target.access;
+  const transferTarget = () => ({ access, threadId: target.threadId, tabId: target.tabId });
   let maxWidth = Math.max(1, Math.round(target.maxWidth));
   let maxHeight = Math.max(1, Math.round(target.maxHeight));
   let frameCapSupported = false;
+  let pingSupported = false;
+  let pingTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearPing = () => {
+    if (pingTimer === null) return;
+    clearTimeout(pingTimer);
+    pingTimer = null;
+  };
   const streamUrl = () => {
     const query = new URLSearchParams({
       threadId: target.threadId,
@@ -276,7 +303,7 @@ export function createPreviewStreamClient(
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
-    return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
+    return withDeviceHubQuery(`${access.wsBase}/ws?${query.toString()}`, access);
   };
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -305,6 +332,7 @@ export function createPreviewStreamClient(
     if (stopped) return;
     const connectedPaused = paused;
     frameCapSupported = false;
+    pingSupported = false;
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -319,6 +347,7 @@ export function createPreviewStreamClient(
     });
     ws.addEventListener("message", (event) => {
       if (socket !== ws) return;
+      clearPing();
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
@@ -362,6 +391,8 @@ export function createPreviewStreamClient(
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
+      } else if (type === "pingSupported") {
+        pingSupported = true;
       } else if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (type === "unavailable" && typeof reason === "string") {
@@ -376,8 +407,8 @@ export function createPreviewStreamClient(
         events.onFileChooser?.({
           multiple,
           accept,
-          uploadUrl: previewStreamUploadUrl(target, id),
-          credentials: target.access.credentials,
+          uploadUrl: previewStreamUploadUrl(transferTarget(), id),
+          credentials: access.credentials,
         });
       } else if (
         type === "selectMenu" &&
@@ -418,7 +449,7 @@ export function createPreviewStreamClient(
         events.onDownload?.({
           fileName,
           sizeBytes,
-          url: previewStreamDownloadUrl(target, id),
+          url: previewStreamDownloadUrl(transferTarget(), id),
         });
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
@@ -455,6 +486,7 @@ export function createPreviewStreamClient(
       socket = null;
       control = null;
       pausedFrame = null;
+      clearPing();
       withdrawFileChooser();
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
@@ -495,6 +527,28 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify(input));
       return true;
     },
+    setAccess: (next) => {
+      if (stopped) return false;
+      access = next;
+      const ws = socket;
+      if (ws?.readyState !== WebSocket.OPEN || !pingSupported) return false;
+      if (pingTimer !== null) return true;
+      ws.send(PING_MESSAGE);
+      // A socket that died with the app's own can stay open without a close event.
+      pingTimer = setTimeout(() => {
+        pingTimer = null;
+        if (socket !== ws) return;
+        socket = null;
+        control = null;
+        pausedFrame = null;
+        withdrawFileChooser();
+        withdrawSelectMenu();
+        events.onConnectedChange(false);
+        ws.close();
+        connect();
+      }, PING_TIMEOUT_MS);
+      return true;
+    },
     setPaused: (nextPaused) => {
       if (stopped || paused === nextPaused) return;
       paused = nextPaused;
@@ -518,6 +572,7 @@ export function createPreviewStreamClient(
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
+      clearPing();
       const ws = socket;
       socket = null;
       control = null;

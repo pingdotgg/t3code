@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
   setPaused: vi.fn<(paused: boolean) => void>(),
   setFrameCap: vi.fn<(maxWidth: number, maxHeight: number) => boolean>(),
+  setAccess: vi.fn<(access: unknown) => boolean>(),
   stopClient: vi.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
@@ -42,11 +43,13 @@ function setup() {
   mocks.painted = null;
   mocks.setPaused.mockReset();
   mocks.setFrameCap.mockReset().mockReturnValue(true);
+  mocks.setAccess.mockReset().mockReturnValue(true);
   mocks.stopClient.mockReset();
   mocks.createClient.mockReset().mockImplementation(() => ({
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
     setPaused: mocks.setPaused,
     setFrameCap: mocks.setFrameCap,
+    setAccess: mocks.setAccess,
     stop: mocks.stopClient,
   }));
 }
@@ -504,6 +507,49 @@ async function growPanel(screen: Awaited<ReturnType<typeof renderSurface>>["scre
   observer.disconnect();
   await act(() => vi.advanceTimersByTime(1_000));
 }
+
+describe("ServerBrowserSurface app reconnect", () => {
+  const surface = (
+    <ServerBrowserSurface
+      environmentId={EnvironmentId.make("environment-copy")}
+      threadId="thread-copy"
+      tabId="tab-copy"
+      visible
+      followSize={false}
+      className="flex-1"
+    />
+  );
+  const reconnect = async (screen: Awaited<ReturnType<typeof renderSurface>>["screen"]) => {
+    // Each app connection resolves stream access again: a new object, and a new ticket.
+    mocks.access = { ...mocks.access, token: "renewed" };
+    await screen.rerender(surface);
+  };
+
+  it("keeps its stream connection, and the control it holds, when the app reconnects", async () => {
+    setup();
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+
+    await reconnect(screen);
+
+    expect(mocks.setAccess).toHaveBeenCalledExactlyOnceWith(mocks.access);
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+    expect(mocks.createClient).toHaveBeenCalledOnce();
+  });
+
+  it("opens a new stream when the open one cannot take the new access", async () => {
+    setup();
+    mocks.setAccess.mockReturnValue(false);
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+
+    await reconnect(screen);
+
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(2));
+    expect(mocks.stopClient).toHaveBeenCalledOnce();
+    expect(mocks.createClient.mock.calls[1]![0]).toMatchObject({ access: mocks.access });
+  });
+});
 
 describe("ServerBrowserSurface frame cap", () => {
   it("keeps its stream connection, and the control it holds, when the panel grows", async () => {

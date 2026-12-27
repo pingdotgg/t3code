@@ -1,6 +1,7 @@
 import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
+  samePreviewStreamRoute,
   type PreviewStreamControl,
   type PreviewStreamDownload,
   type PreviewStreamFileChooser,
@@ -142,15 +143,19 @@ function AuthorizedPreviewStream(
   const m = useMessages();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
-  // Wait for refreshed access, including cookie credentials with unchanged JSON.
+  const [streaming, setStreaming] = useState(false);
+  // A page that is showing frames takes new access for the same address as it is: starting it
+  // again makes it a new viewer, and the server hands control back to the agent. Any other page
+  // starts again, including on cookie credentials with unchanged JSON.
   if (props.access !== previousAccess) {
     setPreviousAccess(props.access);
-    setAttempt((current) => current + 1);
+    if (!streaming || !samePreviewStreamRoute(previousAccess, props.access)) {
+      setAttempt((current) => current + 1);
+    }
   }
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
-  const configuration = JSON.stringify({
-    access: props.access,
+  const page = {
     threadId: props.threadId,
     tabId: props.tabId,
     interactive: props.interactive,
@@ -161,12 +166,23 @@ function AuthorizedPreviewStream(
       pictureInPictureNotReady: m(msg("The page has not shown yet. Try again in a moment.")),
       pictureInPictureUnavailable: m(msg("Picture in picture is unavailable.")),
     },
+  };
+  const configuration = JSON.stringify({
+    access: props.access,
+    ...page,
   } satisfies PreviewStreamConfiguration);
+  // Without the ticket, which changes while the page stays.
+  const { httpBase, wsBase, credentials } = props.access;
+  const view = JSON.stringify({ httpBase, wsBase, credentials, ...page });
   return (
     <PreviewStreamDocumentView
-      key={`${attempt}:${configuration}`}
+      key={`${attempt}:${view}`}
       {...props}
       configuration={configuration}
+      onStreamingChange={(next) => {
+        setStreaming(next);
+        props.onStreamingChange?.(next);
+      }}
       onUnauthorizedMessage={() => {
         const refusals = ++unauthorized.current;
         if (refusals >= MAX_REFUSALS) return false;
@@ -194,6 +210,7 @@ function AuthorizedPreviewStream(
 
 function PreviewStreamDocumentView(
   props: StreamBridge & {
+    readonly access: PreviewStreamConfiguration["access"];
     readonly configuration: string;
     readonly background: string;
     readonly onUnauthorizedMessage: () => boolean;
@@ -278,6 +295,14 @@ function PreviewStreamDocumentView(
       m(msg("Browser viewer stopped unexpectedly.")),
     ),
   }));
+  const { access } = props;
+  const pageAccess = useRef(access);
+  // The page loads once: access that changes later reaches it here.
+  useEffect(() => {
+    if (pageAccess.current === access) return;
+    pageAccess.current = access;
+    run.current?.(`window.T3PreviewStream?.setAccess(${JSON.stringify(access)});`);
+  }, [access]);
   useImperativeHandle(ref, () => ({
     command,
     paste,

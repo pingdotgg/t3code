@@ -247,7 +247,6 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const m = useMessages();
-  const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
   const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
   const error =
     failure === null
@@ -257,7 +256,8 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
         : String(failure);
   const data = AsyncResult.getOrElse(result, () => null);
   return {
-    access: data !== null && error === null && Option.isSome(prepared) ? data : null,
+    // Kept while the app reconnects: the stream has its own socket, and closing it drops control.
+    access: data !== null && error === null ? data : null,
     error,
     refresh,
     /** Resolves fresh stream access once `delayMs` has passed. */

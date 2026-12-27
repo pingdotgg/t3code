@@ -189,6 +189,7 @@ it.effect.each([
     expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([
       { type: "frameCapSupported" },
+      { type: "pingSupported" },
       { type: "viewport", width: 1280, height: 800 },
     ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
@@ -270,6 +271,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
       if (event.data === '{"type":"frameCapSupported"}') return;
+      if (event.data === '{"type":"pingSupported"}') return;
       received.push(
         typeof event.data === "string"
           ? JSON.parse(event.data).type
@@ -620,6 +622,7 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
       if (typeof event.data === "string") {
         const { type } = JSON.parse(event.data);
         if (type === "frameCapSupported") return frameCapSupported.resolve();
+        if (type === "pingSupported") return;
         receivedControl.push(type);
         nextMessage.resolve();
         return;
@@ -676,6 +679,15 @@ it.effect("pauses, resumes and resizes frame streaming over the wire for read-on
     yield* Effect.promise(() => frameCapSupported.promise);
     socket.send(JSON.stringify({ type: "frameCap", maxWidth: 1600, maxHeight: 9000 }));
     expect(yield* Queue.take(frameCaps)).toEqual([1600, 4320]);
+    expect(attachments).toHaveLength(1);
+
+    // A ping is answered on the socket and never reaches the viewer: no pause, no new capture.
+    nextMessage = Promise.withResolvers();
+    receivedControl.length = 0;
+    socket.send(JSON.stringify({ type: "ping" }));
+    yield* Effect.promise(() => nextMessage.promise);
+    expect(receivedControl).toEqual(["pong"]);
+    expect(pausedCalls).toEqual([false, true]);
     expect(attachments).toHaveLength(1);
   }),
 );

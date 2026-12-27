@@ -39,6 +39,8 @@ const textDecoder = new TextDecoder();
 const MAX_FRAME_WIDTH = 7680;
 const MAX_FRAME_HEIGHT = 4320;
 const FRAME_CAP_SUPPORTED = JSON.stringify({ type: "frameCapSupported" });
+const PING_SUPPORTED = JSON.stringify({ type: "pingSupported" });
+const PONG = JSON.stringify({ type: "pong" });
 
 const intValue = (raw: unknown, fallback: number, max: number) => {
   const value = Number(raw);
@@ -58,6 +60,9 @@ const isPause = (message: unknown) =>
 
 const isResume = (message: unknown) =>
   typeof message === "object" && message !== null && "type" in message && message.type === "resume";
+
+const isPing = (message: unknown) =>
+  typeof message === "object" && message !== null && "type" in message && message.type === "ping";
 
 const asFrameCap = (message: unknown) =>
   typeof message === "object" &&
@@ -196,6 +201,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       const write = (data: Uint8Array | string) => writeAll([data]);
       // Clients older servers never told this keep reconnecting to change the cap.
       yield* write(FRAME_CAP_SUPPORTED);
+      // A viewer that keeps its socket across an app reconnect asks whether it is still alive.
+      yield* write(PING_SUPPORTED);
       // Frames are frequent and share the session span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
         // Viewers ack every binary message and cannot decode an empty one, so it paints
@@ -254,6 +261,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // Incoming messages share the session span; frame acknowledgements are frequent.
       const receive = Effect.fnUntraced(function* (chunk: Uint8Array | string) {
         const message = parseMessage(chunk);
+        if (isPing(message)) return yield* write(PONG);
         if (isPause(message) || isResume(message)) {
           const nextPaused = isPause(message);
           streamPaused = nextPaused;

@@ -17,7 +17,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
-import { environmentSession, usePreparedConnection } from "./session";
+import { environmentSession } from "./session";
 
 export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime);
 
@@ -219,9 +219,9 @@ function retryPreviewStreamAccess(environmentId: EnvironmentId, delayMs: number)
 }
 
 export function usePreviewStreamAccess(environmentId: EnvironmentId) {
-  const prepared = usePreparedConnection(environmentId);
   const query = useEnvironmentQuery(previewStreamAccessAtom(environmentId));
-  const access = query.data && query.error === null && Option.isSome(prepared) ? query.data : null;
+  // Kept while the app reconnects: the stream has its own socket, and closing it drops control.
+  const access = query.data && query.error === null ? query.data : null;
   return {
     access,
     error: query.error,
