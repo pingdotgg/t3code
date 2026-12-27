@@ -2062,12 +2062,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           "{not-json",
         );
 
-        const batch = makeAntigravitySubagentTranscriptBatch([
-          "call_swarm",
-          "call_ok",
-          "call_dup",
-          "call_bad",
-        ]);
+        const batch = makeAntigravitySubagentTranscriptBatch();
         const base = {
           profileDirectory: profile,
           rootSessionId: ROOT,
@@ -2113,7 +2108,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
         // A sibling's message can be half written for a moment; only the read that meets it misses.
         const sibling = "11111111-1111-4111-8111-000000000006";
-        const retried = makeAntigravitySubagentTranscriptBatch(["call_swarm", "call_ok"]);
+        const retried = makeAntigravitySubagentTranscriptBatch();
         yield* write(sibling, "messages/1.json", '{"sender":');
         expect((yield* retried({ ...base, nativeTaskId: "call_ok" })).entries).toEqual([]);
         yield* write(sibling, "messages/1.json", JSON.stringify({ sender: "peer" }));

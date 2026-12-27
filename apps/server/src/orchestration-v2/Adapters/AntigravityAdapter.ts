@@ -546,10 +546,10 @@ export function makeAntigravityAcpAdapterFlavor(
             profileDirectory,
             readAntigravitySubagentTranscript,
           ),
-          makeSubagentTranscriptBatch: (nativeTaskIds) =>
+          makeSubagentTranscriptBatch: () =>
             wrapSubagentTranscriptReader(
               profileDirectory,
-              makeAntigravitySubagentTranscriptBatch(nativeTaskIds),
+              makeAntigravitySubagentTranscriptBatch(),
             ),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({

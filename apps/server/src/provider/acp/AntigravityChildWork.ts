@@ -1201,37 +1201,18 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
   },
 );
 
-/** Shares one detached sibling-inbox scan across children finishing in the same wave. */
-export function makeAntigravitySubagentTranscriptBatch(
-  nativeTaskIds: ReadonlyArray<string>,
-): typeof readAntigravitySubagentTranscript {
-  const targetIds = new Set(nativeTaskIds);
-  let scan:
-    | {
-        readonly profileRoot: string;
-        readonly rootSessionId: string;
-        readonly records: Promise<ReadonlyMap<string, InvokeRecord> | undefined>;
-      }
-    | undefined;
+/** Shares one detached sibling-inbox scan across children finishing or adopted in the same wave. */
+export function makeAntigravitySubagentTranscriptBatch(): typeof readAntigravitySubagentTranscript {
+  let scan: ReturnType<typeof scanDetachedLaunches> | undefined;
   const detachedLookup: DetachedInvokeLookup = async (profileRoot, rootSessionId, nativeTaskId) => {
-    if (!targetIds.has(nativeTaskId)) {
-      return findDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId);
+    const current = (scan ??= scanDetachedLaunches(profileRoot, rootSessionId));
+    const launches = await current.catch(() => undefined);
+    if (launches !== undefined) {
+      return resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
     }
-    if (
-      scan === undefined ||
-      scan.profileRoot !== profileRoot ||
-      scan.rootSessionId !== rootSessionId
-    ) {
-      scan = {
-        profileRoot,
-        rootSessionId,
-        records: findDetachedInvokeRecords(profileRoot, rootSessionId, targetIds),
-      };
-    }
-    const records = await scan.records.catch(() => undefined);
     // A sibling's inbox can be unreadable for a moment, so the next child of the wave looks again.
-    if (records === undefined) scan = undefined;
-    return records?.get(nativeTaskId);
+    if (scan === current) scan = undefined;
+    return undefined;
   };
   return (input) => readAntigravitySubagentTranscript({ ...input, detachedLookup });
 }
@@ -1690,96 +1671,93 @@ async function readDetachedSubagent(profileRoot: string, rootSessionId: string, 
     : undefined;
 }
 
+type DetachedLaunches = ReadonlyMap<
+  string,
+  ReadonlyArray<{ readonly childId: string; readonly message: ChildMessage }>
+>;
+
 /**
  * agy 1.5 records detached children under `subagents/` instead of a SQLite `INVOKE_SUBAGENT` step;
  * the child's own inbox carries the parent's launching `invoke_subagent` tool call id.
  */
-async function findDetachedInvokeRecords(
+async function scanDetachedLaunches(
   profileRoot: string,
   rootSessionId: string,
-  nativeTaskIds: ReadonlySet<string>,
-): Promise<ReadonlyMap<string, InvokeRecord> | undefined> {
-  if (nativeTaskIds.size === 0) return undefined;
+): Promise<DetachedLaunches | undefined> {
   const childIds = await listDetachedChildIds(profileRoot, rootSessionId);
   if (childIds === undefined || childIds.length === 0) return undefined;
-  const matchesByTaskId = new Map<string, Array<InvokeRecord & { readonly isSwarm: boolean }>>();
-  const invalidTaskIds = new Set<string>();
+  const launches = new Map<string, Array<{ childId: string; message: ChildMessage }>>();
   for (const childId of childIds) {
-    const firstByTaskId = new Map<string, ChildMessage>();
     const readable = await forEachInboxMessage(profileRoot, childId, (message) => {
       const id = detachedLaunchCall(message, rootSessionId)?.id;
-      if (id !== undefined && nativeTaskIds.has(id) && !firstByTaskId.has(id)) {
-        firstByTaskId.set(id, message);
-      }
+      if (id === undefined) return;
+      const entries = launches.get(id);
+      if (entries === undefined) launches.set(id, [{ childId, message }]);
+      else if (entries.at(-1)?.childId !== childId) entries.push({ childId, message });
     }).then(
       () => true,
       () => false,
     );
-    // An unreadable or oversized sibling inbox could also claim this id, so uniqueness is unproven.
+    // An unreadable or oversized sibling inbox could also claim an id, so uniqueness is unproven.
     if (!readable) return undefined;
-    const activeTaskIds = [...firstByTaskId.keys()].filter((id) => !invalidTaskIds.has(id));
-    if (activeTaskIds.length === 0) continue;
+  }
+  return launches;
+}
+
+async function resolveDetachedInvokeRecord(
+  profileRoot: string,
+  rootSessionId: string,
+  nativeTaskId: string,
+  launches: DetachedLaunches,
+): Promise<InvokeRecord | undefined> {
+  const matches: Array<InvokeRecord & { readonly isSwarm: boolean }> = [];
+  for (const { childId, message: launchMessage } of launches.get(nativeTaskId) ?? []) {
     const subagent = await readDetachedSubagent(profileRoot, rootSessionId, childId);
-    if (subagent === undefined) {
-      for (const nativeTaskId of activeTaskIds) {
-        invalidTaskIds.add(nativeTaskId);
-        matchesByTaskId.delete(nativeTaskId);
-      }
-      if (invalidTaskIds.size === nativeTaskIds.size) break;
-      continue;
-    }
-    for (const nativeTaskId of activeTaskIds) {
-      const launchMessage = firstByTaskId.get(nativeTaskId)!;
-      const call = launchMessage.sourceMetadata?.tool?.toolCall;
-      const isSwarm = call?.name === "swarm";
-      const argumentsJson = call?.argumentsJson;
-      const parsedArgs =
-        argumentsJson === undefined
-          ? undefined
-          : Option.getOrUndefined(decodeArgument(argumentsJson));
-      const argLaunches = antigravitySubagentLaunches(parsedArgs);
-      const descriptorLabel = swarmRoleLabel(subagent.subagentDescriptor?.role);
-      const matchedLaunch =
-        isSwarm && descriptorLabel !== undefined
-          ? (argLaunches?.find((entry) => entry.role.startsWith(descriptorLabel)) ?? {
-              role: descriptorLabel,
-              prompt: launchMessage.content ?? argLaunches?.[0]?.prompt ?? "",
-            })
-          : argLaunches?.[0];
-      const match = {
-        isSwarm,
-        toolCallId: nativeTaskId,
-        launches: [
-          matchedLaunch ?? {
-            role: descriptorLabel ?? subagent.subagentDescriptor?.role ?? "",
-            prompt: launchMessage.content ?? "",
-          },
-        ],
-        children: [{ conversationId: childId }],
-      };
-      const matches = matchesByTaskId.get(nativeTaskId);
-      if (matches === undefined) matchesByTaskId.set(nativeTaskId, [match]);
-      else matches.push(match);
-    }
+    if (subagent === undefined) return undefined;
+    const call = launchMessage.sourceMetadata?.tool?.toolCall;
+    const isSwarm = call?.name === "swarm";
+    const argumentsJson = call?.argumentsJson;
+    const parsedArgs =
+      argumentsJson === undefined
+        ? undefined
+        : Option.getOrUndefined(decodeArgument(argumentsJson));
+    const argLaunches = antigravitySubagentLaunches(parsedArgs);
+    const descriptorLabel = swarmRoleLabel(subagent.subagentDescriptor?.role);
+    const matchedLaunch =
+      isSwarm && descriptorLabel !== undefined
+        ? (argLaunches?.find((entry) => entry.role.startsWith(descriptorLabel)) ?? {
+            role: descriptorLabel,
+            prompt: launchMessage.content ?? argLaunches?.[0]?.prompt ?? "",
+          })
+        : argLaunches?.[0];
+    matches.push({
+      isSwarm,
+      toolCallId: nativeTaskId,
+      launches: [
+        matchedLaunch ?? {
+          role: descriptorLabel ?? subagent.subagentDescriptor?.role ?? "",
+          prompt: launchMessage.content ?? "",
+        },
+      ],
+      children: [{ conversationId: childId }],
+    });
   }
-  const resolved = new Map<string, InvokeRecord>();
-  for (const [nativeTaskId, matches] of matchesByTaskId) {
-    if (matches.length === 1) {
-      resolved.set(nativeTaskId, matches[0]!);
-    } else if (matches.length > 1 && matches.every((entry) => entry.isSwarm)) {
-      const ordered = [...matches].sort((left, right) =>
-        (left.launches[0]?.role ?? "").localeCompare(right.launches[0]?.role ?? "", undefined, {
-          numeric: true,
-        }),
-      );
-      resolved.set(nativeTaskId, {
-        toolCallId: nativeTaskId,
-        launches: ordered.flatMap((entry) => entry.launches),
-        children: ordered.flatMap((entry) => entry.children),
-      });
-    }
+  if (matches.length === 1) {
+    return matches[0];
   }
-  return resolved;
+  if (matches.length > 1 && matches.every((entry) => entry.isSwarm)) {
+    const ordered = [...matches].sort((left, right) =>
+      (left.launches[0]?.role ?? "").localeCompare(right.launches[0]?.role ?? "", undefined, {
+        numeric: true,
+      }),
+    );
+    return {
+      toolCallId: nativeTaskId,
+      launches: ordered.flatMap((entry) => entry.launches),
+      children: ordered.flatMap((entry) => entry.children),
+    };
+  }
+  return undefined;
 }
 
 async function findDetachedInvokeRecord(
@@ -1787,9 +1765,10 @@ async function findDetachedInvokeRecord(
   rootSessionId: string,
   nativeTaskId: string,
 ): Promise<InvokeRecord | undefined> {
-  return (
-    await findDetachedInvokeRecords(profileRoot, rootSessionId, new Set([nativeTaskId]))
-  )?.get(nativeTaskId);
+  const launches = await scanDetachedLaunches(profileRoot, rootSessionId);
+  return launches === undefined
+    ? undefined
+    : resolveDetachedInvokeRecord(profileRoot, rootSessionId, nativeTaskId, launches);
 }
 
 const PENDING_REPLY_TAIL_BYTES = 64 * 1024;
