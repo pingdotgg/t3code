@@ -3878,7 +3878,7 @@ describe("PiAdapter", () => {
   );
 
   piEach(
-    ["read", "exit", "read before ack", "retry"] as const,
+    ["read", "exit", "exit without disposition", "read before ack", "retry"] as const,
     "tracks delegated results separately from user steering: %s",
     (outcome) =>
       Effect.gen(function* () {
@@ -3910,7 +3910,11 @@ describe("PiAdapter", () => {
           yield* steer;
           const prompt = yield* fake.takeRequest("prompt");
           if (outcome === "read before ack") yield* fake.emitAll(read, end);
-          yield* fake.emit({ ...ack, id: prompt["id"] });
+          yield* fake.emit(
+            outcome === "exit without disposition"
+              ? pi.promptAck({ id: prompt["id"] })
+              : { ...ack, id: prompt["id"] },
+          );
           return prompt;
         });
         const delivered = yield* deliver;
@@ -3919,10 +3923,10 @@ describe("PiAdapter", () => {
         assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
         if (outcome === "retry") yield* deliver;
         if (outcome !== "read before ack") {
-          assert.equal(
-            (yield* harness.awaitEventOf("steer.updated", (e) => e.status === "pending")).messageId,
+          assert.deepInclude(yield* harness.awaitEventOf("steer.updated"), {
             messageId,
-          );
+            status: "pending",
+          });
         }
         fake.setStreaming(true);
         const userId = yield* turn.steer(text);
@@ -3939,7 +3943,7 @@ describe("PiAdapter", () => {
           )).atPromptStart,
           true,
         );
-        if (outcome === "exit") {
+        if (outcome === "exit" || outcome === "exit without disposition") {
           yield* fake.closeStdout;
           assert.equal(
             (yield* harness.awaitEventOf(

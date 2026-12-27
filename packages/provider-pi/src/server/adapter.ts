@@ -3064,8 +3064,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               if (pendingPrompt?.steer !== undefined && responseTurn !== null) {
                 const { messageId, delegatedCompletion } = pendingPrompt.steer;
                 const delegated = delegatedCompletion !== undefined;
-                // Pi acknowledges the extension command before it reads the custom message.
-                const unread = disposition === "queued" || (delegated && disposition === "handled");
+                // The command acknowledgement isn't a read receipt, even when Pi omits disposition.
+                const unread = delegated || disposition === "queued";
                 if (!delegated || !responseTurn.delegatedReceipts.has(messageId)) {
                   if (delegated) responseTurn.delegatedReceipts.add(messageId);
                   if (unread) responseTurn.unreadSteers.push({ messageId, delegated });
