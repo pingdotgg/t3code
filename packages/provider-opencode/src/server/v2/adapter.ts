@@ -4107,6 +4107,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       idleID: SessionMessage.ID,
       boundary: string | null | undefined,
       steers: ReadonlyMap<string, boolean>,
+      stranded: ReadonlySet<string>,
     ) {
       const inbox = yield* client.session.inbox.list({ sessionID });
       const admittedIds = inbox.flatMap((item) => (steers.has(item.id) ? [item.id] : []));
@@ -4144,7 +4145,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ),
       );
       if (!foundIdle) return { status: "unconfirmed" } as const;
-      return unknown.size > 0
+      // A lost submission may never have arrived, so its absence proves nothing worth waiting for.
+      return Array.from(unknown).some((id) => !stranded.has(id))
         ? ({ status: "pending", admittedIds: settled } as const)
         : ({ status: "confirmed", settled, delivered } as const);
     });
@@ -4184,6 +4186,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           idleID,
           boundary,
           steers,
+          state.strandedSteers,
         );
       }).pipe(
         Effect.timeout(ACTIVE_CHECK_TIMEOUT),
