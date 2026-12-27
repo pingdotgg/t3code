@@ -789,7 +789,7 @@ export const make = Effect.gen(function* () {
           PRIMARY_PASTE_DISABLED_ARGUMENT,
         ];
       }
-      previewManager.attachUnloadedTab(params);
+      previewManager.attachUnloadedTab(params, webPreferences);
     });
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();

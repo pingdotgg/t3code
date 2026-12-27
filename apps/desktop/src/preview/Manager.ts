@@ -82,9 +82,12 @@ import {
   RECORDING_INPUT_CHANNEL,
   RECORDING_CONTROLLER_CHANNEL,
   RECORDING_POINTER_CHANNEL,
+  RESTORES_PAGE_ARGUMENT,
+  SESSION_STORAGE_CHANNEL,
   START_PICK_CHANNEL,
   TEXT_FIELD_SELECTOR,
   THUMB_PRESS_CHANNEL,
+  type SavedSessionStorage,
 } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
@@ -145,9 +148,10 @@ const unloadedTabSrc = (tabId: string) =>
  * The preload runs only in the main frame, so an embedded editor is asked directly. Chromium cannot
  * say whether its text is new, so any text in a frame a person used keeps the page.
  */
-const FRAME_KEEPS_PAGE_LOADED = `navigator.userActivation.hasBeenActive &&
-  ([...document.querySelectorAll("video, audio")].some((media) => !media.paused && !media.muted) ||
-    [...document.querySelectorAll(${JSON.stringify(TEXT_FIELD_SELECTOR)})].some((field) => field.value.trim() !== "") ||
+const FRAME_KEEPS_PAGE_LOADED = `[...document.querySelectorAll("video, audio")].some(
+  (media) => !media.paused && !media.muted,
+) || (navigator.userActivation.hasBeenActive &&
+  ([...document.querySelectorAll(${JSON.stringify(TEXT_FIELD_SELECTOR)})].some((field) => field.value.trim() !== "") ||
     [...document.querySelectorAll("[contenteditable], body")].some(
       (editor) => editor.isContentEditable && editor.textContent.trim() !== "",
     ) ||
@@ -156,9 +160,21 @@ const FRAME_KEEPS_PAGE_LOADED = `navigator.userActivation.hasBeenActive &&
       event.initEvent("beforeunload", false, true);
       window.dispatchEvent(event);
       return event.defaultPrevented || event.returnValue !== "";
-    })())`;
+    })()))`;
+/** An opaque origin has none, and throws. */
+const READ_SESSION_STORAGE = `(() => {
+  try {
+    return [location.origin, Object.entries(sessionStorage)];
+  } catch {
+    return ["", []];
+  }
+})()`;
 /** The world Electron runs an isolated preload in. */
 const PRELOAD_WORLD_ID = 999;
+interface UnloadedPage {
+  readonly history: Electron.RestoreOptions;
+  readonly sessionStorage: SavedSessionStorage;
+}
 const PICTURE_IN_PICTURE_INITIAL_WIDTH = 480;
 const PICTURE_IN_PICTURE_INITIAL_HEIGHT = 320;
 const PICTURE_IN_PICTURE_MIN_WIDTH = 240;
@@ -671,9 +687,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const tabLifecycleGenerations = new Map<string, number>();
   // A guest can fail its first load before registerWebview installs its tab listeners.
   const guestLoadFailures = new Map<number, PreviewAutomationLoadError>();
-  /** By `src`, kept until the tab closes: a guest that dies while it restores needs the history again. */
-  const unloadedHistories = new Map<string, Electron.RestoreOptions>();
-  const guestHistories = new WeakMap<Electron.WebContents, Electron.RestoreOptions>();
+  /** By `src`, kept until the tab closes: a guest that dies while it restores needs the page again. */
+  const unloadedPages = new Map<string, UnloadedPage>();
+  const restoringGuests = new WeakMap<Electron.WebContents, UnloadedPage>();
+  const shownTabs = new Set<string>();
 
   const attempt = <A>(errorContext: PreviewOperationContext, evaluate: () => A) =>
     Effect.try({
@@ -1954,7 +1971,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (!(yield* SynchronizedRef.get(tabsRef)).has(tabId)) return;
     clearPendingRecording(tabId);
     annotationSendEnabled.delete(tabId);
-    unloadedHistories.delete(unloadedTabSrc(tabId));
+    unloadedPages.delete(unloadedTabSrc(tabId));
+    shownTabs.delete(tabId);
     yield* Effect.all(
       [
         cancelPickElement(tabId),
@@ -2191,12 +2209,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   /** Runs in `will-attach-webview`. A guest takes a history only before its first load, so it attaches empty. */
-  const attachUnloadedTab = (params: Record<string, string>) => {
-    const history = unloadedHistories.get(params["src"] ?? "");
-    if (!history) return;
+  const attachUnloadedTab = (
+    params: Record<string, string>,
+    webPreferences: Electron.WebPreferences,
+  ) => {
+    const page = unloadedPages.get(params["src"] ?? "");
+    if (!page) return;
     params["src"] = "";
+    webPreferences.additionalArguments = [
+      ...(webPreferences.additionalArguments ?? []),
+      RESTORES_PAGE_ARGUMENT,
+    ];
     // Electron creates the guest as soon as this event returns.
-    app.once("web-contents-created", (_event, guest) => guestHistories.set(guest, history));
+    app.once("web-contents-created", (_event, guest) => restoringGuests.set(guest, page));
   };
 
   /** Destroys a tab's guest to free its renderer, unless something would be lost or interrupted. */
@@ -2207,38 +2232,40 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
         const wc = tab?.webContentsId == null ? undefined : webContents.fromId(tab.webContentsId);
         if (!tab || !wc) return null;
-        const { serverTab } = tab;
         const inUse = () =>
           wc.isDestroyed() ||
           wc.isCurrentlyAudible() ||
           wc.isDevToolsOpened() ||
           browserSession.usesCaptureDevice(wc) ||
           Ref.getUnsafe(pickSessionsRef).has(tabId) ||
-          browserHost.isBusy(wc) ||
-          (serverTab !== undefined && browserHost.isShown(serverTab));
+          shownTabs.has(tabId) ||
+          browserHost.isBusy(wc);
         if (inUse()) return null;
         const context = { operation: "unloadTab", tabId, webContentsId: wc.id };
         const askPage = (code: string): Promise<unknown> =>
           wc.executeJavaScriptInIsolatedWorld(PRELOAD_WORLD_ID, [{ code }]);
-        const keepsPage = yield* attemptPromise(context, async () => {
+        const sessionStorage = yield* attemptPromise(context, async () => {
           // Using an embedded frame also counts as using the page around it.
-          if (!(await askPage("navigator.userActivation.hasBeenActive"))) return false;
-          const embedded = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
-          const held = await Promise.all(
-            embedded.map((frame) => frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED)),
-          );
-          // Asked last: the page may react to its unsaved-changes guard as if it were leaving.
-          return held.includes(true) || askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}()`);
+          if (await askPage("navigator.userActivation.hasBeenActive")) {
+            const embedded = wc.mainFrame.framesInSubtree.filter((frame) => frame !== wc.mainFrame);
+            const held = await Promise.all(
+              embedded.map((frame) => frame.executeJavaScript(FRAME_KEEPS_PAGE_LOADED)),
+            );
+            // Asked last: the page may react to its unsaved-changes guard as if it were leaving.
+            if (held.includes(true) || (await askPage(`globalThis.${KEEPS_PAGE_LOADED_GLOBAL}()`)))
+              return null;
+          }
+          return askPage(READ_SESSION_STORAGE) as Promise<SavedSessionStorage>;
         }).pipe(
           Effect.timeoutOption(BUSY_PAGE_PROBE_MS),
-          Effect.map(Option.getOrElse(() => true)),
+          Effect.map(Option.getOrNull),
           // A frame that cannot run scripts may still hold an edited draft, so no answer keeps the page.
-          Effect.orElseSucceed(() => true),
+          Effect.orElseSucceed(() => null),
         );
-        if (keepsPage || inUse()) return null;
+        if (sessionStorage === null || inUse()) return null;
         const entries = yield* attempt(context, () => wc.navigationHistory.getAllEntries());
         if (entries.length === 0) return null;
-        const history = { entries, index: wc.navigationHistory.getActiveIndex() };
+        const index = wc.navigationHistory.getActiveIndex();
         // Removing the webview would skip the page's `pagehide`, where sites save drafts.
         const destroyed = yield* Effect.callback<void>((resume) => {
           const onDestroyed = () => resume(Effect.void);
@@ -2248,7 +2275,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         }).pipe(Effect.timeoutOption(PAGE_UNLOAD_TIMEOUT_MS));
         if (Option.isNone(destroyed)) return null;
         const src = unloadedTabSrc(tabId);
-        unloadedHistories.set(src, history);
+        unloadedPages.set(src, { history: { entries, index }, sessionStorage });
         return src;
       }),
     );
@@ -2311,11 +2338,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     wc: Electron.WebContents,
   ) {
     const webContentsId = wc.id;
-    const history = guestHistories.get(wc);
-    if (history) {
+    const unloaded = restoringGuests.get(wc);
+    if (unloaded) {
+      let sessionStorage: SavedSessionStorage | null = unloaded.sessionStorage;
+      wc.ipc.on(SESSION_STORAGE_CHANNEL, (event) => {
+        event.returnValue = sessionStorage;
+        // Later documents ask too, when the page may have cleared it, as signing out does.
+        sessionStorage = null;
+      });
       yield* attempt({ operation: "prepareWebview.restoreHistory", webContentsId }, () => {
         // A page that fails to load reports it through did-fail-load.
-        void wc.navigationHistory.restore(history).catch(() => undefined);
+        void wc.navigationHistory.restore(unloaded.history).catch(() => undefined);
       }).pipe(Effect.ignore);
     }
     // A guest can start playing before registration associates it with a visible tab.
@@ -2899,6 +2932,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   const setShown = Effect.fn("PreviewManager.setShown")(function* (tabId: string, shown: boolean) {
+    if (shown) shownTabs.add(tabId);
+    else shownTabs.delete(tabId);
     const serverTab = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.serverTab;
     if (!serverTab) return;
     browserHost.setShown(serverTab, shown);
@@ -2917,7 +2952,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   // The renderer reports again once a new guest registers.
   const hideDestroyedGuest = Effect.fnUntraced(function* (webContentsId: number) {
     for (const tab of (yield* SynchronizedRef.get(tabsRef)).values()) {
-      if (tab.webContentsId === webContentsId && tab.serverTab) {
+      if (tab.webContentsId !== webContentsId) continue;
+      shownTabs.delete(tab.tabId);
+      if (tab.serverTab) {
         browserHost.setShown(tab.serverTab, false);
         browserHost.setCaptureDrawn(tab.serverTab, false);
       }
@@ -4291,7 +4328,10 @@ export class PreviewManager extends Context.Service<
     ) => Effect.Effect<void, PreviewManagerError>;
     /** Succeeds with null when the tab's page is in use or holds unsaved work, so it stays loaded. */
     readonly unloadTab: (tabId: string) => Effect.Effect<string | null, PreviewManagerError>;
-    readonly attachUnloadedTab: (params: Record<string, string>) => void;
+    readonly attachUnloadedTab: (
+      params: Record<string, string>,
+      webPreferences: Electron.WebPreferences,
+    ) => void;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
     readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;
     readonly goBack: (tabId: string) => Effect.Effect<void, PreviewManagerError>;

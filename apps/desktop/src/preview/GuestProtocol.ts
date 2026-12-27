@@ -27,5 +27,9 @@ const NON_TEXT_INPUT_TYPES =
 export const TEXT_FIELD_SELECTOR = `textarea, input:not(${NON_TEXT_INPUT_TYPES.map(
   (type) => `[type="${type}"]`,
 ).join(", ")}, [role="searchbox"], [role="combobox"])`;
+// Marks a guest that brings back an unloaded page, whose session storage went with the old guest.
+export const RESTORES_PAGE_ARGUMENT = "--t3code-preview-restores-page";
+export const SESSION_STORAGE_CHANNEL = "preview:session-storage";
+export type SavedSessionStorage = readonly [origin: string, entries: Array<[string, string]>];
 // The main process calls this in the preload's isolated world, which page script cannot reach.
 export const KEEPS_PAGE_LOADED_GLOBAL = "__t3KeepsPageLoaded";

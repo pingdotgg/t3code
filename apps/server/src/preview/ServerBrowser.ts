@@ -1662,8 +1662,13 @@ const make = Effect.gen(function* () {
         }),
       );
 
-      // The first action waits for the page too; `track` holds back only the ones after it.
-      if (startsBlank) tab.caughtUp = tab.initialNavigation.catch(Function.constVoid);
+      // The first action on an unloaded page waits for it too; `track` holds back only later ones.
+      if (snapshot.navStatus._tag === "Success")
+        tab.caughtUp = ServerBrowserPage.orDialog(
+          page,
+          tab.initialNavigation.then(() => page.waitForLoadState("domcontentloaded")),
+          Function.constVoid,
+        ).catch(Function.constVoid);
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
       else void tab.initialNavigation.catch(Function.constVoid);
     }
@@ -2055,15 +2060,14 @@ const make = Effect.gen(function* () {
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
-  const agentAtTabLimit = (agentSessionId: string) =>
+  const agentAtTabLimit = (agentSessionId: string, unloadedTabs = 0) =>
     [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
-      openingReservations().filter((pending) => pending.agentId === agentSessionId).length >=
+      openingReservations().filter((pending) => pending.agentId === agentSessionId).length +
+      unloadedTabs >=
     AGENT_TAB_LIMIT;
-  const atTabLimit = (agentSessionId: string) =>
-    serverAtTabLimit() || agentAtTabLimit(agentSessionId);
 
-  const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+  const assertTabCapacity = (agentSessionId: string, unloadedTabs: number) => {
+    if (serverAtTabLimit() || agentAtTabLimit(agentSessionId, unloadedTabs))
       throw new BrowserControlInterrupted({
         message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
@@ -2127,7 +2131,14 @@ const make = Effect.gen(function* () {
             ) {
               await freeIdleAgentSlot(input.automationOwner);
             }
-            assertTabCapacity(input.automationOwner);
+            const sessions = await serverSessions(ThreadId.make(input.threadId));
+            const unloaded = sessions.filter(
+              (session) =>
+                session.automationOwner === input.automationOwner &&
+                isUnloaded(session) &&
+                !pendingTabs.has(tabKey(session.threadId, session.tabId)),
+            );
+            assertTabCapacity(input.automationOwner, unloaded.length);
           }
           pendingTabs.set(key, reservation);
         },
