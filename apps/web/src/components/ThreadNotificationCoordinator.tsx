@@ -50,6 +50,7 @@ import {
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { toastManager } from "./ui/toast";
+import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -432,7 +433,8 @@ export function startThreadNotifications(
           ? `${status}:${requestId}`
           : `${thread.latestRun?.runId ?? ""}:${status}`;
       const completed = status === "ready" && thread.latestRun?.status === "completed";
-      const settled = completed && !monitorHoldsWakeCompletion(rawThread);
+      const settled =
+        completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
       const state = {
@@ -471,9 +473,11 @@ export function startThreadNotifications(
       previous: new Map(),
       reconnecting: false,
       unsubscribe: () => {},
-      gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
+      gate: createThreadNotificationGate<ThreadId>((threadId, gateKind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
+        // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
+        const kind = hasUnseenPermissionDenial(state.thread) ? "input" : gateKind;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
