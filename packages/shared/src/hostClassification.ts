@@ -123,6 +123,15 @@ export const isPrivateNetworkHost = (host: string): boolean => {
   );
 };
 
+/**
+ * A private IPv4 address alone in its subnet, as VPN tunnels assign under any adapter name. Some cloud
+ * NICs look the same, so rank these below LAN addresses instead of dropping them.
+ */
+export const isLikelyTunnelAddress = (entry: {
+  readonly address: string;
+  readonly netmask?: string;
+}): boolean => entry.netmask === "255.255.255.255" && isPrivateNetworkHost(entry.address);
+
 // Includes private TLDs from RFC 6762 Appendix G.
 const PRIVATE_FAVICON_TLDS = [
   ".alt",

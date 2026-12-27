@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import {
   formatHostForUrl,
   isBenchmarkingAddressHost,
+  isLikelyTunnelAddress,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
@@ -172,6 +173,11 @@ const resolveHeadlessConnectionHost = (
     .flatMap(([name, entries]) =>
       privateNetworkOnly && isVirtualInterface(name, platform) ? [] : (entries ?? []),
     );
+  const virtualEntries = new Set(
+    Object.entries(interfaces).flatMap(([name, entries]) =>
+      isVirtualInterface(name, platform) ? (entries ?? []) : [],
+    ),
+  );
   const eligibleIpv4Entries = interfaceEntries.filter(
     (entry) =>
       !entry.internal &&
@@ -193,7 +199,13 @@ const resolveHeadlessConnectionHost = (
       externalIpv4Entries[0])
     : externalIpv4Entries[0];
   if (externalIpv4) {
-    return externalIpv4.address;
+    // Docker and VM bridges are never a better answer than the tunnel; a cloud NIC can look like one.
+    const lanIpv4 = isLikelyTunnelAddress(externalIpv4)
+      ? externalIpv4Entries.find(
+          (entry) => !isLikelyTunnelAddress(entry) && !virtualEntries.has(entry),
+        )
+      : undefined;
+    return (lanIpv4 ?? externalIpv4).address;
   }
   if (privateNetworkOnly) {
     return loopbackAddressFor(host);

@@ -133,6 +133,29 @@ it("pairs over 198.18.0.0/15 TUN addresses only when no other external IPv4 exis
   ).toBe("http://198.18.0.1:3773");
 });
 
+it("pairs over a /32 VPN tunnel only when no LAN address exists", () => {
+  const tunnel = { ...ipv4("10.2.0.2"), netmask: "255.255.255.255", cidr: "10.2.0.2/32" };
+  const hostFor = (
+    interfaces: NodeJS.Dict<NodeOS.NetworkInterfaceInfo[]>,
+    privateNetworkOnly: boolean,
+  ) =>
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces,
+      privateNetworkOnly,
+      platform: "win32",
+    });
+
+  for (const privateNetworkOnly of [true, false]) {
+    expect(
+      hostFor({ ProtonVPN: [tunnel], Ethernet: [ipv4("192.168.178.22")] }, privateNetworkOnly),
+    ).toBe("http://192.168.178.22:3773");
+    // Some cloud NICs have a /32 too, and must stay ahead of Docker's bridge.
+    expect(hostFor({ ens4: [tunnel], docker0: [ipv4("172.17.0.1")] }, privateNetworkOnly)).toBe(
+      "http://10.2.0.2:3773",
+    );
+  }
+});
+
 it("names the bound loopback address instead of localhost", () => {
   const options = { interfaces: {}, platform: "linux" as const };
   expect(resolveHeadlessConnectionString(undefined, 3773, options)).toBe("http://127.0.0.1:3773");
