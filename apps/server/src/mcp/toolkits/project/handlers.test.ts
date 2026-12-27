@@ -28,10 +28,12 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { handoffAccount, matchHandoffProvider } from "../../../peer/handoff/providerAccount.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
+const login = ProviderRegistryMock.codexLogin;
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -1126,4 +1128,89 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it("a move prefers the same account, then the usable instance with the same id", () => {
+  const signedIn = (instanceId: string, auth: Partial<ServerProvider["auth"]>): ServerProvider => ({
+    ...login,
+    instanceId: ProviderInstanceId.make(instanceId),
+    auth: { ...login.auth, ...auth },
+  });
+  const match = (from: ServerProvider, ...to: ServerProvider[]) =>
+    matchHandoffProvider("move", from.instanceId, handoffAccount("move", from), to);
+  // Managed Codex reports a profile that CLI Codex omits.
+  const managed = signedIn("managed", { profileId: "client" });
+  const otherProfile = signedIn("managed", { profileId: "another" });
+  expect(match(managed, login)).toBe(login);
+  expect(match(login, managed)).toBe(managed);
+  expect(match(managed, login, managed)).toBe(managed);
+  expect(match(managed, { ...otherProfile, instanceId: login.instanceId })).toBeUndefined();
+
+  // Another login, workspace or an API key under the same id continues the thread, but
+  // never beats the thread's own account, even one no session has verified yet.
+  const own = signedIn("codex_2", { status: "unknown" });
+  for (const auth of [
+    { email: "other@example.com" },
+    { email: "other@example.com", status: "unknown" as const },
+    { email: "other@example.com", endpointUnknown: true },
+    { workspaceId: "another" },
+    { email: undefined, workspaceId: undefined },
+  ]) {
+    const sameId = signedIn("codex", auth);
+    expect(match(login, sameId)).toBe(sameId);
+    expect(match(login, sameId, own)).toBe(own);
+  }
+
+  // Most providers report no workspace, so two instances on one login match equally well.
+  const cursor = signedIn("cursor", { workspaceId: undefined });
+  const second = signedIn("cursor_2", { workspaceId: undefined });
+  expect(match(cursor, second, cursor)).toBe(cursor);
+});
+
+it.effect("a move maps the login once and a limited retry excludes the saved agent mode", () =>
+  Effect.gen(function* () {
+    const source = { environmentId, threadId: ThreadId.make("remote"), handoffId: "accepted" };
+    const id = ThreadId.make("thread:import:accepted");
+    const modelSelection = { instanceId: login.instanceId, model: "gpt-5.4" };
+    const ordinary = { id: "reasoningEffort", value: "high" };
+    const saved = {
+      ...modelSelection,
+      options: [ordinary, { id: "_t3/session-mode", value: "yolo" }],
+    };
+    const landed = { ...liveThreadShell(id), modelSelection: saved };
+    const captured: ModelSelection[] = [];
+    const { projectId, call } = yield* clientLaunchHarness({
+      linked: true,
+      runtimeModeCeiling: "auto",
+      launched: [],
+      providers: [login],
+      importThread: (input) => {
+        const created = input.source.handoffId !== source.handoffId;
+        return input.resolveSelection!(created ? null : landed).pipe(
+          Effect.map(({ modelSelection }) => {
+            captured.push(modelSelection);
+            return { threadId: id, projectId: input.projectId, created, runId: null };
+          }),
+        );
+      },
+    });
+    const input = { projectId, title: "Move", messages: [], modelSelection, source };
+    const fresh = { ...input, source: { ...source, handoffId: "new" } };
+    const remote = {
+      ...fresh,
+      modelSelection: { ...modelSelection, instanceId: "codex_personal" },
+    };
+    yield* call("t3_thread_import", { ...remote, providerAccount: handoffAccount("new", login)! });
+    yield* call("t3_thread_import", input);
+    expect(captured).toEqual([modelSelection, { ...modelSelection, options: [ordinary] }]);
+    expect(saved.options).toHaveLength(2);
+    expect((yield* call("t3_thread_import", remote)).at(-1)?.result).toMatchObject({
+      code: "thread_not_found",
+    });
+    const denied = yield* call("t3_thread_import", { ...fresh, modelSelection: saved });
+    expect(denied.at(-1)?.result).toMatchObject({
+      code: "thread_not_found",
+      message: expect.stringContaining("Only a full-access caller may set it"),
+    });
+  }).pipe(Effect.scoped),
 );

@@ -9,12 +9,14 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
   OrchestrationV2LinkOrigin,
+  OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
   type OrchestratorMcpThreadImportInput,
   type OrchestratorMcpThreadImportResult,
 } from "@t3tools/contracts/orchestratorMcp";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
@@ -90,6 +92,17 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        /**
+         * Replaces the selection and mode once it is settled whether the thread exists. `landed`
+         * is the thread a retry continues, or null when this import creates it: only then does a
+         * failure prove that nothing was imported.
+         */
+        readonly resolveSelection?: (
+          landed: OrchestrationV2ThreadShell | null,
+        ) => Effect.Effect<
+          { readonly modelSelection: ModelSelection; readonly runtimeMode: RuntimeMode },
+          E
+        >;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
@@ -135,7 +148,7 @@ const make = Effect.gen(function* () {
     "ThreadImportService.importThread",
   )(function* (input) {
     const threadId = yield* importedThreadId(crypto, input.source);
-    const created = yield* imports.withLock(
+    const { created, selection } = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {
         const existing = yield* threads
@@ -143,7 +156,9 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
         let landed = existing;
         let workspace: ImportedWorkspace | undefined;
+        let selection: { modelSelection: ModelSelection; runtimeMode: RuntimeMode } = input;
         if (existing === null) {
+          if (input.resolveSelection) selection = yield* input.resolveSelection(null);
           workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
@@ -153,9 +168,9 @@ const make = Effect.gen(function* () {
             projectId: input.projectId,
             title: input.title,
             ...(input.group ? { group: input.group } : {}),
-            providerInstanceId: input.modelSelection.instanceId,
-            modelSelection: input.modelSelection,
-            runtimeMode: input.runtimeMode,
+            providerInstanceId: selection.modelSelection.instanceId,
+            modelSelection: selection.modelSelection,
+            runtimeMode: selection.runtimeMode,
             interactionMode: input.interactionMode,
             branch: workspace === undefined ? (input.branch ?? null) : workspace.branch,
             worktreePath:
@@ -191,7 +206,7 @@ const make = Effect.gen(function* () {
                   id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:created`),
                   type: "thread.created",
                   threadId,
-                  providerInstanceId: input.modelSelection.instanceId,
+                  providerInstanceId: selection.modelSelection.instanceId,
                   occurredAt: now,
                   payload: thread,
                 },
@@ -238,14 +253,19 @@ const make = Effect.gen(function* () {
           if (landed.linkOrigin?.sessionId !== input.linkOrigin?.sessionId) {
             return yield* new ThreadImportOtherLinkError({ threadId });
           }
+          if (input.resolveSelection) selection = yield* input.resolveSelection(landed);
         }
         if (workspace?.commit !== undefined) {
           yield* workspace.commit;
         }
-        return landed === null;
+        return { created: landed === null, selection };
       }),
     );
-    const runId = yield* startContinuation(threadId, input);
+    const runId = yield* startContinuation(threadId, {
+      ...input,
+      modelSelection: selection.modelSelection,
+      runtimeMode: selection.runtimeMode,
+    });
     return { threadId, projectId: input.projectId, created, runId };
   });
 

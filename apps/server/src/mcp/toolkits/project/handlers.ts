@@ -11,6 +11,7 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   linkOriginIsFenced,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import type { Project as ProjectRecord } from "@t3tools/contracts/project";
@@ -52,6 +53,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  withoutAgentModePicks,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -860,28 +862,47 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : yield* projectWorktreePath(project.workspaceRoot, input.worktreePath);
         const cwd = worktreePath ?? project.workspaceRoot;
         const registry = yield* ProviderRegistry.ProviderRegistry;
-        const { instanceId, options } = input.modelSelection;
-        let providers = yield* registry.getProviders;
-        const workspaceSnapshot = providers
-          .find((candidate) => candidate.instanceId === instanceId)
-          ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-        if (runtimeMode !== "full-access" && options?.length && workspaceSnapshot === undefined) {
-          const scanCwd = yield* projects.workspaceScanDirectory(cwd);
-          providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
-        }
-        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
-          (candidate) => candidate.instanceId === instanceId,
-        );
-        yield* refuseAgentModePick({
-          callerRuntimeMode: runtimeMode,
-          picked: input.modelSelection.options,
-          descriptors: providerOptionDescriptors(provider),
-          held: undefined,
-        });
-        // A mode this provider does not offer steps down, so the thread shows what it runs in.
-        const offeredMode = yield* resolveRuntimeMode(runtimeMode, undefined, {
-          modelSelection: input.modelSelection,
-          supportedRuntimeModes: provider?.supportedRuntimeModes,
+        const resolveSelection = Effect.fnUntraced(function* (
+          landed: OrchestrationV2ThreadShell | null,
+        ) {
+          let providers = yield* registry.getProviders;
+          // Replay an accepted move with the selection it landed on, even after a sign-out.
+          const modelSelection = landed?.modelSelection ?? {
+            ...input.modelSelection,
+            instanceId: yield* handoffs.providerInstance(input, projectId, providers),
+          };
+          const { instanceId, options } = modelSelection;
+          const workspaceSnapshot = providers
+            .find((candidate) => candidate.instanceId === instanceId)
+            ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+          if (runtimeMode !== "full-access" && options?.length && workspaceSnapshot === undefined) {
+            const scanCwd = yield* projects.workspaceScanDirectory(cwd);
+            providers = yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd });
+          }
+          const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+            (candidate) => candidate.instanceId === instanceId,
+          );
+          const descriptors = providerOptionDescriptors(provider);
+          if (landed === null)
+            yield* refuseAgentModePick({
+              callerRuntimeMode: runtimeMode,
+              picked: options,
+              descriptors,
+              held: undefined,
+            });
+          return {
+            // A retry may start the first run, which must not inherit a mode the user here
+            // picked after the import.
+            modelSelection:
+              landed !== null && runtimeMode !== "full-access" && options?.length
+                ? { ...modelSelection, options: withoutAgentModePicks(options, descriptors) ?? [] }
+                : modelSelection,
+            // A mode this provider does not offer steps down, so the thread shows what it runs in.
+            runtimeMode: yield* resolveRuntimeMode(runtimeMode, undefined, {
+              modelSelection,
+              supportedRuntimeModes: provider?.supportedRuntimeModes,
+            }),
+          };
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const bundle = input.bundle;
@@ -904,9 +925,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           .importThread({
             ...moved,
             projectId,
+            resolveSelection,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
-            runtimeMode: offeredMode,
+            runtimeMode,
             interactionMode,
             linkOrigin,
             ...(workspace === undefined ? {} : { workspace }),
@@ -915,7 +937,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({
-                  // Only workspace preparation runs after the locked lookup found no imported thread.
+                  // Selecting a provider and preparing the workspace fail only after the locked
+                  // lookup found no imported thread.
                   code:
                     error._tag === "OrchestratorMcpFailure"
                       ? "thread_not_found"
