@@ -1295,8 +1295,8 @@ export function blankMarkdownCode(text: string): string {
 
 // A bracket that does not open an image, a `<` or a table's `|` may keep the link from forming.
 const MAYBE_BROKEN_LINK_LABEL = /(?:^|[^!]|\\!)\[|[<|]/;
-// ASCII text right before a `[` may be a bare URL that takes the bracket in; `(` is the usual exception.
-const MAYBE_URL_END = /[!-')-~]/;
+// Text right before a `[` may be a bare URL that takes the bracket in. A lone `(` cannot be one.
+const MAYBE_URL_END = /[^\s(]$|\S\($/;
 
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
@@ -1307,7 +1307,7 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
     if (
       (hrefs.at(-1)?.offset ?? -Infinity) > start &&
       (image ||
-        (!MAYBE_URL_END.test(markdown.charAt(start - 1)) &&
+        (!MAYBE_URL_END.test(markdown.slice(Math.max(0, start - 2), start)) &&
           !MAYBE_BROKEN_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
     ) {
       while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
