@@ -152,8 +152,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const promptsPath = path.join(dir, "prompts");
         const neverPath = path.join(dir, "never");
         yield* installTools(dir, {
-          // The read's bound only lets a prompt that is never cancelled (the bug) fail.
-          pkexec: `mkfifo '${neverPath}'\nexec 3<>'${neverPath}'\necho "$@" >> '${promptsPath}'\nread -t 10 _ <&3\nexit 1`,
+          // A prompt that is never cancelled (the bug) times out and leaves a second line.
+          pkexec: `mkfifo '${neverPath}'\nexec 3<>'${neverPath}'\necho "$@" >> '${promptsPath}'\nread -t 10 _ <&3 || echo 'timed out' >> '${promptsPath}'\nexit 1`,
           dpkg: "exit 1",
         });
         const prompted = yield* Deferred.make<void>();
