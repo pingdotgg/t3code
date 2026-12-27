@@ -346,11 +346,11 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
   }
 
   // Git names a clone of `app/.git` after the checkout, `app`.
-  if (segments.at(-1) === ".git" && segments.length > (hasHost ? 2 : 1)) {
-    segments.pop();
-  }
-  const lastSegment = segments.at(-1)?.trim() ?? "";
-  if (hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
+  const checkout = /(?:^|[/\\:])([^/\\:]+)[/\\]+\.git[/\\]*$/.exec(
+    schemeIndex >= 0 ? pathPart.replace(/^[^/\\]*/, "") : pathPart,
+  )?.[1];
+  const lastSegment = (checkout ?? segments.at(-1) ?? "").trim();
+  if (!checkout && hasHost && segments.length === 2 && /^\d+$/.test(lastSegment)) {
     return "";
   }
   const name = lastSegment.endsWith(".git") ? lastSegment.slice(0, -".git".length) : lastSegment;
