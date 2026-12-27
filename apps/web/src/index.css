@@ -312,6 +312,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
+  --color-primary-text: var(--primary-text);
   --color-popover-foreground: var(--contrast-popover-foreground);
   --color-popover: var(--popover);
   --color-card-foreground: var(--contrast-card-foreground);
@@ -372,7 +373,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes stash-pulse-count {
     from,
     85.7% {
-      color: var(--color-primary);
+      color: var(--color-primary-text);
     }
   }
   @keyframes status-pulse {
@@ -1335,6 +1336,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --popover-foreground: var(--color-zinc-900);
   --primary: oklch(0.488 0.217 264);
   --primary-foreground: var(--color-white);
+  /* themePalette.ts replaces this where the fill is too dim to read as text. */
+  --primary-text: var(--primary);
   --secondary: var(--color-zinc-50);
   --secondary-foreground: var(--color-zinc-800);
   --muted: var(--color-zinc-50);

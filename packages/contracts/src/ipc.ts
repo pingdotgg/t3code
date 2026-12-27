@@ -681,6 +681,7 @@ export interface DesktopPreviewAnnotationTheme {
   popover: string;
   popoverForeground: string;
   primary: string;
+  primaryText: string;
   primaryForeground: string;
   muted: string;
   mutedForeground: string;
@@ -702,6 +703,7 @@ export const DesktopPreviewAnnotationThemeSchema: Schema.Codec<DesktopPreviewAnn
     popover: Schema.String,
     popoverForeground: Schema.String,
     primary: Schema.String,
+    primaryText: Schema.String,
     primaryForeground: Schema.String,
     muted: Schema.String,
     mutedForeground: Schema.String,

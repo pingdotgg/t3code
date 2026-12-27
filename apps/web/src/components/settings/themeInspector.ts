@@ -35,6 +35,7 @@ const THEME_UTILITY_ROLES: Readonly<Partial<Record<string, ThemeColorRole>>> = {
   "surface-raised": "surfaceRaised",
   code: "codeBackground",
   primary: "messageAction",
+  "primary-text": "messageAction",
   "primary-foreground": "messageActionForeground",
   secondary: "secondary",
   "secondary-foreground": "secondaryForeground",

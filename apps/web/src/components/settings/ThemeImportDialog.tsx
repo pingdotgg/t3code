@@ -91,7 +91,7 @@ function highlightJson(value: string): string {
     if (token.startsWith('"')) {
       tokenClass = /^\s*:/.test(value.slice(index + token.length))
         ? "text-[var(--app-theme-accent,var(--color-blue-600))]"
-        : "text-[var(--app-theme-message-action,var(--color-emerald-600))]";
+        : "text-emerald-600 [html[data-theme-id]_&]:text-primary-text";
     } else if (token === "true" || token === "false" || token === "null") {
       tokenClass = "text-[var(--app-theme-accent-surface-foreground,var(--color-violet-600))]";
     }

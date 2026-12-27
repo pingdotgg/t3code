@@ -682,13 +682,13 @@ export function DiagnosticsScreen() {
         <GroupedRow
           icon="arrow.clockwise"
           title={m(msg("Refresh report"))}
-          tint={theme.primary}
+          tint={theme.primaryText}
           onPress={() => setReport(hitchRecorder.report())}
         />
         <GroupedRow
           icon="doc.on.doc"
           title={m(msg("Copy report"))}
-          tint={theme.primary}
+          tint={theme.primaryText}
           onPress={() => copyText(hitchRecorder.report())}
         />
         <GroupedRow

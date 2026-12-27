@@ -111,7 +111,7 @@ function ChecksBody({
                 {check.url === null ? null : (
                   <button
                     type="button"
-                    className="text-primary hover:underline"
+                    className="text-primary-text hover:underline"
                     onClick={() => {
                       if (!check.url) return;
                       void openLink(check.url).catch((error: unknown) => {

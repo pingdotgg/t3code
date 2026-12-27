@@ -14,6 +14,7 @@ export function readPreviewAnnotationTheme(): DesktopPreviewAnnotationTheme {
     popover: readVariable(styles, "--popover", "white"),
     popoverForeground: readVariable(styles, "--contrast-popover-foreground", "oklch(0.269 0 0)"),
     primary: readVariable(styles, "--primary", "oklch(0.488 0.217 264)"),
+    primaryText: readVariable(styles, "--primary-text", "oklch(0.488 0.217 264)"),
     primaryForeground: readVariable(styles, "--primary-foreground", "white"),
     muted: readVariable(styles, "--muted", "rgb(0 0 0 / 4%)"),
     mutedForeground: readVariable(styles, "--contrast-muted-foreground", "oklch(0.556 0 0)"),

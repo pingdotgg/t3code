@@ -8,6 +8,7 @@
   --color-popover: var(--t3-popover);
   --color-popover-foreground: var(--t3-popover-foreground);
   --color-primary: var(--t3-primary);
+  --color-primary-text: var(--t3-primary-text);
   --color-primary-foreground: var(--t3-primary-foreground);
   --color-muted: var(--t3-muted);
   --color-muted-foreground: var(--t3-muted-foreground);
@@ -35,6 +36,7 @@
   --t3-popover: white;
   --t3-popover-foreground: oklch(0.269 0 0);
   --t3-primary: oklch(0.488 0.217 264);
+  --t3-primary-text: oklch(0.488 0.217 264);
   --t3-primary-foreground: white;
   --t3-destructive: oklch(0.577 0.245 27.325);
   --t3-muted: rgb(0 0 0 / 4%);

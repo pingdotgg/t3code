@@ -496,7 +496,7 @@ const CONTEXT_CHIP_CONTRAST = 5;
 const CONTEXT_CHIP_MESSAGE_VARIABLE = "--context-chip-message";
 const CONTEXT_CHIP_INVALID_VARIABLE = "--context-chip-invalid";
 
-function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
+function canvasPainter(colors: ThemeColors) {
   // CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
   const parsedCanvas = parseThemeColor(colors.canvas);
   const canvas = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
@@ -506,16 +506,27 @@ function contextChipVariables(colors: ThemeColors): Readonly<Record<string, stri
       ? mixThemeRgbColors(canvas, themeOklchToRgb(parsed.color, false), parsed.alpha)
       : canvas;
   };
-  const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
-  const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
-  const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
-  if (messageMatchesCanvas) surfaces.push(onCanvas(colors.messageSurface));
+  return { canvas, onCanvas };
+}
+
+function readableTarget(surfaces: ReadonlyArray<ThemeRgbColor>, target: number) {
   const contrastOnSurfaces = (color: ThemeRgbColor) =>
     Math.min(...surfaces.map((surface) => themeContrastRatio(color, surface)));
   const blackContrast = contrastOnSurfaces(THEME_BLACK_FOREGROUND);
   const whiteContrast = contrastOnSurfaces(THEME_WHITE_FOREGROUND);
-  const direction = blackContrast >= whiteContrast ? "darker" : "lighter";
-  const minContrast = Math.min(CONTEXT_CHIP_CONTRAST, Math.max(blackContrast, whiteContrast));
+  return {
+    direction: blackContrast >= whiteContrast ? ("darker" as const) : ("lighter" as const),
+    minContrast: Math.min(target, Math.max(blackContrast, whiteContrast)),
+  };
+}
+
+function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
+  const { canvas, onCanvas } = canvasPainter(colors);
+  const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
+  const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
+  const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
+  if (messageMatchesCanvas) surfaces.push(onCanvas(colors.messageSurface));
+  const { direction, minContrast } = readableTarget(surfaces, CONTEXT_CHIP_CONTRAST);
   const accents: Array<[string, string]> = [
     ...(Object.entries(CONTEXT_CHIP_ACCENTS) as Array<[ContextChipAccentKind, string]>).map(
       ([kind, accent]): [string, string] => [contextChipColorVariable(kind), accent],
@@ -534,7 +545,35 @@ function contextChipVariables(colors: ThemeColors): Readonly<Record<string, stri
   return variables;
 }
 
-function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void {
+const PRIMARY_TEXT_CONTRAST = 4.5;
+const PRIMARY_TEXT_VARIABLE = "--primary-text";
+
+/** `--primary` is a fill and can be too dim for text; this is its hue at a readable lightness. */
+export function primaryTextColor(colors: ThemeColors): string {
+  const primary = parseThemeColor(colors.messageAction);
+  if (!primary) return "var(--primary)";
+  const { canvas, onCanvas } = canvasPainter(colors);
+  const primaryRgb = themeOklchToRgb(primary.color, false);
+  const surfaces = [
+    canvas,
+    ...[colors.surface, colors.surfaceRaised, colors.surfaceOverlay, colors.sidebar].map(onCanvas),
+  ];
+  if (
+    surfaces.every((surface) => themeContrastRatio(primaryRgb, surface) >= PRIMARY_TEXT_CONTRAST)
+  ) {
+    return "var(--primary)";
+  }
+  // Badges put this text on a `bg-primary/10` wash.
+  const washed = surfaces.map((surface) => mixThemeRgbColors(surface, primaryRgb, 0.1));
+  const against = [...surfaces, ...washed];
+  const { direction, minContrast } = readableTarget(against, PRIMARY_TEXT_CONTRAST);
+  return themeRgbToHexColor(
+    themeOklchToRgb(solveOklchLightness(primary.color, against, minContrast, direction)),
+  );
+}
+
+function applyReadableColorVariables(root: HTMLElement, colors: ThemeColors): void {
+  root.style.setProperty(PRIMARY_TEXT_VARIABLE, primaryTextColor(colors));
   const variables = contextChipVariables(colors);
   root.style.removeProperty(CONTEXT_CHIP_MESSAGE_VARIABLE);
   root.style.removeProperty(CONTEXT_CHIP_INVALID_VARIABLE);
@@ -836,7 +875,7 @@ export function applyThemeColorPreview(
   for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
-  applyContextChipVariables(root, colors);
+  applyReadableColorVariables(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
   applyThemeBackground(undefined);
@@ -863,7 +902,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     for (const [role, value] of Object.entries(colors) as Array<[ThemeColorRole, string]>) {
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
-    applyContextChipVariables(root, colors);
+    applyReadableColorVariables(root, colors);
     return;
   }
 
@@ -871,7 +910,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
-  applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  applyReadableColorVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
 }
 
 export function resolveThemeAppearance(

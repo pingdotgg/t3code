@@ -151,6 +151,7 @@ const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   popover: "white",
   popoverForeground: "oklch(0.269 0 0)",
   primary: "oklch(0.488 0.217 264)",
+  primaryText: "oklch(0.488 0.217 264)",
   primaryForeground: "white",
   muted: "rgb(0 0 0 / 4%)",
   mutedForeground: "oklch(0.556 0 0)",

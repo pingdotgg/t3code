@@ -1,3 +1,4 @@
+import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -8,6 +9,7 @@ import {
   invalidateCustomThemes,
   installCustomTheme,
   parseThemeFile,
+  primaryTextColor,
   removeCustomTheme,
   replaceCustomThemeCollection,
   resolveDesktopTheme,
@@ -51,6 +53,25 @@ function contrastRatio(first: string, second: string): number {
   const darker = Math.min(luminance(first), luminance(second));
   return (lighter + 0.05) / (darker + 0.05);
 }
+
+describe("primary text", () => {
+  it.each(["light", "dark"] as const)("is readable on every built-in %s theme", (mode) => {
+    for (const theme of BUILT_IN_THEMES) {
+      const colors = getThemeColorsForMode(theme, mode)!;
+      const solved = primaryTextColor(colors);
+      const text = solved === "var(--primary)" ? colors.messageAction : solved;
+      for (const surface of [colors.canvas, colors.surface, colors.surfaceOverlay, colors.sidebar])
+        expect(contrastRatio(text, surface), `${theme.id} on ${surface}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+    }
+  });
+
+  it("stays the primary color where that already reads", () => {
+    const ocean = BUILT_IN_THEMES.find((theme) => theme.id === "ocean")!;
+    expect(primaryTextColor(getThemeColorsForMode(ocean, "dark")!)).toBe("var(--primary)");
+  });
+});
 
 describe("theme files", () => {
   it("gives canonically equivalent names the same id", () => {

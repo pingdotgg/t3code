@@ -183,6 +183,7 @@ const applyAnnotationTheme = (
     "--t3-popover": theme.popover,
     "--t3-popover-foreground": theme.popoverForeground,
     "--t3-primary": theme.primary,
+    "--t3-primary-text": theme.primaryText,
     "--t3-primary-foreground": theme.primaryForeground,
     "--t3-muted": theme.muted,
     "--t3-muted-foreground": theme.mutedForeground,
@@ -1063,7 +1064,7 @@ function startAnnotation(
     for (const [candidate, button] of toolButtons) {
       const active = candidate === tool;
       button.classList.toggle("bg-primary/10", active);
-      button.classList.toggle("text-primary", active);
+      button.classList.toggle("text-primary-text", active);
       button.classList.toggle("text-foreground", !active);
     }
     if (tool !== "select") clearHoverOutline();

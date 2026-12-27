@@ -787,7 +787,7 @@ export const AdvertisedEndpointListRow = memo(function AdvertisedEndpointListRow
         </div>
         <div className="ml-auto flex min-h-7 shrink-0 items-center justify-end gap-2">
           {isDefault ? (
-            <span className="inline-flex h-6 items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 text-3xs text-primary">
+            <span className="inline-flex h-6 items-center rounded-md border border-primary/30 bg-primary/10 px-1.5 text-3xs text-primary-text">
               {gt({ context: "default endpoint badge" })`Default`}
             </span>
           ) : null}
