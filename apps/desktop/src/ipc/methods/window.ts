@@ -6,6 +6,8 @@ import {
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
   DesktopThemeSchema,
+  DesktopWindowChromeSchema,
+  DesktopWindowControlSchema,
   PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -48,6 +50,7 @@ import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
+import { runWindowControl as controlWindow } from "../../window/desktopCustomTitleBar.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -187,6 +190,54 @@ export const getPreferredSystemLanguages = DesktopIpc.makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.window.getPreferredSystemLanguages")(function* () {
     const electronApp = yield* ElectronApp.ElectronApp;
     return yield* electronApp.preferredSystemLanguages;
+  }),
+});
+
+export const getWindowChrome = DesktopIpc.makeSyncIpcMethod({
+  channel: IpcChannels.GET_WINDOW_CHROME_CHANNEL,
+  result: DesktopWindowChromeSchema,
+  handler: Effect.fn("desktop.ipc.window.getWindowChrome")(function* () {
+    return yield* (yield* DesktopWindow.DesktopWindow).windowChrome;
+  }),
+});
+
+export const setWindowTranslucency = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SET_WINDOW_TRANSLUCENCY_CHANNEL,
+  payload: Schema.Boolean,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.setWindowTranslucency")(function* (enabled) {
+    const desktop = yield* DesktopWindow.DesktopWindow;
+    if ((yield* desktop.windowChrome).translucent === null) return false;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    const change = yield* settings.setWindowTranslucency(enabled);
+    if (change.changed) yield* desktop.syncAppearance;
+    return change.settings.translucentWindow;
+  }),
+});
+
+export const runWindowControl = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.RUN_WINDOW_CONTROL_CHANNEL,
+  payload: Schema.Struct({
+    action: DesktopWindowControlSchema,
+    threadPopoutName: Schema.UndefinedOr(Schema.String),
+  }),
+  result: Schema.NullOr(Schema.Boolean),
+  handler: Effect.fn("desktop.ipc.window.runWindowControl")(function* ({
+    action,
+    threadPopoutName,
+  }) {
+    const desktop = yield* DesktopWindow.DesktopWindow;
+    if (!(yield* desktop.windowChrome).buttonLayout) return null;
+    const target =
+      threadPopoutName === undefined
+        ? yield* (yield* ElectronWindow.ElectronWindow).main
+        : yield* desktop.threadPopout(threadPopoutName);
+    if (Option.isNone(target)) return null;
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const env = yield* HostProcess.Environment;
+    return yield* Effect.promise(() =>
+      controlWindow(target.value, action, environment.platform, env),
+    );
   }),
 });
 

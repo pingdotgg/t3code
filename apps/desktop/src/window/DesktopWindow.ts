@@ -13,7 +13,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import type { DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import type { DesktopSnapShotEvent, DesktopWindowChrome } from "@t3tools/contracts/ipc";
 import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
@@ -53,6 +53,13 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as WslImagePaste from "./WslImagePaste.ts";
+import { resolveDesktopCustomTitleBar } from "./desktopCustomTitleBar.ts";
+import { isHyprland } from "./hyprlandWindowControls.ts";
+import {
+  resolveDesktopWindowTranslucency,
+  windowMaterialOptions,
+  type WindowTranslucency,
+} from "./windowMaterial.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
@@ -170,6 +177,7 @@ export class DesktopWindow extends Context.Service<
     /** The open thread pop-out window that was admitted under `name`. */
     readonly threadPopout: (name: string) => Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
+    readonly windowChrome: Effect.Effect<DesktopWindowChrome>;
     readonly syncAppearance: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
@@ -493,13 +501,21 @@ function syncWindowAppearance(
   hasTitleBarOverlay: boolean,
   shouldUseDarkColors: boolean,
   platform: NodeJS.Platform,
+  material: WindowTranslucency,
+  translucent: boolean,
 ): Effect.Effect<void> {
   return Effect.sync(() => {
     if (window.isDestroyed()) {
       return;
     }
 
-    window.setBackgroundColor(getInitialWindowBackgroundColor(shouldUseDarkColors));
+    const options = windowMaterialOptions(
+      material,
+      translucent,
+      getInitialWindowBackgroundColor(shouldUseDarkColors),
+    );
+    if (material === "native") window.setVibrancy(options.vibrancy ?? null);
+    window.setBackgroundColor(options.backgroundColor);
     const { titleBarOverlay } = getWindowTitleBarOptions(shouldUseDarkColors, platform);
     if (hasTitleBarOverlay && typeof titleBarOverlay === "object") {
       window.setTitleBarOverlay(titleBarOverlay);
@@ -563,6 +579,20 @@ export const make = Effect.gen(function* () {
   const threadPopouts = new Map<string, Electron.BrowserWindow>();
   // The theme as of the last sync, for the title bar of a pop-out opened after it.
   let shouldUseDarkColors = false;
+  let buttonLayout: DesktopWindowChrome["buttonLayout"] = null;
+  let material: WindowTranslucency = null;
+  let translucent = false;
+  const hyprland = environment.platform === "linux" && isHyprland(env);
+  const appWindowOptions = () => ({
+    ...windowMaterialOptions(
+      material,
+      translucent,
+      getInitialWindowBackgroundColor(shouldUseDarkColors),
+    ),
+    ...(buttonLayout
+      ? { frame: false }
+      : getWindowTitleBarOptions(shouldUseDarkColors, environment.platform)),
+  });
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -611,6 +641,16 @@ export const make = Effect.gen(function* () {
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
+    [buttonLayout, material] = yield* Effect.promise(() =>
+      Promise.all([
+        // A user-supplied frontend may not implement the desktop buttons.
+        persistedSettings.customFrontend
+          ? null
+          : resolveDesktopCustomTitleBar(environment.platform, env),
+        resolveDesktopWindowTranslucency(environment.platform, env),
+      ]),
+    );
+    translucent = material !== null && persistedSettings.translucentWindow;
     const persistedBounds = persistedSettings.mainWindowBounds;
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
@@ -641,10 +681,9 @@ export const make = Effect.gen(function* () {
       show: false,
       autoHideMenuBar: true,
       ...(environment.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
-      backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       ...iconOption,
       title: environment.displayName,
-      ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+      ...appWindowOptions(),
       webPreferences: {
         preload: environment.preloadPath,
         scrollBounce: true,
@@ -692,7 +731,8 @@ export const make = Effect.gen(function* () {
         return pendingBoundsPersistFiber;
       }
       pendingBoundsPersistFiber = runFork(
-        desktopSettings.setMainWindowBounds(state.bounds, state.isMaximized).pipe(
+        // Hyprland reports ordinary tiles as maximized, and owns their placement on launch.
+        desktopSettings.setMainWindowBounds(state.bounds, !hyprland && state.isMaximized).pipe(
           Effect.asVoid,
           Effect.catch((error) =>
             logWindowWarning("failed to persist main window bounds", {
@@ -940,10 +980,8 @@ export const make = Effect.gen(function* () {
           minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
           minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
           autoHideMenuBar: true,
-          backgroundColor: window.getBackgroundColor(),
           ...iconOption,
-          // The chat draws its own header, like the main window.
-          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          ...appWindowOptions(),
         },
       };
     });
@@ -1013,8 +1051,8 @@ export const make = Effect.gen(function* () {
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
       popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
-      if (environment.platform === "darwin") {
-        syncMacosWindowButtons(popout);
+      if (environment.platform === "darwin" || buttonLayout) {
+        if (environment.platform === "darwin") syncMacosWindowButtons(popout);
         // The page that draws the pop-out runs in this window, so it hears the pop-out's state here.
         // A pop-out opened from a full screen window starts full screen without an enter event.
         // The page subscribes in the same task as `window.open`, so this message cannot beat it.
@@ -1026,12 +1064,14 @@ export const make = Effect.gen(function* () {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true, frameName);
           }
         });
-        fitUnmaximizedWindowAfterDisplayRemoval(
-          popout,
-          () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
-        );
+        if (environment.platform === "darwin") {
+          fitUnmaximizedWindowAfterDisplayRemoval(
+            popout,
+            () => Electron.screen.getDisplayMatching(popout.getBounds()).id,
+          );
+        }
         popout.on("leave-full-screen", () => {
-          syncMacosWindowButtons(popout);
+          if (environment.platform === "darwin") syncMacosWindowButtons(popout);
           if (!window.isDestroyed()) {
             window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false, frameName);
           }
@@ -1379,7 +1419,7 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
-      if (persistedSettings.mainWindowMaximized) window.maximize();
+      if (!hyprland && persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
@@ -1662,15 +1702,24 @@ export const make = Effect.gen(function* () {
       else if (command === "forceReload") webContents.reloadIgnoringCache();
       else webContents.toggleDevTools();
     }),
+    windowChrome: Effect.sync(() => ({ buttonLayout, translucent: material ? translucent : null })),
     syncAppearance: Effect.gen(function* () {
       shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
-      yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) =>
-        syncWindowAppearance(window, titleBarOverlay, shouldUseDarkColors, environment.platform),
-      );
-      // Chromium makes a pop-out's window, so ElectronWindow does not know it has an overlay.
-      for (const popout of threadPopouts.values()) {
-        yield* syncWindowAppearance(popout, true, shouldUseDarkColors, environment.platform);
-      }
+      translucent = material !== null && (yield* desktopSettings.get).translucentWindow;
+      const main = yield* electronWindow.main;
+      const popouts = new Set(threadPopouts.values());
+      yield* electronWindow.syncAllAppearance((window, { titleBarOverlay }) => {
+        // Chromium creates pop-outs, so ElectronWindow doesn't track their overlay.
+        const popout = popouts.has(window);
+        return syncWindowAppearance(
+          window,
+          titleBarOverlay || (popout && !buttonLayout),
+          shouldUseDarkColors,
+          environment.platform,
+          popout || Option.getOrNull(main) === window ? material : null,
+          translucent,
+        );
+      });
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });
 });

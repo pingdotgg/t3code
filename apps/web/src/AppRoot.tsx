@@ -15,6 +15,7 @@ import { useStableCallback } from "./hooks/useStableCallback";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
+import { DesktopWindowControls } from "./components/desktop/DesktopWindowControls";
 import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
 import { Alert, AlertTitle } from "./components/ui/alert";
 import { Kbd } from "./components/ui/kbd";
@@ -97,6 +98,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
         <AppNotifications router={router} />
         <RouterProvider router={router} />
         <ElectronBrowserHost />
+        {isElectron ? <DesktopWindowControls /> : null}
         <QuitHoldOverlay />
         {isElectron && !isMacPlatform(navigator.platform) ? <FullscreenExitHint /> : null}
       </AppAtomRegistryProvider>

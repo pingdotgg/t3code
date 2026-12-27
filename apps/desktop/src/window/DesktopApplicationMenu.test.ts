@@ -117,6 +117,7 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),
     runMainContentsCommand: (command) =>
       Deferred.succeed(selectedAction, `main-${command}`).pipe(Effect.asVoid),
+    windowChrome: Effect.succeed({ buttonLayout: null, translucent: null }),
     syncAppearance: Effect.void,
   } satisfies DesktopWindow.DesktopWindow["Service"]);
 

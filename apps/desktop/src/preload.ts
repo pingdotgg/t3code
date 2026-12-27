@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopWindowChrome,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -107,6 +108,7 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 
 // Toggling this setting relaunches the app; cache per window to avoid repeated sync IPC.
 let cachedLocalEnvironmentEnabled: boolean | undefined;
+let windowChrome: DesktopWindowChrome | undefined;
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   connectConfig: __T3CODE_BUILD_CONNECT_CONFIG__,
@@ -355,6 +357,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.QUIT_SHORTCUT_CHANNEL, wrappedListener);
     };
   },
+  getWindowChrome: () => {
+    windowChrome ??= (ipcRenderer.sendSync(IpcChannels.GET_WINDOW_CHROME_CHANNEL) as
+      | DesktopWindowChrome
+      | undefined) ?? { buttonLayout: null, translucent: null };
+    return windowChrome;
+  },
+  setWindowTranslucency: async (enabled) => {
+    const translucent =
+      (await ipcRenderer.invoke(IpcChannels.SET_WINDOW_TRANSLUCENCY_CHANNEL, enabled)) === true;
+    if (windowChrome) windowChrome = { ...windowChrome, translucent };
+    return translucent;
+  },
+  runWindowControl: (action, threadPopoutName) =>
+    ipcRenderer.invoke(IpcChannels.RUN_WINDOW_CONTROL_CHANNEL, { action, threadPopoutName }),
   getWindowFullscreenState: () =>
     ipcRenderer.sendSync(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true,
   getWindowZoomFactor: () => webFrame.getZoomFactor(),

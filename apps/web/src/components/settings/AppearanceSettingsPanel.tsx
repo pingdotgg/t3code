@@ -93,6 +93,46 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
 
+function WindowTranslucencySetting() {
+  const gt = useGT();
+  const setting = useSearchableSetting()("translucent-window");
+  const [enabled, setEnabled] = useState(
+    () => window.desktopBridge?.getWindowChrome?.().translucent,
+  );
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const save = window.desktopBridge?.setWindowTranslucency;
+  if (enabled == null || !save) return null;
+  return (
+    <SettingsRow
+      {...setting}
+      devicePreference
+      description={gt`Show a blurred desktop behind the sidebar and chat.`}
+      status={failed ? gt`Couldn’t save the window setting. Try again.` : null}
+      control={
+        <Switch
+          aria-label={setting.title}
+          checked={enabled}
+          disabled={saving}
+          onCheckedChange={(checked) => {
+            setSaving(true);
+            setFailed(false);
+            void save(checked)
+              .then(
+                (value) => {
+                  document.documentElement.toggleAttribute("data-translucent-window", value);
+                  setEnabled(value);
+                },
+                () => setFailed(true),
+              )
+              .finally(() => setSaving(false));
+          }}
+        />
+      }
+    />
+  );
+}
+
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const {
@@ -224,6 +264,7 @@ export function AppearanceSettingsPanel() {
           }
         />
 
+        <WindowTranslucencySetting />
         <SettingsRow
           {...searchableSetting("setting-glass-opacity")}
           description={gt`Higher values make menus, dialogs, and the composer more solid.`}

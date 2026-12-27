@@ -7,8 +7,8 @@ import { isMacPlatform, isWindowsPlatform } from "./utils";
 const WCO_CLASS_NAME = "wco";
 const ELECTRON_CLASS_NAME = "electron";
 const ELECTRON_WINDOWS_CLASS_NAME = "electron-windows";
-// macOS has no overlay API; traffic lights stay inside this topbar at every zoom level.
-const MACOS_TITLEBAR_HEIGHT = 52;
+// macOS traffic lights and custom Linux buttons share the workspace header height.
+const DESKTOP_TITLEBAR_HEIGHT = 52;
 
 interface WindowControlsOverlayLike {
   readonly visible: boolean;
@@ -68,7 +68,11 @@ function subscribeTitlebarArea(listener: () => void): () => void {
 }
 
 function getNativeTitlebarHeight(): number {
-  if (isElectron && isMacPlatform(navigator.platform)) return MACOS_TITLEBAR_HEIGHT;
+  if (
+    isElectron &&
+    (isMacPlatform(navigator.platform) || window.desktopBridge?.getWindowChrome?.().buttonLayout)
+  )
+    return DESKTOP_TITLEBAR_HEIGHT;
   const overlay = getWindowControlsOverlay();
   return overlay?.visible ? overlay.getTitlebarAreaRect().bottom : 0;
 }
@@ -92,9 +96,14 @@ export function syncDocumentElectronPlatformClasses(platform: string): () => voi
     return () => {};
   }
 
+  document.documentElement.toggleAttribute(
+    "data-translucent-window",
+    window.desktopBridge?.getWindowChrome?.().translucent === true,
+  );
   const classNames = getElectronPlatformClassNames(platform);
   document.documentElement.classList.add(...classNames);
   return () => {
+    document.documentElement.removeAttribute("data-translucent-window");
     document.documentElement.classList.remove(...classNames);
   };
 }

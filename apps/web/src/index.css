@@ -36,8 +36,8 @@
 
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
-/* Window Controls Overlay: active when Electron exposes native titlebar control geometry. */
-@custom-variant wco (&:is(.wco, .wco *));
+/* Headers reserve space for Electron’s overlay or the Linux title bar buttons. */
+@custom-variant wco (&:is(.wco, .wco *, .linux-window-controls *));
 
 /* Secondary hovering pointers reveal sidebar actions on touch-primary devices. */
 @custom-variant any-hover {
@@ -202,6 +202,40 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-native-controls-inset: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
   );
+}
+
+.linux-window-controls {
+  --native-titlebar-height: var(--workspace-topbar-height);
+  --workspace-controls-left: calc(
+    var(--window-buttons-left) + var(--workspace-controls-left-inset)
+  );
+  --workspace-controls-right: calc(var(--window-buttons-right) + 0.75rem);
+  --workspace-native-controls-inset: var(--workspace-controls-right);
+  --desktop-window-controls-inset: calc(var(--window-buttons-left) + 0.75rem);
+}
+
+/* Theme sync sets inline colors for browser chrome. Tint each desktop surface once,
+   keeping floating menus, editors and embedded chats on their opaque theme colors. */
+html[data-translucent-window] {
+  background-color: transparent !important;
+
+  body {
+    background-color: transparent !important;
+  }
+
+  [data-app-sidebar] > [data-slot="sidebar-inner"] {
+    background-color: color-mix(in srgb, var(--sidebar) 78%, transparent);
+  }
+
+  [data-slot="sidebar-inset"],
+  [data-window-popout] {
+    background-color: color-mix(in srgb, var(--background) 88%, transparent);
+  }
+
+  [data-window-content],
+  [data-window-content] [data-chat-header] {
+    background-color: transparent;
+  }
 }
 
 /* The font tokens are declared outside the inline theme so utilities reference

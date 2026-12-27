@@ -106,6 +106,24 @@ export const DesktopUpdateStatusSchema = Schema.Literals([
   "error",
 ]);
 export const DesktopRuntimeArchSchema = Schema.Literals(["arm64", "x64", "other"]);
+const DesktopWindowButtonSchema = Schema.Literals(["minimize", "maximize", "close"]);
+export type DesktopWindowButton = typeof DesktopWindowButtonSchema.Type;
+export const DesktopWindowControlSchema = Schema.Union([
+  DesktopWindowButtonSchema,
+  Schema.Literal("isMaximized"),
+]);
+export type DesktopWindowControl = typeof DesktopWindowControlSchema.Type;
+const DesktopWindowButtonLayoutSchema = Schema.Struct({
+  left: Schema.Array(DesktopWindowButtonSchema),
+  right: Schema.Array(DesktopWindowButtonSchema),
+});
+export type DesktopWindowButtonLayout = typeof DesktopWindowButtonLayoutSchema.Type;
+export const DesktopWindowChromeSchema = Schema.Struct({
+  buttonLayout: Schema.NullOr(DesktopWindowButtonLayoutSchema),
+  // null means this desktop cannot blur the window.
+  translucent: Schema.NullOr(Schema.Boolean),
+});
+export type DesktopWindowChrome = typeof DesktopWindowChromeSchema.Type;
 export const DesktopThemeSchema = Schema.Literals(["light", "dark", "system"]);
 export const DesktopUpdateChannelSchema = Schema.Literals(["latest", "nightly"]);
 export const DesktopAppStageLabelSchema = Schema.Literals(["Alpha", "Beta", "Dev", "Nightly"]);
@@ -1313,6 +1331,12 @@ export interface DesktopBridge {
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
   onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
+  getWindowChrome?: () => DesktopWindowChrome;
+  setWindowTranslucency?: (enabled: boolean) => Promise<boolean>;
+  runWindowControl?: (
+    action: DesktopWindowControl,
+    threadPopoutName?: string,
+  ) => Promise<boolean | null>;
   getWindowFullscreenState: () => boolean;
   /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (

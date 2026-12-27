@@ -4244,6 +4244,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const content = (
     <div
+      data-window-content={embedded ? undefined : ""}
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
@@ -4362,6 +4363,7 @@ export default function ChatView(props: ChatViewProps) {
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
             <div
+              data-window-content={embedded ? undefined : ""}
               {...conversationArea}
               onPointerDownCapture={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;

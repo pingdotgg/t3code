@@ -37,6 +37,7 @@ import {
 import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { registerOpenFavoriteEditorCommand } from "./chat/OpenInPickerShortcut";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
+import { DesktopWindowControls } from "./desktop/DesktopWindowControls";
 import { QuitHoldOverlay } from "./QuitHoldOverlay";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -154,6 +155,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   if (gone) return null;
   return createPortal(
     <div
+      data-window-popout=""
       className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
       data-panel-animations={panelAnimations.active ? "true" : "false"}
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
@@ -162,6 +164,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
       <title>{broadcasting ? APP_DISPLAY_NAME : shell?.title}</title>
       <RouterContextProvider router={popoutRouter}>
         <OwnerWindowContext value={popout.window}>
+          <DesktopWindowControls popout={popout.name} />
           <PortalContainerContext value={popout.popups}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>

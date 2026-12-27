@@ -105,6 +105,7 @@ function layerDesktopWindow(
     revealThreadPopout: () => Effect.void,
     threadPopout: () => Effect.succeedNone,
     runMainContentsCommand: () => Effect.void,
+    windowChrome: Effect.succeed({ buttonLayout: null, translucent: null }),
     syncAppearance: Effect.void,
   });
 }

@@ -40,6 +40,7 @@ export interface DesktopSettings {
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
+  readonly translucentWindow: boolean;
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
@@ -82,6 +83,7 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
   mainWindowMaximized: false,
+  translucentWindow: false,
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
@@ -110,6 +112,7 @@ const DesktopSettingsDocument = Schema.Struct({
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
+  translucentWindow: optionalReadableKey(Schema.Boolean),
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
@@ -169,6 +172,9 @@ export class DesktopAppSettings extends Context.Service<
       frontend: CustomFrontend | null,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setLocalEnvironmentEnabled: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setWindowTranslucency: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setMainWindowBounds: (
@@ -246,6 +252,7 @@ function normalizeDesktopSettingsDocument(
     localEnvironmentEnabled: parsed.localEnvironmentEnabled !== false,
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
+    translucentWindow: parsed.translucentWindow === true,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
     serverExposureMode:
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
@@ -278,6 +285,7 @@ function toDesktopSettingsDocument(
   if (settings.mainWindowBounds !== null) {
     document.mainWindowBounds = settings.mainWindowBounds;
   }
+  if (settings.translucentWindow) document.translucentWindow = true;
   if (settings.mainWindowMaximized) {
     document.mainWindowMaximized = true;
   }
@@ -321,6 +329,12 @@ function setServerExposureMode(
         ...settings,
         serverExposureMode: requestedMode,
       };
+}
+
+function setWindowTranslucency(settings: DesktopSettings, enabled: boolean): DesktopSettings {
+  return settings.translucentWindow === enabled
+    ? settings
+    : { ...settings, translucentWindow: enabled };
 }
 
 function setMainWindowBounds(
@@ -622,6 +636,9 @@ export const make = Effect.gen(function* () {
       yield* SynchronizedRef.set(settingsRef, { settings, windowsForLaunch: false });
       return settings;
     }).pipe(Effect.withSpan("desktop.settings.load")),
+    setWindowTranslucency: Effect.fn("desktop.settings.setWindowTranslucency")((enabled) =>
+      persist((settings) => setWindowTranslucency(settings, enabled)),
+    ),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
       function* (bounds, isMaximized) {
         yield* Effect.annotateCurrentSpan({
@@ -736,6 +753,9 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
                 ? { settings: state.settings, windowsForLaunch: false }
                 : state,
             ] as const,
+        ),
+        setWindowTranslucency: Effect.fn("DesktopAppSettings.setWindowTranslucency")((enabled) =>
+          update((settings) => setWindowTranslucency(settings, enabled)),
         ),
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {

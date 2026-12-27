@@ -238,6 +238,7 @@ function layerPool(
           threadPopout: () => Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
+          windowChrome: Effect.succeed({ buttonLayout: null, translucent: null }),
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),

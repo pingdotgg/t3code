@@ -400,6 +400,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("colors borders interface")],
   },
   {
+    id: "translucent-window",
+    title: msg("Translucent window"),
+    to: "/settings/appearance",
+    desktopOnly: true,
+    searchTerms: [msg("blur vibrancy transparency compositor Hyprland")],
+  },
+  {
     // Prefixed because the slider control already owns the `glass-opacity` id.
     id: "setting-glass-opacity",
     title: msg("Glass opacity"),
@@ -2064,6 +2071,8 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (item.id !== "translucent-window" ||
+        window.desktopBridge?.getWindowChrome?.().translucent != null) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.nonMacOnly || !isMacPlatform(platform)) &&
