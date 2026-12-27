@@ -74,7 +74,11 @@ import soundWire from "../../provider/testFixtures/codexSoundWire.json" with { t
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
-import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  CODEX_DRIVER_KIND,
+  type CodexShellProxyBypass,
+} from "./CodexAdapterSupport.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -706,6 +710,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly scenario?: string;
     readonly client?: FakeCodexClientOptions;
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
+    readonly shellProxyBypass?: CodexShellProxyBypass;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
@@ -735,11 +740,15 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     environment: {},
     clientFactory: {
       open: () =>
-        Effect.succeed(
-          options.windowsShellThreads === undefined
-            ? fake.client
-            : { ...fake.client, windowsShellThreads: options.windowsShellThreads },
-        ),
+        Effect.succeed({
+          ...fake.client,
+          ...(options.windowsShellThreads === undefined
+            ? {}
+            : { windowsShellThreads: options.windowsShellThreads }),
+          ...(options.shellProxyBypass === undefined
+            ? {}
+            : { shellProxyBypass: options.shellProxyBypass }),
+        }),
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
@@ -1933,6 +1942,67 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         const methods = controller.requests().map((request) => request.method);
         assert.isBelow(methods.indexOf("thread/inject_items"), methods.indexOf("turn/start"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const loopback = "127.0.0.1,localhost,::1";
+  it.each<{
+    name: string;
+    platform: NodeJS.Platform;
+    environment: NodeJS.ProcessEnv;
+    added: NodeJS.ProcessEnv;
+    restored?: CodexShellProxyBypass;
+  }>([
+    {
+      name: "a macOS system proxy",
+      platform: "darwin",
+      environment: {},
+      added: { NO_PROXY: loopback },
+      restored: { name: "NO_PROXY", value: "" },
+    },
+    {
+      name: "a proxy variable with a lowercase list",
+      platform: "linux",
+      environment: { https_proxy: "http://proxy:8080", no_proxy: "internal, LOCALHOST" },
+      added: { no_proxy: "internal, LOCALHOST,127.0.0.1,::1" },
+    },
+    {
+      name: "a wildcard, which does not cover IP addresses",
+      platform: "linux",
+      environment: { HTTP_PROXY: "http://proxy:8080", NO_PROXY: "*" },
+      added: { NO_PROXY: `*,${loopback}` },
+      restored: { name: "NO_PROXY", value: "*" },
+    },
+    { name: "no proxy on Linux", platform: "linux", environment: {}, added: {} },
+    {
+      name: "the Windows registry's exceptions",
+      platform: "win32",
+      environment: { HTTP_PROXY: "http://proxy:8080" },
+      added: {},
+    },
+  ])("keeps local MCP requests out of the proxy: $name", (row) => {
+    const launch = CodexAdapter.codexLoopbackProxyBypass(row.environment, row.platform);
+    assert.deepEqual(launch.environment, { ...row.environment, ...row.added });
+    assert.deepEqual(launch.shellProxyBypass, row.restored);
+  });
+
+  it.effect.each([
+    { policy: { inherit: "all" }, expected: "" },
+    { policy: { set: { NO_PROXY: "internal" } }, expected: undefined },
+  ])("restores the shells' proxy bypass unless the config sets it: $policy", (row) =>
+    Effect.gen(function* () {
+      const { controller } = yield* openCodexHarness({
+        shellProxyBypass: { name: "NO_PROXY", value: "" },
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({ config: { shell_environment_policy: row.policy }, origins: {} })
+              : fallback(),
+        },
+      });
+      const params = controller.requests().find(({ method }) => method === "thread/start")
+        ?.params as { readonly config: Record<string, unknown> };
+      assert.equal(params.config["shell_environment_policy.set.NO_PROXY"], row.expected);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>

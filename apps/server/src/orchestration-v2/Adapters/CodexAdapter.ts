@@ -132,7 +132,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { parse as parseToml } from "smol-toml";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -240,6 +239,7 @@ import {
   CodexProviderCapabilities,
   type CodexAppServerClientFactoryShape,
   type CodexAppServerClientOpenInput,
+  type CodexShellProxyBypass,
   enabledSkillNames,
 } from "./CodexAdapterSupport.ts";
 
@@ -1920,6 +1920,8 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  /** Restored in the thread's shells, unless the config was not read or decides it itself. */
+  readonly shellProxyBypass?: CodexShellProxyBypass | undefined;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
@@ -1929,14 +1931,26 @@ const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
 };
 
 /** Names of the MCP servers in a `config/read` config. */
-function codexMcpServerNames(config: {
-  readonly mcp_servers?: unknown;
-  readonly model_auto_compact_token_limit?: number | null;
-}): CodexMcpServerNames {
+function codexMcpServerNames(
+  config: {
+    readonly mcp_servers?: unknown;
+    readonly model_auto_compact_token_limit?: number | null;
+    readonly shell_environment_policy?: unknown;
+  },
+  launchBypass: CodexShellProxyBypass | undefined,
+): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
+  const shellPolicy = config.shell_environment_policy;
+  const shellInherit = readCodexProtocolPath(shellPolicy, "inherit") ?? "all";
+  const shellProxyBypass =
+    launchBypass !== undefined &&
+    shellInherit === "all" &&
+    readCodexProtocolPath(shellPolicy, "set", launchBypass.name) == null
+      ? launchBypass
+      : undefined;
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, shellProxyBypass };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -1956,6 +1970,7 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    shellProxyBypass,
   };
 }
 
@@ -1975,6 +1990,7 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession, threadId } = input;
+  const shellProxyBypass = input.mcpServerNames?.shellProxyBypass;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -2021,6 +2037,9 @@ function codexThreadRuntimeParams(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
+      ...(shellProxyBypass === undefined
+        ? {}
+        : { [`shell_environment_policy.set.${shellProxyBypass.name}`]: shellProxyBypass.value }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(threadId === null
         ? {}
@@ -2434,58 +2453,40 @@ const watchCodexProgram = Effect.fn("CodexAdapter.watchCodexProgram")(function* 
   );
 });
 
-// Codex sends the built-in MCP requests from the app-server. Its HTTP client
-// can use the macOS system proxy without honoring the system's exceptions.
-const codexMcpLaunch = Effect.fnUntraced(function* (
-  env: NodeJS.ProcessEnv,
-  args: ReadonlyArray<string>,
-) {
-  const platform = yield* HostProcess.Platform;
-  const name = env.NO_PROXY === undefined && env.no_proxy !== undefined ? "no_proxy" : "NO_PROXY";
-  const bypass = env[name] ?? "";
-  const proxy = [
-    "HTTP_PROXY",
-    "http_proxy",
-    "HTTPS_PROXY",
-    "https_proxy",
-    "ALL_PROXY",
-    "all_proxy",
-  ].some((key) => env[key]?.trim());
-  // With no explicit list on Windows, Codex reads the registry's exceptions.
-  if (platform === "win32" ? !bypass.trim() : !proxy && platform !== "darwin") return { env, args };
-
-  const hosts = new Set(
-    bypass
-      .toLowerCase()
-      .split(",")
-      .map((host) => host.trim()),
+/**
+ * Codex's HTTP client sends requests to T3's local MCP server through a proxy, the macOS system
+ * proxy included, unless the bypass list names the loopback hosts. `"*"` does not cover IP addresses.
+ */
+export function codexLoopbackProxyBypass(
+  environment: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly shellProxyBypass?: CodexShellProxyBypass;
+} {
+  const name =
+    environment.NO_PROXY === undefined && environment.no_proxy !== undefined
+      ? "no_proxy"
+      : "NO_PROXY";
+  const bypass = environment[name]?.trim() ?? "";
+  const proxied = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].some(
+    (key) => environment[key]?.trim() || environment[key.toLowerCase()]?.trim(),
   );
-  const missing = ["127.0.0.1", "localhost", "::1"].filter((host) => !hosts.has(host));
-  if (missing.length === 0) return { env, args };
-  const updated = { ...env, [name]: [bypass, ...missing].filter(Boolean).join(",") };
-  // A lone nonempty *_proxy makes Python skip macOS system proxy discovery.
-  // And while Codex needs explicit hosts even with "*", some shell tools
-  // recognize that wildcard only when it is the entire value.
-  const restoreWildcard = bypass.trim() === "*";
-  if (!restoreWildcard && (platform !== "darwin" || proxy || bypass.trim()))
-    return { env: updated, args };
-
-  // Restore only the spelling we changed, keeping explicit shell settings.
-  const home = env.CODEX_HOME || `${yield* HostProcess.HomeDirectory}/.codex`;
-  const config = yield* (yield* FileSystem.FileSystem)
-    .readFileString(`${home}/config.toml`)
-    .pipe(Effect.orElseSucceed(() => ""));
-  const parsed = Option.liftThrowable(parseToml)(config);
-  if (
-    Option.isNone(parsed) ||
-    readCodexProtocolPath(parsed.value, "shell_environment_policy", "set", name) !== undefined
-  )
-    return { env: updated, args };
-
-  // Keep explicit launch arguments last so they still win.
-  const restore = `shell_environment_policy.set.${name}="${restoreWildcard ? "*" : ""}"`;
-  return { env: updated, args: ["app-server", "-c", restore, ...args.slice(1)] };
-});
+  // An explicit list on Windows would replace the exceptions Codex reads from the registry.
+  if (platform === "win32" ? bypass === "" : !proxied && platform !== "darwin")
+    return { environment };
+  const hosts = bypass.split(",").map((host) => host.trim().toLowerCase());
+  const missing = ["127.0.0.1", "localhost", "::1"].filter((host) => !hosts.includes(host));
+  if (missing.length === 0) return { environment };
+  return {
+    environment: { ...environment, [name]: [bypass, ...missing].filter(Boolean).join(",") },
+    // Shell tools read "*" only when it stands alone, and on macOS a lone bypass list stops
+    // Python from looking up the system proxy.
+    ...(bypass === "*" || (platform === "darwin" && !proxied && bypass === "")
+      ? { shellProxyBypass: { name, value: bypass } }
+      : {}),
+  };
+}
 
 export const openCodexAppServerClient: (
   input: CodexAppServerClientOpenInput,
@@ -2515,9 +2516,11 @@ export const openCodexAppServerClient: (
     cwd: yield* HostProcess.WorkingDirectory,
     environment,
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+  const bypass = codexLoopbackProxyBypass(environment, yield* HostProcess.Platform);
   const { command, unit } = yield* makeCodexAppServerSpawnCommand({
     command: binaryPath,
-    ...(yield* codexMcpLaunch(environment, args)),
+    args,
+    env: bypass.environment,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
   // Finalizers run in reverse order: reap detached work after terminating the app-server.
@@ -2555,6 +2558,7 @@ export const openCodexAppServerClient: (
   const client = {
     ...(yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context))),
     watchProgram: watchCodexProgram(handle.pid, fileSystem, spawner),
+    ...(bypass.shellProxyBypass === undefined ? {} : { shellProxyBypass: bypass.shellProxyBypass }),
   };
   const jobPids = agentScope.windowsJobPids;
   if (unit === undefined || jobPids === undefined) return client;
@@ -2945,7 +2949,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config)),
+            Effect.map((response) => codexMcpServerNames(response.config, client.shellProxyBypass)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -9615,7 +9619,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 withAppServerDeadline("config/read"),
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
-            const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
+            const mcpServerNames =
+              config === undefined
+                ? undefined
+                : codexMcpServerNames(config, client.shellProxyBypass);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
             // Reloading without the server list would lose the user's disabled MCP overrides.
