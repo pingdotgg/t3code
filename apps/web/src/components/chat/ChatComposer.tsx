@@ -5261,7 +5261,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-transition-actions="true"
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled || speechInput.sendPending}
-                    aria-label={collapsedComposerPrimaryActionLabel}
+                    aria-label={
+                      speechInput.sendPending
+                        ? gt`Sending when ready`
+                        : collapsedComposerPrimaryActionLabel
+                    }
                     aria-busy={composerSendHeld || isSendBusy || undefined}
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={(event) => {

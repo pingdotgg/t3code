@@ -788,6 +788,7 @@ export const Composer = memo(function Composer(props: {
   };
 
   const pendingEditorSync = useRef(false);
+  const [holdsTranscript, setHoldsTranscript] = useState(false);
   const showDraft = (text: string, selectionStart = text.length, selectionEnd = selectionStart) => {
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
@@ -797,6 +798,7 @@ export const Composer = memo(function Composer(props: {
     // A send that clears the draft would only flash its transcript; a hand-off keeps it on screen.
     pendingEditorSync.current =
       hasQueuedDictationSend(composerKey) && text !== "" && props.onSend === undefined;
+    setHoldsTranscript(pendingEditorSync.current);
     if (!pendingEditorSync.current) {
       editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
     }
@@ -1064,11 +1066,11 @@ export const Composer = memo(function Composer(props: {
   });
   // A successful send clears the draft. Only a cancelled or blocked send needs to show it.
   useLayoutEffect(() => {
-    if (!pendingEditorSync.current || dictation.sendQueued || sendInFlight) return;
+    if (!holdsTranscript || dictation.sendQueued || sendInFlight) return;
     const range = selection.current;
     latestReplaceDraft.current(draftRef.current, range?.start, range?.end);
-  }, [dictation.sendQueued, sendInFlight, pendingEditorSync, selection]);
-  const editable = canEdit && !dictation.sendQueued && !savingPaste;
+  }, [holdsTranscript, dictation.sendQueued, sendInFlight, selection]);
+  const editable = canEdit && !dictation.sendQueued && !holdsTranscript && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
