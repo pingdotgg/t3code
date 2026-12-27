@@ -125,7 +125,7 @@ export function SidebarUpdateCapsule({
     <Popover>
       <div
         className={cn(
-          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-full",
+          "relative ml-auto flex h-7 w-7 shrink-0 items-center justify-end rounded-(--control-radius) bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-full",
           view.tone === "slow" && "ring-1 ring-warning/40 ring-inset",
           view.tone === "failed" && "ring-1 ring-destructive/40 ring-inset",
         )}
@@ -137,7 +137,7 @@ export function SidebarUpdateCapsule({
               aria-label={
                 view.slow ? `${view.label} ${view.slow.status} ${view.slow.elapsed}` : view.label
               }
-              className="absolute inset-0 cursor-pointer rounded-full outline-hidden ring-ring hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset"
+              className="absolute inset-0 cursor-pointer rounded-[inherit] outline-hidden ring-ring hover:bg-sidebar-row-hover default-light:hover:bg-sidebar-border focus-visible:ring-2 focus-visible:ring-inset"
             />
           }
         />
@@ -174,16 +174,16 @@ export function SidebarUpdateCapsule({
         ) : null}
         <span
           className={cn(
-            "pointer-events-none relative grid size-8 shrink-0 place-items-center",
+            "pointer-events-none relative grid size-7 shrink-0 place-items-center",
             view.action !== null && "@min-[5rem]/sidebar-update:hidden",
             restartSeconds !== null &&
-              "rounded-full text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
+              "rounded-[inherit] text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
           )}
         >
           {compactCountdown ?? icon}
         </span>
       </div>
-      <PopoverPopup side="top" align="end" padding="compact" width="sm">
+      <PopoverPopup side="top" align="end" variant="menu" padding="compact" width="sm">
         <div className="flex flex-col gap-1 text-xs">
           {run.localVersion !== null ? (
             <div className="flex items-center justify-between gap-3">

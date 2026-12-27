@@ -34,7 +34,7 @@ export function NotificationSettings() {
             await setMode(value);
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>
+          <SelectTrigger size="sm" aria-label={gt`Thread notifications`}>
             <SelectValue>{m(NOTIFICATION_MODE_LABELS[mode])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>

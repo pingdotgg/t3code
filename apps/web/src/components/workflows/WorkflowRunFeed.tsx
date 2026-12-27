@@ -322,7 +322,7 @@ export function WorkflowRunFeed({
     setBusy(true);
     const confirmed = await (requestConfirmDialog(
       gt`Cancel ${{ title: run.title }}? Its agents stop and the run cannot be resumed.`,
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: gt`Cancel run` },
     ) ?? Promise.resolve(false));
     if (!confirmed) return setBusy(false);
     const result = await cancel(target);

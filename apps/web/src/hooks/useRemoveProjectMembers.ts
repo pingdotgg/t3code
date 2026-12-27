@@ -60,7 +60,10 @@ export function useRemoveProjectMembers() {
         resolveMessage,
       );
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      api.dialogs.confirm(confirmationMessage, {
+        variant: "destructive",
+        confirmLabel: gt`Remove`,
+      }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return false;
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return false;

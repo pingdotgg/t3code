@@ -1002,8 +1002,10 @@ function ScheduledTaskRow({
     if (action === "delete") {
       const message = `${gt`Delete "${{ title: task.title }}"?`}\n${gt`This cannot be undone.`}`;
       const confirmed =
-        (await requestConfirmDialog(message, { variant: "destructive" })) ??
-        window.confirm(message);
+        (await requestConfirmDialog(message, {
+          variant: "destructive",
+          confirmLabel: gt`Delete`,
+        })) ?? window.confirm(message);
       if (!confirmed) return;
     }
     setBusy(true);
@@ -1412,9 +1414,7 @@ function WebhookEndpointField({
     const confirmed =
       (await requestConfirmDialog(
         `${gt`Rotate this webhook URL?`}\n${gt`The current URL stops working.`}`,
-        {
-          variant: "destructive",
-        },
+        { variant: "destructive", confirmLabel: gt`Rotate` },
       )) ?? window.confirm(gt`Rotate this webhook URL? The current URL stops working.`);
     if (!confirmed) return;
     setRotating(true);

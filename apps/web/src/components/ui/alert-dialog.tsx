@@ -71,7 +71,7 @@ function AlertDialogPopup({
       <AlertDialogPrimitive.Popup
         className={cn(
           DIALOG_POPUP_CLASS,
-          "row-start-2 max-h-full max-w-lg text-popover-foreground",
+          "row-start-2 max-h-full max-w-100 text-popover-foreground shadow-dropdown dark:shadow-dropdown-dark",
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
@@ -98,7 +98,7 @@ function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">)
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-col gap-2 p-6 text-center max-sm:pb-4 sm:text-left",
+        "flex min-h-0 flex-col gap-1 p-6 text-center max-sm:pb-4 sm:text-left",
         className,
       )}
       data-slot="alert-dialog-header"
@@ -107,19 +107,11 @@ function AlertDialogHeader({ className, ...props }: React.ComponentProps<"div">)
   );
 }
 
-function AlertDialogFooter({
-  className,
-  variant = "default",
-  ...props
-}: React.ComponentProps<"div"> & {
-  variant?: "default" | "bare";
-}) {
+function AlertDialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "flex flex-col-reverse gap-2 px-6 sm:flex-row sm:flex-wrap sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
-        variant === "default" && "border-t bg-muted/72 py-4",
-        variant === "bare" && "pb-6",
+        "flex flex-col-reverse gap-2 px-6 pb-6 sm:flex-row sm:flex-wrap sm:justify-end",
         className,
       )}
       data-slot="alert-dialog-footer"
@@ -131,7 +123,7 @@ function AlertDialogFooter({
 function AlertDialogTitle({ className, ...props }: AlertDialogPrimitive.Title.Props) {
   return (
     <AlertDialogPrimitive.Title
-      className={cn("wrap-anywhere shrink-0 font-semibold text-xl leading-snug", className)}
+      className={cn("wrap-anywhere shrink-0 font-semibold text-base leading-snug", className)}
       data-slot="alert-dialog-title"
       {...props}
     />

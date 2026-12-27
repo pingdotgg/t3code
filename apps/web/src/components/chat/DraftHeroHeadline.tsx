@@ -445,6 +445,7 @@ function DraftHeroProjectPicker({
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput
+          fullWidthDivider
           aria-label={gt`Search projects`}
           placeholder={gt`Search projects...`}
           value={pickerQuery}
@@ -474,6 +475,7 @@ function DraftHeroProjectPicker({
             const entry = projectEntryByKey.get(key);
             return (
               <ComboboxItem
+                variant="workspace"
                 key={key}
                 index={index}
                 aria-posinset={index + 1}

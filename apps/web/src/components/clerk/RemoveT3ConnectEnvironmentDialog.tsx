@@ -89,10 +89,10 @@ export function RemoveT3ConnectEnvironmentDialog({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
-            <Button variant="destructive" onClick={onConfirm}>
+            <Button variant="destructive-soft" onClick={onConfirm}>
               <T>Remove from this device</T>
             </Button>
           </AlertDialogFooter>

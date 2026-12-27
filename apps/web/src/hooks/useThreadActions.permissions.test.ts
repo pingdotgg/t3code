@@ -401,7 +401,7 @@ describe("thread action permissions", () => {
     await useThreadActions().confirmAndDeleteThread(target, "Archived release notes");
     expect(state.confirm).toHaveBeenCalledWith(
       expect.stringContaining('Delete thread "Archived release notes"?'),
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: "Delete" },
     );
     expect(state.requests).toEqual([]);
   });
@@ -576,7 +576,7 @@ describe("thread action permissions", () => {
     expect(state.confirm).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining("Delete the worktree too?"),
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: "Delete worktree" },
     );
     expect(state.requests.map((request) => request.action)).toEqual([
       "delete",

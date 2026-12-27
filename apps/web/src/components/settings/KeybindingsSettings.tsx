@@ -75,6 +75,7 @@ import {
 } from "../ui/combobox";
 import {
   SelectButton,
+  SettingsSelectContext,
   Select,
   SelectContent,
   SelectItem,
@@ -993,13 +994,15 @@ function WhenClauseControl({
         <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={6}>
-        <WhenExpressionBuilder
-          key={openCount}
-          value={value}
-          variables={variables}
-          onChange={onChange}
-          onValidityChange={onValidityChange}
-        />
+        <SettingsSelectContext value={true}>
+          <WhenExpressionBuilder
+            key={openCount}
+            value={value}
+            variables={variables}
+            onChange={onChange}
+            onValidityChange={onValidityChange}
+          />
+        </SettingsSelectContext>
       </PopoverContent>
     </Popover>
   );
@@ -1289,6 +1292,7 @@ function NewKeybindingCommandSelect({
       </ComboboxTrigger>
       <ComboboxPopup aria-label={gt`Command`} className="w-96">
         <ComboboxSearchInput
+          fullWidthDivider
           autoFocus
           placeholder={gt({ context: "search field placeholder" })`Search`}
           aria-label={gt({ context: "search field placeholder" })`Search`}
@@ -1298,7 +1302,7 @@ function NewKeybindingCommandSelect({
           {(command: KeybindingCommandOption) => {
             const shortcuts = shortcutsByCommand.get(command);
             return (
-              <ComboboxItem key={command} value={command}>
+              <ComboboxItem variant="workspace" key={command} value={command}>
                 <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
                   <span>{commandLabel(command, m)}</span>
                   {shortcuts && (
@@ -1430,7 +1434,7 @@ function NewKeybindingSettingsRow(props: NewKeybindingProps) {
             draft={draft}
             commandOptions={commandOptions}
             allRows={allRows}
-            className="w-56"
+            className="max-w-56"
           />
           <KeybindingConflictWarning labels={draft.conflictLabels} />
           <NewKeybindingKeyInput draft={draft} className="w-44" />

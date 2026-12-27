@@ -36,7 +36,7 @@ import * as Schema from "effect/Schema";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   inEnvironmentSpeechRuntime,
@@ -51,6 +51,15 @@ import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { Button } from "../ui/button";
 import { CatalogCombobox } from "./CatalogCombobox";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import {
   Dialog,
   DialogDescription,
@@ -342,86 +351,49 @@ export function CloudVoiceConfiguration({
       <DialogPopup className="max-w-md" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>
-            {remove
-              ? gt`Remove the ${{ company }} key?`
-              : active
-                ? gt`Manage ${{ company }} key`
-                : gt`Use ${{ name }} for dictation?`}
+            {active ? gt`Manage ${{ company }} key` : gt`Use ${{ name }} for dictation?`}
           </DialogTitle>
           <DialogDescription>
-            {remove
-              ? gt`Everyone using ${{ name }} for dictation on ${{ environment: environment.label }} will lose access.`
-              : active && !routed
-                ? gt`Anyone with dictation access to ${{ environment: environment.label }} can use this API key.`
-                : cloudSpeechDisclosure(provider, environment.label, messages)}
+            {active && !routed
+              ? gt`Anyone with dictation access to ${{ environment: environment.label }} can use this API key.`
+              : cloudSpeechDisclosure(provider, environment.label, messages)}
           </DialogDescription>
         </DialogHeader>
-        {!remove && (
-          <DialogPanel>
-            {!connected ? (
-              <p>
-                <T>
-                  Connect to <Var>{environment.label}</Var> with dictation access to continue.
-                </T>
-              </p>
-            ) : AsyncResult.isFailure(presence) && saved === undefined ? (
-              <Button size="sm" variant="outline" onClick={refresh}>
-                <T>Retry loading API key</T>
-              </Button>
-            ) : routed &&
-              AsyncResult.isSuccess(presence) &&
-              presence.value &&
-              saved === undefined ? (
-              <p>
-                <T>
-                  Update <Var>{environment.label}</Var> to use OpenRouter dictation.
-                </T>
-              </p>
-            ) : saved === undefined ? (
-              <p role="status">
-                <T>Checking for an API key…</T>
-              </p>
-            ) : routed ? (
-              <div className="grid gap-2">
-                {/* Sign-in has its own code form, which must not nest in the key form. */}
-                {editingKey && (
-                  <OpenRouterSignIn
-                    prepared={prepared}
-                    disabled={busy}
-                    onSignedIn={() => {
-                      refresh();
-                      if (!active) enable();
-                      close();
-                    }}
-                  />
-                )}
-                <form
-                  id={formId}
-                  className="grid gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    submit();
+        <DialogPanel>
+          {!connected ? (
+            <p>
+              <T>
+                Connect to <Var>{environment.label}</Var> with dictation access to continue.
+              </T>
+            </p>
+          ) : AsyncResult.isFailure(presence) && saved === undefined ? (
+            <Button size="sm" variant="outline" onClick={refresh}>
+              <T>Retry loading API key</T>
+            </Button>
+          ) : routed && AsyncResult.isSuccess(presence) && presence.value && saved === undefined ? (
+            <p>
+              <T>
+                Update <Var>{environment.label}</Var> to use OpenRouter dictation.
+              </T>
+            </p>
+          ) : saved === undefined ? (
+            <p role="status">
+              <T>Checking for an API key…</T>
+            </p>
+          ) : routed ? (
+            <div className="grid gap-2">
+              {/* Sign-in has its own code form, which must not nest in the key form. */}
+              {editingKey && (
+                <OpenRouterSignIn
+                  prepared={prepared}
+                  disabled={busy}
+                  onSignedIn={() => {
+                    refresh();
+                    if (!active) enable();
+                    close();
                   }}
-                >
-                  {editingKey ? (
-                    keyField
-                  ) : !saved ? (
-                    <p>
-                      <T>
-                        Ask an administrator on <Var>{environment.label}</Var> to add an API key.
-                      </T>
-                    </p>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      <T>
-                        Uses the API key saved on <Var>{environment.label}</Var>. This choice
-                        applies only to this device.
-                      </T>
-                    </p>
-                  )}
-                </form>
-              </div>
-            ) : editingKey ? (
+                />
+              )}
               <form
                 id={formId}
                 className="grid gap-2"
@@ -430,35 +402,64 @@ export function CloudVoiceConfiguration({
                   submit();
                 }}
               >
-                {keyField}
+                {editingKey ? (
+                  keyField
+                ) : !saved ? (
+                  <p>
+                    <T>
+                      Ask an administrator on <Var>{environment.label}</Var> to add an API key.
+                    </T>
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    <T>
+                      Uses the API key saved on <Var>{environment.label}</Var>. This choice applies
+                      only to this device.
+                    </T>
+                  </p>
+                )}
               </form>
-            ) : !saved ? (
-              <p>
-                <T>
-                  Ask an administrator on <Var>{environment.label}</Var> to add an API key.
-                </T>
-              </p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>This choice applies only to this device. Choose Off to stop sharing.</T>
-              </p>
-            )}
-          </DialogPanel>
-        )}
-        {error && (
+            </div>
+          ) : editingKey ? (
+            <form
+              id={formId}
+              className="grid gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}
+            >
+              {keyField}
+            </form>
+          ) : !saved ? (
+            <p>
+              <T>
+                Ask an administrator on <Var>{environment.label}</Var> to add an API key.
+              </T>
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              <T>This choice applies only to this device. Choose Off to stop sharing.</T>
+            </p>
+          )}
+        </DialogPanel>
+        {error && !remove && (
           <p className="px-6 text-sm text-destructive" role="alert">
             {error}
           </p>
         )}
         <DialogFooter>
-          {connected && canManage && saved && (active || routed) && !remove && (
+          {connected && canManage && saved && (active || routed) && (
             <div className="sm:mr-auto">
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 disabled={busy}
-                onClick={() => setRemove(true)}
+                onClick={() => {
+                  setError("");
+                  setRemove(true);
+                }}
               >
                 <T>Remove key…</T>
               </Button>
@@ -468,17 +469,7 @@ export function CloudVoiceConfiguration({
             <T>Cancel</T>
           </Button>
           {connected &&
-            (remove ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={busy}
-                onClick={() => void saveKey(null, false)}
-              >
-                <T>Remove key</T>
-              </Button>
-            ) : routed ? (
+            (routed ? (
               saved !== undefined && (saved || canManage) ? (
                 <Button type="submit" form={formId} size="sm" disabled={busy || !canSubmit}>
                   {active ? gt({ context: "verb" })`Save` : gt`Save and enable`}
@@ -503,7 +494,71 @@ export function CloudVoiceConfiguration({
               </Button>
             ) : null)}
         </DialogFooter>
+        <RemoveSpeechKeyDialog
+          open={remove}
+          onOpenChange={(open) => {
+            setError("");
+            setRemove(open);
+          }}
+          company={company}
+          description={gt`Everyone using ${{ name }} for dictation on ${{ environment: environment.label }} will lose access.`}
+          error={error}
+          busy={busy}
+          disabled={!connected || !canManage}
+          onConfirm={() => void saveKey(null, false)}
+        />
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** Asks before the environment's shared key goes away, over the dialog that manages it. */
+export function RemoveSpeechKeyDialog({
+  open,
+  onOpenChange,
+  company,
+  description,
+  error,
+  busy,
+  disabled,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  company: string;
+  description: ReactNode;
+  error: string;
+  busy: boolean;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next);
+      }}
+    >
+      <AlertDialogPopup>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{gt`Remove the ${{ company }} key?`}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+          {error && (
+            <p className="text-sm text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogClose disabled={busy} render={<Button variant="soft" disabled={busy} />}>
+            <T>Cancel</T>
+          </AlertDialogClose>
+          <Button variant="destructive-soft" disabled={busy || disabled} onClick={onConfirm}>
+            <T>Remove key</T>
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogPopup>
+    </AlertDialog>
   );
 }

@@ -182,7 +182,7 @@ export function BranchRestoreConfirmHost(props: {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button variant="soft" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button
@@ -257,7 +257,7 @@ export function RevertConfirmHost(props: {
         if (!open) closeThreadOverlay(revertConfirmAtom);
       }}
     >
-      <AlertDialogPopup>
+      <AlertDialogPopup className="max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>
             <T>Edit from here?</T>
@@ -278,11 +278,11 @@ export function RevertConfirmHost(props: {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogClose render={<Button variant="outline" />}>
+          <AlertDialogClose render={<Button variant="soft" />}>
             <T>Cancel</T>
           </AlertDialogClose>
           <Button
-            variant="destructive-outline"
+            variant="destructive-soft"
             disabled={fileRestore === null}
             onClick={() => confirm(true)}
           >

@@ -238,11 +238,11 @@ export function ProjectScriptEditorDialog({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button
-              variant="destructive"
+              variant="destructive-soft"
               disabled={!canEditActions}
               onClick={() => {
                 if (!request?.scriptId) return;

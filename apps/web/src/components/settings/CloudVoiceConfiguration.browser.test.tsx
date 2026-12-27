@@ -345,7 +345,7 @@ it("updates the read-aloud missing-key warning after saving and removing a key",
 
         await screen.getByRole("button", { name: "Manage read-aloud key" }).click();
         await dialog.getByRole("button", { name: "Remove key…" }).click();
-        await dialog.getByRole("button", { name: "Remove key" }).click();
+        await page.getByRole("alertdialog").getByRole("button", { name: "Remove key" }).click();
         await expect.element(dialog).not.toBeInTheDocument();
         await expect.element(missingKey).toBeVisible();
       },

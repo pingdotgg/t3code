@@ -261,6 +261,7 @@ it("adds the backend from a pairing link after the user confirms its host", asyn
   );
   expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
     "Add the backend at https://vps.example.com?",
+    { confirmLabel: "Add" },
   );
   expect(state.navigate).not.toHaveBeenCalled();
 });

@@ -408,7 +408,6 @@ function AboutVersionSection() {
             >
               <SelectTrigger
                 size="sm"
-                className="w-full sm:w-40"
                 aria-label={gt`Update track`}
                 disabled={switchChannel !== null || updateRun !== null}
               >
@@ -443,7 +442,7 @@ function AboutVersionSection() {
                 );
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Update track`}>
+              <SelectTrigger size="sm" aria-label={gt`Update track`}>
                 <SelectValue>{HOSTED_APP_CHANNEL_LABEL}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -680,7 +679,7 @@ export function useSettingsRestore(onRestored?: () => void) {
         gt`Restore default settings?`,
         gt`This will reset: ${{ settings: changedSettingLabels.join(", ") }}.`,
       ].join("\n"),
-      { variant: "destructive" },
+      { variant: "destructive", confirmLabel: gt`Restore defaults` },
     );
     if (!confirmed) return;
 
@@ -1006,11 +1005,7 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-auto sm:min-w-44!"
-                aria-label={gt`Project order`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Project order`}>
                 <SelectValue>
                   {m(SIDEBAR_PROJECT_SORT_ORDER_LABELS[settings.sidebarProjectSortOrder])}
                 </SelectValue>
@@ -1184,11 +1179,7 @@ export function GeneralSettingsPanel() {
                   }
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  aria-label={gt`Quit shortcut behavior`}
-                >
+                <SelectTrigger size="sm" aria-label={gt`Quit shortcut behavior`}>
                   <SelectValue>
                     {m(QUIT_CONFIRMATION_MODE_LABELS[settings.confirmQuit])}
                   </SelectValue>
@@ -1261,7 +1252,7 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Language`}>
+              <SelectTrigger size="sm" aria-label={gt`Language`}>
                 <SelectValue>
                   {languageValue === SYSTEM_LANGUAGE
                     ? m(TIMESTAMP_FORMAT_LABELS.locale)
@@ -1305,7 +1296,7 @@ export function GeneralSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Timestamp format`}>
+              <SelectTrigger size="sm" aria-label={gt`Timestamp format`}>
                 <SelectValue>{m(TIMESTAMP_FORMAT_LABELS[settings.timestampFormat])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1397,11 +1388,7 @@ export function ChatSettingsPanel() {
                 if (option) updateSettings({ sendShortcut: option.value });
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0 max-w-full"
-                aria-label={gt`Send shortcut`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Send shortcut`}>
                 <SelectValue>
                   {
                     sendShortcutOptions.find((option) => option.value === settings.sendShortcut)
@@ -1502,11 +1489,7 @@ export function ChatSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0"
-                aria-label={gt`Follow-up behavior`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Follow-up behavior`}>
                 <SelectValue>
                   {settings.followUpBehavior === "queue" ? gt`Queue` : gt`Steer`}
                 </SelectValue>
@@ -1553,11 +1536,7 @@ export function ChatSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0"
-                aria-label={gt`Open subagents and side chats in`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Open subagents and side chats in`}>
                 <SelectValue>
                   {settings.sideThreadOpenTarget === "panel" ? gt`Side panel` : gt`Main view`}
                 </SelectValue>
@@ -1600,11 +1579,7 @@ export function ChatSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0"
-                aria-label={gt`Open file links in`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Open file links in`}>
                 <SelectValue>
                   {settings.fileLinkOpenTarget === "dialog" ? gt`Dialog` : gt`Side panel`}
                 </SelectValue>
@@ -1700,7 +1675,7 @@ function ToolCallVisibilityRow() {
             if (isToolCallVisibility(value)) updateSettings({ toolCallVisibility: value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Tool calls in chat`}>
+          <SelectTrigger size="sm" aria-label={gt`Tool calls in chat`}>
             <SelectValue>
               {messages(TOOL_CALL_VISIBILITY_LABELS[settings.toolCallVisibility])}
             </SelectValue>
@@ -1758,11 +1733,7 @@ function ScreenReaderAnnouncementsRow() {
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-48"
-            aria-label={gt`Screen reader announcements`}
-          >
+          <SelectTrigger size="sm" aria-label={gt`Screen reader announcements`}>
             <SelectValue>
               {messages(SCREEN_READER_ANNOUNCEMENTS_LABELS[settings.screenReaderAnnouncements])}
             </SelectValue>
@@ -1832,40 +1803,38 @@ function DiffColorsSettingsRow() {
         ) : null
       }
       control={
-        <div className="w-full sm:w-auto sm:min-w-40">
-          <Select
-            value={settings.diffColorScheme}
-            onValueChange={(value) => {
-              if (value === "red-green" || value === "blue-orange")
-                updateSettings({ diffColorScheme: value });
-            }}
-          >
-            <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Diff colors`}>
-              <span
-                aria-hidden="true"
-                className={
-                  settings.diffColorScheme === "blue-orange"
-                    ? "flex shrink-0 flex-row-reverse gap-1"
-                    : "flex shrink-0 gap-1"
-                }
-              >
-                <span className="size-2 rounded-full bg-diff-deletion" />
-                <span className="size-2 rounded-full bg-diff-addition" />
-              </span>
-              <SelectValue>
-                {settings.diffColorScheme === "blue-orange" ? gt`Blue & orange` : gt`Red & green`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              <SelectItem value="red-green">
-                <T>Red & green (default)</T>
-              </SelectItem>
-              <SelectItem value="blue-orange">
-                <T>Blue & orange</T>
-              </SelectItem>
-            </SelectPopup>
-          </Select>
-        </div>
+        <Select
+          value={settings.diffColorScheme}
+          onValueChange={(value) => {
+            if (value === "red-green" || value === "blue-orange")
+              updateSettings({ diffColorScheme: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Diff colors`}>
+            <span
+              aria-hidden="true"
+              className={
+                settings.diffColorScheme === "blue-orange"
+                  ? "flex shrink-0 flex-row-reverse gap-1"
+                  : "flex shrink-0 gap-1"
+              }
+            >
+              <span className="size-2 rounded-full bg-diff-deletion" />
+              <span className="size-2 rounded-full bg-diff-addition" />
+            </span>
+            <SelectValue>
+              {settings.diffColorScheme === "blue-orange" ? gt`Blue & orange` : gt`Red & green`}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem value="red-green">
+              <T>Red & green (default)</T>
+            </SelectItem>
+            <SelectItem value="blue-orange">
+              <T>Blue & orange</T>
+            </SelectItem>
+          </SelectPopup>
+        </Select>
       }
     />
   );
@@ -1901,7 +1870,7 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Diff layout`}>
+              <SelectTrigger size="sm" aria-label={gt`Diff layout`}>
                 <SelectValue>{messages(DIFF_LAYOUT_LABELS[settings.diffLayout])}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1964,11 +1933,7 @@ export function DiffsSettingsPanel() {
                 }
               }}
             >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-40"
-                aria-label={gt`Default diff file state`}
-              >
+              <SelectTrigger size="sm" aria-label={gt`Default diff file state`}>
                 <SelectValue>
                   {settings.diffFilesCollapsed ? gt`Collapsed` : gt`Expanded`}
                 </SelectValue>
@@ -2103,7 +2068,7 @@ function ScopedCompactIdleThreadsRow() {
             if (mode) updateSettings({ idleCompaction: mode.value });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Compact idle threads`}>
+          <SelectTrigger size="sm" aria-label={gt`Compact idle threads`}>
             <SelectValue>
               {(value: string | null) =>
                 value === null
@@ -2548,11 +2513,7 @@ export function ThreadsSettingsPanel() {
                   }
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-56"
-                  aria-label={gt`Response streaming`}
-                >
+                <SelectTrigger size="sm" aria-label={gt`Response streaming`}>
                   <SelectValue>
                     {(value: ResponseStreamingMode | null) =>
                       value === null ? gt`Mixed` : messages(RESPONSE_STREAMING_MODE_LABELS[value])
@@ -2626,15 +2587,13 @@ function AgentFeedbackRow() {
             if (mode !== null) updateSettings({ agentFeedback: { mode } });
           }}
         >
-          <div className="w-full sm:w-40">
-            <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
-              <SelectValue>
-                {(mode: AgentFeedbackMode | null) =>
-                  mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
-                }
-              </SelectValue>
-            </SelectTrigger>
-          </div>
+          <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
+            <SelectValue>
+              {(mode: AgentFeedbackMode | null) =>
+                mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
+              }
+            </SelectValue>
+          </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {AGENT_FEEDBACK_MODES.map((mode) => (
               <SelectItem key={mode} hideIndicator value={mode}>

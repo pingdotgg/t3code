@@ -227,7 +227,7 @@ export function useProviderProgramActions(
               void (async () => {
                 const confirmed = await ensureLocalApi().dialogs.confirm(
                   gt`Remove the downloaded Antigravity runtime from ${{ environment: environmentLabel }}? Google sign-in and thread history are kept.`,
-                  { variant: "destructive" },
+                  { variant: "destructive", confirmLabel: gt`Remove` },
                 );
                 if (
                   confirmed &&

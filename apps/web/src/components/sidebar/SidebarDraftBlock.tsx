@@ -6,7 +6,7 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { SquarePenIcon, XIcon } from "lucide-react";
+import { XIcon } from "lucide-react";
 import {
   memo,
   useState,
@@ -32,7 +32,7 @@ import {
   type DraftSessionState,
 } from "../../composerDraftStore";
 import {
-  draftPenClassName,
+  DraftPenIcon,
   draftSurfaceClassName,
   JUMP_HINT_SLOT_CLASS_NAME,
   JumpHintBadge,
@@ -228,9 +228,9 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         aria-current={accessibility.current}
         data-testid="sidebar-draft-row"
         className={cn(
-          "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-(--control-radius) text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           props.isActive
-            ? "bg-sidebar-row-active forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
+            ? "bg-sidebar-row-active default-light:bg-sidebar-border forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
             : draftSurfaceClassName,
           isFileDragOver && "ring-1 ring-inset ring-primary/70",
         )}
@@ -244,7 +244,6 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
           style={{ "--sidebar-card-height": props.cardHeight } as CSSProperties}
         >
           <div className="flex h-5 min-w-0 items-center gap-1.5">
-            <SquarePenIcon aria-hidden className={draftPenClassName} />
             {props.project ? (
               <ProjectFavicon
                 project={props.project}
@@ -260,19 +259,22 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             </span>
             <span
               className={cn(
-                "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end",
+                "group/draft-action ml-auto grid h-5 min-w-5 shrink-0 items-center justify-items-end [&>*]:col-start-1 [&>*]:row-start-1",
                 props.jumpLabel && JUMP_HINT_SLOT_CLASS_NAME,
               )}
             >
+              <span className="pointer-events-none flex group-hover/sidebar-row:opacity-0 group-focus-within/draft-action:opacity-0">
+                <DraftPenIcon />
+              </span>
               <SharedTooltipTrigger
                 render={
                   <button
                     type="button"
                     aria-label={gt`Discard draft`}
                     onClick={handleDiscard}
-                    className="pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
+                    className="pointer-events-none inline-flex size-5 cursor-pointer items-center justify-center rounded-md bg-transparent text-dropdown-icon opacity-0 hover:text-foreground focus:pointer-events-auto focus:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100"
                   >
-                    <XIcon className="size-3" />
+                    <XIcon className="size-3.5" />
                   </button>
                 }
                 label={

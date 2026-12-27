@@ -76,6 +76,15 @@ import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "~/components/ui/alert-dialog";
+import {
   Dialog,
   DialogDescription,
   DialogFooter,
@@ -729,8 +738,8 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
               >
                 <T>Repository</T>
               </label>
-              <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-background focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring">
-                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
+              <div className="flex items-stretch overflow-hidden rounded-md border border-border bg-background focus-within:border-ring">
+                <span className="flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-border bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground">
                   <currentPublishProvider.Icon className="size-3.5 shrink-0" />
                   {publishHost && (
                     <SharedTooltipTrigger
@@ -2182,51 +2191,48 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      <Dialog
+      <AlertDialog
         open={pendingDefaultBranchAction !== null}
         onOpenChange={(open) => {
           if (!open) setPendingDefaultBranchAction(null);
         }}
       >
-        <DialogPopup className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
+        <AlertDialogPopup className="max-w-150">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
               {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
-            </DialogTitle>
-            <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDefaultBranchActionCopy?.description}
+            </AlertDialogDescription>
             {featureBranchUnavailableReason && (
               <p className="text-xs text-muted-foreground">{featureBranchUnavailableReason}</p>
             )}
-          </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
-            <Button
-              className="w-full sm:mr-auto sm:w-auto"
-              variant="outline"
-              size="sm"
-              onClick={() => setPendingDefaultBranchAction(null)}
-            >
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Abort</T>
-            </Button>
+            </AlertDialogClose>
             <Button
-              className="w-full max-w-full sm:w-auto"
-              variant="outline"
-              size="sm-multiline"
+              className="max-w-full"
+              variant="soft"
+              size="multiline"
               onClick={() => continuePendingDefaultBranchAction(false)}
               disabled={!canWriteSourceControl}
             >
               {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
             </Button>
             <Button
-              className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
+              className="max-w-full"
+              size="multiline"
               onClick={() => continuePendingDefaultBranchAction(true)}
               disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
             >
               <T>Check out feature branch & continue</T>
             </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   );
 }

@@ -80,11 +80,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         data-composer-context-control
       >
         {activeWorktreePath ? (
-          <FolderGitIcon className="size-3" />
+          <FolderGitIcon className="size-3.5" />
         ) : effectiveEnvMode === "worktree" ? (
-          <FolderGit2Icon className="size-3" />
+          <FolderGit2Icon className="size-3.5" />
         ) : (
-          <FolderIcon className="size-3" />
+          <FolderIcon className="size-3.5" />
         )}
         <ComposerContextLabel>
           <bdi dir="ltr">
@@ -146,11 +146,11 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
         }
       >
         {effectiveEnvMode === "worktree" ? (
-          <FolderGit2Icon className="size-3" />
+          <FolderGit2Icon className="size-3.5" />
         ) : activeWorktreePath ? (
-          <FolderGitIcon className="size-3" />
+          <FolderGitIcon className="size-3.5" />
         ) : (
-          <FolderIcon className="size-3" />
+          <FolderIcon className="size-3.5" />
         )}
         <ComposerContextLabel>
           <SelectValue />
@@ -159,30 +159,30 @@ export const BranchToolbarEnvModeSelector = memo(function BranchToolbarEnvModeSe
       <SelectPopup
         alignItemWithTrigger={false}
         {...composerFloatingLayerProps}
-        className={showPreviousWorktree ? "w-[min(21rem,calc(100vw-2rem))]" : undefined}
+        className={showPreviousWorktree ? "w-[min(21rem,calc(100vw-2rem))]" : "min-w-44"}
       >
         <SelectGroup>
           <SelectGroupLabel>
             <T>Workspace</T>
           </SelectGroupLabel>
-          <SelectItem value="local">
+          <SelectItem variant="workspace" value="local">
             <span className="inline-flex items-center gap-1.5">
               {activeWorktreePath ? (
-                <FolderGitIcon className="size-3" />
+                <FolderGitIcon className="size-3.5" />
               ) : (
-                <FolderIcon className="size-3" />
+                <FolderIcon className="size-3.5" />
               )}
               {resolveCurrentWorkspaceLabel(activeWorktreePath, m)}
             </span>
           </SelectItem>
-          <SelectItem value="worktree">
+          <SelectItem variant="workspace" value="worktree">
             <span className="inline-flex items-center gap-1.5">
-              <FolderGit2Icon className="size-3" />
+              <FolderGit2Icon className="size-3.5" />
               {resolveEnvModeLabel("worktree", m)}
             </span>
           </SelectItem>
           {showPreviousWorktree && previousWorktreeLabel ? (
-            <SelectItem value={PREVIOUS_WORKTREE_SELECT_VALUE}>
+            <SelectItem variant="workspace" value={PREVIOUS_WORKTREE_SELECT_VALUE}>
               <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
             </SelectItem>
           ) : null}

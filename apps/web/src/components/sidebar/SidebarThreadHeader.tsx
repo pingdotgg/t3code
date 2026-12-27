@@ -64,7 +64,7 @@ export function SidebarThreadHeader({
 
   return (
     <div className="isolate flex items-center gap-1">
-      <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+      <div className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-(--control-radius) px-2 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover not-forced-colors:default-light:hover:bg-input/24 hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover not-forced-colors:default-light:focus-within:bg-input/24 focus-within:text-sidebar-foreground">
         <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
         <SidebarSearchInput
           inputRef={searchInputRef}
@@ -92,7 +92,7 @@ export function SidebarThreadHeader({
           </Button>
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center">
+      <div className="flex shrink-0 items-center gap-1">
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}
@@ -186,7 +186,7 @@ export function SidebarHeaderIconButton({
           type="button"
           aria-label={label}
           {...rest}
-          className={cn("relative size-7 shrink-0 not-pointer-fine:overflow-visible", className)}
+          className={cn("relative shrink-0 not-pointer-fine:overflow-visible", className)}
         />
       }
       label={tooltip}

@@ -330,6 +330,7 @@ export function SidebarProjectScopeMenu({
         render={<TooltipScrollDismissArea holdPositionOnExit />}
       >
         <ComboboxSearchInput
+          fullWidthDivider
           aria-label={gt`Search projects`}
           placeholder={gt`Search projects...`}
           value={menuState.query}
@@ -385,6 +386,7 @@ export function SidebarProjectScopeMenu({
             if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
               return (
                 <ComboboxItem
+                  variant="workspace"
                   key={key}
                   index={index}
                   aria-posinset={index + 1}
@@ -407,6 +409,7 @@ export function SidebarProjectScopeMenu({
               : projectScopeKeys.length === 0;
             return (
               <ComboboxItem
+                variant="workspace"
                 key={key}
                 index={index}
                 aria-posinset={index + 1}

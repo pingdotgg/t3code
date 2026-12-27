@@ -294,10 +294,10 @@ export function AccessRevokeDialog({
             ) : null}
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose disabled={busy} render={<Button variant="outline" disabled={busy} />}>
+            <AlertDialogClose disabled={busy} render={<Button variant="soft" disabled={busy} />}>
               {step.failed ? gt`Close` : gt`Cancel`}
             </AlertDialogClose>
-            <Button variant="destructive" disabled={busy} onClick={() => void confirm()}>
+            <Button variant="destructive-soft" disabled={busy} onClick={() => void confirm()}>
               {busy ? <Spinner size="sm" /> : null}
               {step.confirm}
             </Button>

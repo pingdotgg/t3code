@@ -149,7 +149,7 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
           if (!open && !busy) mute();
         }}
       >
-        <AlertDialogPopup>
+        <AlertDialogPopup className="max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>{title}</AlertDialogTitle>
             <AlertDialogDescription render={<div />}>
@@ -180,7 +180,7 @@ function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
             <Button variant="ghost" disabled={busy} onClick={mute}>
               <T>Not now</T>
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void run(request, "reject")}>
+            <Button variant="soft" disabled={busy} onClick={() => void run(request, "reject")}>
               <T>Reject</T>
             </Button>
             {code ? (

@@ -252,7 +252,7 @@ export function FileSelectionToolbar({
       role="toolbar"
       aria-label={gt`Selection actions`}
       data-file-selection-toolbar=""
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex flex-wrap gap-0.5 dropdown-glass rounded-menu p-1 text-popover-foreground shadow-dropdown dark:shadow-dropdown-dark"
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();

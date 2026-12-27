@@ -266,9 +266,9 @@ export function McpAppFrame(props: {
       };
     };
     // Return inline so approvals stay visible above the app.
-    const ask = async (message: string) => {
+    const ask = async (message: string, confirmLabel: string) => {
       flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
+      const approved = await requestConfirmDialog(message, { confirmLabel });
       if (approved === undefined) {
         throw new McpAppHostRefusal({ message: "T3 could not ask for approval here." });
       }
@@ -310,6 +310,7 @@ export function McpAppFrame(props: {
         if (!info.value.readOnly) {
           const approved = await ask(
             `${m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`)}\n${JSON.stringify(args, null, 2)}`,
+            m(msg("Allow")),
           );
           if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
@@ -356,6 +357,7 @@ export function McpAppFrame(props: {
           throw new McpAppHostRefusal({ message: "Messages are not available here." });
         const approved = await ask(
           `${m(msg`Send this message from ${{ server: app.server }}?`)}\n${text}`,
+          m(msg({ context: "verb, sends the message" })`Send`),
         );
         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         requireCurrentDocument();
@@ -392,7 +394,10 @@ export function McpAppFrame(props: {
       },
       downloadFile: async (files) => {
         const names = files.map((file) => file.name).join(", ");
-        const approved = await ask(m(msg`Save ${{ names }} from ${{ server: app.server }}?`));
+        const approved = await ask(
+          m(msg`Save ${{ names }} from ${{ server: app.server }}?`),
+          m(msg({ context: "verb, saves a downloaded file" })`Save`),
+        );
         if (approved !== true) throw new McpAppHostRefusal({ message: "Declined by the user." });
         for (const file of files) {
           requireCurrentDocument();

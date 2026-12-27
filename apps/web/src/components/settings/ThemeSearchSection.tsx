@@ -538,7 +538,7 @@ export function ThemeSearchSection({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
+            <AlertDialogClose render={<Button variant="soft" />}>
               <T>Cancel</T>
             </AlertDialogClose>
             <Button

@@ -175,11 +175,11 @@ export function RemoveSettingsItemDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="soft" onClick={onClose}>
             <T>Cancel</T>
           </Button>
           <Button
-            variant="destructive"
+            variant="destructive-soft"
             aria-busy={removing}
             disabled={removing}
             onClick={() => void remove()}

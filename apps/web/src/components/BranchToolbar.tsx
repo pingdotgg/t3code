@@ -322,7 +322,7 @@ const RunContextSelector = memo(function RunContextSelector({
         )
       }
     >
-      <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3 shrink-0"} />
+      <WorkspaceIcon className={isPanel ? THREAD_DETAILS_PANEL_ICON_CLASS : "size-3.5 shrink-0"} />
     </SharedTooltipTrigger>
   );
   const environmentIcon = (
@@ -548,16 +548,16 @@ const RunContextSelector = memo(function RunContextSelector({
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   {activeWorktreePath ? (
-                    <FolderGitIcon className="size-3" />
+                    <FolderGitIcon className="size-3.5" />
                   ) : (
-                    <FolderIcon className="size-3" />
+                    <FolderIcon className="size-3.5" />
                   )}
                   <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
                 </span>
               </MenuRadioItem>
               <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <FolderGit2Icon className="size-3" />
+                  <FolderGit2Icon className="size-3.5" />
                   <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
                 </span>
               </MenuRadioItem>

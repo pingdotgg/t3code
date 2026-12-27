@@ -101,43 +101,48 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
             <TriangleAlertIcon className="size-4" />
           </span>
         </SharedTooltipTrigger>
-        <PopoverPopup side="top" align="end" padding="compact" width="md">
-          {only === null ? (
-            <MachinesDetails strained={strained} />
-          ) : (
-            <>
-              <KindExplanations
-                kinds={only.kinds}
-                pressure={only.pressure}
-                machineName={only.label}
-              />
-              <AgentList environmentId={only.environmentId} pressure={only.pressure} />
-            </>
-          )}
+        <PopoverPopup side="top" align="end" variant="menu" padding="none" width="md">
+          <div className="p-3">
+            {only === null ? (
+              <MachinesDetails strained={strained} />
+            ) : (
+              <>
+                <KindExplanations
+                  kinds={only.kinds}
+                  pressure={only.pressure}
+                  machineName={only.label}
+                />
+                <AgentList environmentId={only.environmentId} pressure={only.pressure} />
+              </>
+            )}
+          </div>
           <div
             role="group"
             aria-labelledby={dismissLabelId}
-            className="mt-3 border-t border-border/60 pt-2"
+            className="border-t border-border/60 p-1"
           >
-            <p id={dismissLabelId} className="text-xs text-muted-foreground">
+            <p
+              id={dismissLabelId}
+              className="px-2 py-1.5 text-xs font-medium text-muted-foreground"
+            >
               <T>Dismiss notice</T>
             </p>
-            <div className="-mx-2 mt-1 flex flex-col">
+            <div className="flex flex-col">
               {canHideUntilClear ? (
-                <Button variant="ghost" size="compact" onClick={() => hide("untilClear")}>
+                <Button variant="ghost" size="sm" onClick={() => hide("untilClear")}>
                   <CircleCheckIcon />
                   <span className="me-auto">
                     <T>Until it clears</T>
                   </span>
                 </Button>
               ) : null}
-              <Button variant="ghost" size="compact" onClick={() => hide("hour")}>
+              <Button variant="ghost" size="sm" onClick={() => hide("hour")}>
                 <ClockIcon />
                 <span className="me-auto">
                   <T>For 1 hour</T>
                 </span>
               </Button>
-              <Button variant="ghost" size="compact" onClick={() => hide("tomorrow")}>
+              <Button variant="ghost" size="sm" onClick={() => hide("tomorrow")}>
                 <CalendarClockIcon />
                 <span className="me-auto">
                   <T>Until tomorrow</T>
@@ -160,9 +165,11 @@ function KindExplanations(props: {
   return props.kinds.map((kind, index) => (
     <div key={kind} className={index === 0 ? undefined : "mt-3"}>
       <PopoverTitle>
-        <span className="wrap-anywhere">{m(hostPressureTitle(kind, props.machineName))}</span>
+        <span className="block leading-5 wrap-anywhere">
+          {m(hostPressureTitle(kind, props.machineName))}
+        </span>
       </PopoverTitle>
-      <p className="mt-1 max-w-64 text-2xs text-muted-foreground">
+      <p className="mt-1 text-xs text-pretty text-muted-foreground">
         {m(hostPressureExplanation(kind, props.pressure, formatBytes))}
       </p>
     </div>
@@ -207,7 +214,7 @@ function AgentList(props: {
   const rankedBy = hostPressureRanking(props.pressure);
   if (props.pressure.heaviestAgents.length === 0) return null;
   return (
-    <ul className="mt-2 flex flex-col gap-1">
+    <ul className="mt-3 flex flex-col gap-1.5">
       {props.pressure.heaviestAgents.map((agent, index) => (
         <HostPressureAgentRow
           key={agent.threadId ?? `${agent.agent}:${index}`}
