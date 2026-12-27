@@ -30,7 +30,7 @@ export class DesktopQuitUi extends Context.Service<
   {
     /**
      * Asks what to do about working agents. Zero means their number is not known. Closing the
-     * dialog is a cancel. The quit shortcut requests another quit. `onOpen` runs right before the
+     * dialog or going back to the app is a cancel. The quit shortcut requests another quit. `onOpen` runs right before the
      * dialog shows; when it returns false, the app already exits another way and the answer is
      * "stop".
      */
@@ -157,7 +157,15 @@ export const make = Effect.gen(function* () {
         dialog.webContents.on("preferred-size-changed", (_event, size) => {
           if (!dialog.isDestroyed()) dialog.setContentSize(DIALOG_SIZE.width, size.height);
         });
-        dialog.once("closed", () => answer("cancel"));
+        // Without an owner the dialog would stay hidden behind a window the person goes to, and the
+        // next quit would stop the agents.
+        const onFocus = (_event: Electron.Event, window: Electron.BrowserWindow) => {
+          if (window !== dialog) answer("cancel");
+        };
+        dialog.once("closed", () => {
+          Electron.app.off("browser-window-focus", onFocus);
+          answer("cancel");
+        });
         // Not `ready-to-show`: Linux may never report it for a hidden window, and every other quit
         // request is ignored until the dialog opens.
         dialog.webContents.once("did-finish-load", () => {
@@ -165,6 +173,7 @@ export const make = Effect.gen(function* () {
           if (!onOpen()) return answer("stop");
           // A held quit may have concealed the windows before an agent started.
           for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
+          if (Option.isNone(owner)) Electron.app.on("browser-window-focus", onFocus);
           runFork(electronWindow.reveal(dialog));
         });
         dialog.webContents.once("render-process-gone", () => answer("cancel"));
