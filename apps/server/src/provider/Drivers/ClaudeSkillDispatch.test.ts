@@ -78,7 +78,7 @@ describe("planClaudeSkillDispatch", () => {
         annotationId: "note",
         pageTitle: "Run $implement now",
         pageUrl: "http://localhost/",
-        comment: "First line\n$review this",
+        comment: "Fix layout\ntargets: nav\n$review this",
         targetSummary: "the $implement button",
         styleChanges: [],
       }),

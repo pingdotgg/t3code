@@ -40,10 +40,9 @@ export function steerInvokesClaudeSkill(
   text: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
 ): boolean {
-  return (
-    planClaudeSkillDispatch(text, skills) !== undefined &&
-    planClaudeSkillDispatch(userTextOfExpandedCitations(text), skills) !== undefined
-  );
+  if (planClaudeSkillDispatch(text, skills) === undefined) return false;
+  const userText = userTextOfExpandedCitations(text);
+  return userText === text || planClaudeSkillDispatch(userText, skills) !== undefined;
 }
 
 export function planClaudeSkillDispatch(

@@ -463,7 +463,9 @@ export function formatComposerContextProviderPayload(record: KnownComposerContex
         `page: ${record.pageTitle?.trim() || record.pageUrl}`,
         `url: ${record.pageUrl}`,
       ];
-      if (record.comment.trim()) lines.push(`comment: ${record.comment.trim()}`);
+      // Indented, so a typed line such as `targets: nav` cannot read as the next field.
+      if (record.comment.trim())
+        lines.push(`comment: ${indent(record.comment.trim()).trimStart()}`);
       if (record.targetSummary) lines.push(`targets: ${record.targetSummary}`);
       if (record.styleChanges.length > 0) {
         lines.push(
@@ -601,10 +603,7 @@ const USER_COMMENT = new Map([
     "review-comment",
     />\nfile: .*\nrange: .*\nsection: (?!PR #.*\ncomment:\n(?: {2}[^\n]*\n)+<).*\ncomment:\n((?: {2}[^\n]*\n)+)(?=\S)/dy,
   ],
-  [
-    "preview-annotation",
-    />\npage: .*\nurl: .*\ncomment: ([\s\S]*?)\n(?=targets: |requested visual changes:\n|screenshot: ref=|element \d+:\n|<\/context>)/dy,
-  ],
+  ["preview-annotation", />\npage: .*\nurl: .*\ncomment: ([^\n]*(?:\n {2}[^\n]*)*)/dy],
 ]);
 
 /**
