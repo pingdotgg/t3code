@@ -17,8 +17,9 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { AppRoute } from "../../routes.ts";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { RepositoryIdentity, ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import * as Effect from "effect/Effect";
 import {
   pendingCommentsOf,
@@ -28,7 +29,11 @@ import {
   SavePullRequestCommentDraft,
   SavePullRequestReviewSummary,
 } from "./pullRequestReviewDrafts.ts";
-import { pullRequestCompletionScope, type DetailTab } from "./pullRequestRef.ts";
+import {
+  pullRequestCompletionScope,
+  type DetailTab,
+  type PullRequestRefArgs,
+} from "./pullRequestRef.ts";
 import { PullRequestArtifactsTab } from "./PullRequestArtifactsTab.ts";
 import {
   addSelectionToAgentHandoff,
@@ -52,7 +57,14 @@ import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { ArrowDownUp, CircleCheck, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
+import {
+  ArrowDownUp,
+  CircleCheck,
+  CircleDot,
+  ExternalLink,
+  GitCommitHorizontal,
+  MessageSquare,
+} from "lucide";
 
 import { Button, Empty, LinkButton, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
@@ -89,6 +101,7 @@ import {
 import { OpenExternal } from "./listShared.ts";
 import { linkedTab, revealsTabOnly } from "./pullRequestReveal.ts";
 import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { LiveProjectRepositoryIdentity } from "../../queries/LiveProjectRepositoryIdentity.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
 import { ThreadLinkPickerDialog } from "../issue/ThreadLinkPicker.ts";
@@ -295,6 +308,34 @@ function loadedOf(
   };
 }
 
+/** apps/web's openOnHostLabel. */
+const openOnHostLabel = (provider: SourceControlProviderKind | undefined, m: M) => {
+  const host = sourceControlClients.get(provider);
+  return host === UNKNOWN_SOURCE_CONTROL_CLIENT
+    ? m(msg("Open on host"))
+    : m(msg`Open on ${{ host: host.label }}`);
+};
+
+/** apps/web: a pull request that won't load still opens on the host that serves it. */
+function hostButton(
+  h: Html.H<PullRequestDetailPanelMessage>,
+  m: M,
+  reference: PullRequestRefArgs,
+  identity: RepositoryIdentity | null,
+) {
+  const target = pullRequestReferenceHostTarget(
+    { ...reference, ...(reference.host === "" ? { host: undefined } : {}) },
+    identity,
+  );
+  return (
+    target.url !== null &&
+    LinkButton(h, { variant: "outline", size: "compact", href: target.url }).children(
+      LucideIcon(h, ExternalLink, { size: 14 }).attr("class", "size-3.5"),
+      openOnHostLabel(target.provider, m),
+    )
+  );
+}
+
 const loadError = (queries: DetailResults): string | null =>
   Option.match(AsyncResult.error(queries.detail), {
     onNone: () => null,
@@ -395,6 +436,18 @@ export const PullRequestDetailPanel = Html.component({
     config: {
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.reference.environmentId }),
+      restore: false,
+    },
+    // Only the failed state links to the host without the detail's own URL.
+    identity: {
+      query: LiveProjectRepositoryIdentity,
+      args: ({ props, queries }) =>
+        AsyncResult.isFailure(queries.detail)
+          ? {
+              environmentId: props.reference.environmentId,
+              projectId: props.reference.projectId,
+            }
+          : undefined,
       restore: false,
     },
   },
@@ -1561,6 +1614,12 @@ export const PullRequestDetailPanel = Html.component({
                   size: "compact",
                   onPress: Msg.PressedRetry(),
                 }).children(m(msg("Retry"))),
+                hostButton(
+                  h,
+                  m,
+                  h.props.reference,
+                  AsyncResult.getOrElse(h.queries.identity, () => null),
+                ),
               ],
             });
       }
@@ -1837,13 +1896,7 @@ export const PullRequestDetailPanel = Html.component({
                               reference: h.props.reference,
                               headSha: detail.headSha ?? null,
                               url: artifactsUrl,
-                              openLabel:
-                                sourceControlClients.get(detail.provider) ===
-                                UNKNOWN_SOURCE_CONTROL_CLIENT
-                                  ? m(msg("Open on host"))
-                                  : m(
-                                      msg`Open on ${{ host: sourceControlClients.get(detail.provider).label }}`,
-                                    ),
+                              openLabel: openOnHostLabel(detail.provider, m),
                               theme: h.props.theme,
                               detail: {
                                 provider: detail.provider,
@@ -1910,6 +1963,7 @@ export const PullRequestDetailPanel = Html.component({
   .pipe(
     Component.provide(pullRequestDetailQueries),
     Component.provide(LiveServerConfig.layer),
+    Component.provide(LiveProjectRepositoryIdentity.layer),
     Component.provide(ReloadPullRequest.layer),
     Component.provide(PrefetchPullRequestActivity.layer),
     Component.provide(CheckPullRequestHead.layer),

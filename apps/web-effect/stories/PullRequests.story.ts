@@ -935,3 +935,57 @@ it.effect("the guide's Open in Code reveals the file it names, as apps/web", () 
     ),
   ),
 );
+
+it.effect(
+  "a pull request that won't load still opens on its host, at a Bitbucket Data Center's port and path, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Could not load pull requests")).toExist();
+      yield* play
+        .expect(
+          Locator.attr(
+            "href",
+            "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop/pull-requests/7",
+          ),
+        )
+        .toHaveText("Open on Bitbucket Data Center");
+      // The host holds no #7, so its every read fails.
+      const { primary } = yield* PlayServers;
+      assert.isTrue(
+        primary.misses
+          .splice(0)
+          .every((miss) => miss.endsWith("pull request #7, which the host does not hold")),
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: `/pull-requests?repository=web%2Fshop&number=7&selectedEnvironmentId=${PRIMARY_ENVIRONMENT_ID}&selectedProjectId=proj-1&selectedHost=git.acme.test`,
+            primary: {
+              shell: {
+                projects: [
+                  project({
+                    id: "proj-1",
+                    repositoryIdentity: {
+                      canonicalKey: "git.acme.test/web/shop",
+                      provider: "bitbucket-data-center",
+                      displayName: "WEB/shop",
+                      webUrl: "https://git.acme.test:8443/bitbucket/projects/WEB/repos/shop",
+                      locator: {
+                        source: "git-remote",
+                        remoteName: "origin",
+                        remoteUrl: "ssh://git@ssh.acme.test:7999/web/shop.git",
+                      },
+                    },
+                  }),
+                ],
+              },
+              pullRequests: { hosted: [] },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
