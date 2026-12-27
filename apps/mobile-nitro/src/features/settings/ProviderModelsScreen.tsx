@@ -147,7 +147,7 @@ function ProviderModels(props: {
       }
       return;
     }
-    const { description, lists, locks, saveInstance, write } = provider;
+    const { description, lists, locks, providers, settings, saveInstance, write } = provider;
     appAtomRegistry.set(customModelPageAtom, {
       key: pageKey,
       connected: notice === null,
@@ -158,7 +158,7 @@ function ProviderModels(props: {
       customModels: lists.customModels,
       save: (next) => saveInstance(withCustomModels(description.instance, next)),
       removed: (slug) => {
-        const patch = forgetModelPatch(instanceId, lists, locks, slug);
+        const patch = forgetModelPatch(settings, providers, instanceId, lists, locks, slug);
         if (patch !== null) void write(patch);
       },
     });
