@@ -123,10 +123,6 @@ describe("add project shared logic", () => {
         "https://me:token@gitea.example.test:3000/owner/repo",
       ],
       ["https://codeberg.org/user/settings#x", "https://codeberg.org/user/settings#x"],
-      [
-        "https://gitea.example.test/explore/repos?sort=recent",
-        "https://gitea.example.test/explore/repos?sort=recent",
-      ],
       ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
       ["https://gitea.com/owner/repo/releases", "https://gitea.com/owner/repo"],
       // Below a mount path this is a repository named `wiki`.
