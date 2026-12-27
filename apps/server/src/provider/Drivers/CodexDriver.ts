@@ -575,12 +575,9 @@ export const CodexDriver: ProviderDriver<
         const shared = pathService.join(homeLayout.sharedHomePath, "config.toml");
         const local = pathService.join(accountKey, "config.toml");
         if ((yield* fileSystem.exists(local)) || !(yield* fileSystem.exists(shared))) return;
-        yield* fileSystem.symlink(shared, local).pipe(
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.void,
-          ),
-        );
+        yield* fileSystem
+          .symlink(shared, local)
+          .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void));
       }).pipe(Effect.ignoreCause({ log: true }));
       const changes =
         accountKey === homeLayout.sharedHomePath
