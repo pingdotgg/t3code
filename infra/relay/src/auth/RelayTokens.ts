@@ -46,6 +46,12 @@ const TunnelHandoverClaims = Schema.Struct({
   to: Schema.String,
 });
 
+export interface TunnelHandover {
+  readonly userId: string;
+  readonly from: string;
+  readonly tunnelId: string | null;
+}
+
 const RelayDpopAccessTokenClaims = Schema.Struct({
   iss: Schema.String,
   aud: Schema.String,
@@ -112,11 +118,7 @@ export class RelayTokens extends Context.Service<
     readonly verifyTunnelHandover: (input: {
       readonly token: string;
       readonly to: string;
-    }) => Effect.Effect<{
-      readonly userId: string;
-      readonly from: string;
-      readonly tunnelId: string | null;
-    } | null>;
+    }) => Effect.Effect<TunnelHandover | null>;
     readonly issueDpopAccessToken: (input: {
       readonly userId: string;
       readonly proofKeyThumbprint: string;

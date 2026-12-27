@@ -1147,6 +1147,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
       status: "not_linked",
     },
     {
+      name: "needs no old link command once it is linked",
+      mode: "managed",
+      requested: true,
+      crashed: true,
+      answer: "tunnel_off",
+      status: "tunnel_off",
+    },
+    {
       name: "comes back after a mistaken mark",
       mode: "direct",
       marked: true,
@@ -1181,7 +1189,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     },
   ])("a removed or restarted machine without a tunnel: $name", (test) => {
     const { access = test.mode === "direct" ? CLOUD_ACCESS_WITHOUT_TUNNEL : "true" } = test;
-    const { requests, run } = makeReleaseHarness(
+    const { values, requests, run } = makeReleaseHarness(
       [
         ...linkSecrets,
         ...(access === null ? [] : [[CLOUD_DIRECT_ACCESS, access] as const]),
@@ -1211,6 +1219,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const registration = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
       expect(registration.status).toBe(test.status);
       expect(requests).toHaveLength(test.answer === undefined ? 0 : 1);
+      expect(values.has(CLOUD_CLI_LINK_REQUESTED_SECRET)).toBe(
+        test.requested === true && test.status === "not_linked",
+      );
       expect(yield* link.resumeDirectAccess()).toBe(test.answer !== null);
     }).pipe(run);
   });
@@ -1279,7 +1290,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(run);
   });
 
-  it.effect("reports a recovery relay request only once it contacts the relay", () => {
+  it.effect.each([
+    { name: "a recovered tunnel", tunnel: true },
+    { name: "that the tunnel is off", tunnel: false },
+  ])("keeps a tunnel that replaced the one the relay answers $name for", ({ tunnel }) => {
     const first = {
       providerKind: "cloudflare_tunnel",
       connectorToken: "first-token",
@@ -1307,11 +1321,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
               wsBaseUrl: "wss://environment.example.test/ws",
               providerKind: "cloudflare_tunnel",
             },
-            endpointRuntime: {
-              providerKind: "cloudflare_tunnel",
-              connectorToken: "recovered-token",
-              tunnelId: "recovered-tunnel",
-            },
+            endpointRuntime: tunnel
+              ? {
+                  providerKind: "cloudflare_tunnel",
+                  connectorToken: "recovered-token",
+                  tunnelId: "recovered-tunnel",
+                }
+              : null,
           }),
       },
     );
