@@ -8584,7 +8584,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.heldFailureText === held
                       ? releaseHeldFailureText(context)
                       : Effect.void,
-                  ).pipe(Effect.delay(ACP_HELD_FAILURE_TEXT_GRACE), Effect.forkIn(sessionScope));
+                  ).pipe(
+                    runtimeCallbackPermit.withPermit,
+                    Effect.delay(ACP_HELD_FAILURE_TEXT_GRACE),
+                    Effect.forkIn(sessionScope),
+                  );
                 } else {
                   yield* appendText(context, "assistant", text, update.messageId);
                 }
