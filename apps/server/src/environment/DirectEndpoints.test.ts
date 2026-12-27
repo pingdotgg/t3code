@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -479,6 +480,7 @@ describe("DirectEndpoints over T3 Connect", () => {
   const makeLinked = Effect.fnUntraced(function* (
     platform: NodeJS.Platform,
     files: Readonly<Record<string, string>> = {},
+    networkInterfaces: typeof NodeOS.networkInterfaces = () => INTERFACES,
   ) {
     const tunnelWanted = yield* Queue.unbounded<boolean>();
     const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -505,7 +507,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             ),
           ),
           Layer.succeed(HostProcess.Platform, platform),
-          Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+          Layer.succeed(HostProcess.NetworkInterfaces, networkInterfaces),
           FileSystem.layerNoop({
             exists: () => Effect.succeed(false),
             readFileString: (path) => Effect.succeed(files[path] ?? ""),
@@ -549,6 +551,30 @@ describe("DirectEndpoints over T3 Connect", () => {
       yield* Queue.offer(tunnelWanted, false);
       expect(yield* Queue.take(listened)).toEqual([]);
       expect(yield* service.resolve()).toEqual([]);
+    }),
+  );
+
+  effectIt.effect("opens the LAN when its address arrives after T3 Connect is on", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (
+            this: NodeNet.Socket,
+          ) {
+            return this.destroy();
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      let interfaces: ReturnType<typeof NodeOS.networkInterfaces> = { lo0: INTERFACES.lo0 };
+      const { tunnelWanted, listened } = yield* makeLinked("darwin", {}, () => interfaces);
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual([]);
+
+      // No client connects: with the relay down, none can until the LAN opens.
+      interfaces = { lo0: INTERFACES.lo0, en0: INTERFACES.en0 };
+      yield* TestClock.adjust("5 minutes");
+      expect((yield* Queue.clear(listened)).at(-1)).toEqual(["192.168.1.10"]);
     }),
   );
 
