@@ -156,10 +156,9 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
-// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Other
-// `vendor/` folders can hold product code.
-const GO_VENDOR_PATH =
-  /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.(?!js\/)[a-z]+\/[^/]+(?:\/|\.go$))/;
+// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Only
+// `.go` files count: a folder such as `vendor/acme.ui/` can hold product code in another language.
+const GO_VENDOR_PATH = /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.[a-z]+\/.+\.go$)/;
 
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
