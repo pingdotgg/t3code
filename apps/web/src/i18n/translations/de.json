@@ -10148,7 +10148,6 @@
   "f4e8a81511ba2f0a": "Aktualisiere T3 Code auf diesem Rechner, um ihn ohne Tunnel zu nutzen.",
   "d9d0657bb1563049": "Der Tunnel ist aktiv, aber Geräte außerhalb deines Netzwerks erreichen diese Umgebung nicht.",
   "6a80bde1f8016482": "Deine Geräte erreichen diese Umgebung von überall.",
-  "fc80d2d010cbf7cb": "Dein Konto hatte keinen Tunnel mehr frei, daher erreichen Geräte diese Umgebung über LAN oder Tailscale.",
   "9b3cbcc443ffb678": "Geräte erreichen diese Umgebung über LAN oder Tailscale. Aktiviere den Tunnel, um sie von überall zu erreichen.",
   "25281fa6643c6834": "Einen T3-Connect-Tunnel für diese Umgebung verwenden",
   "fc5549cab6822df0": "Deine Sitzung hat keine Berechtigung, den T3-Connect-Zugriff zu verwalten.",

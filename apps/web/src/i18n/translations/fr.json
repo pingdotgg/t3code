@@ -9957,7 +9957,6 @@
   "f4e8a81511ba2f0a": "Mettez à jour T3 Code sur cette machine pour l’utiliser sans tunnel.",
   "d9d0657bb1563049": "Le tunnel est activé, mais les appareils hors de votre réseau ne peuvent pas joindre cet environnement.",
   "6a80bde1f8016482": "Vos appareils peuvent joindre cet environnement de n’importe où.",
-  "fc80d2d010cbf7cb": "Votre compte n’avait plus de tunnel disponible ; les appareils joignent donc cet environnement par LAN ou Tailscale.",
   "9b3cbcc443ffb678": "Les appareils joignent cet environnement par LAN ou Tailscale. Activez le tunnel pour le joindre de n’importe où.",
   "25281fa6643c6834": "Utiliser un tunnel T3 Connect pour cet environnement",
   "fc5549cab6822df0": "Votre session n’est pas autorisée à gérer l’accès T3 Connect.",

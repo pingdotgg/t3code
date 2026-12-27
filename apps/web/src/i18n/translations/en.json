@@ -9378,7 +9378,6 @@
   "f4e8a81511ba2f0a": "Update T3 Code on this machine to use it without a tunnel.",
   "d9d0657bb1563049": "The tunnel is on, but devices outside your network cannot reach this environment.",
   "6a80bde1f8016482": "Your devices can reach this environment from anywhere.",
-  "fc80d2d010cbf7cb": "Your account had no tunnel left, so devices reach this environment over LAN or Tailscale.",
   "9b3cbcc443ffb678": "Devices reach this environment over LAN or Tailscale. Turn on the tunnel to reach it from anywhere.",
   "25281fa6643c6834": "Use a T3 Connect tunnel for this environment",
   "fc5549cab6822df0": "Your session does not have permission to manage T3 Connect access.",

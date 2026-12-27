@@ -1635,7 +1635,6 @@ const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunn
     const provisioned = yield* managedEndpointProvider.provision({
       ...key,
       origin: input.origin,
-      reuseReadyTunnel: true,
       insteadOf:
         handover !== undefined && (yield* isHandoverPending(handover)) ? handover.from : undefined,
     });

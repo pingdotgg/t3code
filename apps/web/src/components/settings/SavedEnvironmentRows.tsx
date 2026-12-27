@@ -692,7 +692,6 @@ function T3ConnectTunnelRow({
   canTurnOff,
   reachability,
   reachabilityStatus,
-  tunnelLimit,
   disabled,
   disabledReason,
   managed,
@@ -704,7 +703,6 @@ function T3ConnectTunnelRow({
   readonly canTurnOff: boolean;
   readonly reachability: EnvironmentConnectReachability | undefined;
   readonly reachabilityStatus: ReactNode;
-  readonly tunnelLimit: number | null;
   readonly disabled: boolean;
   readonly disabledReason: string | null;
   readonly managed: string | undefined;
@@ -733,9 +731,7 @@ function T3ConnectTunnelRow({
           ? reachability?.status === "unreachable"
             ? gt`The tunnel is on, but devices outside your network cannot reach this environment.`
             : gt`Your devices can reach this environment from anywhere.`
-          : tunnelLimit !== null
-            ? gt`Your account had no tunnel left, so devices reach this environment over LAN or Tailscale.`
-            : gt`Devices reach this environment over LAN or Tailscale. Turn on the tunnel to reach it from anywhere.`
+          : gt`Devices reach this environment over LAN or Tailscale. Turn on the tunnel to reach it from anywhere.`
       }
       status={active ? reachabilityStatus : null}
       managed={managed}
@@ -1029,7 +1025,6 @@ function ConfiguredCloudLinkRow({
           canTurnOff={machine?.directAccess ?? false}
           reachability={reachability}
           reachabilityStatus={reachabilityStatus}
-          tunnelLimit={tunnelLimit}
           disabled={switchDisabled}
           disabledReason={disabledReason}
           managed={connectDenial}

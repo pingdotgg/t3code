@@ -69,10 +69,12 @@ function linkedAtLabel(
 function TunnelToggle({
   environment,
   tunnel,
+  disabled,
   onTurnOff,
 }: {
   readonly environment: RelayClientEnvironmentRecord;
   readonly tunnel: ConnectTunnelSwitch;
+  readonly disabled: boolean;
   readonly onTurnOff: () => void;
 }) {
   const gt = useGT();
@@ -91,7 +93,7 @@ function TunnelToggle({
     <Switch
       aria-label={gt`Tunnel for ${{ machine: environment.label }}`}
       checked={on}
-      disabled={blocked !== null || tunnel.pendingId !== null}
+      disabled={blocked !== null || disabled}
       onCheckedChange={(enabled) =>
         enabled
           ? void tunnel.switchTunnel({ environmentId: environment.environmentId, enabled: true })
@@ -155,11 +157,16 @@ function T3ConnectEnvironmentRow(props: {
             <TunnelToggle
               environment={environment}
               tunnel={tunnel}
+              disabled={props.mutationPending || pending}
               onTurnOff={() => setConfirmingTunnelOff(true)}
             />
             <CollapsibleTrigger
               render={
-                <Button size="sm" variant="destructive-outline" disabled={props.mutationPending}>
+                <Button
+                  size="sm"
+                  variant="destructive-outline"
+                  disabled={props.mutationPending || pending}
+                >
                   <T>Deregister</T>
                 </Button>
               }
@@ -200,7 +207,7 @@ function T3ConnectEnvironmentRow(props: {
                 <Button
                   size="sm"
                   variant="destructive"
-                  disabled={props.mutationPending}
+                  disabled={props.mutationPending || pending}
                   onClick={() => props.onDeregister(environment)}
                 >
                   {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}

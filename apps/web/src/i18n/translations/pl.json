@@ -10578,7 +10578,6 @@
   "f4e8a81511ba2f0a": "Zaktualizuj T3 Code na tym komputerze, aby używać go bez tunelu.",
   "d9d0657bb1563049": "Tunel jest włączony, ale urządzenia spoza Twojej sieci nie mogą połączyć się z tym środowiskiem.",
   "6a80bde1f8016482": "Twoje urządzenia mogą łączyć się z tym środowiskiem z dowolnego miejsca.",
-  "fc80d2d010cbf7cb": "Na Twoim koncie nie było wolnego tunelu, więc urządzenia łączą się z tym środowiskiem przez LAN lub Tailscale.",
   "9b3cbcc443ffb678": "Urządzenia łączą się z tym środowiskiem przez LAN lub Tailscale. Włącz tunel, aby łączyć się z dowolnego miejsca.",
   "25281fa6643c6834": "Użyj tunelu T3 Connect dla tego środowiska",
   "fc5549cab6822df0": "Twoja sesja nie ma uprawnień do zarządzania dostępem T3 Connect.",

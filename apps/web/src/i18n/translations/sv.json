@@ -9642,7 +9642,6 @@
   "f4e8a81511ba2f0a": "Uppdatera T3 Code på den här datorn för att använda den utan tunnel.",
   "d9d0657bb1563049": "Tunneln är på, men enheter utanför ditt nätverk når inte den här miljön.",
   "6a80bde1f8016482": "Dina enheter når den här miljön var du än är.",
-  "fc80d2d010cbf7cb": "Ditt konto hade ingen ledig tunnel, så enheter når den här miljön via LAN eller Tailscale.",
   "9b3cbcc443ffb678": "Enheter når den här miljön via LAN eller Tailscale. Slå på tunneln för att nå den var du än är.",
   "25281fa6643c6834": "Använd en T3 Connect-tunnel för den här miljön",
   "fc5549cab6822df0": "Din session har inte behörighet att hantera åtkomst till T3 Connect.",

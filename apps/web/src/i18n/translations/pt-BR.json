@@ -9862,7 +9862,6 @@
   "f4e8a81511ba2f0a": "Atualize o T3 Code nesta máquina para usá-la sem túnel.",
   "d9d0657bb1563049": "O túnel está ativado, mas dispositivos fora da sua rede não conseguem acessar este ambiente.",
   "6a80bde1f8016482": "Seus dispositivos podem acessar este ambiente de qualquer lugar.",
-  "fc80d2d010cbf7cb": "Sua conta não tinha mais túneis, então os dispositivos acessam este ambiente por LAN ou Tailscale.",
   "9b3cbcc443ffb678": "Os dispositivos acessam este ambiente por LAN ou Tailscale. Ative o túnel para acessá-lo de qualquer lugar.",
   "25281fa6643c6834": "Usar um túnel do T3 Connect neste ambiente",
   "fc5549cab6822df0": "Sua sessão não tem permissão para gerenciar o acesso ao T3 Connect.",
