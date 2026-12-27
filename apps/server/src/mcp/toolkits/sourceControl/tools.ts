@@ -1,16 +1,10 @@
 import {
   GitRunStackedActionInput,
   GitRunStackedActionResult,
-  GitRegeneratePullRequestDescriptionInput,
-  GitResolvePullRequestResult,
   GitStackManageInput,
   GitStackStatusResult,
   VcsStatusResult,
   GitListRewriteableCommitsResult,
-  GitRewriteCommitMessagesInput,
-  GitRewriteCommitMessagesResult,
-  GitCommitWorkflowScope,
-  GitStartCommitWorkflowResult,
   GitWorkflowProgress,
   OrchestratorMcpFailure,
   VcsPullResult,
@@ -29,27 +23,12 @@ export const GitActionInput = Schema.Struct(
     "projectId",
     "actionId",
     "expectedBranch",
+    "splitCommits",
   ]),
 );
 export type GitActionInput = typeof GitActionInput.Type;
-export const GitRegenerateInput = Schema.Struct(
-  Struct.omit(GitRegeneratePullRequestDescriptionInput.fields, ["cwd", "threadId", "projectId"]),
-);
-export type GitRegenerateInput = typeof GitRegenerateInput.Type;
 export const GitStackInput = Schema.Struct(Struct.omit(GitStackManageInput.fields, ["cwd"]));
 export type GitStackInput = typeof GitStackInput.Type;
-export const GitRewriteInput = Schema.Union([
-  Schema.Struct({
-    mode: Schema.Literal("messages"),
-    ...Schema.Struct(Struct.omit(GitRewriteCommitMessagesInput.fields, ["cwd"])).fields,
-  }),
-  Schema.Struct({
-    mode: Schema.Literal("logical"),
-    scope: GitCommitWorkflowScope.members[1],
-    instructions: GitRunStackedActionInput.fields.instructions,
-  }),
-]);
-export type GitRewriteInput = typeof GitRewriteInput.Type;
 
 const common = {
   failure: OrchestratorMcpFailure,
@@ -77,20 +56,9 @@ const status = Tool.make("t3_git_status", {
 const action = Tool.make("t3_git_action", {
   ...common,
   description:
-    "Run a sidebar Git action in THIS thread's checkout. Full-access/default only. `commit` uses logical commits; `commit_push` commits pending changes and pushes; `commit_push_pr` also creates missing PRs/MRs through the current stack layer. `push` pushes and repairs existing stack review targets and GitLab dependencies, never creates reviews. `create_pr` publishes existing commits and creates reviews. `create_branch` uses repository naming policy. Optional `branchName` creates that exact branch, bypassing name generation; invalid or existing names fail. It requires feature branch creation (`featureBranch` must not be false). Commit actions create a feature branch on the main ref or detached HEAD. Optional `instructions` add context; `splitCommits:false` selects one commit. Returns when finished; progress appears in the sidebar and t3_git_status. Created reviews are linked automatically.",
+    "Run a sidebar Git action in THIS thread's checkout. Full-access/default only. `commit` creates a single commit; `commit_push` commits pending changes and pushes; `commit_push_pr` also creates missing PRs/MRs through the current stack layer. Commit messages are generated unless `commitMessage` is supplied. To group changes yourself, call commit separately with each group's `filePaths` and `commitMessage`. Logical commit planning and commit rewriting are unavailable to agents; rewrite history yourself with Git when requested. `push` pushes and repairs existing stack review targets and GitLab dependencies, never creates reviews. `create_pr` publishes existing commits and creates reviews. `create_branch` uses repository naming policy. Optional `branchName` creates that exact branch, bypassing name generation; invalid or existing names fail. It requires feature branch creation (`featureBranch` must not be false). Commit actions create a feature branch on the main ref or detached HEAD. Optional `instructions` add context. Returns when finished; progress appears in the sidebar and t3_git_status. Created reviews are linked automatically.",
   parameters: GitActionInput,
   success: GitRunStackedActionResult,
-})
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, true)
-  .annotate(Tool.Idempotent, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-const regenerate = Tool.make("t3_git_regenerate_change_request", {
-  ...common,
-  description:
-    "Regenerate and save this branch's PR/MR title and description using its diff and repository policy. Optional `reference` selects another review; `instructions` add context. Full-access/default only. Does not commit or push.",
-  parameters: GitRegenerateInput,
-  success: GitResolvePullRequestResult,
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, true)
@@ -107,17 +75,6 @@ const stack = Tool.make("t3_git_stack", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-const rewrite = Tool.make("t3_git_rewrite_commits", {
-  ...common,
-  description:
-    "Rewrite only this thread's current stack layer. Read t3_git_status(includeCommits:true) first. `messages` regenerates selected commit messages with expectedHeadSha; `logical` splits/regroups branch or branch_range history, optionally bounded by startCommit/endCommit and expectedHeadSha in scope. Both preserve code and never push. `instructions` add guidance. Full-access/default only.",
-  parameters: Schema.Struct({ rewrite: GitRewriteInput }),
-  success: Schema.Union([GitRewriteCommitMessagesResult, GitStartCommitWorkflowResult]),
-})
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, true)
-  .annotate(Tool.Idempotent, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 const pull = Tool.make("t3_git_pull", {
   ...common,
   description:
@@ -129,4 +86,4 @@ const pull = Tool.make("t3_git_pull", {
   .annotate(Tool.Idempotent, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const SourceControlToolkit = Toolkit.make(status, action, regenerate, stack, rewrite, pull);
+export const SourceControlToolkit = Toolkit.make(status, action, stack, pull);

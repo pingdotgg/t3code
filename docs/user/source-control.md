@@ -96,6 +96,10 @@ committing does not rebase the branch. Choose
 branch-naming rules. Use **Rewrite commits** to rebuild existing branch history; on web
 and desktop it also offers regenerating selected commit messages without changing code.
 
+Agent Git actions create one commit at a time, with generated or supplied messages. Agents can
+group changes themselves, generate branch names, and create PRs/MRs. Automated logical commit
+planning, commit rewriting, and PR/MR description regeneration are available through the app UI.
+
 Logical commits run the repository's pre-commit check once for the complete selection. A failed
 check stops the action. If the check changes staged content, review its edits and retry. The
 generated commits are created with hooks disabled, so other commit hooks do not run for them.

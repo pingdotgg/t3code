@@ -15,19 +15,9 @@ export const layer = McpToolAccess.toLayer(SourceControlToolkit, {
       Effect.flatMap(McpInvocationContext, (scope) => service.action(scope, input)),
     ),
   ),
-  t3_git_regenerate_change_request: McpToolAccess.actsAsCaller((input) =>
-    Effect.flatMap(SourceControlMcpService, (service) =>
-      Effect.flatMap(McpInvocationContext, (scope) => service.regenerate(scope, input)),
-    ),
-  ),
   t3_git_stack: McpToolAccess.actsAsCaller((input) =>
     Effect.flatMap(SourceControlMcpService, (service) =>
       Effect.flatMap(McpInvocationContext, (scope) => service.stack(scope, input)),
-    ),
-  ),
-  t3_git_rewrite_commits: McpToolAccess.actsAsCaller((input) =>
-    Effect.flatMap(SourceControlMcpService, (service) =>
-      Effect.flatMap(McpInvocationContext, (scope) => service.rewrite(scope, input.rewrite)),
     ),
   ),
   t3_git_pull: McpToolAccess.actsAsCaller(() =>

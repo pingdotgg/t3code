@@ -8,9 +8,6 @@ import {
   type VcsStatusResult,
   type GitStackStatusResult,
   type GitRunStackedActionResult,
-  type GitResolvePullRequestResult,
-  type GitRewriteCommitMessagesResult,
-  type GitStartCommitWorkflowResult,
   type VcsPullResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -21,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as CommitWorkflow from "../git/CommitWorkflowService.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -32,12 +28,7 @@ import { linkCreatedPullRequest, linkStackPullRequests } from "../git/linkCreate
 import { refreshPushedPullRequests } from "../git/refreshPushedPullRequests.ts";
 import * as Invocation from "./McpInvocationContext.ts";
 import { assertFullAccess, assertLiveCaller, loadCaller } from "./threadAccess.ts";
-import type {
-  GitActionInput,
-  GitRegenerateInput,
-  GitRewriteInput,
-  GitStackInput,
-} from "./toolkits/sourceControl/tools.ts";
+import type { GitActionInput, GitStackInput } from "./toolkits/sourceControl/tools.ts";
 
 type Result<A> = Effect.Effect<A, OrchestratorMcpFailure>;
 type Scope = Invocation.McpInvocationScope;
@@ -54,15 +45,7 @@ export class SourceControlMcpService extends Context.Service<
       commits: GitListRewriteableCommitsResult | null;
     }>;
     readonly action: (scope: Scope, input: GitActionInput) => Result<GitRunStackedActionResult>;
-    readonly regenerate: (
-      scope: Scope,
-      input: GitRegenerateInput,
-    ) => Result<GitResolvePullRequestResult>;
     readonly stack: (scope: Scope, input: GitStackInput) => Result<GitStackStatusResult>;
-    readonly rewrite: (
-      scope: Scope,
-      input: GitRewriteInput,
-    ) => Result<GitRewriteCommitMessagesResult | GitStartCommitWorkflowResult>;
     readonly pull: (scope: Scope) => Result<VcsPullResult>;
   }
 >()("t3/mcp/SourceControlMcpService") {}
@@ -77,7 +60,6 @@ const failure = (cause: unknown) =>
       });
 export const make = Effect.gen(function* () {
   const git = yield* GitWorkflow.GitWorkflowService;
-  const commits = yield* CommitWorkflow.CommitWorkflowService;
   const threads = yield* Threads.ThreadManagementService;
   const projects = yield* Projects.ProjectService;
   const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
@@ -204,6 +186,7 @@ export const make = Effect.gen(function* () {
             const result = yield* git.runStackedAction(
               {
                 ...input,
+                splitCommits: false,
                 cwd,
                 threadId: thread.id,
                 projectId: thread.projectId,
@@ -256,21 +239,6 @@ export const make = Effect.gen(function* () {
         ),
       );
     }),
-    regenerate: Effect.fn("SourceControlMcpService.regenerate")(function* (scope, input) {
-      const { thread, cwd } = yield* workspace(scope, true, true);
-      return yield* after(
-        cwd,
-        thread,
-        git.withActionProgress(cwd, "Regenerating review title and description", () =>
-          git.regeneratePullRequestDescription({
-            ...input,
-            cwd,
-            threadId: thread.id,
-            projectId: thread.projectId,
-          }),
-        ),
-      );
-    }),
     stack: Effect.fn("SourceControlMcpService.stack")(function* (scope, input) {
       const { thread, cwd } = yield* workspace(
         scope,
@@ -302,27 +270,6 @@ export const make = Effect.gen(function* () {
                 Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
               );
             return stack;
-          }),
-        ),
-      );
-    }),
-    rewrite: Effect.fn("SourceControlMcpService.rewrite")(function* (scope, input) {
-      const { thread, cwd } = yield* workspace(scope, true);
-      return yield* after(
-        cwd,
-        thread,
-        git.withActionProgress(cwd, "Rewriting commits", () =>
-          Effect.gen(function* () {
-            if (input.mode === "messages")
-              return yield* git.rewriteCommitMessages({ ...input, cwd });
-            return yield* commits.start({
-              commandId: yield* commandId,
-              threadId: thread.id,
-              cwd,
-              expectedBranch: yield* git.currentBranch(cwd),
-              scope: input.scope,
-              ...(input.instructions ? { instructions: input.instructions } : {}),
-            });
           }),
         ),
       );

@@ -1,215 +1,213 @@
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import { McpSchema, McpServer } from "effect/ai";
-import * as McpHttpServer from "./McpHttpServer.ts";
-import { McpInvocationContext } from "./McpInvocationContext.ts";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { expect, it, vi } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
-  SourceControlProviderKind,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-  GitManagerError,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-  type VcsStatusResult,
   type RuntimeMode,
   type ProviderInteractionMode,
 } from "@t3tools/contracts";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import {
+  decodeJsonReply,
+  fromRunner,
+} from "@t3tools/provider-core/server/textGenerationOperations";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as Deferred from "effect/Deferred";
-import * as Fiber from "effect/Fiber";
+import { McpSchema, McpServer } from "effect/ai";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
+import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as GitManager from "../git/GitManager.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as CommitWorkflow from "../git/CommitWorkflowService.ts";
-import * as WorkflowProgress from "../git/WorkflowProgress.ts";
-import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
-import * as Projects from "../project/ProjectService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as Projects from "../project/ProjectService.ts";
+import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
+import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequests from "../pullRequest/PullRequestService.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsStatus from "../vcs/VcsStatusBroadcaster.ts";
-import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import * as McpHttpServer from "./McpHttpServer.ts";
+import { McpInvocationContext, type McpInvocationScope } from "./McpInvocationContext.ts";
 import * as SourceControl from "./SourceControlMcpService.ts";
 
-const threadId = ThreadId.make("git-mcp-test");
-const scope: McpInvocationScope = {
-  environmentId: EnvironmentId.make("local"),
-  requestNamespace: "git-mcp",
-  issuedAt: 0,
-  client: undefined,
-  capabilities: new Set(["worktree", "pull-requests"]),
-  thread: {
-    threadId,
-    providerSessionId: "session",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  },
-};
-const status: VcsStatusResult = {
-  isRepo: true,
-  hasPrimaryRemote: true,
-  isDefaultRef: true,
-  refName: "main",
-  hasWorkingTreeChanges: true,
-  workingTree: { files: [], insertions: 0, deletions: 0 },
-  hasUpstream: true,
-  aheadCount: 0,
-  behindCount: 0,
-  pr: null,
-};
-const result: GitRunStackedActionResult = {
-  action: "commit_push_pr",
-  branch: { status: "created", name: "feature/change" },
-  commit: { status: "created" },
-  push: { status: "pushed" },
-  pr: {
-    status: "created",
-    url: "https://github.com/acme/app/pull/42",
-    number: 42,
-    title: "Change",
-    baseBranch: "main",
-    headBranch: "feature/change",
-  },
-  toast: { title: "Created PR", cta: { kind: "none" } },
-};
+const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+  name: "source-control-mcp",
+  settings: { createFeatureBranchOnMain: false },
+  adapterRegistry: Layer.unwrap(
+    Effect.sync(() =>
+      ProviderAdapterRegistry.layerSingle(
+        McpToolkitSupport.makeScriptedProviderAdapter({
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: ProviderDriverKind.make("codex"),
+          model: "test-model",
+          cwd: "/tmp",
+          capabilities: CodexProviderCapabilities,
+          turns: [],
+        }),
+      ),
+    ),
+  ),
+});
+const layerReviewStores = Layer.mergeAll(
+  PullRequestFilesViewed.layer,
+  PullRequestReadCache.layer,
+  PullRequestProviderRegistry.layer,
+  SourceControlRateLimit.layer,
+).pipe(Layer.provideMerge(layerBase));
+const layerReviews = PullRequests.layer.pipe(Layer.provideMerge(layerReviewStores));
+const layerWriter = Layer.succeed(
+  TextGeneration.TextGeneration,
+  fromRunner("source-control-test", (request) => {
+    expect(request.operation).toBe("generateCommitMessage");
+    return decodeJsonReply(
+      request,
+      "source-control-test",
+      JSON.stringify({ subject: "fix: migrate API", body: "Upgrade clients before deployment." }),
+    );
+  }),
+);
+const layerGit = GitManager.layer.pipe(
+  Layer.provide(layerWriter),
+  Layer.provideMerge(layerReviews),
+);
+const layerWorkflow = GitWorkflow.layer.pipe(Layer.provideMerge(layerGit));
+const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
+  Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+  Layer.provide(layerBase),
+);
+const layerStatus = VcsStatus.layer.pipe(
+  Layer.provide(layerBackgroundPolicy),
+  Layer.provideMerge(layerWorkflow),
+);
+const layerService = SourceControl.layer.pipe(Layer.provideMerge(layerStatus));
+const layer = McpHttpServer.layerSourceControlToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provideMerge(layerService),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+);
 
-const harness = Effect.fn("test.sourceControlHarness")(function* (
+const prepare = Effect.fn("test.sourceControlRepository")(function* (
   options: {
     runtimeMode?: RuntimeMode;
     interactionMode?: ProviderInteractionMode;
     worktree?: boolean;
-    fail?: boolean;
-    gate?: Effect.Effect<void>;
   } = {},
 ) {
-  const progress = yield* WorkflowProgress.make;
-  const thread = {
-    ...liveThreadShell(threadId, options),
-    branch: "main",
-    worktreePath: options.worktree ? "/repo/worktree" : null,
+  const projectRoot = yield* checkpointWorkspace("source-control-mcp");
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const run = (cwd: string, args: readonly string[]) =>
+    git.execute({ cwd, args, operation: "SourceControlMcpService.test" });
+  yield* run(projectRoot, ["branch", "-M", "main"]);
+  const remote = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-remote-" });
+  yield* run(remote, ["init", "--bare", "--initial-branch=main", "--template="]);
+  yield* run(projectRoot, ["remote", "add", "origin", remote]);
+  yield* run(projectRoot, ["push", "-u", "origin", "main"]);
+  yield* run(projectRoot, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+  let cwd = projectRoot;
+  if (options.worktree) {
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-worktree-" });
+    cwd = path.join(directory, "checkout");
+    yield* run(projectRoot, ["worktree", "add", "-b", "feature/change", cwd]);
+  } else {
+    yield* run(cwd, ["switch", "-c", "feature/change"]);
+  }
+  yield* fs.writeFileString(path.join(cwd, "api.ts"), "export const version = 2;\n");
+  yield* fs.writeFileString(path.join(cwd, "other.ts"), "export const unrelated = true;\n");
+  const projects = yield* Projects.ProjectService;
+  const suffix = path.basename(projectRoot);
+  const project = yield* projects.create({
+    commandId: CommandId.make(`create-project:${suffix}`),
+    projectId: ProjectId.make(`source-control-project:${suffix}`),
+    title: "Source control",
+    workspaceRoot: projectRoot,
+  });
+  const threadId = ThreadId.make(`source-control-thread:${suffix}`);
+  const instanceId = ProviderInstanceId.make("codex");
+  const engine = yield* Orchestrator.OrchestratorV2;
+  yield* engine.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create-thread:${suffix}`),
+    threadId,
+    projectId: project.id,
+    title: "Migration",
+    modelSelection: { instanceId, model: "test-model" },
+    runtimeMode: options.runtimeMode ?? "full-access",
+    interactionMode: options.interactionMode ?? "default",
+    branch: "feature/change",
+    worktreePath: options.worktree ? cwd : null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* engine.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`start-thread:${suffix}`),
+    threadId,
+    messageId: MessageId.make(`migration-request:${suffix}`),
+    text: "Commit the migration",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+  const scope: McpInvocationScope = {
+    environmentId: EnvironmentId.make("local"),
+    requestNamespace: "source-control-mcp",
+    issuedAt: 0,
+    client: undefined,
+    capabilities: new Set(["worktree", "pull-requests"]),
+    thread: { threadId, providerSessionId: "test-session", providerInstanceId: instanceId },
   };
-  const run = vi.fn((input: GitRunStackedActionInput) =>
-    (options.gate ?? Effect.void).pipe(
-      Effect.andThen(
-        options.fail
-          ? Effect.fail(
-              new GitManagerError({ operation: "push", cwd: input.cwd, detail: "Push rejected" }),
-            )
-          : Effect.succeed(result),
-      ),
-    ),
-  );
-  const dispatch = vi.fn(() => Effect.succeed({ sequence: 1, storedEvents: [] }));
-  const link = vi.fn(() => Effect.succeed({ sequence: 1, storedEvents: [] }));
-  const refresh = vi.fn(() => Effect.succeed(status));
-  const refreshReviews = vi.fn(() => Effect.void);
-  const regenerate = vi.fn(() =>
-    Effect.succeed({
-      pullRequest: {
-        number: 42,
-        title: "Fresh",
-        url: "https://github.com/acme/app/pull/42",
-        baseBranch: "main",
-        headBranch: "feature/change",
-        state: "open" as const,
-      },
-    }),
-  );
-  const project = {
-    id: thread.projectId,
-    title: "Test",
-    workspaceRoot: "/repo/project",
-    defaultModelSelection: null,
-    scripts: [],
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    deletedAt: null,
-    repositoryIdentity: {
-      provider: SourceControlProviderKind.make("github"),
-      canonicalKey: "github.com/acme/app",
-      displayName: "acme/app",
-      locator: {
-        source: "git-remote" as const,
-        remoteName: "origin",
-        remoteUrl: "https://github.com/acme/app.git",
-      },
-    },
-  };
-  const service = yield* SourceControl.make.pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.mock(GitWorkflow.GitWorkflowService)({
-          localStatus: () => Effect.succeed(status),
-          currentBranch: () => Effect.succeed("feature/change"),
-          runStackedAction: run,
-          withActionProgress: progress.withActivity,
-          regeneratePullRequestDescription: regenerate,
-          subscribeWorkflowProgress: ({ cwd }) => progress.subscribe(cwd),
-        }),
-        Layer.mock(CommitWorkflow.CommitWorkflowService)({}),
-        Layer.mock(Threads.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(thread),
-          dispatch,
-        }),
-        Layer.mock(Projects.ProjectService)({
-          getById: () => Effect.succeedSome(project),
-          getShell: () => Effect.succeedSome(project),
-        }),
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadShell: () => Effect.succeed(thread),
-          dispatch: link,
-        }),
-        Layer.mock(ProjectStore.ProjectStoreV2)({}),
-        Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-          resolve: () => Effect.succeed(null),
-        }),
-        Layer.mock(PullRequests.PullRequestService)({ refreshAfterTurn: refreshReviews }),
-        Layer.mock(VcsStatus.VcsStatusBroadcaster)({ refreshStatus: refresh }),
-      ),
-    ),
-  );
-  return { service, progress, run, dispatch, link, refresh, refreshReviews, regenerate };
+  return { cwd, projectRoot, remote, scope, run, engine, threadId };
 });
 
-it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Git MCP actions", (it) => {
+it.layer(layer)("Git MCP actions", (it) => {
   it.effect.each([false, true])(
-    "uses the calling thread's checkout, links reviews and preserves context (worktree: %s)",
+    "creates a single generated commit in the calling checkout (worktree: %s)",
     (worktree) =>
       Effect.gen(function* () {
-        const h = yield* harness({ worktree });
-        const output = yield* h.service.action(scope, {
-          action: "commit_push_pr",
+        const h = yield* prepare({ worktree });
+        const service = yield* SourceControl.SourceControlMcpService;
+        const output = yield* service.action(h.scope, {
+          action: "commit_push",
           instructions: "Explain the migration.",
-          filePaths: ["src/api.ts"],
+          filePaths: ["api.ts"],
         });
-        expect(output).toEqual(result);
-        expect(h.run).toHaveBeenCalledWith(
-          expect.objectContaining({
-            cwd: worktree ? "/repo/worktree" : "/repo/project",
-            threadId,
-            featureBranch: true,
-            instructions: "Explain the migration.",
-            filePaths: ["src/api.ts"],
-          }),
-          expect.anything(),
+        expect(output.commit.status).toBe("created");
+        expect(output.push.status).toBe("pushed");
+        expect((yield* h.run(h.cwd, ["log", "--format=%s", "main..HEAD"])).stdout.trim()).toBe(
+          "fix: migrate API",
         );
-        expect(h.dispatch).toHaveBeenCalledWith(
-          expect.objectContaining({
-            type: "thread.metadata.update",
-            threadId,
-            branch: "feature/change",
-          }),
-        );
-        expect(h.link).toHaveBeenCalledWith(
-          expect.objectContaining({ type: "thread.pull-request.link", threadId, number: 42 }),
-        );
-        expect(h.refreshReviews).toHaveBeenCalled();
-        expect(h.refresh).toHaveBeenCalled();
-      }),
+        expect((yield* h.run(h.cwd, ["status", "--porcelain"])).stdout.trim()).toBe("?? other.ts");
+        const head = (yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout.trim();
+        expect(
+          (yield* h.run(h.cwd, [
+            "--git-dir",
+            h.remote,
+            "rev-parse",
+            "refs/heads/feature/change",
+          ])).stdout.trim(),
+        ).toBe(head);
+        expect((yield* h.engine.getThreadShell(h.threadId))?.branch).toBe("feature/change");
+      }).pipe(Effect.scoped),
   );
   it.effect.each([
     { runtimeMode: "approval-required" as const },
@@ -218,73 +216,79 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Git MCP actions"
     { interactionMode: "plan" as const },
   ])("rejects Git writes that bypass caller modes: %j", (options) =>
     Effect.gen(function* () {
-      const h = yield* harness(options);
-      const error = yield* h.service.action(scope, { action: "commit" }).pipe(Effect.flip);
+      const h = yield* prepare(options);
+      const service = yield* SourceControl.SourceControlMcpService;
+      const head = (yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout;
+      const error = yield* service.action(h.scope, { action: "commit_push_pr" }).pipe(Effect.flip);
       expect(error.code).toBe("capability_denied");
-      expect(h.run).not.toHaveBeenCalled();
-    }),
+      expect((yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout).toBe(head);
+    }).pipe(Effect.scoped),
   );
   it.effect.each(["commit", "commit_push_pr"] as const)("checks capabilities for %s", (action) =>
     Effect.gen(function* () {
-      const h = yield* harness();
+      const h = yield* prepare();
+      const service = yield* SourceControl.SourceControlMcpService;
       const capabilities = action === "commit" ? new Set<never>() : new Set(["worktree"] as const);
+      const head = (yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout;
       expect(
-        (yield* h.service.action({ ...scope, capabilities }, { action }).pipe(Effect.flip)).code,
+        (yield* service.action({ ...h.scope, capabilities }, { action }).pipe(Effect.flip)).code,
       ).toBe("capability_denied");
       expect(
-        (yield* h.service
-          .stack({ ...scope, capabilities: new Set(["worktree"]) }, { action: "update" })
+        (yield* service
+          .stack({ ...h.scope, capabilities: new Set(["worktree"]) }, { action: "update" })
           .pipe(Effect.flip)).code,
       ).toBe("capability_denied");
-      expect(h.run).not.toHaveBeenCalled();
-    }),
-  );
-  it.effect("retains shared running state until completion and refreshes partial failures", () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const done = yield* Deferred.make<void>();
-      const h = yield* harness({
-        fail: true,
-        gate: Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(done))),
-      });
-      const job = yield* h.service
-        .action(scope, { action: "push" })
-        .pipe(Effect.result, Effect.forkScoped);
-      yield* Effect.raceFirst(Deferred.await(started), Fiber.join(job));
-      const active = Option.getOrNull(
-        yield* h.progress.subscribe("/repo/project").pipe(Stream.runHead),
-      );
-      expect(active).toMatchObject({ state: "running", activity: { label: "Git action" } });
-      expect(
-        (yield* h.service.action(scope, { action: "push" }).pipe(Effect.flip)).message,
-      ).toContain("already running");
-      yield* Deferred.succeed(done, undefined);
-      yield* Fiber.join(job);
-      expect(
-        Option.getOrNull(yield* h.progress.subscribe("/repo/project").pipe(Stream.runHead)),
-      ).toMatchObject({ state: "failed" });
-      expect(h.refresh).toHaveBeenCalledWith("/repo/project", { localOnly: true });
+      expect((yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout).toBe(head);
     }).pipe(Effect.scoped),
   );
-  it.effect("passes regeneration context to the same review workflow", () =>
-    Effect.gen(function* () {
-      const h = yield* harness({ worktree: true });
-      yield* h.service.regenerate(scope, {
-        reference: "https://github.com/acme/app/pull/42",
-        instructions: "Explain rollout.",
-      });
-      expect(h.regenerate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          cwd: "/repo/worktree",
-          threadId,
-          instructions: "Explain rollout.",
-        }),
-      );
-    }),
+  it.effect(
+    "retains failed progress and preserves files when the commit hook rejects changes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* prepare();
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hooks = yield* fs.makeTempDirectoryScoped({ prefix: "t3-source-control-hooks-" });
+        const hook = path.join(hooks, "pre-commit");
+        yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+        yield* fs.chmod(hook, 0o755);
+        yield* h.run(h.cwd, ["config", "core.hooksPath", hooks]);
+        const head = (yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout;
+        const service = yield* SourceControl.SourceControlMcpService;
+        const error = yield* service
+          .action(h.scope, {
+            action: "commit",
+            commitMessage: "fix: migrate API",
+            filePaths: ["api.ts"],
+          })
+          .pipe(Effect.flip);
+        expect(error.code).toBe("orchestration_error");
+        const workflow = yield* GitWorkflow.GitWorkflowService;
+        expect(
+          Option.getOrNull(
+            yield* workflow.subscribeWorkflowProgress({ cwd: h.cwd }).pipe(Stream.runHead),
+          ),
+        ).toMatchObject({ state: "failed" });
+        expect((yield* h.run(h.cwd, ["rev-parse", "HEAD"])).stdout).toBe(head);
+        expect(yield* fs.readFileString(path.join(h.cwd, "api.ts"))).toBe(
+          "export const version = 2;\n",
+        );
+        expect(yield* fs.readFileString(path.join(h.cwd, "other.ts"))).toBe(
+          "export const unrelated = true;\n",
+        );
+        expect((yield* service.status(h.scope)).status.hasWorkingTreeChanges).toBe(true);
+      }).pipe(Effect.scoped),
   );
-  it.effect("advertises callable Git tools and rejects agent-supplied checkout overrides", () =>
+  it.effect("omits rewrite tools and rejects checkout overrides and splitting", () =>
     Effect.gen(function* () {
-      const h = yield* harness({ worktree: true });
+      const h = yield* prepare();
+      const server = yield* McpServer.McpServer;
+      const names = server.tools.map(({ tool }) => tool.name);
+      expect(names).toEqual(
+        expect.arrayContaining(["t3_git_action", "t3_git_status", "t3_git_stack", "t3_git_pull"]),
+      );
+      expect(names).not.toContain("t3_git_rewrite_commits");
+      expect(names).not.toContain("t3_git_regenerate_change_request");
       const client = McpSchema.McpServerClient.of({
         clientId: 1,
         protocolVersion: "2025-06-18",
@@ -297,66 +301,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Git MCP actions"
         },
         getClient: Effect.die("unused"),
       });
-      yield* Effect.gen(function* () {
-        const server = yield* McpServer.McpServer;
-        expect(server.tools.map(({ tool }) => tool.name)).toEqual(
-          expect.arrayContaining([
-            "t3_git_action",
-            "t3_git_status",
-            "t3_git_regenerate_change_request",
-            "t3_git_stack",
-            "t3_git_rewrite_commits",
-            "t3_git_pull",
-          ]),
-        );
+      for (const extra of [
+        { cwd: "/other/checkout", threadId: "other-thread" },
+        { splitCommits: true },
+      ]) {
         const rejected = yield* server
-          .callTool({
-            name: "t3_git_action",
-            arguments: {
-              action: "commit_push_pr",
-              cwd: "/other/checkout",
-              threadId: "other-thread",
-              instructions: "Explain the migration.",
-            },
-          })
+          .callTool({ name: "t3_git_action", arguments: { action: "commit_push_pr", ...extra } })
           .pipe(
-            Effect.provideService(McpInvocationContext, scope),
+            Effect.provideService(McpInvocationContext, h.scope),
             Effect.provideService(McpSchema.McpServerClient, client),
             Effect.flip,
           );
         expect(rejected).toMatchObject({ code: -32602 });
-        expect(h.run).not.toHaveBeenCalled();
-        const result = yield* server
-          .callTool({
-            name: "t3_git_action",
-            arguments: {
-              action: "commit_push_pr",
-              instructions: "Explain the migration.",
-            },
-          })
-          .pipe(
-            Effect.provideService(McpInvocationContext, scope),
-            Effect.provideService(McpSchema.McpServerClient, client),
-          );
-        expect(result.isError).not.toBe(true);
-        expect(h.run.mock.calls[0]?.[0]).toMatchObject({
-          cwd: "/repo/worktree",
-          threadId,
-          instructions: "Explain the migration.",
-        });
-      }).pipe(
-        Effect.provide(
-          McpHttpServer.layerSourceControlToolkit.pipe(
-            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-            Layer.provide(Layer.succeed(SourceControl.SourceControlMcpService, h.service)),
-            Layer.provide(
-              Layer.mock(Threads.ThreadManagementService)({
-                getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-              }),
-            ),
-          ),
-        ),
+      }
+      const result = yield* server
+        .callTool({
+          name: "t3_git_action",
+          arguments: {
+            action: "commit",
+            commitMessage: "fix: migrate API",
+            filePaths: ["api.ts"],
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext, h.scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError).not.toBe(true);
+      expect((yield* h.run(h.cwd, ["log", "--format=%s", "main..HEAD"])).stdout.trim()).toBe(
+        "fix: migrate API",
       );
-    }),
+    }).pipe(Effect.scoped),
   );
 });
