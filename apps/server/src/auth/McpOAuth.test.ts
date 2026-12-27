@@ -432,7 +432,7 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
       const clientId = yield* registeredClientId(handler);
-      const params = { ...authorizeParams(clientId), scope: "orchestration:read" };
+      const params = { ...authorizeParams(clientId), scope: "orchestration:read offline_access" };
       const owner = `Bearer ${(yield* auth.issueSession({ scopes: [...AuthStandardClientScopes] })).token}`;
       const detailsFor = (request: Record<string, string>) =>
         handler(postJson("/oauth/mcp/approval", request, owner)).pipe(
@@ -450,18 +450,12 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
       expect(details.oneClickAccess).toEqual(["read-only"]);
 
       const plainFull = yield* auth.issuePairingCredential();
-      const plainReadOnly = yield* auth.issuePairingCredential({ scopes: ["orchestration:read"] });
       const levelAuto = yield* auth.issuePairingCredential({ access: "auto" });
       const approvals = [
         yield* decide(handler, params, {
           _tag: "pairing-code",
           access: "auto",
           code: plainFull.credential,
-        }),
-        yield* decide(handler, params, {
-          _tag: "pairing-code",
-          access: "auto",
-          code: plainReadOnly.credential,
         }),
         yield* decide(handler, params, {
           _tag: "pairing-code",
@@ -508,33 +502,11 @@ it.effect("caps the grant at read-only when the client requests only orchestrati
       );
       expect(replayedCsrf.status).toBe(400);
 
-      const withExtra = yield* detailsFor({
-        ...authorizeParams(clientId),
-        scope: "orchestration:read offline_access",
-      });
-      expect(withExtra.requestedAccess).toBe("read-only");
-      expect(withExtra.oneClickAccess).toEqual(["read-only"]);
-
-      const withOperate = yield* detailsFor({
-        ...authorizeParams(clientId),
-        scope: "orchestration:read orchestration:operate",
-      });
-      expect(withOperate.requestedAccess).toBeUndefined();
-      expect(withOperate.oneClickAccess).toContain("auto");
-      expect(withOperate.oneClickAccess).toContain("full-access");
-
-      const malformed = yield* handler(
-        at(
-          `/oauth/mcp/authorize?${new URLSearchParams({
-            ...authorizeParams(clientId),
-            scope: "orchestration:read  offline_access",
-          })}`,
-        ),
-      );
-      expect(malformed.status).toBe(302);
-      const malformedLocation = new URL(malformed.headers.get("location")!, ORIGIN);
-      expect(malformedLocation.searchParams.get("error")).toBe("invalid_scope");
-      expect(malformedLocation.searchParams.get("state")).toBe("state-1");
+      for (const scope of ["orchestration:read orchestration:operate", ""]) {
+        const uncapped = yield* detailsFor({ ...authorizeParams(clientId), scope });
+        expect(uncapped.requestedAccess).toBeUndefined();
+        expect(uncapped.oneClickAccess).toContain("full-access");
+      }
     }),
   ),
 );

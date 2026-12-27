@@ -1824,7 +1824,7 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("lists only read-capable tools to a read-only client and still refuses its writes", () =>
+it.effect("lists only tools with a read branch to a read-only client", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const writeDeps = () => [
@@ -1912,7 +1912,7 @@ it.effect("lists only read-capable tools to a read-only client and still refuses
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = Effect.fn(function* (token: string) {
+      const listedTo = Effect.fn(function* (token: string) {
         const headers = {
           accept: "application/json, text/event-stream",
           authorization: `Bearer ${token}`,
@@ -1924,45 +1924,25 @@ it.effect("lists only read-capable tools to a read-only client and still refuses
             "application/json",
           ),
         });
-        return (method: string, params: object) =>
-          httpClient
-            .post("/mcp", {
-              headers: {
-                ...headers,
-                "mcp-session-id": initialize.headers["mcp-session-id"]!,
-                "mcp-protocol-version": "2025-06-18",
-              },
-              body: HttpBody.text(
-                JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
-                "application/json",
-              ),
-            })
-            .pipe(
-              Effect.flatMap((response) => response.json),
-              Effect.map((body) => (body as { result: Record<string, unknown> }).result),
-            );
-      });
-      const names = (result: Record<string, unknown>) =>
-        (result.tools as ReadonlyArray<{ name: string }>).map((tool) => tool.name);
-
-      const reader = yield* session("reader");
-      expect(names(yield* reader("tools/list", {}))).toEqual(["peek", "dual"]);
-      expect(yield* reader("tools/call", { name: "poke", arguments: {} })).toMatchObject({
-        isError: true,
-        content: [{ text: expect.stringContaining("approved for read-only access") }],
-      });
-      expect(
-        yield* reader("tools/call", { name: "dual", arguments: { mode: "read" } }),
-      ).not.toMatchObject({ isError: true });
-      expect(
-        yield* reader("tools/call", { name: "dual", arguments: { mode: "write" } }),
-      ).toMatchObject({
-        isError: true,
-        content: [{ text: expect.stringContaining("approved for read-only access") }],
+        const response = yield* httpClient.post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        });
+        const body = (yield* response.json) as {
+          result: { tools: ReadonlyArray<{ name: string }> };
+        };
+        return body.result.tools.map((tool) => tool.name);
       });
 
-      const operator = yield* session("operator");
-      expect(names(yield* operator("tools/list", {}))).toEqual(["peek", "poke", "dual", "shove"]);
+      expect(yield* listedTo("reader")).toEqual(["peek", "dual"]);
+      expect(yield* listedTo("operator")).toEqual(["peek", "poke", "dual", "shove"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

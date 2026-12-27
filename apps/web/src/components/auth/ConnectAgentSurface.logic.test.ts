@@ -45,28 +45,6 @@ it("checks a typed code even in a signed-in browser, and approves without one at
     csrfToken: "csrf",
   });
   expect(resolveApprovalDecision({ code: "", access, details: signedOut })).toBeNull();
-
-  const readOnlyDetails = {
-    ...signedOut,
-    csrfToken: "csrf",
-    oneClickAccess: ["read-only"] as const,
-    requestedAccess: "read-only" as const,
-  };
-  expect(resolveApprovalDecision({ code: "", access: "auto", details: readOnlyDetails })).toEqual({
-    _tag: "browser-session",
-    access: "read-only",
-    csrfToken: "csrf",
-  });
-  expect(
-    resolveApprovalDecision({ code: " 7K2P9QXR4MZT ", access: "auto", details: readOnlyDetails }),
-  ).toEqual({ _tag: "pairing-code", access: "read-only", code: "7K2P9QXR4MZT" });
-  expect(
-    resolveApprovalDecision({
-      code: "auto-q8rz3nwd5ktc",
-      access: "read-only",
-      details: readOnlyDetails,
-    }),
-  ).toEqual({ _tag: "pairing-code", access: "auto", code: "auto-q8rz3nwd5ktc" });
 });
 
 it("follows only https or loopback http redirects to an agent", () => {

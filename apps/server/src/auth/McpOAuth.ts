@@ -20,7 +20,7 @@ import {
 import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope, parseOAuthScope } from "@t3tools/shared/oauthScope";
+import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -177,12 +177,7 @@ export class McpOAuthPageError extends Schema.TaggedError<McpOAuthPageError>()(
 export class McpOAuthRedirectError extends Schema.TaggedError<McpOAuthRedirectError>()(
   "McpOAuthRedirectError",
   {
-    error: Schema.Literals([
-      "invalid_request",
-      "unsupported_response_type",
-      "invalid_target",
-      "invalid_scope",
-    ]),
+    error: Schema.Literals(["invalid_request", "unsupported_response_type", "invalid_target"]),
     description: Schema.String,
     redirectUri: Schema.String,
     state: Schema.optional(Schema.RedactedFromValue(Schema.String)),
@@ -429,11 +424,8 @@ const make = Effect.gen(function* () {
     if (!sameResource(urls, request.resource)) {
       return yield* fail("invalid_target", `This server only issues tokens for ${urls.resource}.`);
     }
-    const requestedScopes =
-      request.scope === undefined ? undefined : parseOAuthScope(request.scope);
-    if (requestedScopes === null) {
-      return yield* fail("invalid_scope", "The requested scope is malformed.");
-    }
+    // Agents may send an empty scope or ones this server does not know; neither ends the sign-in.
+    const requestedScopes = request.scope?.split(" ") ?? [];
     return {
       client,
       redirectUri,
@@ -442,7 +434,6 @@ const make = Effect.gen(function* () {
       resource: urls.resource,
       issuer: urls.issuer,
       readOnly:
-        requestedScopes !== undefined &&
         requestedScopes.includes(AuthOrchestrationReadScope) &&
         !requestedScopes.includes(AuthOrchestrationOperateScope),
     } satisfies AuthorizationRequest;
@@ -499,7 +490,6 @@ const make = Effect.gen(function* () {
     // Read before the approver is checked: "revoke all others" then ends this sign-in whether
     // it lands before the check or after the code is handed out.
     const approvedAtRevocationCount = yield* environmentAuth.otherSessionRevocationCount;
-    const requestedAccess = input.authorization.readOnly ? "read-only" : decision.access;
     let access = decision.access;
     if (decision._tag === "pairing-code") {
       // An approval code is for one app's sign-in, never for linking another environment.
@@ -508,11 +498,8 @@ const make = Effect.gen(function* () {
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
-      const codeAccess = input.authorization.readOnly
-        ? (parseMcpApprovalCode(decision.code)?.access ?? "read-only")
-        : decision.access;
       access = yield* environmentAuth
-        .consumeMcpApprovalCode(decision.code, codeAccess, input.authorization.client.peerLink)
+        .consumeMcpApprovalCode(decision.code, decision.access, input.authorization.client.peerLink)
         .pipe(
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
             Effect.logError("MCP approval code check failed.", { cause }).pipe(
@@ -526,20 +513,19 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-      if (input.authorization.readOnly) access = "read-only";
     } else {
       const session = yield* approvingSession(input.request, input.authorization);
       if (
         session === undefined ||
         !timingSafeEqualBase64Url(decision.csrfToken, session.csrfToken) ||
-        !mcpClientScopes(requestedAccess).every((scope) => session.scopes.includes(scope))
+        !mcpClientScopes(decision.access).every((scope) => session.scopes.includes(scope))
       ) {
         return yield* new McpOAuthPageError({
           description: "Your session cannot approve this request. Enter a pairing code instead.",
         });
       }
-      access = requestedAccess;
     }
+    if (input.authorization.readOnly) access = "read-only";
     const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,

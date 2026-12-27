@@ -33,18 +33,17 @@ export function resolveApprovalDecision(input: {
   readonly access: AuthMcpClientAccess;
   readonly details: AuthMcpApprovalDetails;
 }): Exclude<AuthMcpApprovalDecision, { readonly _tag: "deny" }> | null {
-  const access = input.details.requestedAccess ?? input.access;
   const code = input.code.trim();
   if (code.length > 0) {
     return {
       _tag: "pairing-code",
-      access: parseMcpApprovalCode(code)?.access ?? access,
+      access: parseMcpApprovalCode(code)?.access ?? input.access,
       code,
     };
   }
   const { csrfToken, oneClickAccess } = input.details;
-  return csrfToken !== undefined && (oneClickAccess ?? []).includes(access)
-    ? { _tag: "browser-session", access, csrfToken }
+  return csrfToken !== undefined && (oneClickAccess ?? []).includes(input.access)
+    ? { _tag: "browser-session", access: input.access, csrfToken }
     : null;
 }
 
