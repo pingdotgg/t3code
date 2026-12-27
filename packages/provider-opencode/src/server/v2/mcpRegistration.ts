@@ -5,8 +5,16 @@ import * as Effect from "effect/Effect";
 export interface Registration {
   readonly directory: string;
   readonly name: string;
+  /** True while an add has had no answer, so OpenCode may still be writing it. */
   unconfirmed?: boolean;
 }
+
+export const keyOf = (entry: Registration) => JSON.stringify([entry.directory, entry.name]);
+
+/** Milliseconds to wait before each look for a late add. */
+export const LATE_ADD_CHECKS = [100, 400, 1_000, 2_000, 4_000, 8_000];
+/** Shutdown waits for these, so they stay short. */
+export const SHUTDOWN_LATE_ADD_CHECKS = [100, 400, 1_000];
 
 // A slow connect or status check after a successful PUT needs no extra cleanup.
 export const add = Effect.fnUntraced(function* (
@@ -24,10 +32,11 @@ export const add = Effect.fnUntraced(function* (
 export const removeLateAdd = Effect.fn("OpenCode2.removeLateMcpAdd")(function* (
   client: OpenCodeClient,
   entry: Registration,
+  checks: ReadonlyArray<number>,
 ) {
   const location = { directory: entry.directory };
   let present: boolean | undefined;
-  for (const delay of [100, 400, 1_000, 2_000, 4_000, 8_000]) {
+  for (const delay of checks) {
     yield* Effect.sleep(delay);
     present = yield* client.mcp.list({ location }).pipe(
       Effect.timeout("1 second"),
@@ -40,6 +49,5 @@ export const removeLateAdd = Effect.fn("OpenCode2.removeLateMcpAdd")(function* (
       .pipe(Effect.timeout("5 seconds"), Effect.isSuccess);
     if (removed) return true;
   }
-  // An inconclusive final check leaves the existing shutdown retry in place.
   return present === false;
 });

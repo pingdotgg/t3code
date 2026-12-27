@@ -4514,47 +4514,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("retries only user MCP removals at shutdown after a late add outlasts unload", () =>
+  it.effect("keeps a user MCP server added again while its late-add cleanup is waiting", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      yield* setMcpSession(mcp, {
-        servers: [
-          {
-            name: "docs",
-            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-          },
+      const target = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
+      const busy = { status: 500, body: { message: "busy" } };
+      const { thread } = yield* openResumed(
+        [
+          ...req("session.update", "<any>"),
+          ...Array.from({ length: 3 }, () => req("mcp.add", target, busy)).flat(),
+          ...promptSeq(),
+          execOk(),
+          ...req("session.update", "<any>"),
+          ...req("mcp.remove", target, {
+            status: 404,
+            body: { _tag: "McpServerNotFoundError", server: target.server, message: "missing" },
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...req("session.update", "<any>"),
+          ...req("mcp.add", target),
+          ...listMcp(target.server, "connected"),
+          ...promptSeq(),
+          execOk(),
+          // Only the session's own end removes it.
+          ...req("mcp.remove", target),
         ],
-        disabledSkills: [],
-        fingerprint: "docs",
-      });
-      const location = { "location[directory]": WORK };
-      const control = { server: "t3-code-c26f2f1fb6fbbcc2", ...location };
-      const docs = { server: "t3u-c26f2f1f-docs", ...location };
-      const { thread, session } = yield* openResumed([
-        ...req("session.update", "<any>"),
-        ...req("mcp.add", control, { status: 500, body: { message: "lost reply" } }),
-        ...req("mcp.add", docs),
-        ...listMcp(docs.server, "connected"),
-        ...promptSeq(),
-        execOk(),
-        ...req("mcp.remove", control, {
-          status: 404,
-          body: { _tag: "McpServerNotFoundError", server: control.server, message: "missing" },
-        }),
-        ...req("mcp.remove", docs, { status: 500, body: { message: "busy" } }),
-        ...Array.from({ length: 5 }, () => req("mcp.list", location, dirResp([]))).flat(),
-        // A replacement may already own the thread's T3 server when this scope closes.
-        ...req("mcp.remove", docs),
-      ]);
-      const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
-      yield* TestClock.adjust("250 millis");
-      assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
-      const unloading = yield* session.unloadThread!({
-        providerThread: thread.currentProviderThread(),
-      }).pipe(Effect.timeoutOption("10 seconds"), Effect.forkScoped);
-      yield* TestClock.adjust("10 seconds");
-      assert.isTrue(Option.isNone(yield* Fiber.join(unloading)));
+        { external: true },
+      );
+      for (const servers of [["docs"], [], ["docs"]]) {
+        yield* setMcpSession(mcp, {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: servers.join(","),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        // The turn without the server must not wait for the cleanup's first check at 100 ms.
+        yield* TestClock.adjust(servers.length === 0 ? "0 millis" : "250 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
+      yield* TestClock.adjust("20 seconds");
     }),
   );
 
@@ -4652,8 +4655,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           providerThread: thread.currentProviderThread(),
         }).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.succeed(addAlpha, undefined);
-        yield* TestClock.adjust(failure === "404" ? "1500 millis" : "6500 millis");
+        if (failure === "timeout") yield* TestClock.adjust("5 seconds");
+        // A handoff fails when unloading takes too long, so it does not wait for the late add.
         yield* Fiber.join(unloaded);
+        yield* TestClock.adjust("1500 millis");
       }),
   );
 
