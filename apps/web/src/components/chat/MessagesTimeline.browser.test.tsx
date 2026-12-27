@@ -61,6 +61,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
+import { applyThemeCss } from "../../themeCss";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
@@ -741,6 +742,44 @@ describe("MessagesTimeline work rows", () => {
       }
     },
   );
+
+  it("keeps a delegated task's result on one line when theme CSS sets text-wrap on assistant text", async () => {
+    setup();
+    using _threadOutlineAtom = vi
+      .spyOn(environmentThreadDetails, "threadOutlineAtom")
+      .mockReturnValue(Atom.make({ projection: { subagents: [] } }) as never);
+    using _css = { [Symbol.dispose]: () => applyThemeCss(undefined) };
+    applyThemeCss(".chat-markdown { text-wrap: pretty; }");
+    await using screen = await renderTimeline(
+      [
+        {
+          id: "child",
+          kind: "event",
+          createdAt: CREATED_AT,
+          projectedItem: v2Item("subagent", {
+            id: "child",
+            status: "completed",
+            subagentId: "child",
+            origin: "app_owned",
+            driver: "codex",
+            providerInstanceId: "codex",
+            childThreadId: "child-thread",
+            title: "Review the release",
+            prompt: "Review the release",
+            result: "Every recorded scenario matches the baseline. ".repeat(10),
+          }),
+        } as Entry,
+      ],
+      { isWorking: true, runningRunId: RunId.make("run-1") },
+    );
+    const row = await vi.waitFor(() => {
+      const element = screen.container.querySelector<HTMLElement>('[data-v2-item-type="subagent"]');
+      expect(element?.querySelector(".chat-markdown")).toBeTruthy();
+      return element!;
+    });
+    // One line of text is under 24px tall, plus the row's padding.
+    expect(row.offsetHeight).toBeLessThan(40);
+  });
 
   it("keeps the work disclosure per thread when a fork shares its agents", async () => {
     setup();
