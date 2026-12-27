@@ -1147,12 +1147,12 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
   const resumableRunId = isServerThread ? (serverRunState?.resumableRunId ?? null) : null;
+  const canContinue =
+    serverProjection !== null && canContinueInterruptedThread(serverProjection, resumableRunId);
   const canResume =
     serverProjection !== null &&
+    !canContinue &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
-  const canContinue =
-    serverProjection !== null &&
-    canContinueInterruptedThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
   const canResumeOrContinue = canResume || canContinue;
   // Workflow threads open with a script; their replacement plan lives on the parent's coordinator row.
   const workflowOpeningParentId =

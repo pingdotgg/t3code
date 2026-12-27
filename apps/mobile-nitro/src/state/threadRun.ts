@@ -130,8 +130,10 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
           ? (runtime?.activeRunId ?? null)
           : null,
         canSteer: canSteerRun(projection, { canPromoteToSteer }, activeRunId),
-        canResume: canResumeThread(projection, resumableRunId, queueHeld),
-        canContinue: canContinueInterruptedThread(projection, resumableRunId, queueHeld),
+        canResume:
+          !canContinueInterruptedThread(projection, resumableRunId) &&
+          canResumeThread(projection, resumableRunId, queueHeld),
+        canContinue: canContinueInterruptedThread(projection, resumableRunId),
       };
     },
     [canPromoteToSteer, queueHeld],
@@ -196,9 +198,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
       runAtomCommand(appAtomRegistry, atom, request);
   const resumableRunId = deriveResumableRunId(projection, runtime);
   const queueHeld = workflow?.isHeld === true;
-  const continueInterrupted =
-    !canResumeThread(projection, resumableRunId, queueHeld) &&
-    canContinueInterruptedThread(projection, resumableRunId, queueHeld);
+  const continueInterrupted = canContinueInterruptedThread(projection, resumableRunId);
   const result = await resumeThread({
     thread: {
       environmentId: ref.environmentId,

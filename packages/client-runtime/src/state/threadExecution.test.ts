@@ -196,8 +196,7 @@ describe("thread execution presentation", () => {
     } as unknown as typeof v2Projection;
     const resumableRunId = deriveResumableRunId(projection, null);
     expect(resumableRunId).toBe(resumes ? stopped.id : null);
-    expect(canContinueInterruptedThread(projection, resumableRunId, false)).toBe(!resumes);
-    expect(canContinueInterruptedThread(projection, resumableRunId, true)).toBe(false);
+    expect(canContinueInterruptedThread(projection, resumableRunId)).toBe(!resumes);
   });
 
   it("keeps a subscription limit visible while later messages stay queued", () => {

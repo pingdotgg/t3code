@@ -513,7 +513,8 @@ export function canResumeThread(
 
 /**
  * Whether an interrupted run cannot use native resume (`supportsNativeResume === false` and the
- * prompt was already delivered), so the timeline offers Continue to send a `"continue"` follow-up.
+ * prompt was already delivered), so the timeline offers Continue to send a `"continue"` follow-up
+ * ahead of any held queued turns.
  */
 export function canContinueInterruptedThread(
   projection: Pick<
@@ -526,9 +527,8 @@ export function canContinueInterruptedThread(
     | "runtimeRequests"
   >,
   resumableRunId: RunId | null,
-  queueHeld: boolean,
 ): boolean {
-  if (resumableRunId !== null || queueHeld) return false;
+  if (resumableRunId !== null) return false;
   if (projection.runtimeRequests.some((request) => request.status === "pending")) return false;
   const run = latestExecutedRun(projection.runs);
   if (run?.status !== "interrupted") return false;

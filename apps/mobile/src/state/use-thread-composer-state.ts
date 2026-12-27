@@ -480,12 +480,14 @@ export function useThreadComposerState(input: {
     [lastErrorClass],
   );
   const resumableRunId = useThreadStructureValue(selectedThreadDetailRef, selectResumableRunId);
-  const canResume = selectedThreadProjection
-    ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
-    : queueHeld;
   const canContinue = selectedThreadProjection
-    ? canContinueInterruptedThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+    ? canContinueInterruptedThread(selectedThreadProjection.projection, resumableRunId)
     : false;
+  const canResume =
+    !canContinue &&
+    (selectedThreadProjection
+      ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
+      : queueHeld);
 
   const runlessWorkStartedAt = useThreadStructureValue(
     selectedThreadDetailRef,
