@@ -659,6 +659,7 @@ export function HtmlRenderDocument(props: {
             if (modifier && pending.chord[modifier]) {
               const held = { ...pending.held, [modifier]: event[modifier] };
               // macOS sends no key-up for a key released while Command is held, so Command's ends the chord.
+              // Only the page vouches for the letter here; the worst it can do is add a visible, unsent quote.
               if (!mac || modifier !== "metaKey" || event.metaKey) {
                 pendingCite.current = { ...pending, held };
                 return;
