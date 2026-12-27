@@ -20,9 +20,12 @@ export function createIosKeyboard(send: (type: "down" | "up", usage: number) => 
   /** Keys that are held down, by `event.code`. The others were pressed and released. */
   const downByCode = new Map<string, number>();
   // A dead key types nothing until the next key. "simulator": it went to the simulator, which
-  // combines it itself. "browser": the simulator's layout has no dead key there, so only the
-  // browser knows of it, and it does not say which accent it is.
-  let deadKey: { readonly owner: "simulator"; readonly key: LayoutKey } | "browser" | null = null;
+  // combines it itself. "browser": the simulator's layout has no dead key there, so it is held
+  // back until the next key shows whether the browser put the accent on that key's character.
+  let deadKey: {
+    readonly owner: "simulator" | "browser";
+    readonly key: LayoutKey | null;
+  } | null = null;
 
   /** Presses and releases a key with the modifiers it needs, whatever the user holds. */
   const tap = (key: LayoutKey) => {
@@ -45,9 +48,17 @@ export function createIosKeyboard(send: (type: "down" | "up", usage: number) => 
       send(type === "down" ? "up" : "down", usage);
   };
 
+  /** The held-back dead key, if any, which this takes. */
+  const takeBrowserDeadKey = () => {
+    const pending = deadKey?.owner === "browser" ? deadKey.key : null;
+    if (deadKey?.owner === "browser") deadKey = null;
+    return pending;
+  };
+
   /**
    * The keys to press and release for the event. A number is a key to hold down instead, and null
-   * is the event's own key.
+   * is the event's own key. A held-back dead key that the event does not use is pressed first, by
+   * position: the browser does not say which accent it is.
    */
   const translate = (
     event: KeyboardEvent,
@@ -58,25 +69,31 @@ export function createIosKeyboard(send: (type: "down" | "up", usage: number) => 
     const position =
       usage === null ? null : { usage, shift: event.shiftKey, option: event.altKey || isAltGraph };
     if (event.key === "Dead") {
+      // A second dead key types both accents.
+      const first = takeBrowserDeadKey();
+      if (first) return position ? [first, position] : [first];
       if (position && layout.isDeadKey(position)) {
         deadKey = { owner: "simulator", key: position };
         return null;
       }
-      deadKey = "browser";
+      deadKey = { owner: "browser", key: position };
       return [];
     }
     if (isNamedKey(event.key)) {
       if (usage === null) return null;
-      const pending = deadKey;
+      const heldBack = takeBrowserDeadKey();
       deadKey = null;
-      // The browser drops its pending accent on these keys. The simulator has none to drop, so
-      // Backspace would delete a character instead.
-      return pending === "browser" && (event.key === "Backspace" || event.key === "Escape")
-        ? []
-        : null;
+      if (!heldBack) return null;
+      // The browser drops its accent on these keys, and the simulator never got one to drop.
+      if (event.key === "Backspace" || event.key === "Escape") return [];
+      tap(heldBack);
+      return null;
     }
+    const heldBack = takeBrowserDeadKey();
     const pending = deadKey;
     deadKey = null;
+    // A bare letter, digit or space: the browser did not combine the accent with it.
+    if (heldBack && /^[a-z0-9 ]$/i.test(event.key)) tap(heldBack);
     // The keypad and Space type the same everywhere, and Shift+Space scrolls.
     if (event.code.startsWith("Numpad") || event.key === " " || event.key === "") return null;
     // Option types characters on Apple keyboards, as AltGr does elsewhere, where it reports Ctrl.
@@ -98,24 +115,18 @@ export function createIosKeyboard(send: (type: "down" | "up", usage: number) => 
     }
     // The simulator already has the accent that the browser put on this character.
     const [first] = keys;
-    if (
-      pending &&
-      pending !== "browser" &&
-      first &&
-      keys.length > 1 &&
-      isSameKey(first, pending.key)
-    )
-      keys.shift();
+    if (pending?.key && first && keys.length > 1 && isSameKey(first, pending.key)) keys.shift();
     const [only, ...others] = keys;
     return only && others.length === 0 && position && isSameKey(only, position) ? null : keys;
   };
 
   return {
+    /** Whether the layout put the key elsewhere than the event's own position. */
     keyDown: (event: KeyboardEvent, usage: number | null, layout: KeyboardLayout | null) => {
       if (usage !== null && usage >= FIRST_MODIFIER) {
         heldModifiers.add(usage);
         send("down", usage);
-        return;
+        return false;
       }
       const keys = (layout && translate(event, usage, layout)) ?? usage;
       const held = downByCode.get(event.code);
@@ -124,11 +135,12 @@ export function createIosKeyboard(send: (type: "down" | "up", usage: number) => 
         if (held !== undefined && held !== keys) send("up", held);
         downByCode.set(event.code, keys);
         send("down", keys);
-        return;
+        return keys !== usage;
       }
       if (held !== undefined) send("up", held);
       downByCode.delete(event.code);
       for (const key of keys ?? []) tap(key);
+      return keys !== null && keys.length > 0;
     },
     keyUp: (event: KeyboardEvent, usage: number | null) => {
       if (usage !== null && usage >= FIRST_MODIFIER) {

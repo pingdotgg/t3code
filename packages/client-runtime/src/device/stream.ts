@@ -145,6 +145,8 @@ const WEBRTC_STALL_CHECK_MS = 5_000;
 // back on, so it waits less for a first frame than a viewer with no fallback.
 const IOS_WEBRTC_TRIAL_TIMEOUT_MS = 8_000;
 const TRANSPORT_PROBE_TIMEOUT_MS = 5_000;
+/** The first keys of a connection wait for the simulator's layout, so no longer than this. */
+const KEYBOARD_LAYOUT_TIMEOUT_MS = 2_000;
 // Offers carry every candidate: serve-sim does not accept trickled ICE.
 const ICE_GATHERING_TIMEOUT_MS = 2_000;
 // A gathering cut short without a reflexive or relay candidate is retried
@@ -435,6 +437,10 @@ export function createDeviceStreamClient(
 
   let stopped = true;
   let keyboardLayout: KeyboardLayout | null = null;
+  let layoutRead: "none" | "first" | "again" = "none";
+  let firstLayoutRead: Promise<void> | null = null;
+  // A touch, a button or a shortcut can switch the simulator's keyboard.
+  let layoutMayHaveChanged = false;
   let lastHomePress = -Infinity;
   let socket: WebSocket | null = null;
   let controller: AbortController | null = null;
@@ -1378,13 +1384,10 @@ export function createDeviceStreamClient(
       fail(resolve(msg("This browser cannot decode the Android stream (WebCodecs unavailable).")));
   };
 
-  // Typing never waits for this: until it answers, and when the host cannot tell, keys go by
-  // position. It is read once per connection, so a keyboard switched in the simulator is picked
-  // up when the stream reconnects.
-  const readKeyboardLayout = async () => {
+  const readKeyboardLayout = async (first: boolean) => {
     const reading = generation;
     const layoutController = new AbortController();
-    const timeout = setTimeout(() => layoutController.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
+    const timeout = setTimeout(() => layoutController.abort(), KEYBOARD_LAYOUT_TIMEOUT_MS);
     try {
       const response = await fetch(
         withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
@@ -1393,15 +1396,42 @@ export function createDeviceStreamClient(
           credentials: access.credentials ? "include" : "same-origin",
         },
       );
+      // Expired access is renewed as for the video. A later read keeps its layout instead.
+      if (first && reading === generation && (response.status === 401 || response.status === 403))
+        return handleUnauthorized();
       if (!response.ok) return;
       const keys = decodeKeyboardLayout(await response.json());
-      if (reading === generation && Option.isSome(keys) && keys.value)
-        keyboardLayout = createKeyboardLayout(keys.value);
+      if (reading === generation && Option.isSome(keys))
+        keyboardLayout = keys.value && createKeyboardLayout(keys.value);
     } catch {
-      // Keys keep going by position.
+      // Keys keep the layout they had, or go by position.
     } finally {
       clearTimeout(timeout);
     }
+  };
+
+  // The simulator's layout is read at the first touch, button or key of a connection, so a stream
+  // that is only watched reads nothing. Keys wait for that first answer and for no later one.
+  const noteIosInteraction = () => {
+    if (platform !== "ios" || target.videoOnly || stopped) return;
+    if (layoutRead === "none") {
+      layoutRead = "first";
+      const read = readKeyboardLayout(true).then(() => {
+        if (firstLayoutRead === read) firstLayoutRead = null;
+      });
+      firstLayoutRead = read;
+    } else layoutMayHaveChanged = true;
+  };
+
+  // Only someone whose keys are being moved pays for this, and their typing does not wait for it.
+  const rereadKeyboardLayout = () => {
+    if (layoutRead !== "first" || firstLayoutRead) return;
+    layoutRead = "again";
+    layoutMayHaveChanged = false;
+    const reading = generation;
+    void readKeyboardLayout(false).then(() => {
+      if (reading === generation) layoutRead = "first";
+    });
   };
 
   const start = () => {
@@ -1409,7 +1439,9 @@ export function createDeviceStreamClient(
     stopped = false;
     generation++;
     keyboardLayout = null;
-    if (platform === "ios" && !target.videoOnly) void readKeyboardLayout();
+    layoutRead = "none";
+    firstLayoutRead = null;
+    layoutMayHaveChanged = false;
     configuring = false;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
@@ -1494,6 +1526,7 @@ export function createDeviceStreamClient(
     setMjpegImage,
     controlDuo: duoControl.enqueue,
     sendRawTouch: (phase, x, y) => {
+      if (phase === "begin") noteIosInteraction();
       if (platform === "ios") send(taggedJson(IOS_MSG_TOUCH, { type: phase, x, y }));
     },
     setDuoPanels(panels) {
@@ -1522,6 +1555,7 @@ export function createDeviceStreamClient(
       startDuoVideo(panels);
     },
     sendTouch: (phase, x, y) => {
+      if (phase === "begin") noteIosInteraction();
       if (avcc) {
         send(taggedJson(IOS_MSG_TOUCH, { type: phase, ...rawPoint(x, y) }));
         return;
@@ -1532,8 +1566,17 @@ export function createDeviceStreamClient(
     sendKey: (event, phase) => {
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (phase === "down") iosKeyboard.keyDown(event, usage, keyboardLayout);
-        else iosKeyboard.keyUp(event, usage);
+        const typing = generation;
+        const sendNow = () => {
+          if (typing !== generation) return;
+          if (phase === "up") return iosKeyboard.keyUp(event, usage);
+          const moved = iosKeyboard.keyDown(event, usage, keyboardLayout);
+          if (event.ctrlKey || event.metaKey) layoutMayHaveChanged = true;
+          else if (moved && layoutMayHaveChanged) rereadKeyboardLayout();
+        };
+        if (layoutRead === "none") noteIosInteraction();
+        if (firstLayoutRead) void firstLayoutRead.then(sendNow);
+        else sendNow();
         return;
       }
       if (phase !== "down") return;
@@ -1563,6 +1606,7 @@ export function createDeviceStreamClient(
       if (chunk.length > 0) send(JSON.stringify({ type: "text", text: chunk }));
     },
     pressButton: (pressed) => {
+      noteIosInteraction();
       const now = Date.now();
       const doubleHome = pressed === "home" && now - lastHomePress < HOME_DOUBLE_TAP_MS;
       lastHomePress = pressed === "home" && !doubleHome ? now : -Infinity;

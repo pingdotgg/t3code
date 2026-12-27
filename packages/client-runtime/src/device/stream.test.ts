@@ -197,13 +197,10 @@ describe("iOS key protocol", () => {
     }
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
-    let answerLayout!: (response: { ok: true; json: () => Promise<unknown> }) => void;
-    const layoutAnswer = new Promise((resolve) => {
-      answerLayout = resolve;
-    });
+    const layoutRequests: Array<(response: object) => void> = [];
     vi.stubGlobal("fetch", async (url: string) =>
       url.startsWith("https://device.test/keyboard-layout?device=keys-device")
-        ? layoutAnswer
+        ? new Promise((resolve) => layoutRequests.push(resolve))
         : new Response("frame"),
     );
     const client = createDeviceStreamClient(
@@ -230,20 +227,33 @@ describe("iOS key protocol", () => {
     client.start();
     const socket = await connected;
     socket.onmessage?.({ data: Uint8Array.of(0x83).buffer });
-    const readLayout = async (keys: DeviceKeyboardKeys | null) => {
-      answerLayout({ ok: true, json: async () => keys });
+    /** Answers the layout request that is waiting. `status` is for an answer without a layout. */
+    const readLayout = async (keys: DeviceKeyboardKeys | null, status = 200) => {
+      expect(layoutRequests).toHaveLength(1);
+      layoutRequests.shift()?.({ ok: status === 200, status, json: async () => keys });
       await vi.advanceTimersByTimeAsync(0);
     };
-    if (layout !== undefined) await readLayout(layout);
+    const touch = () => {
+      client.sendTouch("begin", 0.5, 0.5);
+      client.sendTouch("end", 0.5, 0.5);
+    };
+    // Nothing is read for a stream that is only watched.
+    expect(layoutRequests).toHaveLength(0);
+    if (layout !== undefined) {
+      touch();
+      await readLayout(layout);
+    }
 
     const decoder = new TextDecoder();
     /** What the simulator got since the last call, as "+usage" and "-usage" in hex. */
     const sent = () =>
-      packets.splice(0).map((packet) => {
-        const { type, usage } = JSON.parse(decoder.decode(packet.subarray(1)));
-        expect(packet[0]).toBe(0x06);
-        return `${type === "down" ? "+" : "-"}${usage.toString(16)}`;
-      });
+      packets
+        .splice(0)
+        .filter((packet) => packet[0] === 0x06)
+        .map((packet) => {
+          const { type, usage } = JSON.parse(decoder.decode(packet.subarray(1)));
+          return `${type === "down" ? "+" : "-"}${usage.toString(16)}`;
+        });
     type Key = [
       code: string,
       character: string,
@@ -265,24 +275,55 @@ describe("iOS key protocol", () => {
       return sent();
     };
     const tap = (...args: Key) => [...key("down", ...args), ...key("up", ...args)];
-    return { client, key, tap, readLayout };
+    return { client, key, tap, sent, touch, readLayout, layoutRequests };
   };
 
-  it("sends keys by position while the simulator's layout is unknown", async () => {
-    for (const layout of [undefined, null]) {
-      const { client, tap, readLayout } = await connectKeyboard(layout);
+  it("sends keys by position when the simulator's layout is unknown", async () => {
+    for (const status of [200, 404]) {
+      const { client, tap, readLayout } = await connectKeyboard();
       try {
-        expect(tap("NumpadDivide", "/")).toEqual(["+54", "-54"]);
-        expect(tap("KeyQ", "a")).toEqual(["+14", "-14"]);
-        expect(tap("BracketLeft", "Dead")).toEqual(["+2f", "-2f"]);
+        // The first keys wait for the answer, in order.
+        expect(tap("NumpadDivide", "/")).toEqual([]);
+        expect(tap("KeyQ", "a")).toEqual([]);
+        await readLayout(null, status);
+        expect(tap("BracketLeft", "Dead")).toEqual(["+54", "-54", "+14", "-14", "+2f", "-2f"]);
         expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
-        if (layout !== undefined) continue;
-        // A key typed before the layout arrived did not wait for it.
-        await readLayout(US_KEYS);
-        expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
       } finally {
         client.stop();
       }
+    }
+  });
+
+  it("holds the first keys of a connection until the simulator's layout is read", async () => {
+    const { client, tap, sent, readLayout } = await connectKeyboard();
+    try {
+      expect(tap("KeyQ", "a")).toEqual([]);
+      expect(tap("KeyB", "b")).toEqual([]);
+      await readLayout(US_KEYS);
+      expect(sent()).toEqual(["+4", "-4", "+5", "-5"]);
+      expect(tap("KeyQ", "a")).toEqual(["+4", "-4"]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads the layout again after a touch, without holding keys, when it moves keys", async () => {
+    const { client, tap, touch, readLayout, layoutRequests } = await connectKeyboard(FRENCH_KEYS);
+    try {
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      // A key in the same place on both layouts is no reason to read again.
+      touch();
+      expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
+      expect(layoutRequests).toHaveLength(0);
+
+      // The simulator was switched to the US keyboard: the next moved key asks, and is not held.
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
+      await readLayout(US_KEYS);
+      expect(tap("KeyA", "a")).toEqual(["+4", "-4"]);
+      expect(layoutRequests).toHaveLength(0);
+    } finally {
+      client.stop();
     }
   });
 
@@ -382,8 +423,19 @@ describe("iOS key protocol", () => {
       expect(tap("BracketLeft", "Dead")).toEqual([]);
       expect(tap("Backspace", "Backspace")).toEqual([]);
       expect(tap("Backspace", "Backspace")).toEqual(["+2a", "-2a"]);
+      // Where the browser does not combine the accent, the dead key goes by position after all.
       expect(tap("BracketLeft", "Dead")).toEqual([]);
-      expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]);
+      expect(tap("Enter", "Enter")).toEqual(["+2f", "-2f", "+28", "-28"]);
+      // US International on a US simulator: "'s", "' " and "''".
+      for (const [code, key, usage] of [
+        ["KeyS", "s", "16"],
+        ["Space", " ", "2c"],
+      ] as const) {
+        expect(tap("Quote", "Dead")).toEqual([]);
+        expect(tap(code, key)).toEqual(["+34", "-34", `+${usage}`, `-${usage}`]);
+      }
+      expect(tap("Quote", "Dead")).toEqual([]);
+      expect(tap("Quote", "Dead")).toEqual(["+34", "-34", "+34", "-34"]);
       expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
     } finally {
       client.stop();
@@ -768,7 +820,6 @@ describe("WebRTC device streams", () => {
     client.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "https://test/api/device-hub/keyboard-layout?device=session-1&hostId=eas",
       // The input socket primes serve-sim's capture with one aborted MJPEG request.
       mjpegUrl,
       `${serveSim}/api?device=session-1&hostId=eas`,
