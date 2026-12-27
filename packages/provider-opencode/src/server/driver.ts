@@ -42,7 +42,12 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
-import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import {
+  loadActiveOpenCode2DirectoryCatalog,
+  loadOpenCode2Catalog,
+  loadOpenCode2DirectoryCatalog,
+  requireOpenCode2Plugins,
+} from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
   followOpenCode2Scans,
@@ -441,7 +446,7 @@ export const OpenCodeDriver: ProviderDriver<
       catalogWatch.follow(
         connection.url,
         connection.events,
-        loadOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
+        loadActiveOpenCode2DirectoryCatalog(connection.client, machineDirectory(connection)),
       );
     // Locations whose scan T3 saw end on the current server; a scan is announced only once.
     let scans = { url: "", scanned: new Set<string>() };
@@ -514,6 +519,9 @@ export const OpenCodeDriver: ProviderDriver<
         ),
       ),
       processEnv,
+      openCode2Server.withConnection((connection) =>
+        requireOpenCode2Plugins(connection.client, machineDirectory(connection)),
+      ),
     );
     const listOpenCode2Workspace = (cwd: string) =>
       openCode2Server.withConnection((connection) =>
@@ -917,16 +925,24 @@ export const OpenCodeDriver: ProviderDriver<
                       // A project's opencode.jsonc can define its own providers.
                       openCode2Server
                         .withConnection(({ client, events, url }) => {
-                          const read = loadOpenCode2DirectoryCatalog(client, cwd);
-                          return readSettledOpenCode2Catalog(read, processEnv).pipe(
+                          return readSettledOpenCode2Catalog(
+                            loadOpenCode2DirectoryCatalog(client, cwd),
+                            processEnv,
+                            requireOpenCode2Plugins(client, cwd),
+                          ).pipe(
                             Effect.tap((settled) =>
-                              catalogWatch.follow(url, events, read, {
-                                cwd,
-                                ...Option.match(settled, {
-                                  onNone: () => ({}),
-                                  onSome: (catalog) => ({ settled: catalog }),
-                                }),
-                              }),
+                              catalogWatch.follow(
+                                url,
+                                events,
+                                loadActiveOpenCode2DirectoryCatalog(client, cwd),
+                                {
+                                  cwd,
+                                  ...Option.match(settled, {
+                                    onNone: () => ({}),
+                                    onSome: (catalog) => ({ settled: catalog }),
+                                  }),
+                                },
+                              ),
                             ),
                           );
                         })

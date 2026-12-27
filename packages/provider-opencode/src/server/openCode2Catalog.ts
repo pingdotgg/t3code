@@ -24,29 +24,6 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
     Effect.orElseSucceed(() => undefined),
   );
 
-/**
- * Until its plugins activate, a location can list models the user's config removes. Some OpenCode 2
- * versions refuse model reads until then; the others only show it by listing no plugins, not even
- * built-ins. Both fail alike here. A server that cannot answer is trusted.
- */
-const requireActivePlugins = (client: OpenCodeClient, directory: string | undefined) =>
-  client.plugin.list(locationOf(directory)).pipe(
-    Effect.catchIf(
-      (error) => !isActivatingPlugins(error),
-      () => Effect.undefined,
-    ),
-    Effect.flatMap((plugins) =>
-      plugins?.data.length === 0
-        ? Effect.fail(
-            new ServiceUnavailableError({
-              message: "Location plugins are still activating",
-              service: "plugin",
-            }),
-          )
-        : Effect.void,
-    ),
-  );
-
 const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
@@ -58,7 +35,6 @@ const readCatalog = <E>(
       models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
       providers,
       defaultModel: readDefaultModel(client, directory),
-      active: requireActivePlugins(client, directory),
     },
     { concurrency: "unbounded" },
   ).pipe(
@@ -113,3 +89,43 @@ export const loadOpenCode2DirectoryCatalog = Effect.fn(
 )((client: OpenCodeClient, directory: string | undefined) =>
   readCatalog(client, directory, listProviders(client, directory)),
 );
+
+/**
+ * Until its plugins activate, a location can list models the user's config removes. Some OpenCode 2
+ * versions refuse model reads until then; the others only show it by listing no plugins, not even
+ * built-ins. Both fail alike here. A server that cannot answer is trusted.
+ */
+export const requireOpenCode2Plugins = (client: OpenCodeClient, directory: string | undefined) =>
+  client.plugin.list(locationOf(directory)).pipe(
+    Effect.catchIf(
+      (error) => !isActivatingPlugins(error),
+      () => Effect.undefined,
+    ),
+    Effect.flatMap((plugins) =>
+      plugins?.data.length === 0
+        ? Effect.fail(
+            new ServiceUnavailableError({
+              message: "Location plugins are still activating",
+              service: "plugin",
+            }),
+          )
+        : Effect.void,
+    ),
+    Effect.mapError(
+      (cause) =>
+        new OpenCodeRuntime.OpenCodeRuntimeError({
+          operation: "plugin.list",
+          detail: "The OpenCode server is still activating its plugins.",
+          cause,
+        }),
+    ),
+  );
+
+/** One read that can be published alone: asked together, models could predate the plugins' reply. */
+export const loadActiveOpenCode2DirectoryCatalog = (
+  client: OpenCodeClient,
+  directory: string | undefined,
+) =>
+  requireOpenCode2Plugins(client, directory).pipe(
+    Effect.andThen(loadOpenCode2DirectoryCatalog(client, directory)),
+  );
