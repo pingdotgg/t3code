@@ -2272,10 +2272,48 @@ export function markdownTree(
   });
 }
 
+const MATH_FENCE_RE = /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/;
+const SVG_SOURCEPOS_RE = /<svg\b[^>]*?\bdata-sourcepos="(\d+)-(\d+)"/y;
+const DOLLAR_HREF_RE = /<a\b[^>]*\bhref="[^"]*(?:\$|%24|&#(?:36|x0*24);)/i;
+
+// Inline `$` formulas need a closing `$` on the same line not preceded by a space.
+function mayContainWordsMath(text: string): boolean {
+  if (text.includes("\\(") || text.includes("\\[")) return true;
+  for (let prev = text.indexOf("$"); prev !== -1;) {
+    const next = text.indexOf("$", prev + 1);
+    if (next === -1) break;
+    if (text[next - 1] !== " " && !/[\r\n]/.test(text.slice(prev + 1, next))) return true;
+    prev = next;
+  }
+  return MATH_FENCE_RE.test(text);
+}
+
 /** The formulas Words reads in `text`, as source offsets, for editors that keep math as source. */
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
-  if (!/[$\\]|(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*math\b/.test(text)) return [];
+  if (!mayContainWordsMath(text)) return [];
+  const rendered = markdownHtml(text, { math: true, texDelimiters: true });
+  const html = rendered.render();
+  if (!html.includes("<svg")) return [];
   const ranges: Array<{ start: number; end: number }> = [];
+  if (
+    !rendered.copiesPositions &&
+    !(text.includes("<") && /<svg/i.test(text)) &&
+    !(text.includes("$") && DOLLAR_HREF_RE.test(html))
+  ) {
+    for (let at = html.indexOf("<svg"); at >= 0;) {
+      SVG_SOURCEPOS_RE.lastIndex = at;
+      const match = SVG_SOURCEPOS_RE.exec(html);
+      if (match) {
+        ranges.push({
+          start: rendered.offsetOf(Number(match[1])),
+          end: rendered.offsetOf(Number(match[2])),
+        });
+      }
+      const close = html.indexOf("</svg>", at + 4);
+      at = close < 0 ? -1 : html.indexOf("<svg", close + 6);
+    }
+    return ranges;
+  }
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
@@ -2288,7 +2326,12 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
       visit(child);
     }
   };
-  visit(parse(text, { math: true, texDelimiters: true }));
+  visit(
+    parseHtml(
+      { ...rendered, render: (r, e) => (r || e ? rendered.render(r, e) : html) },
+      (part) => part,
+    ),
+  );
   return ranges;
 }
 
