@@ -136,6 +136,8 @@ const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
 const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
+// Tapioca writes these Ruby type files. People write the ones in `sorbet/rbi/shims`.
+const TAPIOCA_RBI_PATH = /(^|\/)sorbet\/rbi\/(?:gems|dsl|annotations)\/.+\.rbi$/;
 
 /**
  * Sorts a changed file by its path alone, using common naming conventions. Lockfiles and build
@@ -156,6 +158,10 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
+// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Only
+// `.go` files count: a folder such as `vendor/acme.ui/` can hold product code in another language.
+const GO_VENDOR_PATH = /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.[a-z]+\/.+\.go$)/;
+
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
@@ -169,6 +175,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(GENERATED_DIRS)
   )
     return "generated";
+  if (TAPIOCA_RBI_PATH.test(path)) return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
@@ -189,6 +196,7 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
+  if (GO_VENDOR_PATH.test(path)) return "generated";
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
   if (ROOM_SCHEMA_PATH.test(path)) return "generated";
