@@ -724,6 +724,44 @@ it.effect("re-import brings back an import thread deleted with its previous proj
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
+it.effect("import brings back a session whose T3 thread was deleted with its project", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const source = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "4b1c2d3e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+      "claudeAgent",
+    );
+    const ownerId = yield* seedOwner(source);
+    const { thread } = yield* projections.getThreadRecords(ownerId, []);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`${ownerId}:deleted`),
+          type: "thread.deleted",
+          threadId: ownerId,
+          occurredAt: now,
+          payload: { ...thread, projectId: ProjectId.make("deleted-project"), deletedAt: now },
+        },
+      ],
+    });
+
+    expect(yield* (yield* makeImporter([source])).run).toEqual({
+      importedCount: 1,
+      skippedCount: 0,
+    });
+    const shell = yield* projections.getShellSnapshot();
+    const visible = yield* Effect.forEach(
+      shell.threads.filter((entry) => entry.projectId === projectId),
+      ({ id }) => projections.getThreadRecords(id, ["messages"]),
+    );
+    expect(visible.map(({ messages }) => messages.map(({ text }) => text))).toEqual([
+      ["Fix it", "Fixed"],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
 it.effect("re-import leaves an import thread that has runs at its stored messages", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
