@@ -847,29 +847,84 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         // A plain project folder has no branch of its own to fetch or start from.
         const projectIsRepository = taskPlan === null || taskPlan.projectIsRepository;
-        if (runId !== null) {
-          yield* threads
-            .dispatch({
-              type: "prepared-run.progress",
-              commandId: CommandId.make(`${input.commandId}:progress:worktree`),
-              threadId,
-              runId,
-              phase: "worktree",
-            })
-            .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-        }
         const requestedBaseRef = input.workspaceStrategy.baseRef;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
-        const remote =
-          input.workspaceStrategy.startFromOrigin === true && projectIsRepository
-            ? yield* git
-                .resolveWorktreeBaseRemote({
-                  cwd: project.workspaceRoot,
-                  refName: input.workspaceStrategy.baseRef,
-                })
-                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
-            : null;
+        const shouldCheckRemote =
+          input.workspaceStrategy.startFromOrigin === true && projectIsRepository;
+        const shouldCheckBranchPrefix =
+          branch !== null &&
+          projectIsRepository &&
+          (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch));
+        const branchPrefixRefs = shouldCheckBranchPrefix
+          ? (() => {
+              const parts = branch!.split("/");
+              return Array.from(
+                { length: Math.max(0, parts.length - 1) },
+                (_, index) => `refs/heads/${parts.slice(0, index + 1).join("/")}`,
+              );
+            })()
+          : [];
+        const checkBranchPrefixCollision =
+          branchPrefixRefs.length > 0
+            ? Effect.forEach(
+                branchPrefixRefs,
+                (refName) =>
+                  git
+                    .hasCommit({ cwd: project.workspaceRoot, refName })
+                    .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))),
+                { concurrency: "unbounded" },
+              ).pipe(Effect.map((matches) => matches.some(Boolean)))
+            : Effect.succeed(false);
+        const shouldCheckLocalBaseEarly =
+          !shouldCheckRemote && projectIsRepository && !startRef.startsWith(":");
+
+        const [dispatchResult, remoteResult, earlyLocalBaseResult, branchPrefixResult] =
+          yield* Effect.all(
+            [
+              runId !== null
+                ? threads
+                    .dispatch({
+                      type: "prepared-run.progress",
+                      commandId: CommandId.make(`${input.commandId}:progress:worktree`),
+                      threadId,
+                      runId,
+                      phase: "worktree",
+                    })
+                    .pipe(
+                      Effect.mapError(mapError(input, "update-thread", threadId)),
+                      Effect.result,
+                    )
+                : Effect.succeed(Result.succeed(undefined)),
+              shouldCheckRemote
+                ? git
+                    .resolveWorktreeBaseRemote({
+                      cwd: project.workspaceRoot,
+                      refName: input.workspaceStrategy.baseRef,
+                    })
+                    .pipe(
+                      Effect.mapError(mapError(input, "provision-worktree", threadId)),
+                      Effect.result,
+                    )
+                : Effect.succeed(Result.succeed(null)),
+              shouldCheckLocalBaseEarly
+                ? git
+                    .hasCommit({
+                      cwd: project.workspaceRoot,
+                      // `git worktree add` reads `-` as the previous checkout.
+                      refName: startRef === "-" ? "@{-1}" : startRef,
+                    })
+                    .pipe(
+                      Effect.mapError(mapError(input, "provision-worktree", threadId)),
+                      Effect.result,
+                    )
+                : Effect.succeed(Result.succeed(true)),
+              checkBranchPrefixCollision.pipe(Effect.result),
+            ],
+            { concurrency: "unbounded" },
+          );
+        yield* Effect.fromResult(dispatchResult);
+        const remote = yield* Effect.fromResult(remoteResult);
         const shouldFetch = remote !== null;
         yield* setupTracker.stageStatus(threadId, "fetch", shouldFetch ? "running" : "skipped");
         let fetchedBase = false;
@@ -902,13 +957,15 @@ const make = Effect.gen(function* () {
           !projectIsRepository ||
           fetchedBase ||
           startRef.startsWith(":") ||
-          (yield* git
-            .hasCommit({
-              cwd: project.workspaceRoot,
-              // `git worktree add` reads `-` as the previous checkout.
-              refName: startRef === "-" ? "@{-1}" : startRef,
-            })
-            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
+          (shouldCheckLocalBaseEarly
+            ? yield* Effect.fromResult(earlyLocalBaseResult)
+            : yield* git
+                .hasCommit({
+                  cwd: project.workspaceRoot,
+                  // `git worktree add` reads `-` as the previous checkout.
+                  refName: startRef === "-" ? "@{-1}" : startRef,
+                })
+                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
         if (!recordedBaseResolves) {
           const remoteName =
             remote?.remoteName ??
@@ -927,27 +984,11 @@ const make = Effect.gen(function* () {
             }));
           }
         }
-        if (
-          branch !== null &&
-          projectIsRepository &&
-          (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
-        ) {
-          const parts = branch.split("/");
-          for (let depth = 1; depth < parts.length; depth++) {
-            if (
-              yield* git
-                .hasCommit({
-                  cwd: project.workspaceRoot,
-                  refName: `refs/heads/${parts.slice(0, depth).join("/")}`,
-                })
-                .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))
-            ) {
-              branch = generatedTemporaryBranch
-                ? branch.replaceAll("/", "-")
-                : flattenTemporaryWorktreeBranchName(branch);
-              break;
-            }
-          }
+        const branchPrefixCollides = yield* Effect.fromResult(branchPrefixResult);
+        if (branchPrefixCollides && branch !== null) {
+          branch = generatedTemporaryBranch
+            ? branch.replaceAll("/", "-")
+            : flattenTemporaryWorktreeBranchName(branch);
         }
         yield* setupTracker.stageStatus(threadId, "checkout", "running");
         // Set when a repository the project only contains could not get its worktree.

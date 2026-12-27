@@ -809,7 +809,9 @@ it.effect.each([{ hookExitCode: 0, commonDirFailure: "none" }])(
           assert.equal(created.failure.exitCode, hookExitCode);
         }
         const metadataQueries = spawnedArgs.filter((args) => args.includes("--git-common-dir"));
-        assert.deepStrictEqual(metadataQueries, [["rev-parse", "--git-common-dir"]]);
+        assert.deepStrictEqual(metadataQueries, [
+          ["rev-parse", "--git-common-dir", "--show-prefix"],
+        ]);
         assert.isFalse(spawnedArgs.some((args) => args.includes("symbolic-ref")));
         invalidationFailure = "none";
 
@@ -9108,6 +9110,93 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             null,
           );
         }),
+    );
+
+    it.effect(
+      "refreshes a new worktree index in the background unless refreshIndexBeforeReturning is set",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const { initialBranch } = yield* initRepoWithCommit(cwd);
+            const path = yield* Path.Path;
+            const fs = yield* FileSystem.FileSystem;
+            const worktrees = yield* makeTmpDir("git-worktrees-");
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const backgroundRefreshDone = yield* Deferred.make<string | undefined>();
+            const syncUpdateIndexCalls: Array<ReadonlyArray<string>> = [];
+            let capabilityProbes = 0;
+
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                const args = ChildProcess.isStandardCommand(command)
+                  ? command.args.map(String)
+                  : [];
+                if (args[0] === "worktree" && args[1] === "add" && args[2] === "-h") {
+                  capabilityProbes += 1;
+                }
+                const rawIndexFile = ChildProcess.isStandardCommand(command)
+                  ? command.options.env?.GIT_INDEX_FILE
+                  : undefined;
+                const indexFile = typeof rawIndexFile === "string" ? rawIndexFile : undefined;
+                const isRefresh = args.includes("update-index") && args.includes("--refresh");
+                if (isRefresh && indexFile === undefined) {
+                  syncUpdateIndexCalls.push(args);
+                }
+                const handle = yield* delegate.spawn(command);
+                if (!isRefresh || indexFile === undefined) return handle;
+                return ChildProcessSpawner.makeHandle({
+                  ...handle,
+                  exitCode: handle.exitCode.pipe(
+                    Effect.tap(() => Deferred.succeed(backgroundRefreshDone, indexFile)),
+                  ),
+                });
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provide(layerServerConfig),
+            );
+
+            // Align TestClock with filesystem mtimes so the background refresh schedules a wait.
+            const repoStat = yield* fs.stat(path.join(cwd, ".git"));
+            yield* TestClock.setTime(Option.getOrThrow(repoStat.mtime).getTime());
+            const bgPath = path.join(worktrees, "bg-refresh");
+            yield* driver.createWorktree({
+              cwd,
+              path: bgPath,
+              refName: initialBranch,
+              newRefName: "feature/bg-refresh",
+            });
+            assert.isEmpty(syncUpdateIndexCalls);
+
+            yield* TestClock.adjust("2 seconds");
+            const copyPath = yield* Deferred.await(backgroundRefreshDone);
+            assert.isDefined(copyPath);
+            assert.notEqual(
+              copyPath,
+              path.resolve(bgPath, yield* git(bgPath, ["rev-parse", "--git-path", "index"])),
+            );
+
+            const syncPath = path.join(worktrees, "sync-refresh");
+            yield* driver.createWorktree(
+              {
+                cwd,
+                path: syncPath,
+                refName: initialBranch,
+                newRefName: "feature/sync-refresh",
+              },
+              { refreshIndexBeforeReturning: true },
+            );
+            assert.isAbove(syncUpdateIndexCalls.length, 0);
+            assert.equal(capabilityProbes, 1);
+            assert.isFalse(
+              yield* fs.exists(
+                `${path.resolve(bgPath, yield* git(bgPath, ["rev-parse", "--git-path", "index"]))}.lock`,
+              ),
+            );
+          }),
+        ),
     );
 
     // regression: #28354 a failed worktree add left its new branch behind and blocked retries
