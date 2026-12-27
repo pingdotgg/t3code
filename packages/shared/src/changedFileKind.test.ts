@@ -61,6 +61,17 @@ describe("classifyChangedFile", () => {
     ["__fixtures__/README", "mocks"],
     ["src/License.ts", "code"],
     ["bin/readme-tool", "code"],
+    ["docs/setup.org", "docs"],
+    ["lib/Mojo/Guides/Routing.pod", "docs"],
+    ["guides/History.rdoc", "docs"],
+    ["doc/install.textile", "docs"],
+    ["docs/api_spec.asciidoc", "docs"],
+    ["specs/login/design.org", "docs"],
+    ["modules/config/default/README.org", "docs"],
+    ["sites-available/www.example.org", "code"],
+    ["zones/okkur.org", "code"],
+    ["ansible/www-standalone/resources/config/nodejs.org", "code"],
+    ["conf/apache/worldrun.org", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
   });
