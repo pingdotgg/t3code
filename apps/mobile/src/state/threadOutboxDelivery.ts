@@ -15,6 +15,7 @@ import {
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { currentThreadGroup } from "@t3tools/client-runtime/state/thread-groups";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -85,6 +86,7 @@ import {
 import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
 import {
   appendComposerDraftAttachments,
+  clearComposerDraft,
   composerDraftsAtom,
   flushComposerDrafts,
   type ComposerDraft,
@@ -644,6 +646,7 @@ function stampRecoveryDraftProject(queuedMessage: QueuedThreadMessage, draftKey:
       projectId: queuedMessage.creation.projectId,
       createdAt: queuedMessage.createdAt,
     },
+    ...(queuedMessage.creation.group ? { group: queuedMessage.creation.group } : {}),
   });
 }
 
@@ -1287,6 +1290,17 @@ export function createThreadOutboxDelivery(): {
           ...(workspace.repositories === undefined
             ? {}
             : { worktreeRepositories: workspace.repositories }),
+          ...(creation.group &&
+          appAtomRegistry.get(
+            serverEnvironment.threadGroupsEnabledAtom(queuedMessage.environmentId),
+          )
+            ? {
+                group: currentThreadGroup(
+                  creation.group,
+                  appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+                ),
+              }
+            : {}),
         },
         m,
       ),
@@ -1690,8 +1704,28 @@ export function createThreadOutboxDelivery(): {
   };
 }
 
+/** The outbox and drafts are separate files, so a kill during a send can leave the task in both. */
+export async function discardSentNewTaskDrafts(): Promise<void> {
+  const sentDraftKeys = Object.values(
+    appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+  )
+    .flat()
+    .flatMap((message) => message.sourceDraftKey ?? []);
+  if (sentDraftKeys.length === 0) return;
+  await waitForComposerDraftsLoaded();
+  const drafts = appAtomRegistry.get(composerDraftsAtom);
+  const leftover = sentDraftKeys.filter((draftKey) => drafts[draftKey] !== undefined);
+  if (leftover.length === 0) return;
+  // The queued message owns the attachments.
+  for (const draftKey of leftover) clearComposerDraft(draftKey, { deferAttachmentCleanup: true });
+  await flushComposerDrafts();
+}
+
 function loadThreadOutbox(isActive: () => boolean): void {
   void threadOutboxManager.load().then(async (loaded) => {
+    void discardSentNewTaskDrafts().catch((error) => {
+      console.warn("[thread-outbox] could not discard sent drafts", error);
+    });
     if (loaded || !isActive()) return;
     const m = await getMessages();
     if (!isActive()) return;

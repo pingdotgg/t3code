@@ -168,6 +168,27 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
   return `${text}\n\n<assistant_citations>\n${description}\n${data}\n</assistant_citations>`;
 }
 
+// Expansion escapes "<" inside the block, so a match never scans past the next tag.
+const EXPANDED_CITATIONS = /\n\n<assistant_citations>\n[^<[]*(\[[^<]*)<\/assistant_citations>/g;
+const decodeCitationComments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ citation: Schema.Struct({ comment: Schema.optional(Schema.String) }) }),
+    ),
+  ),
+);
+
+/** What the user wrote in an expanded prompt: its citations keep their comments, not their quotes. */
+export function userTextOfExpandedCitations(prompt: string): string {
+  return prompt.replace(EXPANDED_CITATIONS, (source: string, data: string) =>
+    Option.match(decodeCitationComments(data), {
+      onNone: () => source,
+      onSome: (citations) =>
+        citations.map(({ citation }) => `\n\n${citation.comment ?? ""}`).join(""),
+    }),
+  );
+}
+
 export type AssistantTextSelector = {
   readonly text: string;
   readonly start: number;

@@ -94,6 +94,7 @@ import {
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
+import { MessageAudio } from "./MessageAudio.tsx";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -123,6 +124,8 @@ const HOME_PATH = /^~[\\/]/;
 const PARENT_SEGMENT = /(?:^|[\\/])\.\.(?:[\\/]|$)/;
 // On POSIX `\` is a file name character, so only `/` separates segments there.
 const POSIX_PARENT_SEGMENT = /(?:^|\/)\.\.(?:\/|$)/;
+const CURRENT_DIR_PREFIX = /^\.[\\/]+[^\\/]/;
+const POSIX_CURRENT_DIR_PREFIX = /^\.\/+[^/]/;
 const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
@@ -136,13 +139,15 @@ function threadFilePaths(
   homeDirectory: string | undefined,
 ) {
   const home = HOME_PATH.test(path);
-  const parent = workspaceRoot?.startsWith("/") ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
+  const posix = workspaceRoot?.startsWith("/");
+  const parent = posix ? POSIX_PARENT_SEGMENT : PARENT_SEGMENT;
+  const currentDir = posix ? POSIX_CURRENT_DIR_PREFIX : CURRENT_DIR_PREFIX;
   const resolved =
     workspaceRoot === null
       ? path
       : home
         ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
-        : parent.test(path) && !isAbsolutePath(path)
+        : (parent.test(path) || currentDir.test(path)) && !isAbsolutePath(path)
           ? resolveMarkdownLinkPath(path, workspaceRoot)
           : path;
   if (HOME_PATH.test(resolved)) return null;
@@ -744,11 +749,12 @@ function runLinkMenuAction(
 }
 
 function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
-  const project = useAtomValue(
-    projectAtomOrNone(threadRef.environmentId, thread?.projection.thread.projectId),
+  const projectId = useAtomValue(
+    environmentThreadDetails.threadOutlineAtom(threadRef),
+    (thread) => thread?.projection.thread.projectId,
   );
+  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, projectId));
   return worktreePath ?? project?.workspaceRoot ?? null;
 }
 
@@ -1060,9 +1066,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [navigation, onLinkPress, videoLinks],
   );
 
-  // Inline code spans that name files are links too.
+  // Inline code spans and bare paths that name files are links too.
   const hasLinkMenus =
-    !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
+    !props.streaming &&
+    (text.includes("](") || text.includes("/") || text.includes("`") || text.includes(":\\"));
   // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
   const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
   const diffRef = useMemo(
@@ -1276,6 +1283,17 @@ function MessageImage(props: {
   );
 
   if (resolved.kind === "file-link") {
+    if (resolved.audio) {
+      return (
+        <MessageAudio
+          key={resolved.href}
+          environmentId={threadRef.environmentId}
+          source={resolved.audio.source}
+          name={resolved.audio.name}
+          onOpen={() => onLinkPress(resolved.href)}
+        />
+      );
+    }
     return (
       <Pressable onPress={() => onLinkPress(resolved.href)}>
         <Text fontSize={15} lineHeight={22} color={theme.variables["--color-md-link"]}>

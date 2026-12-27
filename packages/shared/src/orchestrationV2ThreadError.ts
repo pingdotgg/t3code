@@ -219,13 +219,16 @@ export function latestUnheldRun(
 ): OrchestrationV2Run | null {
   // The queue waits at a message held for editing, so no queued message makes the thread work.
   const editHold = runs.some((run) => run.status === "queued" && run.editHeld === true);
-  let latest: OrchestrationV2Run | null = null;
-  for (const run of runs) {
-    if (run.status === "queued" && (editHold || run.queueHeld === true)) continue;
-    if (outlivedBeforeStart(run, runs)) continue;
-    if (latest === null || run.ordinal > latest.ordinal) latest = run;
-  }
-  return latest;
+  // Newest first, since each skipped run is checked against every other run.
+  return (
+    [...runs]
+      .sort((left, right) => right.ordinal - left.ordinal)
+      .find(
+        (run) =>
+          !(run.status === "queued" && (editHold || run.queueHeld === true)) &&
+          !outlivedBeforeStart(run, runs),
+      ) ?? null
+  );
 }
 
 // Steering a queued message cancels its run before it starts and hands the message to the

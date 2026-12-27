@@ -43,8 +43,9 @@ export function installStoreUpdateChecks(): () => void {
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
-  void whenLaunchSettled().then(check);
-  return subscribeAppActive(check);
+  const checkAfterLaunch = () => void whenLaunchSettled().then(check);
+  checkAfterLaunch();
+  return subscribeAppActive(checkAfterLaunch);
 }
 
 export function openStorePage(): void {
