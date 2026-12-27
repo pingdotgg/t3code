@@ -726,6 +726,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
 
       let remainingStatus: "pending" | "action-required" | "success" = initialStatus;
       const approval = initialStatus === "action-required";
+      let reads = 0;
       const runUrl = "https://github.com/pingdotgg/t3code/actions/runs/123";
       const host = Layer.mergeAll(
         NodeServices.layer,
@@ -734,21 +735,23 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           // GitHub's check rollup can stay unchanged while gated workflows have no jobs.
           watchFingerprint: () => Effect.succeed({ status: "unchanged", remarks: "" }),
           detail: () =>
-            Effect.sync(() => ({
-              ...watchedPullRequestDetail({
-                projectId,
-                number: 12,
-                at: "2026-10-02T12:00:00.000Z",
-              }),
-              headSha: "ad70160aaa",
-              checks: ["lint", "test"].map((name) => ({
-                name,
-                status: name === "test" ? remainingStatus : ("success" as const),
-                description: null,
-                url: name === "test" ? `${runUrl}/job/7` : null,
-                required: name === "lint",
+            Effect.sync(() => (reads += 1)).pipe(
+              Effect.map(() => ({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: 12,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+                headSha: "ad70160aaa",
+                checks: ["lint", "test"].map((name) => ({
+                  name,
+                  status: name === "test" ? remainingStatus : ("success" as const),
+                  description: null,
+                  url: name === "test" ? `${runUrl}/job/7` : null,
+                  required: name === "lint",
+                })),
               })),
-            })),
+            ),
           activity: () =>
             Effect.succeed({
               comments: [],
@@ -768,7 +771,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(Effect.provide(host));
       yield* reactor.sweep;
       yield* worker.drain();
-      yield* TestClock.adjust("10 minutes");
+      yield* TestClock.adjust("2 minutes");
+      yield* reactor.sweep;
+      // An approval can take days, so only running checks are read again on every sweep.
+      assert.strictEqual(reads, approval ? 1 : 2);
+      yield* TestClock.adjust("8 minutes");
       yield* reactor.sweep;
       yield* worker.drain();
       assert.deepEqual(yield* summaries, initial);
@@ -1506,8 +1513,10 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       checks = [approval("Build")];
       yield* reactor.sweep;
       checks = [approval("Test")];
+      yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       checks = [approval("Test"), approval("Preview")];
+      yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       const notices = Effect.map(
         orchestrator.getThreadRecords(threadId, ["runs", "messages"]),
@@ -1529,6 +1538,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.notInclude(pending[1]!.text, "Build");
 
       checks = Array.from({ length: 28 }, (_, index) => approval(`Job ${index}`));
+      yield* TestClock.adjust("10 minutes");
       yield* reactor.sweep;
       const batched = yield* notices;
       assert.lengthOf(batched, 2);
