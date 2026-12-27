@@ -2629,11 +2629,41 @@ index e2ccdca..c8f2671 100644
  };
  /** @internal */
  export const hasPrivateMembers = jwk => Object.keys(noPrivateMembers).some(name => Object.hasOwn(jwk, name));
+diff --git a/dist/ui/Virtualizer.d.ts b/dist/ui/Virtualizer.d.ts
+index 6255498..8de2cad 100644
+--- a/dist/ui/Virtualizer.d.ts
++++ b/dist/ui/Virtualizer.d.ts
+@@ -213,6 +213,12 @@ export declare const Props: Schema.Struct<{
+      * pin them.
+      */
+     readonly sticky: Schema.optional<Schema.$Array<Schema.Number>>;
++    /**
++     * A range of item indices to keep mounted, `[start, end)`, such as the
++     * items a text selection spans: unmounting an item that holds an end of
++     * the selection moves that end.
++     */
++    readonly keepRange: Schema.optional<Schema.Tuple<readonly [Schema.Number, Schema.Number]>>;
+     /**
+      * How the items are placed. `"flow"` leaves them in the list's own layout,
+      * in rows of one or more lanes with a gap between rows. `"absolute"` places
 diff --git a/dist/ui/Virtualizer.js b/dist/ui/Virtualizer.js
-index 6311e46..d81830e 100644
+index 6311e46..03830ea 100644
 --- a/dist/ui/Virtualizer.js
 +++ b/dist/ui/Virtualizer.js
-@@ -614,9 +614,23 @@ const windowOf = (model, props, layout, band, request) => {
+@@ -152,6 +152,12 @@ export const Props = /*#__PURE__*/Schema.Struct({
+    * pin them.
+    */
+   sticky: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Array(Schema.Number)),
++  /**
++   * A range of item indices to keep mounted, `[start, end)`, such as the
++   * items a text selection spans: unmounting an item that holds an end of
++   * the selection moves that end.
++   */
++  keepRange: /*#__PURE__*/Schema.optional(/*#__PURE__*/Schema.Tuple([Schema.Number, Schema.Number])),
+   /**
+    * How the items are placed. `"flow"` leaves them in the list's own layout,
+    * in rows of one or more lanes with a gap between rows. `"absolute"` places
+@@ -614,9 +620,23 @@ const windowOf = (model, props, layout, band, request) => {
      start: band.start + Math.min(0, lead),
      end: band.end + Math.max(0, lead)
    });
@@ -2659,6 +2689,18 @@ index 6311e46..d81830e 100644
    endRow = Math.min(layout.rows, endRow);
    startRow = Math.min(startRow, endRow);
    const rows = [[startRow, endRow]];
+@@ -632,6 +652,11 @@ const windowOf = (model, props, layout, band, request) => {
+     const row = rowOf(layout, request.index);
+     keep(rows, [row, row + 1]);
+   }
++  if (props.keepRange !== undefined) {
++    const start = Math.max(0, props.keepRange[0]);
++    const end = Math.min(layout.count, props.keepRange[1]);
++    if (start < end) keep(rows, [rowOf(layout, start), rowOf(layout, end - 1) + 1]);
++  }
+   // Keep the last sticky item before the window, and the next one once it
+   // would be in a window as tall as the pinned item, so a header taller than
+   // the viewport has it mounted before the push starts. Without a band the
 diff --git a/dist/ui/html/Html.d.ts b/dist/ui/html/Html.d.ts
 index 64e2ce7..3b2acd7 100644
 --- a/dist/ui/html/Html.d.ts
@@ -2739,6 +2781,95 @@ index fa46f63..9794fb6 100644
    editable: details?.editable ?? isEditable(path),
    selectionStart: details?.selectionStart ?? null,
    selectionEnd: details?.selectionEnd ?? null
+diff --git a/dist/ui/html/internal/dom.js b/dist/ui/html/internal/dom.js
+index 9bb8eeb..bd190be 100644
+--- a/dist/ui/html/internal/dom.js
++++ b/dist/ui/html/internal/dom.js
+@@ -137,6 +137,25 @@ export const makeHost = (container, options) => {
+   let transition;
+   const later = typeof view?.requestAnimationFrame === "function" ? f => view.requestAnimationFrame(f) : f => setTimeout(f, 0);
+   const activeIn = node => node.getRootNode().activeElement;
++  // Moving a node, even with `moveBefore()`, moves an end of the text
++  // selection inside it out of it, so a move puts the ends back.
++  const holdSelection = node => {
++    const selection = node.ownerDocument?.getSelection() ?? null;
++    if (selection === null || selection.rangeCount !== 1) return undefined;
++    const {
++      anchorNode,
++      anchorOffset,
++      focusNode,
++      focusOffset
++    } = selection;
++    if (anchorNode === null || focusNode === null || !node.contains(anchorNode) && !node.contains(focusNode)) return undefined;
++    return {
++      node,
++      restore: () => {
++        if (anchorNode.isConnected && focusNode.isConnected && (selection.anchorNode !== anchorNode || selection.anchorOffset !== anchorOffset || selection.focusNode !== focusNode || selection.focusOffset !== focusOffset)) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
++      }
++    };
++  };
+   const focusedState = element => activeIn(element) === element ? fieldStateOf(element) : undefined;
+   const writeControlled = (element, name, value) => {
+     if (name === "value" && (composing.has(element) || value !== "" && element.type === "file")) return;
+@@ -190,6 +209,8 @@ export const makeHost = (container, options) => {
+   const shown = new Set();
+   // Focus in a node moved into an element not yet inserted, or taken out with a removed one.
+   let refocus;
++  // The same for the text selection's ends.
++  let reselect;
+   let modalPseudo;
+   const showingsOf = dialog => {
+     let list = showings.get(dialog);
+@@ -876,13 +897,16 @@ export const makeHost = (container, options) => {
+       // Check at insertion: a custom element can connect itself and take focus while it is built.
+       if (node.isConnected) {
+         if (parent.isConnected) {
++          const held = holdSelection(node);
+           // A form control named `moveBefore` shadows the method.
+           if (typeof parent.moveBefore === "function") {
+             parent.moveBefore(node, before);
++            held?.restore();
+             return;
+           }
+           const focused = activeIn(node);
+           parent.insertBefore(node, before);
++          held?.restore();
+           // Do not override focus set by a blur handler.
+           if (document.activeElement === document.body && node.contains(focused)) {
+             focused.focus({
+@@ -894,6 +918,7 @@ export const makeHost = (container, options) => {
+         // Moving into a detached wrapper loses focus; restore it when the wrapper connects.
+         const focused = activeIn(node);
+         if (node.contains(focused)) refocus = focused;
++        reselect ??= holdSelection(node);
+       }
+       parent.insertBefore(node, before);
+       if (refocus?.isConnected) {
+@@ -902,11 +927,16 @@ export const makeHost = (container, options) => {
+         });
+         refocus = undefined;
+       }
++      if (reselect?.node.isConnected) {
++        reselect.restore();
++        reselect = undefined;
++      }
+     },
+     remove(parent, node) {
+       if (shown.size > 0) closeShownIn(node, true);
+       const focused = activeIn(node);
+       if (focused !== null && node.contains(focused)) refocus = focused;
++      reselect ??= holdSelection(node);
+       parent.removeChild(node);
+     },
+     clear(parent, count) {
+@@ -926,6 +956,7 @@ export const makeHost = (container, options) => {
+     runsMounts: true,
+     commit() {
+       refocus = undefined;
++      reselect = undefined;
+       for (const dialog of shown) {
+         if (dialog.open && dialog.isConnected) continue;
+         unmodal(dialog);
 diff --git a/dist/ui/html/internal/payload.js b/dist/ui/html/internal/payload.js
 index 631d0b6..95cfd84 100644
 --- a/dist/ui/html/internal/payload.js
@@ -3471,7 +3602,7 @@ index 427da02..38221c9 100644
          id
        }),
 diff --git a/dist/ui/kit/VirtualList.d.ts b/dist/ui/kit/VirtualList.d.ts
-index 6d99238..78ee97b 100644
+index 6d99238..5f4e360 100644
 --- a/dist/ui/kit/VirtualList.d.ts
 +++ b/dist/ui/kit/VirtualList.d.ts
 @@ -164,7 +164,8 @@
@@ -3484,6 +3615,27 @@ index 6d99238..78ee97b 100644
   *   Other layout changes, such as a stylesheet loading, take effect at the
   *   next scroll or resize.
   * - On the server, and on a host that doesn't run mounts, the first
+@@ -367,6 +368,12 @@ export declare const VirtualListProps: Schema.Struct<{
+     }>]>>;
+     readonly reserveStart: Schema.optional<Schema.Number>;
+     readonly sticky: Schema.optional<Schema.$Array<Schema.Number>>;
++    /**
++     * A range of item indices to keep mounted, `[start, end)`, such as the
++     * items a text selection spans: unmounting an item that holds an end of
++     * the selection moves that end.
++     */
++    readonly keepRange: Schema.optional<Schema.Tuple<readonly [Schema.Number, Schema.Number]>>;
+     readonly layout: Schema.optional<Schema.Literals<readonly ["flow", "absolute"]>>;
+     readonly horizontal: Schema.optional<Schema.Boolean>;
+     readonly trackScroll: Schema.optional<Schema.Boolean>;
+@@ -519,6 +526,7 @@ export declare const VirtualList: Component.Headless<{
+     } | undefined;
+     readonly reserveStart?: number | undefined;
+     readonly sticky?: readonly number[] | undefined;
++    readonly keepRange?: readonly [number, number] | undefined;
+     readonly layout?: "absolute" | "flow" | undefined;
+     readonly horizontal?: boolean | undefined;
+     readonly trackScroll?: boolean | undefined;
 diff --git a/dist/ui/kit/VirtualList.js b/dist/ui/kit/VirtualList.js
 index dae68b1..25a5655 100644
 --- a/dist/ui/kit/VirtualList.js
@@ -6115,10 +6267,23 @@ index 46c2d90..409437b 100644
  
  /** @internal */
 diff --git a/src/ui/Virtualizer.ts b/src/ui/Virtualizer.ts
-index a998962..32b434b 100644
+index a998962..4278739 100644
 --- a/src/ui/Virtualizer.ts
 +++ b/src/ui/Virtualizer.ts
-@@ -855,13 +855,25 @@ const windowOf = (
+@@ -182,6 +182,12 @@ export const Props = Schema.Struct({
+    * pin them.
+    */
+   sticky: Schema.optional(Schema.Array(Schema.Number)),
++  /**
++   * A range of item indices to keep mounted, `[start, end)`, such as the
++   * items a text selection spans: unmounting an item that holds an end of
++   * the selection moves that end.
++   */
++  keepRange: Schema.optional(Schema.Tuple([Schema.Number, Schema.Number])),
+   /**
+    * How the items are placed. `"flow"` leaves them in the list's own layout,
+    * in rows of one or more lanes with a gap between rows. `"absolute"` places
+@@ -855,13 +861,25 @@ const windowOf = (
      start: band.start + Math.min(0, lead),
      end: band.end + Math.max(0, lead)
    })
@@ -6150,6 +6315,18 @@ index a998962..32b434b 100644
    endRow = Math.min(layout.rows, endRow)
    startRow = Math.min(startRow, endRow)
  
+@@ -880,6 +898,11 @@ const windowOf = (
+     const row = rowOf(layout, request.index)
+     keep(rows, [row, row + 1])
+   }
++  if (props.keepRange !== undefined) {
++    const start = Math.max(0, props.keepRange[0])
++    const end = Math.min(layout.count, props.keepRange[1])
++    if (start < end) keep(rows, [rowOf(layout, start), rowOf(layout, end - 1) + 1])
++  }
+   // Keep the last sticky item before the window, and the next one once it
+   // would be in a window as tall as the pinned item, so a header taller than
+   // the viewport has it mounted before the push starts. Without a band the
 diff --git a/src/ui/html/Html.ts b/src/ui/html/Html.ts
 index ff0b595..88bbcbf 100644
 --- a/src/ui/html/Html.ts
@@ -6236,6 +6413,97 @@ index 2758089..97fbc67 100644
    editable: details?.editable ?? isEditable(path),
    selectionStart: details?.selectionStart ?? null,
    selectionEnd: details?.selectionEnd ?? null
+diff --git a/src/ui/html/internal/dom.ts b/src/ui/html/internal/dom.ts
+index 294b44b..14ae4b2 100644
+--- a/src/ui/html/internal/dom.ts
++++ b/src/ui/html/internal/dom.ts
+@@ -243,6 +243,28 @@ export const makeHost = (
+   const activeIn = (node: globalThis.Node) =>
+     (node.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null
+ 
++  // Moving a node, even with `moveBefore()`, moves an end of the text
++  // selection inside it out of it, so a move puts the ends back.
++  const holdSelection = (node: globalThis.Node) => {
++    const selection = node.ownerDocument?.getSelection() ?? null
++    if (selection === null || selection.rangeCount !== 1) return undefined
++    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection
++    if (
++      anchorNode === null || focusNode === null ||
++      (!node.contains(anchorNode) && !node.contains(focusNode))
++    ) return undefined
++    return {
++      node,
++      restore: () => {
++        if (
++          anchorNode.isConnected && focusNode.isConnected &&
++          (selection.anchorNode !== anchorNode || selection.anchorOffset !== anchorOffset ||
++            selection.focusNode !== focusNode || selection.focusOffset !== focusOffset)
++        ) selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset)
++      }
++    }
++  }
++
+   const focusedState = (element: any) =>
+     activeIn(element) === element
+       ? fieldStateOf(element)
+@@ -304,6 +326,8 @@ export const makeHost = (
+   const shown = new Set<HTMLDialogElement>()
+   // Focus in a node moved into an element not yet inserted, or taken out with a removed one.
+   let refocus: HTMLElement | undefined
++  // The same for the text selection's ends.
++  let reselect: { readonly node: globalThis.Node; readonly restore: () => void } | undefined
+   let modalPseudo: boolean | undefined
+   const showingsOf = (dialog: globalThis.Node) => {
+     let list = showings.get(dialog)
+@@ -1141,13 +1165,16 @@ export const makeHost = (
+       // Check at insertion: a custom element can connect itself and take focus while it is built.
+       if (node.isConnected) {
+         if (parent.isConnected) {
++          const held = holdSelection(node)
+           // A form control named `moveBefore` shadows the method.
+           if (typeof parent.moveBefore === "function") {
+             parent.moveBefore(node, before)
++            held?.restore()
+             return
+           }
+           const focused = activeIn(node)
+           parent.insertBefore(node, before)
++          held?.restore()
+           // Do not override focus set by a blur handler.
+           if (
+             document.activeElement === document.body && node.contains(focused)
+@@ -1159,17 +1186,23 @@ export const makeHost = (
+         // Moving into a detached wrapper loses focus; restore it when the wrapper connects.
+         const focused = activeIn(node)
+         if (node.contains(focused)) refocus = focused!
++        reselect ??= holdSelection(node)
+       }
+       parent.insertBefore(node, before)
+       if (refocus?.isConnected) {
+         if (document.activeElement === document.body) refocus.focus({ preventScroll: true })
+         refocus = undefined
+       }
++      if (reselect?.node.isConnected) {
++        reselect.restore()
++        reselect = undefined
++      }
+     },
+     remove(parent, node) {
+       if (shown.size > 0) closeShownIn(node, true)
+       const focused = activeIn(node)
+       if (focused !== null && node.contains(focused)) refocus = focused
++      reselect ??= holdSelection(node)
+       parent.removeChild(node)
+     },
+     clear(parent, count) {
+@@ -1189,6 +1222,7 @@ export const makeHost = (
+     runsMounts: true,
+     commit() {
+       refocus = undefined
++      reselect = undefined
+       for (const dialog of shown) {
+         if (dialog.open && dialog.isConnected) continue
+         unmodal(dialog)
 diff --git a/src/ui/html/internal/payload.ts b/src/ui/html/internal/payload.ts
 index 56602da..46ef096 100644
 --- a/src/ui/html/internal/payload.ts
