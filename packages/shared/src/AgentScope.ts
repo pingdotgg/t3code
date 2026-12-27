@@ -140,6 +140,8 @@ export interface AgentScopeCommand {
   readonly unit?: string | undefined;
   /** The POSIX shell that runs the launch script; hosts without /bin/sh resolve another. */
   readonly shell?: string | undefined;
+  /** macOS: variables to launch with, by which `stop` finds what the agent left running. */
+  readonly env?: Readonly<Record<string, string>> | undefined;
 }
 
 export const AgentScope = Context.Reference<AgentScopeShape>("@t3tools/shared/AgentScope", {
