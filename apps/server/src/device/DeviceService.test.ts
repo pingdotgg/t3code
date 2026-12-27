@@ -1174,10 +1174,14 @@ describe("Android close with shutdown", () => {
       const closing = yield* Effect.forkChild(service.close({ threadId, shutdown: true }));
       yield* Deferred.await(shutdownRequested);
       yield* TestClock.adjust("20 seconds");
+      connection.adbDevices = { code: 0, stdout: "List of devices attached\n", stderr: "" };
+      yield* TestClock.adjust("1 second");
+      connection.adbDevices = undefined;
+      yield* TestClock.adjust("2 seconds");
       expect((yield* service.state).sessions).toHaveLength(1);
 
       endDevice();
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("3 seconds");
       yield* Fiber.join(closing);
       expect((yield* service.state).sessions).toEqual([]);
     }),

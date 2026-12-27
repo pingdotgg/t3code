@@ -329,9 +329,13 @@ export const makeDeviceHubOperations = (options: {
     timeout: Duration.Duration,
   ) {
     const deadlineMs = (yield* Clock.currentTimeMillis) + Duration.toMillis(timeout);
+    // An adb server restart can briefly return an empty list, so one omission is not an exit.
+    const requiredMatches = listed ? 1 : 2;
+    let matches = 0;
     while (true) {
-      if ((yield* adbListsSerial(serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT))) === listed)
-        return true;
+      const current = yield* adbListsSerial(serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT));
+      matches = current === listed ? matches + 1 : 0;
+      if (matches === requiredMatches) return true;
       if ((yield* Clock.currentTimeMillis) >= deadlineMs) return false;
       yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
     }
