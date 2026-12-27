@@ -59,7 +59,7 @@ export const startupFetch: typeof fetch = (input, init) => {
   if (native === null) return fetch(input, init);
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-  if (method.toUpperCase() !== "GET" || !url.includes(DESCRIPTOR_PATH) || !keepsItsHost(url)) {
+  if (method.toUpperCase() !== "GET" || !url.endsWith(DESCRIPTOR_PATH) || !keepsItsHost(url)) {
     return fetch(input, init);
   }
   const ready = native.takePrefetchedGetSync(url);

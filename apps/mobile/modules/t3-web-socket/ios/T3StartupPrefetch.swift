@@ -17,7 +17,7 @@ final class T3StartupPrefetch {
     let startedAt: TimeInterval
     var done = false
     var response: String?
-    var waiters: [(String?) -> Void] = []
+    var waiter: ((String?) -> Void)?
 
     init(startedAt: TimeInterval) {
       self.startedAt = startedAt
@@ -80,7 +80,7 @@ final class T3StartupPrefetch {
         else { return .some(nil) }
         if entry.done { return .some(entry.response) }
         // The request's own timeout finishes the entry.
-        entry.waiters.append { continuation.resume(returning: $0) }
+        entry.waiter = { continuation.resume(returning: $0) }
         return .none
       }
       if case let .some(response) = ready {
@@ -123,15 +123,12 @@ final class T3StartupPrefetch {
   }
 
   private func finish(_ entry: Entry, _ response: String?) {
-    let waiters = lock.withLock { () -> [(String?) -> Void] in
+    let waiter = lock.withLock { () -> ((String?) -> Void)? in
       entry.done = true
       entry.response = response
-      defer { entry.waiters = [] }
-      return entry.waiters
+      return entry.waiter
     }
-    for waiter in waiters {
-      waiter(response)
-    }
+    waiter?(response)
   }
 }
 

@@ -14,7 +14,6 @@ final class T3EarlySockets {
 
   private struct Pending {
     let url: String
-    let environmentId: String
     let authorization: String
     let task: URLSessionWebSocketTask
   }
@@ -24,6 +23,7 @@ final class T3EarlySockets {
   private var saved: [URL] = []
   private var dialed: [String] = []
   private var pending: [Pending] = []
+  private var openedEnvironments = Set<String>()
 
   /// The descriptors to fetch before the last launch's sockets can open.
   func start() -> [String] {
@@ -59,13 +59,12 @@ final class T3EarlySockets {
     guard let request = T3SavedConnection.upgradeRequest(url: url, environmentId: environmentId) else { return }
     let task = lock.withLock { () -> URLSessionWebSocketTask? in
       // JS dialed first, or another route to this environment answered first.
-      guard !dialed.contains(url.absoluteString), !pending.contains(where: { $0.environmentId == environmentId })
+      guard !dialed.contains(url.absoluteString), openedEnvironments.insert(environmentId).inserted
       else { return nil }
       let task = T3SocketSession.shared.makeTask(with: request)
       pending.append(
         Pending(
           url: url.absoluteString,
-          environmentId: environmentId,
           authorization: request.value(forHTTPHeaderField: "authorization") ?? "",
           task: task
         ))
@@ -102,7 +101,9 @@ final class T3EarlySockets {
       guard let index = pending.firstIndex(where: { $0.url == url && $0.authorization == authorization })
       else { return nil }
       let task = pending.remove(at: index).task
-      return task.state == .running && task.closeCode == .invalid ? task : nil
+      if task.state == .running, task.closeCode == .invalid { return task }
+      task.cancel()
+      return nil
     }
   }
 }
