@@ -68,7 +68,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
-import { gitBool } from "./checkpointCaptureIndex.ts";
+import { gitBool, lastConfigValue } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -6950,6 +6950,69 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       : null;
   });
 
+  const pinnedForkPush = Effect.fnUntraced(function* (
+    cwd: string,
+    upstream: { remoteName: string; branchName: string; upstreamRef: string },
+    pushUrl: string,
+    refspec: string,
+  ) {
+    // Git rewrites a URL once. Expand a fresh name to avoid reapplying insteadOf to the
+    // verified URL, and keep any credentials out of the command line.
+    const id = `t3-fork-${yield* random.uuidV4()}`;
+    const hostEnv = yield* HostProcess.Environment;
+    const env = gitConfigEnv(hostEnv, `url.${pushUrl}.insteadOf`, id, hostPlatform);
+    const { remoteName, branchName, upstreamRef } = upstream;
+    // Since Git 2.46 an empty URL resets earlier entries. Keep the remote's transport
+    // settings and hook name, overriding only the URLs for this one push.
+    if (!remoteName.includes("=") && (yield* gitAtLeast(cwd, 46))) {
+      const config = ["url", "pushurl"].flatMap((key) => {
+        const option = `remote.${remoteName}.${key}=`;
+        return ["-c", option, "-c", option + id];
+      });
+      return { args: [...config, "push", "--", remoteName, refspec], env };
+    }
+
+    // Older Git appends URLs, and -c splits at the first '='. Use a one-command remote
+    // with the same transport settings and tracking ref in those cases.
+    const keys = ["receivepack", "proxy", "proxyauthmethod"];
+    const operation = "GitVcsDriver.pushCurrentBranch.forkTransport";
+    const query = ["config", "--null", "--get-regexp", `^remote\\..+\\.(${keys.join("|")})$`];
+    const settings = yield* executeGit(operation, cwd, query, {
+      allowNonZeroExit: true,
+      env: { GIT_CONFIG: undefined },
+    });
+    // Exit 1 with no output means no matching settings. Never drop a proxy on a read error.
+    const noSettings = settings.exitCode === 1 && settings.stdout === "";
+    if (settings.stdoutTruncated || (settings.exitCode !== 0 && !noSettings)) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({ operation, cwd, args: query }),
+        detail: "Could not read the fork's transport settings. Nothing was pushed.",
+      });
+    }
+    for (const key of keys) {
+      const value = lastConfigValue(settings.stdout, `remote.${remoteName}.${key}`);
+      if (value != null) {
+        Object.assign(
+          env,
+          gitConfigEnv({ ...hostEnv, ...env }, `remote.${id}.${key}`, value, hostPlatform),
+        );
+      }
+    }
+    const args = [
+      "-c",
+      `remote.${id}.url=${id}`,
+      "-c",
+      `remote.${id}.pushurl=${id}`,
+      "-c",
+      `remote.${id}.fetch=+refs/heads/${branchName}:refs/remotes/${upstreamRef}`,
+      "push",
+      "--",
+      id,
+      refspec,
+    ];
+    return { args, env };
+  });
+
   const pushCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pushCurrentBranch"] = Effect.fn(
     "pushCurrentBranch",
   )(function* (cwd, fallbackBranch, options) {
@@ -7130,32 +7193,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (destination?.upstream) {
       const { remoteName, branchName, pullRequestAlias } = destination;
       const refspec = `${source}:refs/heads/${branchName}`;
-      let args = ["push", "--", remoteName, refspec];
-      let env: NodeJS.ProcessEnv | undefined;
-      if (pullRequestAlias?.pushUrl) {
-        // Pin this push to the verified URL even if the named remote changes before Git runs.
-        // Git rewrites a URL once. Expand a fresh name to avoid reapplying insteadOf to the
-        // resolved URL, and keep the original tracking ref up to date.
-        const id = `t3-fork-${yield* random.uuidV4()}`;
-        env = gitConfigEnv(
-          yield* HostProcess.Environment,
-          `url.${pullRequestAlias.pushUrl}.insteadOf`,
-          id,
-          hostPlatform,
-        );
-        args = [
-          "-c",
-          `remote.${id}.url=${id}`,
-          "-c",
-          `remote.${id}.pushurl=${id}`,
-          "-c",
-          `remote.${id}.fetch=+refs/heads/${branchName}:refs/remotes/${destination.upstream.upstreamRef}`,
-          "push",
-          "--",
-          id,
-          refspec,
-        ];
-      }
+      const { args, env } = pullRequestAlias?.pushUrl
+        ? yield* pinnedForkPush(cwd, destination.upstream, pullRequestAlias.pushUrl, refspec)
+        : { args: ["push", "--", remoteName, refspec], env: undefined };
       yield* executeGitWithStableDiagnostics(
         "GitVcsDriver.pushCurrentBranch.pushUpstream",
         cwd,
@@ -7166,7 +7206,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           destination.pullRequestAlias && error.detail === gitFailureDetail(null)
             ? new GitCommandError({
                 ...error,
-                detail: `Could not update ${destination.upstream.upstreamRef}. Check your write access to the fork and try again.`,
+                detail: `Could not update ${destination.upstream.upstreamRef}. Check the fork's push settings and your write access, then try again.`,
               })
             : error,
         ),

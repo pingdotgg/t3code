@@ -1992,14 +1992,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["branch", "--set-upstream-to", "fork-seed/main"]);
       const forkUrl = "git@github.com-scale:contributor/codething-mvp.git";
       yield* runGit(repoDir, ["remote", "set-url", "fork-seed", forkUrl]);
+      yield* runGit(repoDir, ["config", "remote.fork-seed.receivepack", "fork-receive-pack"]);
       // Serve the bare repository over a fake SSH transport so Git sees the real fork URL.
       const localSsh = Effect.provideService(HostProcess.Environment, {
         ...(yield* HostProcess.Environment),
         T3_TEST_FORK: forkDir,
         GIT_SSH_VARIANT: "ssh",
         GIT_SSH_COMMAND: `sh -c 'case "$*" in
-          *git-receive-pack*) exec git receive-pack "$T3_TEST_FORK" ;;
-          *) exec git upload-pack "$T3_TEST_FORK" ;;
+          *fork-receive-pack*) exec git receive-pack "$T3_TEST_FORK" ;;
+          *git-upload-pack*) exec git upload-pack "$T3_TEST_FORK" ;;
+          *) exit 1 ;;
         esac' -`,
       });
 
