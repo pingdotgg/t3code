@@ -279,12 +279,13 @@ describe("t3 pair", () => {
       withDescriptorServer((origin) =>
         Effect.gen(function* () {
           const fetch = yield* FetchHttpClient.Fetch;
-          let routeName = "host-a.tail.ts.net";
+          const reaching = { name: "host-a.tail.ts.net", proxy: origin };
+          let route = reaching;
           let answering = false;
           const spawner = ChildProcessSpawner.make((command) => {
             const { args } = command as unknown as { readonly args: ReadonlyArray<string> };
             const refused = args[0] === "serve" && args[1] !== "status";
-            if (refused) answering = true;
+            if (refused) answering = route === reaching;
             const exitCode = ChildProcessSpawner.ExitCode(refused ? 1 : 0);
             const stdout =
               args[0] === "status"
@@ -293,7 +294,7 @@ describe("t3 pair", () => {
                   ? JSON.stringify({
                       TCP: { "443": { HTTPS: true } },
                       Web: {
-                        [`${routeName}:443`]: { Handlers: { "/": { Proxy: origin } } },
+                        [`${route.name}:443`]: { Handlers: { "/": { Proxy: route.proxy } } },
                       },
                     })
                   : "";
@@ -345,13 +346,18 @@ describe("t3 pair", () => {
           assert.include(output, "Pairing URL: https://host-a.tail.ts.net/pair#token=");
           assert.notInclude(output, "Tailscale Serve now maps");
 
-          // A route under the machine's former name does not serve the current one.
-          routeName = "former-name.tail.ts.net";
-          answering = false;
-          const exit = yield* Effect.exit(pair);
-          assert.isTrue(Exit.isFailure(exit));
-          if (Exit.isFailure(exit)) {
-            assert.instanceOf(Cause.squash(exit.cause), TailscaleOperatorRequiredError);
+          for (const unproven of [
+            { ...reaching, name: "former-name.tail.ts.net" },
+            // May dial another address than the one the server binds.
+            { ...reaching, proxy: `http://localhost:${new URL(origin).port}` },
+          ]) {
+            route = unproven;
+            answering = false;
+            const exit = yield* Effect.exit(pair);
+            assert.isTrue(Exit.isFailure(exit));
+            if (Exit.isFailure(exit)) {
+              assert.instanceOf(Cause.squash(exit.cause), TailscaleOperatorRequiredError);
+            }
           }
         }),
       ).pipe(Effect.provide(layerCliRuntime)),

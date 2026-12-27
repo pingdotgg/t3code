@@ -487,7 +487,8 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
       return yield* new ServePortOccupiedError({ servePort: input.servePort });
     }
     // Setting a route again can fail, e.g. without a Tailscale operator, while it still serves.
-    // `holder` ignores the machine name, and a route under a former one does not serve `baseUrl`.
+    // `holder` also counts a route under a former machine name, or to a name such as `localhost`
+    // that may dial another address; neither proves that `baseUrl` reaches this server.
     const alreadyServed = readTailscaleServeRoutesTo(serveTarget).pipe(
       Effect.map((routes) =>
         routes.some(
@@ -495,6 +496,7 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
             route.servePort === input.servePort &&
             route.mount === "/" &&
             route.owner === undefined &&
+            route.ambiguous === undefined &&
             route.host?.toLowerCase() === status.magicDnsName?.toLowerCase(),
         ),
       ),
