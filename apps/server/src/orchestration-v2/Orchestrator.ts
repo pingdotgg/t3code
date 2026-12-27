@@ -199,7 +199,7 @@ import {
   unattendedSteerAllowed,
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import { idleCompactionWindow } from "./IdleCompaction.ts";
+import { canCompactOnReturn, idleCompactionWindow } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
   readForkHistoryItems,
@@ -9074,6 +9074,85 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  // The picker may already have switched accounts. Plan against the native conversation's owner.
+  const planConversationSwitch = (
+    projection: OrchestrationV2ThreadProjection,
+    conversation: OrchestrationV2ProviderThread,
+    targetModelSelection: ModelSelection,
+  ) =>
+    providerSwitchService.plan({
+      projection: {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          modelSelection: {
+            ...projection.thread.modelSelection,
+            instanceId: conversation.providerInstanceId,
+          },
+        },
+      },
+      targetModelSelection,
+    });
+
+  // Snooze, Settle or a fresh-session schedule can invalidate a timer. A syncing client
+  // can also send from a cached snapshot that predates the conversation's latest work.
+  const isStaleIdleCompaction = Effect.fn("Orchestrator.isStaleIdleCompaction")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    projection: OrchestrationV2ThreadProjection,
+  ) {
+    if (
+      projection.runs.some(
+        (run) =>
+          run.status === "queued" ||
+          isActiveRun(run) ||
+          (run.delegatedCompletion?.disposition === "open" &&
+            run.delegatedCompletion.delivery !== null &&
+            !projection.messages.some(
+              (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
+            )),
+      )
+    )
+      return true;
+
+    const conversation = conversationProviderThread(projection);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (command.idleCompaction === "beforeCacheExpires") {
+      return (
+        conversation?.id !== projection.thread.activeProviderThreadId ||
+        idleCompactionWindow(projection, nowMs) === null
+      );
+    }
+    if (
+      projection.runtimeRequests.some((request) => request.status === "pending") ||
+      pendingMergeBackTransfersForThread(projection).length > 0
+    )
+      return true;
+    const target = command.modelSelection ?? projection.thread.modelSelection;
+    if (conversation === undefined) {
+      const fork = pendingForkTransferForThread(projection);
+      return (
+        fork?.sourcePoint.providerThreadRef?.driver !== "claudeAgent" ||
+        fork.sourceProviderInstanceId !== target.instanceId ||
+        !canCompactOnReturn(projection, conversation, nowMs, fork.sourceTokenUsage)
+      );
+    }
+    if (conversation.driver !== "claudeAgent") return true;
+    if (
+      conversation.providerInstanceId !== target.instanceId &&
+      (conversation.nativeThreadRef === null ||
+        (yield* planConversationSwitch(projection, conversation, target).pipe(
+          mapDispatchError(command),
+        )).transition.type !== "restart_and_resume")
+    )
+      return true;
+    // The dispatch projection only reads prompts and errors.
+    const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
+      turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
+      turnItemStatuses: ["pending", "running", "waiting"],
+    });
+    return !canCompactOnReturn({ ...projection, turnItems }, conversation, nowMs);
+  });
+
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -9313,23 +9392,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    // Eligibility came from an earlier snapshot, so a Snooze, Settle, selection change, cache expiry
-    // or new work since then drops the /compact. After a fresh-session schedule run it would
-    // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
     if (
-      command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
-        conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
-        projection.runs.some(
-          (run) =>
-            run.status === "queued" ||
-            isActiveRun(run) ||
-            (run.delegatedCompletion?.disposition === "open" &&
-              run.delegatedCompletion.delivery !== null &&
-              !projection.messages.some(
-                (message) => message.id === run.delegatedCompletion?.delivery?.messageId,
-              )),
-        ))
+      command.idleCompaction !== undefined &&
+      (yield* isStaleIdleCompaction(command, projection))
     ) {
       yield* emit(
         events,
@@ -10619,24 +10684,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
-    // Account overlays share native history. Selection commands may already
-    // have updated the app thread, so classify against the native thread's owner.
     const providerSwitchPlan = isProviderSwitch
-      ? yield* providerSwitchService
-          .plan({
-            projection: {
-              ...projection,
-              thread: {
-                ...projection.thread,
-                modelSelection: {
-                  ...projection.thread.modelSelection,
-                  instanceId: activeProviderThread.providerInstanceId,
-                },
-              },
-            },
-            targetModelSelection: modelSelection,
-          })
-          .pipe(mapDispatchError(command))
+      ? yield* planConversationSwitch(projection, activeProviderThread, modelSelection).pipe(
+          mapDispatchError(command),
+        )
       : null;
     const canResumeAcrossInstances =
       !freshContext &&

@@ -2,9 +2,28 @@ import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
+  OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
 } from "@t3tools/contracts/orchestrationV2";
+
+/** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
+export function keptProviderTurns(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "runs" | "attempts">,
+): OrchestrationV2ThreadProjection["providerTurns"] {
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  if (rolledBackRuns.size === 0) return projection.providerTurns;
+  const discardedAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => rolledBackRuns.has(attempt.runId))
+      .map((attempt) => attempt.id),
+  );
+  return projection.providerTurns.filter(
+    (turn) => turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId),
+  );
+}
 
 export function withPreviousProviderTurnUsage(
   turns: ReadonlyArray<OrchestrationV2ProviderTurn>,

@@ -10,6 +10,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -80,6 +81,7 @@ function records(
 ): { -readonly [Key in keyof IdleCompactionRecords]: IdleCompactionRecords[Key] } {
   const messageId = MessageId.make("message-1");
   const nodeId = NodeId.make("root-node");
+  const attemptId = RunAttemptId.make("attempt-1");
   return {
     thread: {
       id: threadId,
@@ -114,7 +116,7 @@ function records(
         providerThreadId,
         userMessageId: messageId,
         rootNodeId: nodeId,
-        activeAttemptId: null,
+        activeAttemptId: attemptId,
         status: "completed",
         requestedAt: at(-MINUTE_MS),
         startedAt: at(-MINUTE_MS),
@@ -164,7 +166,7 @@ function records(
         id: ProviderTurnId.make("provider-turn-1"),
         providerThreadId,
         nodeId,
-        runAttemptId: null,
+        runAttemptId: attemptId,
         nativeTurnRef: null,
         ordinal: 1,
         status: "completed",
@@ -888,6 +890,110 @@ describe("IdleCompactionService", () => {
       expect(dispatches).toBe(0);
     }),
   );
+});
+
+describe("idle compaction dispatch", () => {
+  const settings = { idleCompaction: "beforeCacheExpires" } as const;
+  const otherAccount = ProviderInstanceId.make("claude-work");
+  const adapterFor = (driver: string, id = driver) => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make(driver),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: () => Effect.die("no provider session expected"),
+  });
+  const adapters = [
+    adapterFor("claudeAgent"),
+    adapterFor("claudeAgent", otherAccount),
+    adapterFor("codex"),
+  ] as unknown as Parameters<typeof ProviderAdapterRegistry.layerFromAdapters>[0];
+  const runtimeLayer = Layer.mergeAll(
+    ProviderReplayHarness.layerWithRegistry(
+      { name: "idle-compaction-stale" },
+      ProviderAdapterRegistry.layerFromAdapters(adapters, {
+        continuationKeys: { [instanceId]: "home", [otherAccount]: "home" },
+      }),
+      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
+    ),
+    ServerSettings.layerTest(settings),
+  );
+
+  it.effect.each([
+    { state: "warm", compact: false },
+    { state: "busy", compact: false },
+    { state: "compacted", compact: false },
+    { state: "failed compaction", compact: true },
+    { state: "background command", compact: true },
+    { state: "expired", compact: true },
+    { state: "fork", compact: true },
+    { state: "shared home", compact: true },
+  ] as const)(
+    "[#44824] only queues the follow-up behind a needed compaction on return ($state)",
+    ({ state, compact }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const data = records({ cacheExpiresInMs: state === "warm" ? MINUTE_MS : -MINUTE_MS });
+        if (state === "busy")
+          data.runs = [{ ...data.runs[0]!, status: "running", completedAt: null }];
+        if (state === "compacted" || state === "failed compaction")
+          data.messages = [{ ...data.messages[0]!, text: "/compact" }];
+        if (state === "failed compaction") data.runs = [{ ...data.runs[0]!, status: "failed" }];
+        const target = state === "fork" ? ThreadId.make("fork") : threadId;
+        const provider = data.providerThreads[0]!;
+        data.providerThreads = [
+          {
+            ...provider,
+            ownerNodeId: null,
+            pendingBackgroundTasks:
+              state === "background command" ? [{ kind: "command", taskId: "dev-server" }] : [],
+            nativeThreadRef: { driver: provider.driver, nativeId: "session", strength: "strong" },
+          },
+        ];
+        const sink = yield* EventSink.EventSinkV2;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "return") });
+        if (state === "fork") {
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("fork"),
+            sourceThreadId: threadId,
+            targetThreadId: target,
+            sourcePoint: { type: "run", runId },
+            createdBy: "user",
+            creationSource: "mobile",
+          });
+        }
+        for (const text of ["/compact", "Continue"]) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            threadId: target,
+            ...(state === "shared home"
+              ? { modelSelection: { ...modelSelection, instanceId: otherAccount } }
+              : {}),
+            commandId: CommandId.make(text),
+            messageId: MessageId.make(text),
+            text,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "mobile",
+            ...(text === "/compact" ? { idleCompaction: "onReturn" as const } : {}),
+            dispatchMode: { type: "queue_after_active" },
+          });
+        }
+        const { runs } = yield* projections.getThreadProjection(target);
+        expect(
+          runs.slice(state === "fork" ? 0 : 1).map((run) => [run.userMessageId, run.status]),
+        ).toEqual(
+          compact
+            ? [
+                ["/compact", "starting"],
+                ["Continue", "queued"],
+              ]
+            : [["Continue", state === "busy" ? "queued" : "starting"]],
+        );
+      }).pipe(Effect.provide(runtimeLayer)),
+  );
 
   // A Snooze or Settle that commits after the service's snapshot must not be undone by the stale
   // /compact. After a fresh-session schedule run, the /compact would hand the other provider's
@@ -913,25 +1019,6 @@ describe("IdleCompactionService", () => {
   ] as const)("does not undo the state of a thread $label with an idle compaction", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
-      const settings = { idleCompaction: "beforeCacheExpires" } as const;
-      const adapterFor = (driver: string) => ({
-        instanceId: ProviderInstanceId.make(driver),
-        driver: ProviderDriverKind.make(driver),
-        getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
-        planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-        openSession: () => Effect.die("no provider session expected"),
-      });
-      const adapters = [adapterFor("claudeAgent"), adapterFor("codex")] as unknown as Parameters<
-        typeof ProviderAdapterRegistry.layerFromAdapters
-      >[0];
-      const runtimeLayer = Layer.mergeAll(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "idle-compaction-stale" },
-          ProviderAdapterRegistry.layerFromAdapters(adapters),
-          { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false, settings },
-        ),
-        ServerSettings.layerTest(settings),
-      );
       yield* Effect.gen(function* () {
         const sink = yield* EventSink.EventSinkV2;
         const orchestrator = yield* Orchestrator.OrchestratorV2;

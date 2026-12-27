@@ -1,13 +1,20 @@
 import {
+  isCompactionCommandMessage,
   isListedThreadLineage,
   type OrchestrationV2PendingBackgroundTask,
+  type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
-import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
+import {
+  CLAUDE_RESUME_COMPACTION_FALLBACK_MS,
+  COMPACTION_SUGGESTION_MIN_TOKENS,
+} from "@t3tools/shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { keptProviderTurns } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 
-import { runOutcome } from "./RestartBackgroundNote.ts";
+import { latestStartedRun, runOutcome } from "./RestartBackgroundNote.ts";
 
 // Claude Code's idleCompaction defaults to 200K and won't go below 100K. Below
 // that a cold re-read is cheap, so compacting mostly loses context for little
@@ -41,6 +48,86 @@ export type IdleCompactionRecords = Pick<
   | "turnItems"
   | "contextTransfers"
 >;
+
+function latestUsage(
+  turns: IdleCompactionRecords["providerTurns"],
+  providerThreadId: OrchestrationV2ProviderThread["id"],
+) {
+  let latest: (typeof turns)[number]["tokenUsage"];
+  for (const { providerThreadId: id, tokenUsage } of turns) {
+    if (id !== providerThreadId || tokenUsage === undefined) continue;
+    if (latest === undefined || Date.parse(tokenUsage.updatedAt) > Date.parse(latest.updatedAt)) {
+      latest = tokenUsage;
+    }
+  }
+  return latest;
+}
+
+function pendingNativeWork(
+  {
+    runs,
+    providerThreads,
+    turnItems,
+  }: Pick<IdleCompactionRecords, "runs" | "providerThreads" | "turnItems">,
+  latestRun: IdleCompactionRecords["runs"][number] | undefined,
+  activeProviderThreadId: OrchestrationV2ProviderThread["id"] | null,
+) {
+  // Delegated children report later as their own message.
+  return derivePendingBackgroundWork({
+    latestRun,
+    runs,
+    providerThreads,
+    turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
+    activeProviderThreadId,
+  });
+}
+
+function cacheExpired(usage: OrchestrationV2ProviderTurnTokenUsage, nowMs: number) {
+  const expiresAt = Date.parse(usage.promptCacheExpiresAt ?? "");
+  if (Number.isFinite(expiresAt)) return nowMs >= expiresAt;
+  return (
+    nowMs >=
+    Date.parse(usage.updatedAt) + (usage.promptCacheTtlMs ?? CLAUDE_RESUME_COMPACTION_FALLBACK_MS)
+  );
+}
+
+export function canCompactOnReturn(
+  projection: OrchestrationV2ThreadProjection,
+  conversation: OrchestrationV2ProviderThread | undefined,
+  nowMs: number,
+  forkUsage?: OrchestrationV2ProviderTurnTokenUsage,
+): boolean {
+  if (conversation === undefined) {
+    return (
+      forkUsage !== undefined &&
+      forkUsage.usedTokens >= MIN_CONTEXT_TOKENS &&
+      cacheExpired(forkUsage, nowMs)
+    );
+  }
+  const latestRun = latestStartedRun(projection.runs, conversation.id);
+  if (
+    (latestRun?.status === "completed" &&
+      projection.messages.some(
+        (message) => message.id === latestRun.userMessageId && isCompactionCommandMessage(message),
+      )) ||
+    pendingNativeWork(projection, latestRun, conversation.id).some(blocksIdleCompaction)
+  )
+    return false;
+
+  // Rewinding discards context, but the discarded request can still have refreshed the cache.
+  const kept = keptProviderTurns(projection);
+  const usage = latestUsage(kept, conversation.id);
+  if (kept !== projection.providerTurns) {
+    const latest = latestUsage(projection.providerTurns, conversation.id);
+    if (latest !== undefined && !cacheExpired(latest, nowMs)) return false;
+  }
+  if (usage !== undefined)
+    return usage.usedTokens >= MIN_CONTEXT_TOKENS && cacheExpired(usage, nowMs);
+  return (
+    (conversation.contextUsage?.usedTokens ?? 0) >= MIN_CONTEXT_TOKENS &&
+    nowMs >= DateTime.toEpochMillis(conversation.updatedAt) + CLAUDE_RESUME_COMPACTION_FALLBACK_MS
+  );
+}
 
 /**
  * When an idle Claude thread should compact, or null when it should not. The
@@ -84,14 +171,11 @@ export function idleCompactionWindow(
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
-  // Delegated children report later as their own message, so they never count as native work.
-  const pendingNativeBackgroundWork = derivePendingBackgroundWork({
+  const pendingNativeBackgroundWork = pendingNativeWork(
+    { runs, providerThreads, turnItems },
     latestRun,
-    runs,
-    providerThreads,
-    turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
-    activeProviderThreadId: thread.activeProviderThreadId,
-  });
+    thread.activeProviderThreadId,
+  );
   if (
     runtimeRequests.some((request) => request.status === "pending") ||
     // A pending merge-back belongs to the user's next message.
@@ -117,14 +201,11 @@ export function idleCompactionWindow(
     latestRun.modelSelection.model !== thread.modelSelection.model
   )
     return null;
-  const usages = providerTurns
-    .filter((turn) => turn.providerThreadId === providerThread.id && turn.tokenUsage !== undefined)
-    .map((turn) => turn.tokenUsage!)
-    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
-  if ((usages[0]?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
+  const usage = latestUsage(providerTurns, providerThread.id);
+  if ((usage?.usedTokens ?? 0) < MIN_CONTEXT_TOKENS) return null;
   // A request served fully from cache creates no cache entry and reports no
   // TTL, but it still refreshes the cache. Treat it as unknown and skip.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
+  const expiresAt = usage?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   return {

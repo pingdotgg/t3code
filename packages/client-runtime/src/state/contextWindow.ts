@@ -8,17 +8,16 @@ import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntim
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/settings";
 import {
+  CLAUDE_RESUME_COMPACTION_FALLBACK_MS,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   COMPACTION_SUGGESTION_MIN_TOKENS,
   isClaudeResumeCompactionQuestion,
 } from "@t3tools/shared/claudeCompaction";
+import { keptProviderTurns } from "@t3tools/shared/orchestrationV2Timeline";
 import * as DateTime from "effect/DateTime";
 
 import { resolvePendingHandoff } from "../handoff.ts";
 import type { ThreadStructure, ThreadStructureTurnItem } from "./models.ts";
-
-// Fallback TTL: Claude's 1h cache plus slack.
-const CLAUDE_RESUME_COMPACTION_FALLBACK_MS = 70 * 60_000;
 
 // A typed `/compact`, with or without instructions, is already the compaction. Queueing a
 // bare one ahead of it would run an uninstructed compaction first and charge for two.
@@ -40,24 +39,6 @@ export type ContextWindowSnapshot = NullableContextWindowUsage & {
   readonly remainingPercentage: number | null;
   readonly updatedAt: string;
 };
-
-/** Provider turns outside rewound runs, whose usage describes context the conversation dropped. */
-export function keptProviderTurns(
-  projection: Pick<ThreadStructure, "providerTurns" | "runs" | "attempts">,
-): ThreadStructure["providerTurns"] {
-  const rolledBackRuns = new Set(
-    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
-  );
-  if (rolledBackRuns.size === 0) return projection.providerTurns;
-  const discardedAttempts = new Set(
-    projection.attempts
-      .filter((attempt) => rolledBackRuns.has(attempt.runId))
-      .map((attempt) => attempt.id),
-  );
-  return projection.providerTurns.filter(
-    (turn) => turn.runAttemptId === null || !discardedAttempts.has(turn.runAttemptId),
-  );
-}
 
 /**
  * Newest report by timestamp among the active provider thread's turns, since a provider switch leaves
