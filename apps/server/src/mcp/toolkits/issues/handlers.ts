@@ -337,12 +337,15 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        // A link saved under another name of its repository is still found by its address.
+        const existing =
+          thread.issues?.find((link) => threadIssueKeysEqual(link, target)) ??
+          thread.issues?.find((link) => link.url === target.url);
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
+          .unlink({ threadId: thread.id, key: existing })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        return { ...identityOf({ ...target, ...existing }), wasLinked };
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>

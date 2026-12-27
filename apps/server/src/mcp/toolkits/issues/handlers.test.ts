@@ -549,29 +549,33 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("lists linked issues as named when linked and unlinks by display key", () =>
+  it.effect("lists linked issues as named when linked and unlinks by display key or address", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const harness = yield* makeHarness({
-          issues: [
-            {
-              tracker: GITHUB,
-              host: "github.com",
-              scope: "t3tools/t3code",
-              key: "7",
-              projectId: PROJECT_ID,
-              url: detail.url,
-              source: "manual",
-              linkedAt: "2026-08-10T00:00:00.000Z",
-              displayKey: "#7",
-              title: "Seven",
-            },
-          ],
-        });
+        const link = {
+          tracker: GITHUB,
+          host: "github.com",
+          scope: "t3tools/t3code",
+          key: "7",
+          projectId: PROJECT_ID,
+          url: detail.url,
+          source: "manual" as const,
+          linkedAt: "2026-08-10T00:00:00.000Z",
+          displayKey: "#7",
+          title: "Seven",
+        };
+        // Saved under a name its address no longer resolves to.
+        const former = { ...link, scope: "former/name", key: "8", url: `${detail.url}8` };
+        const harness = yield* makeHarness({ issues: [link, former] });
         const result = yield* harness.call("list_thread_issues", {});
-        expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
+        expect(result.issues[0]).toMatchObject({ key: "7", title: "Seven", displayKey: "#7" });
         const unlinked = yield* harness.call("unlink_issue", { key: "#7" });
         expect(unlinked).toMatchObject({ key: "7", wasLinked: true });
+        expect(yield* harness.call("unlink_issue", { url: former.url })).toMatchObject({
+          scope: "former/name",
+          url: former.url,
+          wasLinked: true,
+        });
       }),
     ),
   );
