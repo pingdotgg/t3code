@@ -86,14 +86,15 @@ export function shouldShowComposerContextStrip(input: {
   isDraftHeroState: boolean;
   persistInActiveThreads: boolean;
   hasActiveProject: boolean;
-  isGitRepo: boolean;
+  workspaceModesOffered: boolean;
   showEnvironmentIndicator: boolean;
 }): boolean {
   // A new thread always shows the strip, since it names the permissions the first send uses.
   return (
     input.hasActiveProject &&
     (input.isDraftHeroState ||
-      (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
+      (input.persistInActiveThreads &&
+        (input.workspaceModesOffered || input.showEnvironmentIndicator)))
   );
 }
 
@@ -249,7 +250,7 @@ export interface BranchHold {
   readonly environmentId: EnvironmentId;
   /**
    * Each checkout the thread can show before it catches up, with the branch its status reported
-   * before the switch. A move from a worktree to the project root lists both.
+   * before the switch. A draft's move from a worktree to the project root lists both.
    */
   readonly checkouts: ReadonlyArray<{ readonly cwd: string; readonly replaces: string | null }>;
 }

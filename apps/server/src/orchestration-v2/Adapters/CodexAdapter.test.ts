@@ -51,6 +51,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -60,6 +61,10 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -1674,6 +1679,76 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a skill named only in quoted assistant text does not stop a steer", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { adapter, thread, controller } = yield* openCodexHarness({
+        scenario: "steer-cited-skill-mention",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "skills/list"
+              ? Effect.succeed({
+                  data: ((params as { readonly cwds?: ReadonlyArray<string> }).cwds ?? []).map(
+                    (cwd) => ({
+                      cwd,
+                      errors: [],
+                      skills: [
+                        {
+                          name: "zebra-probe",
+                          description: "Prints the probe code.",
+                          enabled: true,
+                          path: `${cwd}/.agents/skills/zebra-probe/SKILL.md`,
+                          scope: "repo",
+                        },
+                      ],
+                    }),
+                  ),
+                })
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Work.");
+      yield* turn.awaitStarted();
+      const cite = (comment: string) =>
+        expandAssistantCitationsForProvider(
+          serializeAssistantCitation({
+            version: 1,
+            environmentId: EnvironmentId.make("environment-1"),
+            threadId: ThreadId.make("thread-1"),
+            messageId: MessageId.make("message-1"),
+            text: "My attempt to invoke $zebra-probe was blocked.",
+            start: 0,
+            end: 46,
+            prefix: "Use $zebra-probe now. ",
+            suffix: " Then $zebra-probe again.",
+            comment,
+          }),
+        );
+      const steered = yield* turn.steer(cite("Why was it blocked?")).pipe(Effect.result);
+      const commented = yield* turn.steer(cite("$zebra-probe again")).pipe(Effect.result);
+      const needsOwnTurn = (text: string) =>
+        adapter.needsOwnTurn!({ text, providerThreadId: thread.currentProviderThread().id });
+      assert.isFalse(yield* needsOwnTurn(cite("Why was it blocked?")));
+      assert.isTrue(yield* needsOwnTurn(cite("$zebra-probe again")));
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      assert.equal(steered._tag, "Success");
+      assert.equal(
+        commented._tag === "Failure" ? commented.failure._tag : commented._tag,
+        "ProviderAdapterSteerDeclinedError",
+      );
+      assert.lengthOf(
+        controller.requests().filter((request) => request.method === "turn/steer"),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
@@ -2543,6 +2618,103 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ],
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #66532
+  it.effect("stops holding an MCP startup failure once its thread is no longer loaded", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const sessionScope = yield* Scope.make();
+      let rejectResume = false;
+      const startupStatus = (threadId: string, status: "failed" | "ready") => ({
+        threadId,
+        name: "docs",
+        status,
+        error: status === "failed" ? "MCP client for `docs` failed to start" : null,
+        failureReason: null,
+      });
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+        scenario: "mcp-startup-unload",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "unsubscribed" });
+            if (method === "thread/archive") return Effect.succeed({});
+            if (method === "thread/resume" && rejectResume) {
+              return ctrl
+                .emitNotification(
+                  "mcpServer/startupStatus/updated",
+                  startupStatus((params as { readonly threadId: string }).threadId, "failed"),
+                )
+                .pipe(
+                  Effect.andThen(
+                    Effect.fail(codexRpcError(method, -32603, "required MCP server failed")),
+                  ),
+                );
+            }
+            return fallback();
+          },
+        },
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const sibling = yield* harness.ensureThread({
+        threadId: ThreadId.make("thread-mcp-startup-unload-sibling"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const native = nativeThreadId();
+      const siblingNative = sibling.currentProviderThread().nativeThreadRef!.nativeId!;
+      for (const threadId of [thread.threadId, sibling.threadId]) {
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId,
+          providerSessionId: `provider-session-${threadId}`,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        });
+      }
+      const report = (threadId: string, status: "failed" | "ready") =>
+        controller.emitNotification(
+          "mcpServer/startupStatus/updated",
+          startupStatus(threadId, status),
+        );
+      const failuresAfterSiblingReady = report(siblingNative, "ready").pipe(
+        Effect.andThen(sessions.startupFailures),
+        Effect.map((rows) => rows.map((row) => row.name)),
+      );
+      const unload = (archive: boolean) =>
+        harness.session.unloadThread!({ providerThread: thread.currentProviderThread(), archive });
+
+      yield* report(native, "failed");
+      yield* unload(false);
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* controller.emitNotification("thread/closed", { threadId: native });
+      assert.deepEqual(
+        (yield* sessions.startupFailures).map((row) => row.name),
+        ["docs"],
+      );
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      yield* report(native, "failed");
+      assert.deepEqual(yield* sessions.startupFailures, []);
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      assert.deepEqual(yield* failuresAfterSiblingReady, ["docs"]);
+      yield* unload(true);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+
+      rejectResume = true;
+      yield* Effect.flip(thread.resume());
+      assert.lengthOf(yield* sessions.startupFailures, 1);
+      assert.deepEqual(yield* failuresAfterSiblingReady, []);
+      rejectResume = false;
+
+      yield* thread.resume();
+      yield* report(native, "failed");
+      yield* Scope.close(sessionScope, Exit.void);
+      yield* sessions.reportStartup(sibling.threadId, CODEX_DEFAULT_INSTANCE_ID, "docs", null);
+      assert.deepEqual(yield* sessions.startupFailures, []);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops asking for commands the user allowed for the session", () =>

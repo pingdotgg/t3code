@@ -22,6 +22,9 @@ import { isReasoningControl } from "./modelTraits.ts";
 import type { ProviderInstanceDescription } from "./providerInstanceSettings.ts";
 
 const FILTER_THRESHOLD = 8;
+const FOLD_ROWS = 20;
+// Folding away only a few rows costs a click and saves no space.
+const FOLD_THRESHOLD = 25;
 
 const PROVIDER_ALIAS_SLUGS = new Set(["default", "auto"]);
 
@@ -151,6 +154,27 @@ export function listProviderModels(
 }
 
 export type ProviderModelListing = ReturnType<typeof listProviderModels>;
+
+/** The first rows of a long list, plus every favorite, custom model and `kept` one further down. */
+export const foldProviderModels = (
+  rows: ReadonlyArray<ListedModel>,
+  kept: ReadonlySet<string>,
+): ReadonlyArray<ListedModel> =>
+  rows.length <= FOLD_THRESHOLD
+    ? rows
+    : rows.filter(
+        ({ model, group }, index) =>
+          index < FOLD_ROWS || group === "favorite" || model.isCustom || kept.has(model.slug),
+      );
+
+/** What one press hides or shows: only the models the filter leaves, and only those it changes. */
+export function bulkHideModels({ shown, builtIn }: ProviderModelListing) {
+  const reported = new Set(builtIn.map(({ slug }) => slug));
+  const targets = shown.filter(({ model }) => reported.has(model.slug));
+  const visible = targets.filter((row) => !row.hidden);
+  const hidden = visible.length > 0;
+  return { hidden, slugs: (hidden ? visible : targets).map(({ model }) => model.slug) };
+}
 
 /** The order to save with a model moved to `to` within its group, or null when it can't move. */
 export function moveProviderModel(
@@ -310,13 +334,13 @@ export const hideAllQuestion = (count: number, environment: string, resolve: M) 
   title: resolve(
     msg`${plural(
       { count },
-      { one: part`Disable ${{ count }} model?`, other: part`Disable all ${{ count }} models?` },
+      { one: part`Hide ${{ count }} model?`, other: part`Hide all ${{ count }} models?` },
     )}`,
   ),
   message: resolve(
     msg`They leave the model picker on ${{ environment }}. Which ones you had hidden before isn't kept.`,
   ),
-  confirmText: resolve(msg("Disable all")),
+  confirmText: resolve(msg("Hide all")),
 });
 
 export const orderModelsPatch = (
