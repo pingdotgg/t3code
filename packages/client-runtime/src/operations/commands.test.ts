@@ -588,7 +588,7 @@ describe("V2 environment commands", () => {
           update(3, { providerTurnId: null }),
           update(4, { status, completedAt: status === "pending" ? null : v2Now }),
         );
-        const result = yield* startThreadTurn({
+        const send = yield* startThreadTurn({
           threadId: v2ThreadId,
           message: { messageId: item.messageId, role: "user", text: item.text, attachments: [] },
           runtimeMode: "full-access",
@@ -599,15 +599,18 @@ describe("V2 environment commands", () => {
           Effect.provideService(
             EnvironmentThreads,
             EnvironmentThreads.of({
-              changes: () => updates.pipe(Stream.onStart(Deferred.await(sent))),
+              changes: () => updates,
               loadEarlier: () => Effect.die("unused"),
               saveLatestPage: () => Effect.void,
               forget: () => Effect.void,
               reconcilePendingWork: () => Effect.void,
             }),
           ),
+          Effect.forkChild,
         );
-        expect(result).toEqual({ sequence: 4 });
+        yield* Deferred.await(sent);
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(send)).toEqual({ sequence: 4 });
       }).pipe(Effect.provide(layerTestRandom)),
   );
 

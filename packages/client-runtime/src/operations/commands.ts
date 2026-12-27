@@ -431,6 +431,9 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
 });
 export { resendAfterSocketLoss };
 
+// Checking a thread's items on every update costs too much for a send whose reply is on time.
+const LATE_REPLY_DELAY = "1 second";
+
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
@@ -482,6 +485,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         onSome: ({ sequence }) => Effect.succeed({ sequence }),
       }),
     ),
+    Effect.delay(LATE_REPLY_DELAY),
   );
   return yield* Effect.raceFirst(send, recorded);
 });

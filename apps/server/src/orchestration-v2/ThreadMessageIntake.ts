@@ -239,14 +239,6 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     (command.type !== "queued-run.edit" || command.attachments === undefined)
   )
     return yield* threads.dispatch(command);
-  // A reconnect can replay a message after its live update has reached the client.
-  // Dispatch still validates the receipt, but needs no new permanent attachment copies.
-  if (
-    command.type === "message.dispatch" &&
-    command.attachments.some(AttachmentClaims.attachmentIsPendingUpload) &&
-    (yield* threads.hasAcceptedReceipt(command.commandId))
-  )
-    return yield* threads.dispatch(command);
   // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
   if (command.type === "queued-run.edit") {
     if (yield* threads.hasReceipt(command.commandId)) {
@@ -268,13 +260,6 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  return yield* dispatchWithUploads(command, threads);
-});
-
-const dispatchWithUploads = Effect.fn("ThreadMessageIntake.dispatchWithUploads")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" | "queued-run.edit" }>,
-  threads: ThreadManagement.ThreadManagementService["Service"],
-) {
   // Register cleanup as the claim completes. A live confirmation may cancel a
   // retry before dispatch starts, or while it waits for the thread lock.
   const claim = yield* Effect.acquireRelease(
