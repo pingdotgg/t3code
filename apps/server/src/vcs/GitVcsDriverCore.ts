@@ -6749,6 +6749,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return true;
     },
+    // Cancellation between the two writes would pair the new merge ref with the old remote.
+    Effect.uninterruptible,
     Effect.catch((cause) =>
       Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
         Effect.as(false),
