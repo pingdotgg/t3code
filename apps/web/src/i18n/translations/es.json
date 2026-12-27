@@ -20326,7 +20326,7 @@
     " y sus archivos ignorados? Se conservarán la rama, su historial y los chats."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "Limpiar worktrees seguros (",
     [
       "count"
     ],
@@ -20337,21 +20337,21 @@
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "Limpiar worktrees seguros (",
     [
       "count"
     ],
     ")"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "¿Eliminar estos worktrees ya fusionados y sus archivos ignorados para liberar unos ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "? Se conservarán las ramas y los chats."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
-  "6597f5425ec4cf82": "Sizes unavailable",
+  "4b45916d3f05b7f6": "¿Eliminar estos worktrees ya fusionados y sus archivos ignorados? Se desconocen algunos tamaños. Se conservarán las ramas y los chats.",
+  "6597f5425ec4cf82": "Tamaños no disponibles",
   "b4f7b1026cc9d789": "Cargando repositorios...",
   "649cf2b56d20bc6c": "Los repositorios aparecen aquí cuando este hilo los modifica.",
   "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",
@@ -22557,7 +22557,7 @@
   "e17631514b1249e7": "Enviar",
   "abf353ad9fc0ef97": "Desconocido",
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "Copia de trabajo ",
     [
       "size"
     ],
@@ -22570,12 +22570,12 @@
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "Espacio recuperable desconocido",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " recuperables"
   ],
   "0765135698602fa1": "Latitud",
   "36a71e4aa21e0b7a": "Longitud",
@@ -30806,11 +30806,11 @@
   "e913ae62f3907911": "Se cerrará tu sesión en sus sitios. Las pestañas del navegador del servidor abiertas en este perfil se cierran ahora.",
   "7a4464dfc6c856e5": "Borrar datos",
   "9c075c9ebf1380da": [
-    "Enter a value from ",
+    "Introduce un valor entre ",
     [
       "min"
     ],
-    " to ",
+    " y ",
     [
       "max"
     ],
@@ -31693,23 +31693,23 @@
   "8ee7d7ae0ae8d019": "Se usa para los nuevos hilos cuando el proveedor del modelo predeterminado se queda sin uso.",
   "63e5ae80405f2664": "Restablecer el modelo alternativo al valor predeterminado",
   "c190142bc3ddfe92": "Modelo de respaldo",
-  "ae4ea6adee0a9045": "Project default",
-  "b35f3e01cce70c76": "Reset",
+  "ae4ea6adee0a9045": "Valor predeterminado del proyecto",
+  "b35f3e01cce70c76": "Restablecer",
   "515500c6974c2640": [
     [
       "count"
     ],
-    " of ",
+    " de ",
     [
       "total"
     ],
-    " matched"
+    " coinciden"
   ],
-  "c68809d1cad1b2c1": "This environment is outside the selected devices. The rule cannot run here.",
-  "0bcac6b45b843efe": "No open issues found.",
-  "5788c8b77d644c15": "Cooldown",
+  "c68809d1cad1b2c1": "Este entorno no está en los dispositivos seleccionados. La regla no se puede ejecutar aquí.",
+  "0bcac6b45b843efe": "No se encontraron incidencias abiertas.",
+  "5788c8b77d644c15": "Tiempo de espera",
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "Duplicado de ",
     [
       "issue"
     ]
@@ -31718,27 +31718,27 @@
     [
       "id"
     ],
-    " (offline)"
+    " (sin conexión)"
   ],
-  "7d3929301704c77b": "Leave all devices unchecked to run only on this device.",
-  "8d2882e2a014b4c2": "Only selected devices can run this rule. Save it on each device separately.",
-  "b8a5f0cf66a55bda": "This device is excluded. The rule won’t run here.",
-  "60bbe09b8a44e0d9": "Branch, pull request and cleanup",
-  "eb2426a00653939a": "Auto-Fix PR checks",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
+  "7d3929301704c77b": "No marques ningún dispositivo para ejecutar la regla solo en este dispositivo.",
+  "8d2882e2a014b4c2": "Solo los dispositivos seleccionados pueden ejecutar esta regla. Guárdala en cada dispositivo por separado.",
+  "b8a5f0cf66a55bda": "Este dispositivo está excluido. La regla no se ejecutará aquí.",
+  "60bbe09b8a44e0d9": "Rama, pull request y limpieza",
+  "eb2426a00653939a": "Corregir automáticamente los fallos de las comprobaciones de la PR",
+  "205cc77213324bfe": "Método de fusión",
+  "d7e96722d8f11112": "Combinar commits (Squash)",
   "a35ed3a8f81d2d76": "Rebase",
-  "f33ae1414fdcef6b": "Delete remote branch after merge",
-  "7844c217ff01ef6f": "Close issue after merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "e6f0c97ca3b44c2f": "Optional guidance for the agent",
-  "ac16a2cf4d12fce6": "Use a valid RE2 expression without nested repetitions, up to 512 characters.",
-  "833844c231ee088f": "Edit Issue Auto-Fix rule",
-  "0d7f4e32e58f5f52": "New Issue Auto-Fix rule",
-  "c25d8b6e092fe6cb": "Each matching open issue starts a fix thread in its own worktree.",
-  "498f59a628250103": "Rule and target devices",
-  "8e637c754bf34708": "Rule name",
-  "919f720fc2ca6983": "Bug reports",
+  "f33ae1414fdcef6b": "Eliminar la rama remota tras la fusión",
+  "7844c217ff01ef6f": "Cerrar la incidencia tras la fusión",
+  "75c31febdd7180d7": "Instrucciones adicionales",
+  "e6f0c97ca3b44c2f": "Indicaciones opcionales para el agente",
+  "ac16a2cf4d12fce6": "Usa una expresión RE2 válida de hasta 512 caracteres sin repeticiones anidadas.",
+  "833844c231ee088f": "Editar regla de corrección automática de incidencias",
+  "0d7f4e32e58f5f52": "Nueva regla de corrección automática de incidencias",
+  "c25d8b6e092fe6cb": "Cada incidencia abierta que coincida inicia un hilo de corrección en su propio worktree.",
+  "498f59a628250103": "Regla y dispositivos de destino",
+  "8e637c754bf34708": "Nombre de la regla",
+  "919f720fc2ca6983": "Informes de errores",
   "367731ba52fe87d8": "Ninguno",
   "c79388eb51b3174d": "No se guardó el modelo de respaldo",
   "bd96d1be6b0a3e4e": "Nuevos hilos",
@@ -32629,10 +32629,10 @@
       "name"
     ]
   ],
-  "ee3624f690dee81b": "Run now",
-  "dda0b75fc5854fda": "Delete",
+  "ee3624f690dee81b": "Ejecutar ahora",
+  "dda0b75fc5854fda": "Eliminar",
   "6ee479507d6f4899": [
-    "Test matches for ",
+    "Probar coincidencias de ",
     [
       "name"
     ]
@@ -33031,34 +33031,34 @@
   "422555fc3d8132fd": "Alimentación externa",
   "964dfac8128e3c84": "Modo de bajo consumo",
   "d5042c871aa6729a": "Activado",
-  "b1abf4956fb2adf6": "Debounce (s)",
-  "a92370ff2615ae44": "Poll interval (s)",
-  "724f5a1a933deb42": "Matching rules",
-  "b2b56fe1b7561f47": "Without filters, this rule will match every open issue in the project.",
-  "e337e17f583219cb": "Title prefixes (comma or newline separated)",
+  "b1abf4956fb2adf6": "Retardo de activación (s)",
+  "a92370ff2615ae44": "Intervalo de consulta (s)",
+  "724f5a1a933deb42": "Criterios de coincidencia",
+  "b2b56fe1b7561f47": "Sin filtros, esta regla coincidirá con todas las incidencias abiertas del proyecto.",
+  "e337e17f583219cb": "Prefijos del título (separados por comas o saltos de línea)",
   "f0df9d3df94f6f1e": "[AUTO], [BUG], fix:",
-  "4a6c45026634a469": "Case-sensitive",
-  "59f162e927afa607": "Exclude pull requests",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "afad28a19459b610": "Any author",
-  "ecea0195303bda42": "Testing…",
-  "0b8d7f4b23427ecf": "Test matches",
-  "38f593db43e81ed6": "Deduplication and concurrency",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "1e8d50036c9eaf6f": "Similarity threshold",
-  "f1e573bab33ffe22": "Cooldown (min)",
-  "0b958fd424c8274e": "Max concurrent runs",
-  "f4cb2eb78d311f35": "Comment on duplicate",
-  "7191f7be26cb79a4": "Model selection",
-  "89fc0203ea8e288c": "Use Provider Fallback tiers",
-  "d917c71f24875deb": "Use the first model with available quota in Settings → Providers → Provider fallback.",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "4a6c45026634a469": "Distinguir mayúsculas y minúsculas",
+  "59f162e927afa607": "Excluir pull requests",
+  "cbd5959079118e98": "Regex del título",
+  "303b3789ff937675": "Regex de la descripción",
+  "5f71ccaa51c9d08a": "Etiquetas obligatorias",
+  "f154f2f99c7e2a93": "Etiquetas excluidas",
+  "b85d0f18d71298e8": "Autores permitidos",
+  "afad28a19459b610": "Cualquier autor",
+  "ecea0195303bda42": "Probando…",
+  "0b8d7f4b23427ecf": "Probar coincidencias",
+  "38f593db43e81ed6": "Detección de duplicados y concurrencia",
+  "45386d77633e28f7": "Comprobar hilos abiertos",
+  "1be8b172d5444b47": "Comprobar incidencias abiertas",
+  "1e8d50036c9eaf6f": "Umbral de similitud",
+  "f1e573bab33ffe22": "Tiempo de espera (min)",
+  "0b958fd424c8274e": "Máximo de ejecuciones simultáneas",
+  "f4cb2eb78d311f35": "Comentar en caso de duplicado",
+  "7191f7be26cb79a4": "Selección de modelo",
+  "89fc0203ea8e288c": "Usar los niveles del cambio automático de proveedor",
+  "d917c71f24875deb": "Usa el primer modelo con cuota disponible en Ajustes → Proveedores → Cambio automático de proveedor.",
+  "83a68f8910fd3f76": "Modo de ejecución",
+  "27164853a02e45f0": "Se requiere aprobación",
   "e42fd25c651cf773": "Desactivado",
   "8d60a0a27c146cab": "Inactivo",
   "2cca418a60f63106": "Activo",
@@ -33618,30 +33618,30 @@
     ]
   ],
   "5a4e206424dec9f8": [
-    "Auto-Fix · ",
+    "Corrección automática · ",
     [
       "queued"
     ],
-    " queued · ",
+    " en cola · ",
     [
       "duplicates"
     ],
-    " duplicates"
+    " duplicados"
   ],
   "47b186bcbb5c0a7d": [
     [
       "failed"
     ],
-    " failed or cancelled"
+    " con errores o canceladas"
   ],
-  "b8c177d2a8f236c7": "View runs",
-  "1900f2b160df511c": "Auto-Fix selected",
-  "1ed56ffcffd3de6a": "Select only open issues to start Auto-Fix.",
-  "d952f9595a2d1226": "Start one worktree per issue with project defaults. Skip debounce and check for duplicates.",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
+  "b8c177d2a8f236c7": "Ver ejecuciones",
+  "1900f2b160df511c": "Corregir selección automáticamente",
+  "1ed56ffcffd3de6a": "Selecciona solo incidencias abiertas para iniciar la corrección automática.",
+  "d952f9595a2d1226": "Crea un worktree por incidencia con los valores predeterminados del proyecto. Omite el retardo de activación y comprueba si hay duplicados.",
+  "d48992ddc80619e0": "Fusionar automáticamente si la CI se completa con éxito",
+  "f2c6ecaea83c56eb": "Eliminar el worktree tras la fusión",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "Iniciar corrección automática (",
     [
       "count"
     ],
@@ -35456,53 +35456,53 @@
     " ",
     "/ 30 s"
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
+  "b0d2ab4a8e36c7ef": "Espacio ocupado por AK Code",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " medidos en todas las unidades"
   ],
-  "1f6b03f6dc94b9ff": "Scan app data, projects and worktrees across all drives. This can take several minutes.",
+  "1f6b03f6dc94b9ff": "Analiza los datos de la aplicación, los proyectos y los worktrees en todas las unidades. Puede tardar varios minutos.",
   "bd5351a590d4bb8b": "Espacio de los worktrees",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "Espacio ocupado (parcial) · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "Espacio total ocupado · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "Base de datos ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "Archivos adjuntos ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "Registros ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "Cachés ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "Otros ",
     [
       "size"
     ]
@@ -35572,7 +35572,7 @@
     ]
   ],
   "643ce90b70e3e880": "Worktrees",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
+  "f60d9ace6c90c081": "Los tamaños de los proyectos incluyen los puntos de control de Git.",
   "6b24800eb19dce6d": "Registros rotados",
   "d2ec244eb75fd586": "Artefactos del navegador",
   "a799e6d770a336e4": [
@@ -35914,8 +35914,8 @@
   "2b8dab4fb69cde56": "Busca carpetas y archivos grandes en este disco. El análisis puede tardar varios minutos.",
   "e2a09504e23bd191": "Cancelar análisis",
   "48c179da7ad0221e": "Volver a analizar",
-  "3eb1902392eea5c6": "Scan storage",
-  "069a6c1223b558ad": "App data",
+  "3eb1902392eea5c6": "Analizar almacenamiento",
+  "069a6c1223b558ad": "Datos de la aplicación",
   "4f29ac277971eb60": "Analizar disco",
   "aaf3cefaca4c809b": [
     [
@@ -37270,14 +37270,14 @@
   "8ba0ddb6979fa0a7": "No se pudo cambiar el hardware de transcripción",
   "b39569de40146057": "Hardware de transcripción",
   "bad8d825cfbc6c4c": "Automático",
-  "3edad2fe9b8fdb3d": "Interaction mode",
+  "3edad2fe9b8fdb3d": "Modo de interacción",
   "f1e1dc74eb233c16": "Plan",
-  "397ac027d972eb99": "Choose an available project.",
-  "10de01effc621631": "Check the highlighted regex fields.",
-  "abdf6bf3e85d18b5": "Check numeric ranges, filter lengths and branch names.",
-  "f63e1ba340a697c0": "Save rule",
-  "904aa7ca9cbeb638": "Existing thread",
-  "e81c62259fa0f471": "Fix thread",
+  "397ac027d972eb99": "Elige un proyecto disponible.",
+  "10de01effc621631": "Revisa los campos de regex resaltados.",
+  "abdf6bf3e85d18b5": "Revisa los intervalos numéricos, la longitud de los filtros y los nombres de las ramas.",
+  "f63e1ba340a697c0": "Guardar regla",
+  "904aa7ca9cbeb638": "Hilo existente",
+  "e81c62259fa0f471": "Hilo de corrección",
   "5c46bffea2df776d": "GPU seleccionada",
   "41672160686ac197": "Descargar modelo de memoria",
   "df473787d3255703": "Libera la memoria del modelo en el entorno cuando lleva un rato inactivo.",
@@ -37465,71 +37465,71 @@
   "a65e0a1b71d7c38a": "Añade un proyecto para gestionar sus worktrees.",
   "c987ec2fc859a611": "No tienes permiso para ver los worktrees.",
   "687143a2e1c07fbe": "Worktree eliminado",
-  "8b82aa7d33e2d0b4": "Could not check worktree",
-  "d591e59cad123ed6": "The worktree is still present.",
-  "5a468e8c4387ef39": "Could not verify worktree cleanup.",
-  "7bc2983e711984e0": "Check worktree",
-  "390237a987abd64d": "Auto-Fix runs",
-  "5b2f4608917f8750": "No runs yet. Test a rule to see which open issues match.",
+  "8b82aa7d33e2d0b4": "No se pudo comprobar el worktree",
+  "d591e59cad123ed6": "El worktree sigue presente.",
+  "5a468e8c4387ef39": "No se pudo verificar la limpieza del worktree.",
+  "7bc2983e711984e0": "Comprobar worktree",
+  "390237a987abd64d": "Ejecuciones de corrección automática",
+  "5b2f4608917f8750": "Aún no hay ejecuciones. Prueba una regla para ver qué incidencias abiertas coinciden.",
   "d9d9a3d7a0cf8739": [
     "PR #",
     [
       "number"
     ]
   ],
-  "4fd25d0be0915f38": "CI passed",
-  "eb25e783391a191f": "CI failed",
-  "042968bb6c9b7fc0": "CI pending",
+  "4fd25d0be0915f38": "CI superada",
+  "eb25e783391a191f": "CI fallida",
+  "042968bb6c9b7fc0": "CI pendiente",
   "8ca7546ca7913e0c": [
-    "Tier ",
+    "Nivel ",
     [
       "tier"
     ]
   ],
-  "39cf002e7bdb2760": "Position in the current provider fallback order",
-  "5288b4c072720ac6": "Match open issues, skip duplicates and follow each fix through review and CI.",
-  "79c5047d077062fe": "Connect an environment that supports Issue Auto-Fix.",
+  "39cf002e7bdb2760": "Posición en el orden actual del cambio automático de proveedor",
+  "5288b4c072720ac6": "Busca incidencias abiertas que coincidan, omite duplicados y sigue cada corrección durante la revisión y la CI.",
+  "79c5047d077062fe": "Conecta un entorno compatible con la corrección automática de incidencias.",
   "25ba1f02b951fce2": [
-    "You don’t have permission to view rules on ",
+    "No tienes permiso para ver las reglas de ",
     [
       "device"
     ],
     "."
   ],
   "c7f3552d3a3072f1": [
-    "Prefix ",
+    "Prefijo ",
     [
       "prefix"
     ]
   ],
   "74aa402f0e80e31b": [
-    "Title /",
+    "Título /",
     [
       "pattern"
     ],
     "/"
   ],
   "1db6e89ef63e33c8": [
-    "Body /",
+    "Descripción /",
     [
       "pattern"
     ],
     "/"
   ],
   "765e62bef74fa200": [
-    "Label ",
+    "Etiqueta ",
     [
       "label"
     ]
   ],
   "36f73407dd204b7f": [
-    "Exclude ",
+    "Excluir ",
     [
       "label"
     ]
   ],
   "5e89af612aa57139": [
-    "Author ",
+    "Autor ",
     [
       "author"
     ]
@@ -37539,39 +37539,39 @@
     [
       "count"
     ],
-    " filters"
+    " filtros"
   ],
-  "dfcc8185b90b0998": "All open issues",
+  "dfcc8185b90b0998": "Todas las incidencias abiertas",
   "3b02c5983f367441": [
     [
       "seconds"
     ],
-    "s debounce"
+    " s de retardo de activación"
   ],
-  "d12febe10bfb8f9c": "Provider Fallback tiers",
+  "d12febe10bfb8f9c": "Niveles del cambio automático de proveedor",
   "772f75ad1bcdf277": [
-    "Delete “",
+    "¿Eliminar «",
     [
       "name"
     ],
-    "”? This cannot be undone."
+    "»? Esta acción no se puede deshacer."
   ],
-  "bdb7b59ac7b536af": "Could not apply rule action",
+  "bdb7b59ac7b536af": "No se pudo aplicar la acción de la regla",
   "139652b5238bf754": [
-    "Queued ",
+    "Se añadieron ",
     [
       "count"
     ],
-    " new fixes"
+    " correcciones nuevas a la cola"
   ],
-  "630b9356027d02cc": "Could not update run",
-  "b008c078318ceeab": "Refresh rules and runs",
-  "03ed2b35c6f2a73f": "New rule",
-  "41964cf90adf4671": "Loading rules…",
-  "fa4da3dfea8be633": "Add a project to create an Auto-Fix rule.",
-  "1eaacbee17e59977": "No Auto-Fix rules for this selection.",
+  "630b9356027d02cc": "No se pudo actualizar la ejecución",
+  "b008c078318ceeab": "Actualizar reglas y ejecuciones",
+  "03ed2b35c6f2a73f": "Nueva regla",
+  "41964cf90adf4671": "Cargando reglas…",
+  "fa4da3dfea8be633": "Añade un proyecto para crear una regla de corrección automática.",
+  "1eaacbee17e59977": "No hay reglas de corrección automática para esta selección.",
   "d2d329ea9a762565": [
-    "Selected devices (",
+    "Dispositivos seleccionados (",
     [
       "count"
     ],
@@ -37597,19 +37597,19 @@
   ],
   "34d202d2cd3d01a3": "Rama base desconocida",
   "0c80b53389be4040": "No tienes permiso para eliminar worktrees.",
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "Calcular tamaños",
   "4afc4bccf786214f": "No se encontraron worktrees.",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
-  "c0f704e894013fa0": "Worktrees cleaned",
-  "c2f751897201c423": "Clean all safe",
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
+  "5bb467b76adb3866": "No se pudieron eliminar algunos worktrees",
+  "c0f704e894013fa0": "Worktrees eliminados",
+  "c2f751897201c423": "Limpiar worktrees seguros",
+  "e9c69c753e28a171": "¿Limpiar los worktrees seguros?",
+  "056c1fcece84d8b2": "Eliminar worktrees",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "Limpiando ",
     [
       "cleaning"
     ],
-    " of ",
+    " de ",
     [
       "count"
     ]
@@ -37794,16 +37794,16 @@
     ],
     " min de inactividad"
   ],
-  "8c8d8d474465a35e": "Launching",
-  "d1dd2ec7365a7434": "Linking issue",
-  "d9ad92e1f38b52d6": "Fixing",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "c8c39fada60bf585": "Waiting for debounce",
-  "2d624edf6528decf": "Matched",
-  "6ae9a5340c467365": "Prefix mismatch",
-  "af61e26b31979a1a": "Title regex mismatch",
-  "84c0c07575f0815f": "Other filters did not match",
+  "8c8d8d474465a35e": "Iniciando",
+  "d1dd2ec7365a7434": "Vinculando incidencia",
+  "d9ad92e1f38b52d6": "Corrigiendo",
+  "96d6e664ee9ed6b3": "PR abierta",
+  "e87caef39f18c765": "Supervisando la CI",
+  "c8c39fada60bf585": "Esperando la activación",
+  "2d624edf6528decf": "Coincidencia",
+  "6ae9a5340c467365": "El prefijo no coincide",
+  "af61e26b31979a1a": "El título no coincide con la regex",
+  "84c0c07575f0815f": "No coinciden los demás filtros",
   "36e9b6a5b074cbec": "Desactivado en este dispositivo",
   "764ba54ee0a0919d": "Desactivado",
   "733ae453e1c6c0c0": "Activado en este dispositivo · sin modelos",
@@ -38035,11 +38035,11 @@
   "e3c934558953f8ae": "Compartir y acceso",
   "cb42df13dee0dc91": "Secretos",
   "bc8eac5a8919c85d": "Mantenimiento",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
-  "283d8f3aef501152": "Projects on all drives",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
-  "be31ac3b7a2e23a3": "All drives",
-  "1d99b0d5c64884bf": "This disk only",
+  "863b4c173a0bcad8": "Resultados parciales. Algunas carpetas o tamaños no están disponibles.",
+  "283d8f3aef501152": "Proyectos en todas las unidades",
+  "14b5e1b0fa0f54d1": "Alcance del gráfico de worktrees",
+  "be31ac3b7a2e23a3": "Todas las unidades",
+  "1d99b0d5c64884bf": "Solo este disco",
   "65be55ab7a5695a0": "Experimentos",
   "b9048fe222bb7936": "Acerca de",
   "816a5b426cba009e": "Archivados",
@@ -38223,8 +38223,8 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "07f1c5a03f9d78c6": "auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback",
+  "c60d52171f6b1cb1": "Corrección automática de incidencias",
+  "07f1c5a03f9d78c6": "auto-fix incidencias corrección automática automatización prefijo regex duplicados fusión automática worktree cambio automático de proveedor",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",

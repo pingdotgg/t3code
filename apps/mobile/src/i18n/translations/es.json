@@ -103,10 +103,10 @@
   "3166aac59e03e6b1": "Hacer commit de los cambios",
   "7ff599ce2f4147af": "Ramas y worktrees",
   "4e2024a1649b5481": "Gestionar worktrees",
-  "c60d52171f6b1cb1": "Issue Auto-Fix",
-  "89e4c5c259270e26": "Edit rule",
-  "03ed2b35c6f2a73f": "New rule",
-  "2fd44837c2537e74": "Test match",
+  "c60d52171f6b1cb1": "Corrección automática de incidencias",
+  "89e4c5c259270e26": "Editar regla",
+  "03ed2b35c6f2a73f": "Nueva regla",
+  "2fd44837c2537e74": "Probar coincidencia",
   "8ad1df9e16ad0615": "Lienzo espacial",
   "0462710704f77d56": "Sistema",
   "3ed9c97f8d57c3ee": "Detalles del hilo",
@@ -1617,8 +1617,8 @@
   "1d90e83ff6260ec8": "Aceptar ediciones automáticamente",
   "bad8d825cfbc6c4c": "Automático",
   "782f53e41d8cb118": "Acceso completo",
-  "3edad2fe9b8fdb3d": "Interaction mode",
-  "bfe26ebd9eb97d4f": "Default",
+  "3edad2fe9b8fdb3d": "Modo de interacción",
+  "bfe26ebd9eb97d4f": "Predeterminado",
   "f1e1dc74eb233c16": "Plan",
   "c64ab020a8d1c210": "Modelo",
   "aaefb2f83f151149": "Predeterminado",
@@ -2096,16 +2096,16 @@
   "f0bfc2f4382b2a6c": "¿Eliminar este borrador?",
   "06e55e9e27679d55": "Se conservarán tus demás comentarios de revisión.",
   "dda0b75fc5854fda": "Eliminar",
-  "39dbb4270aa709b6": "Recent runs",
-  "683163098ebe1807": "No recent runs.",
+  "39dbb4270aa709b6": "Ejecuciones recientes",
+  "683163098ebe1807": "No hay ejecuciones recientes.",
   "7240518ec6b9bbe2": [
-    "Current tier ",
+    "Nivel actual: ",
     [
       "tier"
     ]
   ],
   "a0c8f70db5003d6c": [
-    "Duplicate of ",
+    "Duplicado de ",
     [
       "issue"
     ]
@@ -3590,7 +3590,7 @@
   "28877d57def7066d": "Actualizar informe",
   "f7d8ba2f9ab16c15": "Copiar informe",
   "3ec5fb24a1d31358": "Borrar",
-  "22a794ad59e5820b": "Auto-Fix",
+  "22a794ad59e5820b": "Corrección automática",
   "2175b734b4bd7172": "Informe",
   "8250168b4848d840": "Se necesita acceso a la cámara",
   "48a6fa34da982072": "Permite el acceso al micrófono en Ajustes para grabar videos con sonido.",
@@ -4337,7 +4337,7 @@
   "e11ff5af2803aa84": "Buscar hilos, incluidos los más antiguos",
   "c86301c5839b837a": "Continuar un hilo",
   "61e1c641d5d79afa": "Nueva sesión en un hilo",
-  "78807d2cfb173b59": "Automations",
+  "78807d2cfb173b59": "Automatizaciones",
   "ef53234e7822c472": "Conecta un entorno para ver y crear tareas programadas.",
   "fa68c8daf15dc314": [
     [
@@ -6223,13 +6223,13 @@
   "8deda35b623b297e": "Solo lectura. Estos subagentes no pueden recibir mensajes.",
   "660d4592c4e9501d": "El proveedor no tiene registro de qué subagentes inició esta llamada.",
   "91d4bb5c268624f3": "Actualizar",
-  "d1d0b422c88b27eb": "Loading rules and runs…",
-  "8c1fc35d3cc3599e": "No rules yet. Create one to watch for new issues.",
-  "4bd6d5c945dae995": "Test",
+  "d1d0b422c88b27eb": "Cargando reglas y ejecuciones…",
+  "8c1fc35d3cc3599e": "Aún no hay reglas. Crea una para detectar nuevas incidencias.",
+  "4bd6d5c945dae995": "Probar",
   "78850f02ffe54227": "Este equipo no ha informado de ningún volumen.",
   "760c447cb1e88e20": "Esta conexión no permite leer archivos.",
   "bd5351a590d4bb8b": "Espacio de los worktrees",
-  "14b5e1b0fa0f54d1": "Worktree graph scope",
+  "14b5e1b0fa0f54d1": "Alcance del gráfico de worktrees",
   "4afc4bccf786214f": "No se encontraron worktrees.",
   "6597f5425ec4cf82": "Tamaños no disponibles",
   "c66a12d14c76927b": [
@@ -6238,20 +6238,20 @@
     ],
     " medidos"
   ],
-  "e9c69c753e28a171": "Clean safe worktrees?",
-  "056c1fcece84d8b2": "Remove worktrees",
-  "5bb467b76adb3866": "Some worktrees could not be removed",
+  "e9c69c753e28a171": "¿Limpiar los worktrees seguros?",
+  "056c1fcece84d8b2": "Eliminar worktrees",
+  "5bb467b76adb3866": "No se pudieron eliminar algunos worktrees",
   "f5ce05caf97b62aa": [
-    "Cleaning ",
+    "Limpiando ",
     [
       "cleaning"
     ],
-    " of ",
+    " de ",
     [
       "count"
     ]
   ],
-  "c2f751897201c423": "Clean all safe",
+  "c2f751897201c423": "Limpiar worktrees seguros",
   "c2c58c0234355f79": "Subagente",
   "19706e06b349f9c3": "No se muestran los pasos anteriores.",
   "31534e5a9b2104e4": "Aún no hay transcripción.",
@@ -6936,7 +6936,7 @@
   "efb476970bebe324": "Interrumpido",
   "9e54267112d61252": "Otros",
   "4c363d865e9f082e": "Elige un proyecto",
-  "012509d191c0a91a": "Issue scope (optional)",
+  "012509d191c0a91a": "Ámbito de las incidencias (opcional)",
   "5d3ec9d6b326fe06": "No se pudo iniciar el análisis",
   "38f9abb166d8185b": [
     [
@@ -8330,57 +8330,57 @@
   "9438f05ee269d191": "Rechazado",
   "d507ee6caf81d7fd": "Cerrado",
   "fd0bab34a6f7af7a": [
-    "Prefixes: ",
+    "Prefijos: ",
     [
       "prefixes"
     ]
   ],
   "76c2e412079eb14a": [
-    "Title regex: ",
+    "Regex del título: ",
     [
       "pattern"
     ]
   ],
   "364358559e16e80e": [
-    "Body regex: ",
+    "Regex de la descripción: ",
     [
       "pattern"
     ]
   ],
   "6ff87ce34e4b1ef9": [
-    "Required: ",
+    "Obligatorias: ",
     [
       "labels"
     ]
   ],
   "b896384c70553772": [
-    "Excluded: ",
+    "Excluidas: ",
     [
       "labels"
     ]
   ],
   "e9c9df9eb26d56ba": [
-    "Authors: ",
+    "Autores: ",
     [
       "authors"
     ]
   ],
   "31299f62432be26a": [
-    "Debounce: ",
+    "Retardo de activación: ",
     [
       "seconds"
     ],
-    "s"
+    " s"
   ],
-  "a64e1ea5a9903c99": "Fallback tiers on",
-  "6bf9d5e282320db4": "Fallback tiers off",
-  "92617445df45747f": "Auto-merge on",
-  "2be6991168ebf1bc": "Auto-merge off",
-  "f2c6ecaea83c56eb": "Delete worktree after merge",
-  "becfcab8deea2c6d": "Keep worktree after merge",
-  "42a1e5d1e2e6eff3": "Connect an environment to manage Issue Auto-Fix.",
-  "eab84ef0ed16d029": "Update this environment to use Issue Auto-Fix.",
-  "0a7ae1bca9fca0da": "Read access is required to view rules and runs.",
+  "a64e1ea5a9903c99": "Niveles de respaldo activados",
+  "6bf9d5e282320db4": "Niveles de respaldo desactivados",
+  "92617445df45747f": "Fusión automática activada",
+  "2be6991168ebf1bc": "Fusión automática desactivada",
+  "f2c6ecaea83c56eb": "Eliminar el worktree tras la fusión",
+  "becfcab8deea2c6d": "Conservar el worktree tras la fusión",
+  "42a1e5d1e2e6eff3": "Conecta un entorno para gestionar la corrección automática de incidencias.",
+  "eab84ef0ed16d029": "Actualiza este entorno para usar la corrección automática de incidencias.",
+  "0a7ae1bca9fca0da": "Se requiere acceso de lectura para ver las reglas y ejecuciones.",
   "127f416f5b8ac336": "macOS puede incluir los agentes locales y sus herramientas en el consumo de memoria de T3 Code.",
   "0720c6a62e83b5b4": [
     "Los agentes locales y sus herramientas usan unos ",
@@ -8391,9 +8391,9 @@
   ],
   "4b4347a583a51a97": "Te necesitan",
   "8e87a705b94895b2": "En ejecución",
-  "96d6e664ee9ed6b3": "PR open",
-  "e87caef39f18c765": "Watching CI",
-  "59ae8adc37d6edc8": "Duplicate",
+  "96d6e664ee9ed6b3": "PR abierta",
+  "e87caef39f18c765": "Supervisando la CI",
+  "59ae8adc37d6edc8": "Duplicado",
   "cd1f04ec5213bc69": [
     "cerró esta issue como ",
     [
@@ -8761,34 +8761,34 @@
       "name"
     ]
   ],
-  "be31ac3b7a2e23a3": "All drives",
+  "be31ac3b7a2e23a3": "Todas las unidades",
   "de67944c398dd16b": [
-    "This disk only · ",
+    "Solo este disco · ",
     [
       "mount"
     ]
   ],
-  "b0d2ab4a8e36c7ef": "AK Code storage footprint",
-  "863b4c173a0bcad8": "Partial results. Some folders or sizes are unavailable.",
+  "b0d2ab4a8e36c7ef": "Espacio ocupado por AK Code",
+  "863b4c173a0bcad8": "Resultados parciales. Algunas carpetas o tamaños no están disponibles.",
   "5957605eaffb739d": [
-    "App data · ",
+    "Datos de la aplicación · ",
     [
       "size"
     ]
   ],
-  "069a6c1223b558ad": "App data",
-  "f60d9ace6c90c081": "Git checkpoints are included in project sizes.",
-  "e2a09504e23bd191": "Cancel scan",
-  "3eb1902392eea5c6": "Scan storage",
+  "069a6c1223b558ad": "Datos de la aplicación",
+  "f60d9ace6c90c081": "Los tamaños de los proyectos incluyen los puntos de control de Git.",
+  "e2a09504e23bd191": "Cancelar análisis",
+  "3eb1902392eea5c6": "Analizar almacenamiento",
   "8024e969a1ad4374": [
     [
       "total"
     ],
-    " measured across all drives"
+    " medidos en todas las unidades"
   ],
-  "283d8f3aef501152": "Projects on all drives",
+  "283d8f3aef501152": "Proyectos en todas las unidades",
   "ffeb03af26e5553f": [
-    "Projects ",
+    "Proyectos ",
     [
       "size"
     ],
@@ -9285,8 +9285,8 @@
   "6e6af059eb85a88d": "Enjambre cancelado",
   "9014158ac5a17f3b": "Enjambre finalizado",
   "5fd3e9d8430ef53c": "En cola",
-  "8c8d8d474465a35e": "Launching",
-  "e5ac9cc3387cf60f": "Linking",
+  "8c8d8d474465a35e": "Iniciando",
+  "e5ac9cc3387cf60f": "Vinculando",
   "89070b90c828c15d": [
     [
       "changeRequest"
@@ -14349,7 +14349,7 @@
     " y sus archivos ignorados? Se conservarán la rama, su historial y los chats."
   ],
   "9ee71fe1b0325664": [
-    "Clean safe worktrees (",
+    "Limpiar worktrees seguros (",
     [
       "count"
     ],
@@ -14360,64 +14360,64 @@
     ")"
   ],
   "1f2e079963aa2e31": [
-    "Clean safe worktrees (",
+    "Limpiar worktrees seguros (",
     [
       "count"
     ],
     ")"
   ],
   "00e17b3df2dab2c3": [
-    "Remove these merged worktrees and their ignored files to reclaim about ",
+    "¿Eliminar estos worktrees ya fusionados y sus archivos ignorados para liberar unos ",
     [
       "size"
     ],
-    "? Branches and chats will be kept."
+    "? Se conservarán las ramas y los chats."
   ],
-  "4b45916d3f05b7f6": "Remove these merged worktrees and their ignored files? Some sizes are unknown. Branches and chats will be kept.",
+  "4b45916d3f05b7f6": "¿Eliminar estos worktrees ya fusionados y sus archivos ignorados? Se desconocen algunos tamaños. Se conservarán las ramas y los chats.",
   "109644bf86b5f5a5": [
-    "Partial footprint · ",
+    "Espacio ocupado (parcial) · ",
     [
       "size"
     ]
   ],
   "e6f5deec26450b26": [
-    "Total footprint · ",
+    "Espacio total ocupado · ",
     [
       "size"
     ]
   ],
   "cdf3eb3525d4c095": [
-    "Database ",
+    "Base de datos ",
     [
       "size"
     ]
   ],
   "7932b373b86c3b43": [
-    "Attachments ",
+    "Archivos adjuntos ",
     [
       "size"
     ]
   ],
   "8a1b189d6d8986bf": [
-    "Logs ",
+    "Registros ",
     [
       "size"
     ]
   ],
   "38a925d3e8a8c3a1": [
-    "Caches ",
+    "Cachés ",
     [
       "size"
     ]
   ],
   "bf68e65de4019953": [
-    "Other ",
+    "Otros ",
     [
       "size"
     ]
   ],
   "9fcd775addd6fad1": [
-    "Checkout ",
+    "Copia de trabajo ",
     [
       "size"
     ],
@@ -14430,12 +14430,12 @@
       "bytes"
     ]
   ],
-  "46895e21f85707fc": "Reclaimable size unknown",
+  "46895e21f85707fc": "Espacio recuperable desconocido",
   "085ae7528ceb49df": [
     [
       "size"
     ],
-    " reclaimable"
+    " recuperables"
   ],
   "8b1df3f4ec754a57": [
     [
@@ -16256,7 +16256,7 @@
   "522d9cf03359e241": "Esperando",
   "f8b06e0fdc488a5b": "Reintentar las vinculaciones fallidas",
   "a9085ba0260e7e7b": "Completado",
-  "d60b6b409d88cae5": "Merged",
+  "d60b6b409d88cae5": "Fusionada",
   "8faa4d870b9d92cd": "Interrumpido",
   "50961c67ff831d25": "Cancelado",
   "c7d455a844fb17d7": [
@@ -20110,7 +20110,7 @@
   "a7bcc4ed3e4e3383": "Ese tema de VS Code no tiene el color \"editor.background\", así que no hay nada a partir de lo que crear una paleta.",
   "816a5b426cba009e": "Archivados",
   "16da8b4d8924a6a2": "Chat",
-  "9971cd120f9cbe84": "Rule settings",
+  "9971cd120f9cbe84": "Ajustes de la regla",
   "e16a5f04ad34bea6": "Editar tarea programada",
   "fc4d22d805be5987": "Cuenta",
   "62a91d7d9601d676": "Componentes de la interfaz",
@@ -21715,18 +21715,18 @@
       "number"
     ]
   ],
-  "ad7f9bebed80b105": "Show more runs",
-  "267f65e7864790a7": "Unmatched · Filters did not match",
-  "151db85f67ca22f0": "Duplicate · Open thread",
-  "3945d2b586ddabd0": "Unmatched · Cooldown",
-  "2d624edf6528decf": "Matched",
-  "bb7afcb3f20d2fdd": "Read access is required to test a rule.",
-  "c9cc9b974ba16372": "Testing open issues…",
-  "7d25230f714b5a63": "This rule cannot run on this environment.",
-  "aeea1dab48443892": "No open issues.",
-  "d39e2bdd3e09ce6a": "Show more issues",
-  "faa41d205d31e781": "Basics",
-  "44a9dfb7711c23cc": "An enabled rule with no filters can start a fix for every open issue.",
+  "ad7f9bebed80b105": "Mostrar más ejecuciones",
+  "267f65e7864790a7": "Sin coincidencia · No cumple los filtros",
+  "151db85f67ca22f0": "Duplicado · Hilo abierto",
+  "3945d2b586ddabd0": "Sin coincidencia · Tiempo de espera",
+  "2d624edf6528decf": "Coincidencia",
+  "bb7afcb3f20d2fdd": "Se requiere acceso de lectura para probar una regla.",
+  "c9cc9b974ba16372": "Comprobando incidencias abiertas…",
+  "7d25230f714b5a63": "Esta regla no se puede ejecutar en este entorno.",
+  "aeea1dab48443892": "No hay incidencias abiertas.",
+  "d39e2bdd3e09ce6a": "Mostrar más incidencias",
+  "faa41d205d31e781": "Opciones básicas",
+  "44a9dfb7711c23cc": "Una regla activa sin filtros puede iniciar una corrección para cada incidencia abierta.",
   "a648ff3ea5ccb1f3": "No se pudo copiar",
   "3446540566683f55": "Mencionar a un usuario",
   "1e69f6a7c7aabdb9": "Buscando usuarios...",
@@ -22485,7 +22485,7 @@
       "baseBranch"
     ]
   ],
-  "3ca33170f56b64fb": "Measure sizes",
+  "3ca33170f56b64fb": "Calcular tamaños",
   "63201fdd70d5e2c4": "Buscar worktrees",
   "726d9b57a1dda6ad": "Mostrar solo las ramas fusionadas",
   "b1ef9d8fd20197a1": "Cargando worktrees…",
@@ -22768,37 +22768,37 @@
   "e4ae57e5f7524e2b": "Elige qué enlaces aparecen en la navegación. Ajustes siempre permanece visible. Se guarda en este dispositivo.",
   "36c7621ada1896ee": "Elementos de navegación",
   "d5042c871aa6729a": "Activada",
-  "ef38552eaea826af": "Debounce in seconds (5–600)",
-  "e62a470baaaff0cd": "Poll interval in seconds (10–3600)",
-  "eccba5e371151227": "Target environments",
+  "ef38552eaea826af": "Retardo de activación en segundos (5–600)",
+  "e62a470baaaff0cd": "Intervalo de consulta en segundos (10–3600)",
+  "eccba5e371151227": "Entornos de destino",
   "f566eadebd5b5eba": [
-    "Saved on ",
+    "Guardada en ",
     [
       "host"
     ],
-    ". Leave all switches off to allow any environment. This rule only runs where it is saved."
+    ". Deja todos los interruptores desactivados para permitir cualquier entorno. La regla solo se ejecuta donde está guardada."
   ],
-  "91628fecd3877e1d": "Match issues",
-  "92d43b4fd7daa87a": "Separate prefixes, labels and authors with commas. Regular expressions use RE2 syntax.",
-  "4f954bb323fc497e": "Title prefixes",
-  "b59ed983ac20468c": "Case sensitive",
-  "cbd5959079118e98": "Title regex",
-  "303b3789ff937675": "Body regex",
-  "5f71ccaa51c9d08a": "Required labels",
-  "f154f2f99c7e2a93": "Excluded labels",
-  "b85d0f18d71298e8": "Allowed authors",
-  "59f162e927afa607": "Exclude pull requests",
-  "20013981ded00ba7": "Deduplication",
-  "45386d77633e28f7": "Check open threads",
-  "1be8b172d5444b47": "Check open issues",
-  "370945178e30edb0": "Similarity threshold (0.3–1.0)",
-  "1ea29ff9810233b5": "Comment on duplicates",
-  "4b8f6c3dbaca22c3": "Cooldown in minutes (0–10080)",
-  "8ecfaf7bde3dec75": "Max concurrent runs (1–10)",
-  "6640a045f53c5d28": "Model policy",
-  "fc81a161ad24175d": "Use provider fallback tiers",
-  "83a68f8910fd3f76": "Runtime mode",
-  "27164853a02e45f0": "Approval required",
+  "91628fecd3877e1d": "Filtrar incidencias",
+  "92d43b4fd7daa87a": "Separa los prefijos, las etiquetas y los autores con comas. Las expresiones regulares usan la sintaxis RE2.",
+  "4f954bb323fc497e": "Prefijos del título",
+  "b59ed983ac20468c": "Distinguir mayúsculas y minúsculas",
+  "cbd5959079118e98": "Regex del título",
+  "303b3789ff937675": "Regex de la descripción",
+  "5f71ccaa51c9d08a": "Etiquetas obligatorias",
+  "f154f2f99c7e2a93": "Etiquetas excluidas",
+  "b85d0f18d71298e8": "Autores permitidos",
+  "59f162e927afa607": "Excluir pull requests",
+  "20013981ded00ba7": "Detección de duplicados",
+  "45386d77633e28f7": "Comprobar hilos abiertos",
+  "1be8b172d5444b47": "Comprobar incidencias abiertas",
+  "370945178e30edb0": "Umbral de similitud (0,3–1,0)",
+  "1ea29ff9810233b5": "Comentar en los duplicados",
+  "4b8f6c3dbaca22c3": "Tiempo de espera en minutos (0–10080)",
+  "8ecfaf7bde3dec75": "Máximo de ejecuciones simultáneas (1–10)",
+  "6640a045f53c5d28": "Política de selección de modelo",
+  "fc81a161ad24175d": "Usar los niveles del cambio automático de proveedor",
+  "83a68f8910fd3f76": "Modo de ejecución",
+  "27164853a02e45f0": "Se requiere aprobación",
   "e154835da5c058b1": "Probar",
   "ecea0195303bda42": "Probando…",
   "dd34523bd7749fdc": "La prueba falló",
@@ -25282,43 +25282,43 @@
   ],
   "a28a72ca7a62c2a7": "No se pudo iniciar la guía de revisión.",
   "74676ac4a7cd9524": "Prefijo de rama",
-  "babcd4b974e6ebd8": "Open pull request",
-  "99bde34c8f9fb1da": "Enable PR Auto-Fix CI",
-  "d48992ddc80619e0": "Auto-merge on CI pass",
-  "205cc77213324bfe": "Merge method",
-  "d7e96722d8f11112": "Squash",
-  "c16daa997ef15f38": "Merge",
+  "babcd4b974e6ebd8": "Abrir pull request",
+  "99bde34c8f9fb1da": "Activar la corrección automática de fallos de CI en la PR",
+  "d48992ddc80619e0": "Fusionar automáticamente si la CI se completa con éxito",
+  "205cc77213324bfe": "Método de fusión",
+  "d7e96722d8f11112": "Combinar commits (Squash)",
+  "c16daa997ef15f38": "Fusionar",
   "a35ed3a8f81d2d76": "Rebase",
-  "4b37f77b63651dd0": "Delete branch on merge",
-  "48f8d73a6f517346": "Close issue on merge",
-  "75c31febdd7180d7": "Extra instructions",
-  "53764efa44b4bbf5": "Reconnect with permission to manage rules.",
-  "920f5fdc6a80d6e9": "Add a project to this environment first.",
-  "f63e1ba340a697c0": "Save rule",
-  "9f9f837c3b88db00": "Use a valid, safe RE2 expression for the title.",
-  "a663ea394c02a0b2": "Use a valid, safe RE2 expression for the body.",
-  "e1c434daaca35094": "Enter a rule name.",
-  "b55dd68cb27cf9eb": "Choose a project.",
-  "165252694a9d52ad": "Debounce must be 5–600 whole seconds.",
-  "e6bb486c2fce3c8e": "Poll every 10–3600 whole seconds.",
-  "90e74daaf9fe67b0": "Check the similarity threshold, cooldown and concurrent run limits.",
-  "2aea3b64b357e6b5": "Check the branch names and limit extra instructions to 16,000 characters.",
-  "401a928bae197878": "Use at most 100 entries per list and 256 characters per name.",
+  "4b37f77b63651dd0": "Eliminar la rama al fusionar",
+  "48f8d73a6f517346": "Cerrar la incidencia al fusionar",
+  "75c31febdd7180d7": "Instrucciones adicionales",
+  "53764efa44b4bbf5": "Vuelve a conectarte con permiso para gestionar reglas.",
+  "920f5fdc6a80d6e9": "Primero añade un proyecto a este entorno.",
+  "f63e1ba340a697c0": "Guardar regla",
+  "9f9f837c3b88db00": "Usa una expresión RE2 válida y segura para el título.",
+  "a663ea394c02a0b2": "Usa una expresión RE2 válida y segura para la descripción.",
+  "e1c434daaca35094": "Introduce un nombre para la regla.",
+  "b55dd68cb27cf9eb": "Elige un proyecto.",
+  "165252694a9d52ad": "El retardo de activación debe ser un número entero de segundos entre 5 y 600.",
+  "e6bb486c2fce3c8e": "El intervalo de consulta debe ser un número entero de segundos entre 10 y 3600.",
+  "90e74daaf9fe67b0": "Revisa el umbral de similitud, el tiempo de espera y los límites de ejecuciones simultáneas.",
+  "2aea3b64b357e6b5": "Revisa los nombres de las ramas y limita las instrucciones adicionales a 16 000 caracteres.",
+  "401a928bae197878": "Usa como máximo 100 entradas por lista y 256 caracteres por nombre.",
   "1ccf87e33472f63c": [
-    "Queued or active: ",
+    "En cola o en curso: ",
     [
       "queued"
     ],
-    " · Duplicates: ",
+    " · Duplicados: ",
     [
       "duplicates"
     ],
-    " · Failed or cancelled: ",
+    " · Con errores o canceladas: ",
     [
       "failed"
     ]
   ],
-  "9778bbafb13c3f48": "Check recent runs before retrying. The server did not confirm the request.",
+  "9778bbafb13c3f48": "Revisa las ejecuciones recientes antes de volver a intentarlo. El servidor no confirmó la solicitud.",
   "ea59a37d51ad7dd7": "Instrucciones para nombrar ramas",
   "2bc57a197d6e6d26": "Añade instrucciones al prompt de nombres.",
   "e476c7992bc7bd3e": "Recuperar espacio de la base de datos",
@@ -27398,7 +27398,7 @@
   "b57c98da94af259e": "Desfijar hilo",
   "b961442b275c16aa": "Desfijar hilo no disponible",
   "74395c33a6bfab0c": "Fijar un hilo",
-  "1f80b44b84f3f9e7": "Delete rule?",
+  "1f80b44b84f3f9e7": "¿Eliminar regla?",
   "e4d992a3791defa9": "widget",
   "b4ed5e8267765416": [
     [
