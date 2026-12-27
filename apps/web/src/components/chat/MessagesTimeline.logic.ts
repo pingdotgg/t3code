@@ -2337,16 +2337,17 @@ export function deriveMessagesTimelineRows(
   // continuing?" question folds into the compaction it asked for.
   const stoppedByRunId = new Map<RunId, OrchestrationV2ThreadReference>();
   const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  let optimisticCompaction: TimelineEntry | undefined;
   const compactedRunIds = new Set<RunId>();
   const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
   const resumeCompactionAgeByEntryId = new Map<string, string>();
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.runId !== null &&
-      isCompactionCommandMessage(entry.message)
-    ) {
-      compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+    if (entry.kind === "message" && isCompactionCommandMessage(entry.message)) {
+      if (entry.message.runId !== null) {
+        compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+      } else if (entry.optimistic) {
+        optimisticCompaction = entry;
+      }
     } else if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "run_interrupt_request" && item.runId !== null && item.stoppedBy) {
@@ -2417,6 +2418,7 @@ export function deriveMessagesTimelineRows(
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
   const workingRowSuppressed =
+    optimisticCompaction !== undefined ||
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
@@ -2436,7 +2438,9 @@ export function deriveMessagesTimelineRows(
   let hasActivityRow = false;
   let lastCompactionRunId: RunId | null = null;
   const hasActiveCompaction =
-    activeCompactionEntry !== undefined || (activeRunIsCompaction && !compactionRunFinished);
+    optimisticCompaction !== undefined ||
+    activeCompactionEntry !== undefined ||
+    (activeRunIsCompaction && !compactionRunFinished);
   const appendActiveWorkRows = () => {
     if (activeWorkRow === null) return;
     nextRows.push(activeWorkRow);
@@ -2881,13 +2885,16 @@ export function deriveMessagesTimelineRows(
     const compactionRunId = timelineEntry.message.runId;
     const compactionRun =
       compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
-    if (compactionRun) {
-      if (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId) {
-        const pending = compactionRunId === runningCompactionRunId;
-        const reason = compactionRuns.get(compactionRunId);
+    if (compactionRun || timelineEntry === optimisticCompaction) {
+      if (
+        compactionRunId === null ||
+        (!compactedRunIds.has(compactionRunId) && compactionRunId !== activeCompactionRunId)
+      ) {
+        const pending = compactionRunId === null || compactionRunId === runningCompactionRunId;
+        const reason = compactionRunId === null ? undefined : compactionRuns.get(compactionRunId);
         nextRows.push({
           kind: "context-compaction",
-          id: `compaction:${compactionRunId}`,
+          id: `compaction:${compactionRunId ?? timelineEntry.id}`,
           historyEndOrdinal: timelineEntryHistoryOrdinal(timelineEntry),
           createdAt: timelineEntry.createdAt,
           label: pending
