@@ -217,6 +217,7 @@ import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
+  resolveSpeechPresentation,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
@@ -2559,14 +2560,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
-  const dictationLevelFloats = speechInput.state.phase === "recording";
-  // An empty text field says it is transcribing; otherwise the mic shows it.
+  const dictationLevelFloats =
+    speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
   const fieldDictationStatus =
-    speechInput.state.phase === "transcribing" &&
-    (activePendingProgress ? activePendingProgress.customAnswer : prompt) === ""
+    speechInput.state.phase === "transcribing" || speechInput.state.phase === "post-processing"
       ? speechInput.rawAudio
         ? gt`Saving…`
-        : gt`Transcribing…`
+        : resolveSpeechPresentation(speechInput.state, null, m).status
       : null;
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
@@ -2590,7 +2590,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       <ComposerDictationLevelPill
         ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live
+        live={speechInput.state.phase === "recording"}
       />
     </div>
   ) : null;
@@ -2622,7 +2622,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             floatingStatus
             download={speechDownload}
             state={speechInput.state}
-            statusInField={fieldDictationStatus !== null}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
             disabled={dictationDisabled || speechInput.busyElsewhere}
@@ -5261,7 +5260,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     type="button"
                     data-chat-composer-transition-actions="true"
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
-                    disabled={collapsedComposerPrimaryActionDisabled}
+                    disabled={collapsedComposerPrimaryActionDisabled || speechInput.sendPending}
                     aria-label={collapsedComposerPrimaryActionLabel}
                     aria-busy={composerSendHeld || isSendBusy || undefined}
                     onPointerDown={(event) => event.preventDefault()}

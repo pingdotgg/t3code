@@ -165,8 +165,6 @@ function VoiceActionButton(props: {
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
-  /** The text field says what is loading, so the icon rests instead of spinning. */
-  readonly statusInField?: boolean | undefined;
   readonly onPress: () => void;
   readonly onCancel?: (() => void) | undefined;
 }) {
@@ -202,9 +200,9 @@ function VoiceActionButton(props: {
           return;
         if (!props.disabled) props.onPress();
       }}
-      style={{ opacity: props.statusInField || (props.disabled && !props.loading) ? 0.4 : 1 }}
+      style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
-      {props.loading && !props.statusInField ? (
+      {props.loading ? (
         <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
       ) : (
         <SymbolView
@@ -284,7 +282,6 @@ export function ComposerDictationButton(props: {
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
-  readonly statusInField?: boolean;
   readonly rawAudio?: boolean;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
@@ -330,7 +327,6 @@ export function ComposerDictationButton(props: {
       disabled={busy || (!recording && props.disabled)}
       icon={recording ? "stop.fill" : "mic"}
       loading={busy}
-      statusInField={props.statusInField}
       onCancel={busy || recording ? props.onCancel : undefined}
       onPress={
         recording

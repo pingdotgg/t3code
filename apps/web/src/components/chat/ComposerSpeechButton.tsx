@@ -91,8 +91,6 @@ type SpeechControlsProps = {
   floatingStatus?: boolean | undefined;
   /** A first-use model download in progress: the mic waits as a spinner until it ends. */
   download?: DownloadProgress | undefined;
-  /** The text field says it is transcribing, so the mic rests instead of spinning. */
-  statusInField?: boolean | undefined;
   onStart(): void;
   onStop(): void;
   /** Called when the pointer or focus reaches the idle mic, so the model loads before a press. */
@@ -164,15 +162,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
         </>
       }
     >
-      {idle ? (
-        <MicIcon />
-      ) : recording ? (
-        <StopGlyph />
-      ) : props.statusInField ? (
-        <MicIcon className="opacity-50" />
-      ) : (
-        <Spinner aria-hidden size="sm" />
-      )}
+      {idle ? <MicIcon /> : recording ? <StopGlyph /> : <Spinner aria-hidden size="sm" />}
     </SharedTooltipTrigger>
   );
 }

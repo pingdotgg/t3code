@@ -794,7 +794,9 @@ export const Composer = memo(function Composer(props: {
     setDraft(text);
     setComposerDraftText(draftKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    pendingEditorSync.current = hasQueuedDictationSend(composerKey) && text !== "";
+    // A send that clears the draft would only flash its transcript; a hand-off keeps it on screen.
+    pendingEditorSync.current =
+      hasQueuedDictationSend(composerKey) && text !== "" && props.onSend === undefined;
     if (!pendingEditorSync.current) {
       editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
     }
@@ -1176,9 +1178,8 @@ export const Composer = memo(function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  // An empty text field says it is transcribing; otherwise the mic shows it.
+  const dictationBusy = phase === "preparing" || transcribing;
   const fieldShowsDictation = transcribing && draft === "";
-  const micBusy = phase === "preparing" || (transcribing && !fieldShowsDictation);
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
     [...keptAttachments.map(({ id }) => ({ id })), ...attachments],
@@ -1586,14 +1587,14 @@ export const Composer = memo(function Composer(props: {
     setResuming(false);
   };
 
-  const placeholder = redirectsApproval
-    ? props.run?.approvals[0]?.supportsFeedback
-      ? m(msg("Send feedback to decline this request"))
-      : m(msg("Send a message to decline and redirect the agent"))
-    : fieldShowsDictation
-      ? dictation.rawAudio
-        ? m(msg("Saving…"))
-        : m(msg("Transcribing…"))
+  const placeholder = fieldShowsDictation
+    ? dictation.rawAudio
+      ? m(msg("Saving…"))
+      : m(msg("Transcribing…"))
+    : redirectsApproval
+      ? props.run?.approvals[0]?.supportsFeedback
+        ? m(msg("Send feedback to decline this request"))
+        : m(msg("Send a message to decline and redirect the agent"))
       : (props.placeholder ?? m(msg("Ask anything")));
   const message = error ?? attachmentBlock;
   const compatibility = local.provider?.compatibilityAdvisory;
@@ -1604,7 +1605,7 @@ export const Composer = memo(function Composer(props: {
       : null;
   const offeredPromptSuggestion =
     draft.length === 0 &&
-    !dictating &&
+    !fieldShowsDictation &&
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
@@ -1826,7 +1827,7 @@ export const Composer = memo(function Composer(props: {
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
           title={
-            phase === "preparing" || transcribing
+            dictationBusy
               ? m(msg("Preparing voice input"))
               : phase === "recording"
                 ? m(msg("Stop voice input"))
@@ -1835,8 +1836,8 @@ export const Composer = memo(function Composer(props: {
           onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
           filled={false}
           large={usesLargeControls}
-          enabled={recording ? !dictation.sendQueued : editable && !dictating}
-          busy={micBusy}
+          enabled={!dictation.sendQueued && (recording || editable)}
+          busy={dictationBusy}
         />
       ) : null}
       {dictating ? (
@@ -1844,6 +1845,7 @@ export const Composer = memo(function Composer(props: {
           presentation={presentation}
           large={usesLargeControls}
           enabled={canSendDictation}
+          busy={dictation.sendQueued}
           onSend={sendDictation}
         />
       ) : showStop ? (
@@ -1870,8 +1872,8 @@ export const Composer = memo(function Composer(props: {
         <SendButton
           presentation={presentation}
           large={usesLargeControls}
-          enabled={canSend && !dictation.sendQueued}
-          busy={sendInFlight}
+          enabled={canSend}
+          busy={dictation.sendQueued || sendInFlight}
           onSend={(followUp) => void send(followUp)}
         />
       )}
@@ -1940,7 +1942,7 @@ export const Composer = memo(function Composer(props: {
         onExpandSkill={menuExpandSkill}
         onAddSecret={canAddSecret ? addSecret : null}
       />
-      {recording ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard

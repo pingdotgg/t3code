@@ -653,14 +653,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     voiceInput.rawAudio,
   );
   const isRecordingDictation = voiceInput.state.phase === "recording";
-  // An empty text field says it is transcribing; otherwise the mic shows it.
-  const fieldShowsDictation =
-    (voiceInput.state.phase === "transcribing" || voiceInput.state.phase === "post-processing") &&
-    draftMessage.length === 0;
   const showDictationLevel =
     isRecordingDictation ||
     voiceInput.state.phase === "transcribing" ||
     voiceInput.state.phase === "post-processing";
+  const fieldShowsDictation =
+    showDictationLevel && !isRecordingDictation && draftMessage.length === 0;
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
@@ -669,14 +667,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+    draftMessage.length === 0 && !fieldShowsDictation ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = fieldShowsDictation
     ? voiceInput.rawAudio
       ? gt`Saving…`
       : gt`Transcribing…`
     : (offeredPromptSuggestion ?? props.placeholder);
-  const editorPlaceholderHint =
-    offeredPromptSuggestion === null || fieldShowsDictation ? undefined : gt`Space to use`;
+  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
     !isEditorLocked &&
@@ -1021,7 +1018,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {showsCommandMenu || isRecordingDictation ? (
+        {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
               className="gap-2"
@@ -1058,7 +1055,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               ) : null}
-              {isRecordingDictation ? (
+              {showDictationLevel ? (
                 <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
               ) : null}
             </Animated.View>
@@ -1372,7 +1369,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
                   statusLabel={voicePresentation.statusLabel}
-                  statusInField={fieldShowsDictation}
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
                   disabled={isSubmissionLocked || sendingTranscript}
