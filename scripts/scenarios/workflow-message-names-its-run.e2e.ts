@@ -57,7 +57,7 @@ test(
     await screen.getByText("Make these changes and push.", { exact: false }).waitFor();
     await app.screenshot("workflow-message");
 
-    const sender = screen.getByRole("link", "Sent by workflow review-notes", { exact: true });
+    const sender = screen.getByRole("button", "Sent by workflow review-notes", { exact: true });
     await expect(sender).toBeVisible();
     await sender.tap();
     await expect(

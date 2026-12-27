@@ -1264,7 +1264,7 @@ function UserTimelineRow({
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
-            fitLabel={!senderTitle}
+            fitLabel={!senderTitle && !userMessage.workflowRun}
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}

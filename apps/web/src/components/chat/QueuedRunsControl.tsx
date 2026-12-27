@@ -642,7 +642,7 @@ function QueuedMessage(props: {
               senderTitle ||
               presentation?.workflowRun?.workflow ||
               gt({ context: "fallback name of the agent that sent a message" })`Agent`,
-            fitLabel: !senderTitle,
+            fitLabel: !senderTitle && !presentation?.workflowRun,
             summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
           }
         : null;

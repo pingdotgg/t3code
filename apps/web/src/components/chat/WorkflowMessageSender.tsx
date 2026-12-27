@@ -1,5 +1,5 @@
 import type { OrchestrationV2WorkflowOrigin } from "@t3tools/contracts/orchestrationV2";
-import { Link } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import { use } from "react";
 
@@ -18,20 +18,24 @@ export function WorkflowMessageSender({
 }) {
   // A transcript read from elsewhere has nowhere to open the run.
   const canOpen = use(SideThreadsOpenContext) && opensRun;
+  // Not a Link: each one follows the router's location for as long as its row is mounted.
+  const navigate = useNavigate();
   const label = (
     <T>
       Sent by workflow <Var>{run.workflow}</Var>
     </T>
   );
   return canOpen ? (
-    <Link
-      to="/workflows"
-      search={{ env: run.environmentId, run: run.runId }}
-      className={`${CLASS_NAME} rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring`}
+    <button
+      type="button"
+      className={`${CLASS_NAME} cursor-pointer rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring`}
       data-user-message-attribution="workflow"
+      onClick={() =>
+        void navigate({ to: "/workflows", search: { env: run.environmentId, run: run.runId } })
+      }
     >
       {label}
-    </Link>
+    </button>
   ) : (
     <p className={CLASS_NAME} data-user-message-attribution="workflow">
       {label}
