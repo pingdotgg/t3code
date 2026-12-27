@@ -2,31 +2,17 @@
   "eb8939d7f18bd058": "T3 Code kunde inte starta",
   "eb7a98801da6a8d7": "Den här T3-hemkatalogen är inte tillgänglig",
   "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Vid bytet stängs ",
-    ["runningApp"],
-    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
-  ],
+  "0ce4afa127b42905": ["Vid bytet stängs ", ["runningApp"], ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."],
   "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
   "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
-  "bc6141a0927f0417": [
-    "Efter det här meddelandet stängs ",
-    ["runningApp"],
-    ". Öppna ",
-    ["requestedApp"],
-    " själv för att fortsätta."
-  ],
+  "bc6141a0927f0417": ["Efter det här meddelandet stängs ", ["runningApp"], ". Öppna ", ["requestedApp"], " själv för att fortsätta."],
   "64e0499bb84f2dbc": "Ange rotadressen till en aktiv T3 Code-utvecklingsserver på den här enheten, i ditt lokala nätverk eller i ditt tailnet.",
   "be9c862bf6362cf6": "Ange hela sökvägen till en byggmapp med index.html.",
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
-  "be924a534cb8ecc5": [
-    "Version ",
-    ["version"],
-    " är tillgänglig. Den kan innehålla en korrigering."
-  ],
+  "be924a534cb8ecc5": ["Version ", ["version"], " är tillgänglig. Den kan innehålla en korrigering."],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
   "6c20f0e321c37953": ["Laddar ner ", ["version"], "."],
   "c94fd55a1205c79a": ["Laddar ner ", ["version"], " (", ["percent"], " %)."],
@@ -38,13 +24,9 @@
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
-  "c7854618856ecd2f": [
-    "Version ",
-    ["version"],
-    ". T3 Code försöker igen i bakgrunden. Loggar: ",
-    ["logDir"]
-  ],
+  "c7854618856ecd2f": ["Version ", ["version"], ". T3 Code försöker igen i bakgrunden. Loggar: ", ["logDir"]],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "1f0546c43b56fda7": "T3 Code använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
@@ -55,26 +37,8 @@
     ["flag"],
     "` till varje kommando. Öppna sedan T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
-  "da633553704329ef": [
-    "T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
-  "8d2a42527fff502b": [
-    "T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stoppa den med `",
-    ["command"],
-    "` och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
-  ],
+  "da633553704329ef": ["T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den med `", ["command"], "` och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
+  "8d2a42527fff502b": ["T3 Codes bakgrundstjänst använder den här T3-hemkatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den med `", ["command"], "` och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."],
   "57a607f86f2e172e": [
     "En annan T3 Code-server (till exempel `t3 serve` eller en som startats över SSH) använder den här T3-hemkatalogen (PID ",
     ["pid"],
@@ -91,6 +55,9 @@
     ["port"],
     "). Om en T3 Code-app på en annan dator startade den över SSH startar den appen om den: ta bort eller koppla från SSH-miljön där, eller avsluta appen. Stoppa sedan servern och öppna T3 Code igen. Du kan också ange en separat T3CODE_HOME och parkoppla med servern som körs."
   ],
+  "98f22d2462790e6b": "Stänga av den lokala miljön?",
+  "d477df43f982cd14": "Bakgrundstjänsten körs redan, så T3 Code kan inte starta sin egen server. Tjänsten fortsätter köras och du kan ansluta till den under Inställningar → Miljöer.",
+  "ef38662af2745542": "Stäng av och öppna",
   "8d0e24a49eef1cd1": "Kontrollera utvecklingsservern och försök igen.",
   "84da4a267b180590": "Bygg webbappen till den här mappen. Fönstret laddas om när index.html dyker upp.",
   "248cca9d2ff58753": "Eget gränssnitt är inte tillgängligt",
@@ -158,17 +125,7 @@
   "2a756fa33474e953": "Starta om",
   "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
-  "e370358afa225f8f": [
-    "Den här ",
-    ["build"],
-    "-versionen kan inte uppdatera sig själv från spåret ",
-    ["saved"],
-    ". Byt tillbaka uppdateringsspåret till ",
-    ["build"],
-    ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ",
-    ["saved"],
-    " igen."
-  ],
+  "e370358afa225f8f": ["Den här ", ["build"], "-versionen kan inte uppdatera sig själv från spåret ", ["saved"], ". Byt tillbaka uppdateringsspåret till ", ["build"], ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ", ["saved"], " igen."],
   "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
@@ -180,6 +137,7 @@
   "ed6261c81e85b1be": "Göm andra",
   "683ee862a8f20cb3": "Visa alla",
   "3b81d07d6c446645": ["Avsluta ", ["appName"]],
+  "e7526290d42a763c": ["Öppna ", ["appName"]],
   "0d91c5bf1f88e860": "Arkiv",
   "3d4f5cfdfbc1ee83": "Stäng utvecklarverktyg",
   "2fc9e196cf9b50a6": "Stäng fönster",

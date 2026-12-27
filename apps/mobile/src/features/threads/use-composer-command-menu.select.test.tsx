@@ -1,7 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
@@ -21,9 +21,12 @@ vi.mock("../../state/threads", async () => {
   };
 });
 vi.mock("../../state/queries", () => ({
-  useComposerPathSearch: () => ({ entries: [], isPending: false }),
+  useComposerPathSearch: () => ({
+    entries: [{ path: "Foreign Subsidiaries", kind: "directory" }],
+    isPending: false,
+  }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
-  useThreadSearch: () => undefined,
+  useThreadSearch: () => ({ query: "", isPending: false, isSettled: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -227,6 +230,55 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
+it("keeps an active @ search open when text changes before selection catches up", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe({ text }: { text: string }) {
+    menu = useComposerCommandMenu({
+      draftMessage: text,
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+    });
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  // Text follows the caret, so a stale caret is not clamped to the end of the draft.
+  const type = (query: string) =>
+    act(async () => root.render(<Probe text={`@${query}\nThanks`} />));
+  const reportCaret = (end: number) =>
+    act(async () => menu?.onSelectionChange({ start: end, end }));
+  const expectSearch = (query: string) =>
+    expect(menu?.trigger).toEqual({
+      kind: "path",
+      query,
+      rangeStart: 0,
+      rangeEnd: query.length + 1,
+    });
+
+  await type("Foreign");
+  await reportCaret(8);
+  await type("Foreign ");
+  await type("Foreign S");
+  expectSearch("Foreign S");
+  await reportCaret(10);
+  expectSearch("Foreign S");
+  await type("Foreign ");
+  await reportCaret(9);
+  expectSearch("Foreign ");
+  await type("Foreign policy ");
+  await type("Foreign policy i");
+  await type("Foreign policy is ");
+  expect(menu?.trigger).toBeNull();
+  act(() => root.unmount());
+});
+
 it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
@@ -305,4 +357,43 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     act(() => root.unmount());
     appAtomRegistry.set(visibleThreadShellsAtom, []);
   }
+});
+
+it.each([
+  ["an image", { attachments: [{ id: "image-1" }] }],
+  ["context", { context: { version: 1, records: [] } }],
+])("/fork from the menu leaves a draft with %s alone, as sending /fork does", async (_, extra) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.mocked(getComposerDraftSnapshot).mockReturnValue({
+    text: "/fork",
+    attachments: [],
+    ...extra,
+  } as unknown as ReturnType<typeof getComposerDraftSnapshot>);
+  let consumed: boolean | undefined;
+  const onForkLatest = vi.fn(async (consumeCommand: () => boolean) => {
+    consumed = consumeCommand();
+  });
+  let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
+  function Probe() {
+    menu = useComposerCommandMenu({
+      draftMessage: "/fork",
+      ownerKey: "draft",
+      environmentId: null,
+      projectCwd: null,
+      selectedProviderStatus: null,
+      hasThread: true,
+      hasCompactableConversation: false,
+      onChangeDraftMessage: vi.fn(),
+      onOpenModelPicker: vi.fn(),
+      onForkLatest,
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  await act(async () => root.render(<Probe />));
+  const fork = menu?.items.find((item) => item.id === "cmd:fork");
+  if (!fork) throw new Error("Expected /fork in the slash menu");
+  await act(async () => menu?.onSelect(fork));
+  expect(consumed).toBe(false);
+  act(() => root.unmount());
 });
