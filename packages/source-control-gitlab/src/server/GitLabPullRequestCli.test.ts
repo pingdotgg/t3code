@@ -15,7 +15,8 @@ const layer = it.layer(
     Layer.provide(
       Layer.mock(GitLabCli.GitLabCli)({
         execute: mockedExecute,
-        apiProjectPath: ({ repository }) => Effect.succeed(repository.replace(/^mount\//u, "")),
+        apiProjectPath: ({ host, repository }) =>
+          Effect.succeed(host ? repository.replace(/^mount\//u, "") : repository),
       }),
     ),
     Layer.provide(NodeCrypto.layerDigest),
@@ -2054,6 +2055,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
         const stats = yield* cli.listMergeRequestStats({
           cwd: "/w",
+          host: "code.example.com",
           changeRequests: [
             ...Array.from({ length: 150 }, (_, index) => ({
               repository: "mount/acme/web",

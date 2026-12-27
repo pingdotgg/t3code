@@ -8,12 +8,12 @@ const project = (
   environmentId: string,
   id: string,
   canonicalKey: string,
-  mounted?: { displayName: string; serverPath: string },
+  displayName = canonicalKey.slice(canonicalKey.indexOf("/") + 1),
 ) =>
   ({
     environmentId,
     id,
-    repositoryIdentity: { canonicalKey, ...mounted },
+    repositoryIdentity: { canonicalKey, displayName, provider: "unknown" },
   }) as unknown as EnvironmentProject;
 
 const projects = [
@@ -45,10 +45,7 @@ describe("pullRequestFallbackEnvironment", () => {
     // An SSH checkout is named by its server's web address, which its remote does not contain. The
     // remote of another project can read like that address.
     const app = (environmentId: string, id = "app", remote = "team/app") =>
-      project(environmentId, id, `code.example.com/${remote}`, {
-        displayName: `gitlab/${remote}`,
-        serverPath: "gitlab",
-      });
+      project(environmentId, id, `code.example.com/${remote}`, `gitlab/${remote}`);
     expect(
       pullRequestFallbackEnvironment(
         {

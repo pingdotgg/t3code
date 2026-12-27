@@ -1,3 +1,4 @@
+import { findProjectForChangeRequest } from "@t3tools/client-runtime/change-request-links";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
 
@@ -7,14 +8,6 @@ export type PullRequestEnvironmentTarget = {
   readonly repository: string;
   readonly host?: string;
 };
-
-/** The key of a repository's web address, whose path an SSH remote does not contain. */
-const webKeyOf = ({
-  canonicalKey,
-  displayName,
-  serverPath,
-}: NonNullable<EnvironmentProject["repositoryIdentity"]>) =>
-  serverPath ? `${canonicalKey.split("/")[0]}/${displayName}` : canonicalKey;
 
 export function pullRequestFallbackEnvironment(
   target: PullRequestEnvironmentTarget,
@@ -46,13 +39,14 @@ export function pullRequestFallbackEnvironment(
   );
   const host = target.host ?? own?.repositoryIdentity?.canonicalKey.split("/")[0];
   if (!host) return null;
-  const key = `${host}/${target.repository}`.toLowerCase();
-  const copy = projects.find(
-    (project) =>
-      project.environmentId !== target.environmentId &&
-      connectedEnvironmentIds.has(project.environmentId) &&
-      project.repositoryIdentity != null &&
-      webKeyOf(project.repositoryIdentity).toLowerCase() === key,
+  const copy = findProjectForChangeRequest(
+    projects.filter(
+      (project) =>
+        project.environmentId !== target.environmentId &&
+        connectedEnvironmentIds.has(project.environmentId),
+    ),
+    // Any number: only the repository is matched.
+    { host, repository: target.repository.toLowerCase(), number: 0 },
   );
   return copy ? { environmentId: String(copy.environmentId), projectId: String(copy.id) } : null;
 }
