@@ -156,17 +156,17 @@ Open **Settings → System → Doctor** or run `akcode doctor` to check agent si
   <img src="./docs/screenshots/ak-dark-environment-doctor.png" width="65%" alt="Environment Doctor with an expanded Claude Code sign-in warning" />
 </p>
 
-### Live btop-style System Performance (`/system`)
+### Live Task Manager-style System Monitor (`/system`)
 
 <table>
   <tr>
     <td width="50%">
-      <img src="./docs/screenshots/akcode-btop-top.png" alt="Live btop-style System Performance monitor showing 32-core CPU grid, memory, swap, network, and disk I/O" />
-      <br /><sub>Per-core CPU grid, live sparkline, memory/swap, network &amp; disk I/O</sub>
+      <img src="./docs/screenshots/ak-dark-system-monitor-task-manager.png" alt="Windows 11 Task Manager-style System Monitor Performance view showing CPU graph, logical processor grid, memory, disk, network and GPU selector" />
+      <br /><sub>Task Manager-style Performance view: CPU, Memory, Disk, Network &amp; multi-GPU sparklines</sub>
     </td>
     <td width="50%">
-      <img src="./docs/screenshots/akcode-btop-gpu-procs.png" alt="Multi-GPU telemetry and sortable live processes table" />
-      <br /><sub>Multi-GPU telemetry (AMD Radeon + NVIDIA) &amp; sortable processes</sub>
+      <img src="./docs/screenshots/ak-dark-system-monitor-processes.png" alt="Task Manager-style Processes table with live search and sortable CPU and memory columns" />
+      <br /><sub>Filterable Processes table, plus Storage, Listening Ports &amp; Environment Doctor views</sub>
     </td>
   </tr>
   <tr>

@@ -165,15 +165,15 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 
 ---
 
-## 12. Live btop-Style System Performance Monitor (`/system`)
+## 12. Live Task Manager-Style System Monitor (`/system`)
 
 <p align="center">
-  <img src="./screenshots/akcode-btop-top.png" width="49%" alt="AK Code System Performance monitor CPU, Memory, Network, Disk I/O" />
-  <img src="./screenshots/akcode-btop-gpu-procs.png" width="49%" alt="AK Code System Performance monitor multi-GPU and live processes" />
+  <img src="./screenshots/ak-dark-system-monitor-task-manager.png" width="49%" alt="AK Code System Monitor Performance view with CPU, Memory, Disk, Network and GPU sparklines" />
+  <img src="./screenshots/ak-dark-system-monitor-processes.png" width="49%" alt="AK Code System Monitor sortable Processes table" />
 </p>
 
-- **Dedicated System Performance UI:** Open `/system` from the **bottom-right status bar icon**, the **sidebar utility icon**, or **Settings → System → Open System Monitor**.
-- **What it displays live:** Per-core CPU grid & sparkline, memory/swap, multi-GPU telemetry (AMD Radeon + NVIDIA utilization, VRAM, temp, power, fan, clocks), network Rx/Tx & disk I/O throughput, and sortable live processes.
+- **Dedicated Windows 11 Task Manager-style System Monitor:** Open `/system` from the **bottom-right status bar icon**, the **sidebar utility icon**, or **Settings → System → Open System Monitor**.
+- **Flat, no-nested-card layout across Desktop, Web, and Mobile:** Left rail switches between **Performance**, **Processes**, **Storage**, **Ports**, and **Doctor**; the Performance view pairs compact live sparkline selectors (CPU, Memory, Disk, Network, GPU 0..N) with a full-width detail chart, Logical Processors view, and tabular key/value stats.
 - **Configurable refresh interval (`1s–15s`):** Drives both `/system` and instantaneous host load inside Thread Details across Web, Desktop, `apps/mobile`, and `apps/mobile-nitro`.
 
 ### Environment Doctor
