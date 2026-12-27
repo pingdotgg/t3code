@@ -570,7 +570,7 @@ function blockFileLinkSources(
           .filter((href) =>
             resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory),
           );
-  const rawSpans = extractInlineCodeSpans(text, { chips: true });
+  const rawSpans = extractInlineCodeSpans(text);
   const spans =
     rawSpans.length === 0
       ? EMPTY_STRINGS

@@ -812,26 +812,17 @@ function normalizeLoneCarriageReturns(text: string): string {
   return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
-/** With `chips`, a bare URL makes text of the backticks and brackets in it, as in web chat. */
-export function extractInlineCodeSpans(text: string, { chips = false } = {}): string[] {
+export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
   // Code in a link or image label never becomes a file chip, so mask the whole link.
   // An enclosing image is visited after the links in its label and replaces their ranges.
   const links: Array<[number, number]> = [];
-  const mask = (start: number, end: number) => {
-    while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
-    links.push([start, end]);
-  };
-  const bareUrls = chips && BARE_URL_HINT.test(markdown);
-  if (bareUrls || markdown.includes("](")) {
-    visitLinkTails(
-      markdown,
-      (_href, _from, end, start) => mask(start, end),
-      undefined,
-      undefined,
-      bareUrls ? mask : undefined,
-    );
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, _from, end, start) => {
+      while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
+      links.push([start, end]);
+    });
   }
   let masked = "";
   let copied = 0;
@@ -1198,21 +1189,20 @@ function linkScanSource(text: string, blankHtmlComments = false) {
 // Only punctuation forms an escape pair. A newline still starts a paragraph break.
 const INLINE_TOKEN_PATTERN = /\\[!-/:-@[-`{-~]|!\[|[[\]]|`+|\n[ \t\r]*\n/;
 
-// A GFM bare URL runs to whitespace, `<`, or a `]` that could close a label, and the brackets
-// and backticks in it are text, as they are in an `<autolink>`. Shapes the parser might not
-// autolink scan as they did without this.
-const BARE_URL_PATTERN =
-  /(?<autolink><[a-z][a-z\d+.-]{1,31}:[^\s<>]*>)|(?<bareUrl>(?:(?<![a-z])https?:\/\/|(?<![^\s(*_[\]~])www\.)[\p{L}\p{N}][\p{L}\p{N}.-]*(?![\p{L}\p{N}._-])(?:[^\s<\]]|\](?![\s([]|$))*)/iu;
-const BARE_URL_HINT = /:\/\/|www\./i;
-
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (
+    href: string,
+    from: number,
+    to: number,
+    start: number,
+    image: boolean,
+    inLabel: boolean,
+  ) => void,
   visitCode?: (start: number, end: number) => void,
   { markdown, boundaries, skipComments } = linkScanSource(text),
-  visitBareUrl?: (start: number, end: number) => void,
 ) {
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
@@ -1225,8 +1215,8 @@ function visitLinkTails(
     closersByLength.set(run[0].length, closers);
   }
   const bracket = new RegExp(
-    `${INLINE_TOKEN_PATTERN.source}${skipComments ? "|<!--" : ""}${visitBareUrl ? `|${BARE_URL_PATTERN.source}` : ""}`,
-    visitBareUrl ? "giu" : "g",
+    skipComments ? `${INLINE_TOKEN_PATTERN.source}|<!--` : INLINE_TOKEN_PATTERN,
+    "g",
   );
   const openers: Array<{ start: number; generation?: number }> = [];
   let generation = 0;
@@ -1238,13 +1228,6 @@ function visitLinkTails(
     }
     const nextBoundary = boundaries[boundaryIndex] ?? markdown.length;
     if (match[0].startsWith("\\")) continue;
-    if (match.groups?.bareUrl !== undefined || match.groups?.autolink !== undefined) {
-      // Inside a label the parser reads no bare URL, so the brackets after the scheme count.
-      if (openers.length > 0 && match.groups.bareUrl !== undefined) {
-        bracket.lastIndex = match.index + 4;
-      } else visitBareUrl?.(match.index, bracket.lastIndex);
-      continue;
-    }
     if (match[0] === "<!--") {
       // `<!-->` closes itself, so the closer is searched from just after `<!`.
       const end = commentEnd(match.index + 2);
@@ -1276,7 +1259,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, match.index + 1, destination.end, opener.start, image, openers.length > 0);
     }
   }
 }
@@ -1319,31 +1302,32 @@ export function blankMarkdownCode(text: string): string {
 
 // A label the parser may not read as one link: a nested link, an autolink or tag, a table cell.
 const UNSURE_LINK_LABEL = /(?:^|[^!]|\\!)\[|[<|]/;
-const ignoreBareUrl = () => {};
 
 /**
  * With `chips`, the destinations web chat shows as links of their own: an image in a link's label
- * is shown as its alt text, and a bare URL makes text of the brackets in it.
+ * is shown as its alt text, so its destination is left out.
  */
 export function extractMarkdownLinkHrefs(text: string, { chips = false } = {}): string[] {
   if (!text.includes("](")) return [];
   const markdown = normalizeLoneCarriageReturns(text);
-  const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(
-    markdown,
-    (href, from, _to, start, image) => {
-      if (
-        (hrefs.at(-1)?.offset ?? -Infinity) > start &&
-        (image || (chips && !UNSURE_LINK_LABEL.test(markdown.slice(start + 1, from - 1))))
-      ) {
+  const hrefs: Array<{ href: string; offset: number; start: number }> = [];
+  visitLinkTails(markdown, (href, from, _to, start, image, inLabel) => {
+    if ((hrefs.at(-1)?.offset ?? -Infinity) > start) {
+      if (chips && !inLabel && mayEndBareUrl(markdown, start)) {
+        // The URL takes this bracket and all up to its end, so only what starts later is shown.
+        const nested: typeof hrefs = [];
+        while ((hrefs.at(-1)?.offset ?? -Infinity) > start) nested.push(hrefs.pop()!);
+        for (const entry of nested.reverse()) {
+          if (BARE_URL_END.test(markdown.slice(start, entry.start))) hrefs.push(entry);
+        }
+        return;
+      }
+      if (image || (chips && !UNSURE_LINK_LABEL.test(markdown.slice(start + 1, from - 1)))) {
         while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
       }
-      if (href) hrefs.push({ href, offset: from });
-    },
-    undefined,
-    undefined,
-    chips ? ignoreBareUrl : undefined,
-  );
+    }
+    if (href) hrefs.push({ href, offset: from, start });
+  });
   return hrefs.map(({ href }) => href);
 }
 
@@ -1410,6 +1394,18 @@ export const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]/u;
 export function scriptPunctuationAfterAscii(text: string): number {
   const index = text.search(/[^!-~]/u);
   return index > 0 && SCRIPT_PUNCTUATION.test(text.charAt(index)) ? index : -1;
+}
+
+const BARE_URL_START = /(?:(?<![a-z])https?:\/\/|(?<![^\s(*_~])www\.)[\p{L}\p{N}]/iu;
+const BARE_URL_END = new RegExp(`[\\s<|\\]]|${SCRIPT_PUNCTUATION.source}`, "u");
+
+/** Whether a bare URL runs up to `start`. Outside a label, the parser reads a bracket in it as text. */
+function mayEndBareUrl(markdown: string, start: number): boolean {
+  let from = start;
+  while (from > 0 && !BARE_URL_END.test(markdown[from - 1]!)) from--;
+  // `](` starts a destination, and a URL in one is not bare.
+  if (from === start || (markdown[from - 1] === "]" && markdown[from] === "(")) return false;
+  return BARE_URL_START.test(markdown.slice(Math.max(0, from - 1), start));
 }
 
 // Curly quotes and guillemets wrap a path in prose like straight quotes do, as German writes ‚…‘.

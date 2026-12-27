@@ -69,6 +69,16 @@ it("names a chip's folder only for a same-named file that is also shown as a chi
       "/repo",
     ),
   ).toEqual(["https://e.com/![outer x.json · repo/a](o.png) alt x.json · repo/b"]);
+  // The renderer ends a bare URL at a table cell and at script punctuation.
+  expect(
+    assistantSegments(
+      "|url|file|file|\n|-|-|-|\n|https://e.org|[x.json](a/x.json)|`b/x.json`|",
+      "/repo",
+    ),
+  ).toEqual(["url", "file", "file", "https://e.org", "x.json · repo/a", "x.json · repo/b"]);
+  expect(
+    assistantSegments("见https://e.com/docs，改了[x.json](a/x.json)和`b/x.json`。", "/repo"),
+  ).toEqual(["见https://e.com/docs，改了x.json · repo/a和x.json · repo/b。"]);
 });
 
 it("tells apart same-named files cited in a footnote's continuation paragraph", () => {

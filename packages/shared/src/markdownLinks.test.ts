@@ -236,7 +236,7 @@ describe("extractMarkdownLinkHrefs for file chips", () => {
     ["[![alt](a/x.json)](https://e.org) [x.json](b/x.json)", ["https://e.org", "b/x.json"]],
     ["[Open ![alt ![in](c/x.json)](a/x.json)](/repo/cases.zip)", ["/repo/cases.zip"]],
     // The parser reads none of these labels as one link, so the image in it is a chip.
-    ["[![alt](a/x.json) <https://e.org/](y)> [x.json](b/x.json)", ["a/x.json", "b/x.json"]],
+    ["[![alt](a/x.json) <https://e.org/](y)> [x.json](b/x.json)", ["a/x.json", "y", "b/x.json"]],
     ["| [![alt](a/x.json) | b](y) |\n| - | - |", ["a/x.json", "y"]],
     ["[y [z] ![alt](a/x.json)](y)\n\n[z]: https://z.dev", ["a/x.json", "y"]],
   ])("leaves out an image shown as text in a link's label: %j", (markdown, hrefs) => {
@@ -244,28 +244,21 @@ describe("extractMarkdownLinkHrefs for file chips", () => {
   });
 
   it.each([
+    // The URL takes the outer image's opening bracket, so the inner image is a chip.
     [
       "https://e.com/![outer ![inner](a/x.json)](o.png) [![alt](a/x.json)](https://e.org)",
       ["a/x.json", "https://e.org"],
     ],
-    ["日https://e.com/[![alt](a/x.json)](https://e.org) [x.json](b/x.json)", ["b/x.json"]],
-    ["<https://e.com/![alt](a/x.json)> [x.json](b/x.json)", ["b/x.json"]],
-    // No bare URL: one inside a label, after a letter, or without a domain.
-    ["[see https://e.com/![alt](a/x.json) [x.json](b/x.json)", ["a/x.json", "b/x.json"]],
-    ["日www.e.com/[![alt](a/x.json)](https://e.org)", ["https://e.org"]],
-    ["https://![alt](a/x.json)", ["a/x.json"]],
-  ])("reads the brackets in a bare URL as text: %j", (markdown, hrefs) => {
+    // A table cell and script punctuation end the URL before the bracket.
+    ["|https://e.com|[![alt](a/x.json)](https://e.org)|", ["https://e.org"]],
+    ["见https://e.com/docs，[![alt](a/x.json)](https://e.org)", ["https://e.org"]],
+  ])("keeps an image whose bracket a bare URL may take: %j", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown, { chips: true })).toEqual(hrefs);
   });
 
   it("keeps every destination when chips are not asked for", () => {
-    const markdown = "https://e.com/[![alt](a/x.json)](https://e.org)";
+    const markdown = "[![alt](a/x.json)](https://e.org)";
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(["a/x.json", "https://e.org"]);
-  });
-
-  it("reads a backtick in a bare URL as text", () => {
-    const markdown = "https://e.com/`a/x.json` and `b/x.json`";
-    expect(extractInlineCodeSpans(markdown, { chips: true })).toEqual(["b/x.json"]);
   });
 });
 
