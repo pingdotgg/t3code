@@ -149,6 +149,8 @@ interface RenderablePatchOptions {
   ignoreWhitespace?: boolean;
   /** Compact Pierre source offsets for partial-patch rows; retain collapsedBefore for separators. */
   compactPartialHunkOffsets?: boolean;
+  /** Query result the patch came from. A patch too large for the shared cache is kept with it. */
+  source?: object | null | undefined;
 }
 
 // Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
@@ -290,6 +292,8 @@ interface CachedRenderablePatch {
 }
 
 const renderablePatchCache: CachedRenderablePatch[] = [];
+// Parsing one of these takes tens to hundreds of ms, far too long to repeat on each render.
+const largePatchesBySource = new WeakMap<object, Map<string, CachedRenderablePatch>>();
 let renderablePatchCacheBytes = 0;
 
 interface FileDiffEntryMeta {
@@ -342,8 +346,28 @@ function lookupCachedRenderablePatch(
   return null;
 }
 
-function storeCachedRenderablePatch(entry: CachedRenderablePatch): boolean {
-  if (entry.bytes > RENDERABLE_PATCH_CACHE_MAX_ENTRY_BYTES) return false;
+const largePatchKey = (
+  entry: Pick<
+    CachedRenderablePatch,
+    "cacheScope" | "ignoreWhitespace" | "compactPartialHunkOffsets"
+  >,
+) => `${entry.ignoreWhitespace}:${entry.compactPartialHunkOffsets}:${entry.cacheScope}`;
+
+function storeCachedRenderablePatch(
+  entry: CachedRenderablePatch,
+  source: object | null | undefined,
+): boolean {
+  if (entry.bytes > RENDERABLE_PATCH_CACHE_MAX_ENTRY_BYTES) {
+    if (!source) return false;
+    let patches = largePatchesBySource.get(source);
+    if (patches === undefined) {
+      patches = new Map();
+      largePatchesBySource.set(source, patches);
+    }
+    patches.set(largePatchKey(entry), entry);
+    for (const file of entry.result.files) cachedTemplateByHunks.set(file.hunks, file);
+    return true;
+  }
   while (
     renderablePatchCache.length > 0 &&
     (renderablePatchCache.length >= RENDERABLE_PATCH_CACHE_MAX_ENTRIES ||
@@ -372,6 +396,14 @@ export function getRenderablePatch(
   const compactPartial = options.compactPartialHunkOffsets === true;
   const cached = lookupCachedRenderablePatch(patch, cacheScope, ignoreWhitespace, compactPartial);
   if (cached !== null) return cached;
+  const large =
+    options.source &&
+    largePatchesBySource
+      .get(options.source)
+      ?.get(
+        largePatchKey({ cacheScope, ignoreWhitespace, compactPartialHunkOffsets: compactPartial }),
+      );
+  if (large && large.patch === patch) return cloneCachedRenderablePatch(large.result);
 
   if (!patch.trim()) return null;
 
@@ -391,14 +423,17 @@ export function getRenderablePatch(
         sourceFiles,
       };
       // Only "files" results are cached; "raw" fallbacks carry locale-dependent strings from `resolve`.
-      const stored = storeCachedRenderablePatch({
-        patch,
-        cacheScope,
-        ignoreWhitespace,
-        compactPartialHunkOffsets: compactPartial,
-        result,
-        bytes: patch.length * 2,
-      });
+      const stored = storeCachedRenderablePatch(
+        {
+          patch,
+          cacheScope,
+          ignoreWhitespace,
+          compactPartialHunkOffsets: compactPartial,
+          result,
+          bytes: patch.length * 2,
+        },
+        options.source,
+      );
       return stored ? cloneCachedRenderablePatch(result) : result;
     }
 
