@@ -1239,7 +1239,16 @@ export function createDeviceStreamClient(
     })());
 
   /** Undefined when it fails. The stream works without these answers, so that never stops it. */
-  const fetchJson = async (getUrl: () => string, signal: AbortSignal): Promise<unknown> => {
+  const fetchJson = async (
+    getUrl: () => string,
+    timeoutMs: number,
+    cancel: AbortSignal,
+  ): Promise<unknown> => {
+    // AbortSignal.any needs Safari 17.4, and the mobile page also runs on older ones.
+    const request = new AbortController();
+    const { signal } = request;
+    for (const source of [cancel, AbortSignal.timeout(timeoutMs)])
+      source.addEventListener("abort", () => request.abort(), { once: true });
     const read = () =>
       fetch(getUrl(), { credentials: access.credentials ? "include" : "same-origin", signal });
     const isRefused = ({ status }: Response) => status === 401 || status === 403;
@@ -1259,23 +1268,17 @@ export function createDeviceStreamClient(
     }
   };
 
-  const readIosKeyboardLayout = async (cancel?: AbortSignal) => {
+  const readIosKeyboardLayout = async (cancel: AbortSignal) => {
     const getUrl = () =>
       withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access);
     // Typing waits for this, so a stuck host must not hold it back for long.
-    const timeout = AbortSignal.timeout(10_000);
-    const read = decodeKeyboardLayout(
-      await fetchJson(getUrl, cancel ? AbortSignal.any([cancel, timeout]) : timeout),
-    );
+    const read = decodeKeyboardLayout(await fetchJson(getUrl, 10_000, cancel));
     return Option.isSome(read) ? read.value && createKeyboardLayout(read.value) : undefined;
   };
 
   const findIosAppLayout = async (cancel: AbortSignal) => {
     const foreground = decodeForegroundApp(
-      await fetchJson(
-        () => httpUrl(`/helper/${device}/foreground`),
-        AbortSignal.any([cancel, AbortSignal.timeout(2_000)]),
-      ),
+      await fetchJson(() => httpUrl(`/helper/${device}/foreground`), 2_000, cancel),
     );
     if (cancel.aborted) return;
     // Hosts can have the same device and process IDs. Renewed access can have another URL.

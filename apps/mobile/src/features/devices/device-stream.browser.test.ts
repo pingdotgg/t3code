@@ -121,6 +121,9 @@ describe("native iOS simulator viewer", () => {
   );
 
   it("asks React Native for new access when a layout lookup is refused", async () => {
+    const any = vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+      throw new Error("Safari before 17.4 does not have this.");
+    });
     try {
       const { posted, requested, sockets } = viewerFixture(true);
       await vi.advanceTimersByTimeAsync(0);
@@ -138,6 +141,7 @@ describe("native iOS simulator viewer", () => {
       });
       await vi.waitFor(() => expect(requested).toContain("/api/device-hub/keyboard-layout"));
     } finally {
+      any.mockRestore();
       stop();
       vi.useRealTimers();
       vi.unstubAllGlobals();
