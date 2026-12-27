@@ -539,11 +539,11 @@ function SegmentTriggers({
           {resetsIn || credits ? (
             <span
               className={cn(
-                "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                "flex items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
                 // The marker uses physical left even in RTL. Keep the badge in the opposite half.
                 fullHeightMarker
-                  ? ["max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
-                  : "ms-auto",
+                  ? ["min-w-0 max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
+                  : "ms-auto shrink-0",
               )}
             >
               {refillIn ?? ""}
