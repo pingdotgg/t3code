@@ -1041,10 +1041,12 @@ describe("Pi skill references", () => {
       assert.include(result?.text, "Instructions for skill:review");
       assert.notInclude(result?.text, "Instructions for skill:deploy");
 
-      // The announced prompt never arrived, so the boundary must not apply to another message.
+      // Another extension changed the announced prompt, so its boundary applies to no message.
       await hook.setInlineContext(`${history.length} ${text.length}`);
-      const next = await hook({ text: "$deploy now" }, ctx);
-      assert.include(next?.text, "Instructions for skill:deploy");
+      const changed = await hook({ text: `${text}!` }, ctx);
+      assert.include(changed?.text, "Instructions for skill:review");
+      const later = await hook({ text: "$review ".padEnd(text.length, "a") }, ctx);
+      assert.include(later?.text, "Instructions for skill:review");
     } finally {
       await NodeFSP.rm(directory, { recursive: true });
     }

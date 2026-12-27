@@ -1166,7 +1166,7 @@ describe("PiAdapter", () => {
   );
 
   piTest(
-    "tells Pi where handed-off history ends before a prompt whose history may name a skill",
+    "tells Pi where handed-off history ends before the prompt",
     Effect.gen(function* () {
       const { fake, thread } = yield* openPi();
       const history = "Earlier conversation:\nUser: $deploy the release\n\nUser message:\n";

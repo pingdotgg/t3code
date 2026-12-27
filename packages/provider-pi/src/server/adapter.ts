@@ -415,6 +415,7 @@ interface PiPromptSend {
   readonly kind: "turn_start" | "steer";
   readonly record: PiRpcRecord;
   readonly steer?: ProviderAdapter.ProviderAdapterTurnMessage;
+  readonly inlineContextLength?: number;
 }
 
 interface PiThreadState {
@@ -758,6 +759,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           return;
         }
         const id = `t3-prompt-${nextPromptId++}`;
+        if (prompt.inlineContextLength !== undefined) {
+          // Pi runs an extension command before it reads the next record, so no reply is awaited.
+          yield* connection.send({
+            type: "prompt",
+            id: `${id}-inline-context`,
+            message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${prompt.inlineContextLength} ${String(prompt.record["message"]).length}`,
+          });
+        }
         yield* connection.send({ ...prompt.record, id });
         pendingPromptResponsesDrained ??= yield* Deferred.make<
           void,
@@ -4399,19 +4408,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       turnInput.message.text,
                       turnInput.message.attachments,
                     );
-            const { inlineContextLength } = turnInput;
-            if (
-              payload !== null &&
-              !runsBareCommand &&
-              inlineContextLength !== undefined &&
-              /\p{Sc}/u.test(turnInput.message.text.slice(0, inlineContextLength))
-            ) {
-              // Best effort: without it Pi also loads skills the history names.
-              yield* request({
-                type: "prompt",
-                message: `/${PI_T3_INLINE_CONTEXT_COMMAND} ${inlineContextLength} ${payload.message.length}`,
-              }).pipe(Effect.ignore);
-            }
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {
@@ -4509,6 +4505,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
+                    ...(runsBareCommand || turnInput.inlineContextLength === undefined
+                      ? {}
+                      : { inlineContextLength: turnInput.inlineContextLength }),
                     record: {
                       type: "prompt",
                       message: payload.message,

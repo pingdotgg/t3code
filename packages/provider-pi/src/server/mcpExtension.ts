@@ -351,8 +351,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     );
   });
 
-  // Mentions in inline handoff history are history, not this turn's skill. The prompt's length ties
-  // the boundary to its prompt, so one that was never sent cannot hide skills in a later message.
+  // Mentions in inline handoff history are history, not this turn's skill. The boundary is for the
+  // next input only, and only if no other extension changed its length, or it could hide a skill.
   let inlineContext: { length: number; promptLength: number } | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
     description: "Tell T3 Code's skill loader how much of the next prompt is earlier conversation",
@@ -365,11 +365,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep skill chips in the request. Pi expands only one leading /skill:
   // command, so use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    let ownText = event.text;
-    if (inlineContext?.promptLength === event.text.length) {
-      ownText = event.text.slice(inlineContext.length);
-      inlineContext = undefined;
-    }
+    const context = inlineContext;
+    inlineContext = undefined;
+    const ownText =
+      context?.promptLength === event.text.length ? event.text.slice(context.length) : event.text;
     if (!/\p{Sc}/u.test(ownText)) return;
     const commands = pi.getCommands().filter((command) => command.source === "skill");
     const nativeSkill = /^\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
