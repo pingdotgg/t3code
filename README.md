@@ -217,13 +217,13 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
   <tr>
     <td colspan="2">
       <img src="./docs/screenshots/ak-dark-artifact-cleaner.png" alt="Build and dependency caches by project, with older caches selected" />
-      <br /><sub>Scan Node.js, Flutter, Rust, Android and Python projects, then review caches before cleanup.</sub>
+      <br /><sub>Review build caches for Node.js, Flutter, Rust, Android, Android ROMs, kernels and Python.</sub>
     </td>
   </tr>
   <tr>
     <td colspan="2">
       <img src="./docs/screenshots/ak-dark-dev-caches.png" alt="Host developer caches with safe items selected and a simulator runtime marked for review" />
-      <br /><sub>Review host caches, simulator data and Docker storage before cleanup.</sub>
+      <br /><sub>Review host caches including ccache, simulator data and Docker storage before cleanup.</sub>
     </td>
   </tr>
 </table>

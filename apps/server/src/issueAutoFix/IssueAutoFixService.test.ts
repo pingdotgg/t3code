@@ -365,6 +365,7 @@ it.effect(
       for (const change of [
         { headSha: "b".repeat(40) },
         { checks: [] },
+        { checks: [], viewerPermissions: { ...f.pr.viewerPermissions, cleanMergeState: true } },
         { checks: [{ status: "failure" }] },
         { headRepositoryNameWithOwner: null },
         { headRepositoryNameWithOwner: "other/app" },

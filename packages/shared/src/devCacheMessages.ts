@@ -2,6 +2,10 @@ import { msg } from "gt-i18n";
 
 const packages = msg("Missing packages will download again on the next install.");
 const support = msg("Xcode restores debugging symbols when you reconnect a matching device.");
+export const dockerContextChanged = msg(
+  "Docker context changed since scan; rescan before cleaning.",
+);
+export const cacheDirectoryChanged = msg("Directory changed since scan; rescan before cleaning.");
 export const devCacheMessages = {
   "xcode-derived-data": [
     msg("Xcode DerivedData"),
@@ -65,6 +69,12 @@ export const devCacheMessages = {
     msg("pnpm store"),
     msg(
       "Projects share this store. Offline installs may fail and linked files may still occupy space.",
+    ),
+  ],
+  ccache: [
+    msg("ccache"),
+    msg(
+      "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
     ),
   ],
   "cargo-cache": [msg("Cargo registry cache"), packages],

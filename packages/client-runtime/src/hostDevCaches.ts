@@ -190,12 +190,20 @@ export function createDevCacheCleaner(
         return;
       }
       const { failed, deletedIds } = response.value;
+      const reviewed = new Map(visible().map((entry) => [entry.id, entry]));
       const feedback = failed.length
         ? (failed.length === 1
             ? m(msg("Could not clean one item."))
             : m(msg`Could not clean ${{ count: failed.length }} items.`)) +
           " " +
-          failed.map((e) => e.id).join(", ")
+          failed
+            .map(({ id, error }) => {
+              const entry = reviewed.get(id);
+              return entry
+                ? [m(entry.label), entry.detail, m(error)].filter(Boolean).join(" · ")
+                : m(error);
+            })
+            .join("\n")
         : deletedIds.length === 1
           ? m(msg("Cleaned one item."))
           : m(msg`Cleaned ${{ count: deletedIds.length }} items.`);

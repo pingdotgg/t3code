@@ -1,6 +1,7 @@
 // Adapted from https://github.com/XcodesOrg/XcodesCleanupKit (MIT, Copyright (c) 2026 XcodesCleanupKit contributors)
 // and https://github.com/jemishavasoya/dev-cleaner (MIT, Copyright (c) 2025 Jemish Vasoya).
 // oxlint-disable effecttsgo/node-builtin-import -- Cross-platform path resolution and link-safe bigint file identity checks.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
@@ -13,7 +14,11 @@ import {
   type HostCleanDevCachesInput,
   type HostCleanDevCachesResult,
 } from "@t3tools/contracts/resourceTelemetry";
-import { devCacheMessages } from "@t3tools/shared/devCacheMessages";
+import {
+  cacheDirectoryChanged,
+  devCacheMessages,
+  dockerContextChanged,
+} from "@t3tools/shared/devCacheMessages";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import { canChange, directory, folderSize, metadata, within, type Volume } from "./storageFiles.ts";
@@ -27,6 +32,7 @@ interface Host {
 type Runner = (args: readonly string[]) => Effect.Effect<string, HostStorageError>;
 export interface CacheHost extends Host {
   volumes: readonly Volume[];
+  dockerEndpoint: Effect.Effect<string, HostStorageError>;
   execDocker: Runner;
   execSimctl: Runner;
   runningExecutables: Effect.Effect<readonly string[], HostStorageError>;
@@ -40,7 +46,7 @@ function copy(key: Key) {
 export function devCacheCatalog({ platform, home, environment }: Host) {
   const win = platform === "win32";
   const mac = platform === "darwin";
-  const { join, isAbsolute } = win ? NodePath.win32 : NodePath.posix;
+  const { join, isAbsolute, resolve, sep } = win ? NodePath.win32 : NodePath.posix;
   const local = environment.LOCALAPPDATA || join(home, "AppData", "Local");
   const cache = mac ? join(home, "Library", "Caches") : win ? local : join(home, ".cache");
   const sdk =
@@ -111,6 +117,17 @@ export function devCacheCatalog({ platform, home, environment }: Host) {
     0,
     "review",
   );
+  const ccacheRoots = new Set([join(home, ".cache/ccache"), join(home, ".ccache")]);
+  const override = environment.CCACHE_DIR;
+  if (
+    override &&
+    isAbsolute(override) &&
+    !isNetworkPath(override) &&
+    !override.split(sep).includes("..")
+  ) {
+    ccacheRoots.add(resolve(override));
+  }
+  for (const root of ccacheRoots) add("ccache", "languages", root);
   add("cargo-cache", "languages", join(home, ".cargo/registry/cache"));
   add("go-build", "languages", join(cache, "go-build"));
   add("pip-cache", "languages", join(cache, win ? "pip/Cache" : "pip"));
@@ -220,7 +237,15 @@ const dockerPrunes = {
   system: ["system", "prune", "-af"],
   volume: ["volume", "prune", "-f"],
 } as const;
-export function parseDockerDf(text: string): HostDevCacheEntry[] {
+function fingerprint(value: string) {
+  return NodeCrypto.createHash("sha256").update(value).digest("hex").slice(0, 24);
+}
+
+function dockerId(key: keyof typeof dockerPrunes, endpoint: string) {
+  return "docker:" + key + "-prune:" + fingerprint(endpoint);
+}
+
+export function parseDockerDf(text: string, endpoint: string): HostDevCacheEntry[] {
   const rows: unknown[] = text.trimStart().startsWith("[")
     ? JSON.parse(text)
     : text
@@ -244,7 +269,7 @@ export function parseDockerDf(text: string): HostDevCacheEntry[] {
     if (!sizeBytes) continue;
     entries.push({
       ...copy(key),
-      id: "docker:" + key + "-prune",
+      id: dockerId(key, endpoint),
       category: "docker",
       actionKind: "docker-prune",
       detail: "docker " + dockerPrunes[key].join(" "),
@@ -327,8 +352,25 @@ async function inspect(volume: Volume, file: string, binary: boolean) {
   return info;
 }
 
-function revision(info: NonNullable<Awaited<ReturnType<typeof metadata>>>) {
-  return [info.dev, info.ino, info.ctimeNs].join("-");
+async function isCompilerCache(root: string) {
+  // A misconfigured CCACHE_DIR must never mark an arbitrary directory as regenerable.
+  if (/(?:^|[._-])ccache(?:$|[._-])/i.test(NodePath.basename(root))) return true;
+  if ((await metadata(NodePath.join(root, "ccache.conf")))?.isFile()) return true;
+  for (const shard of "0123456789abcdef") {
+    const dir = NodePath.join(root, shard);
+    if (
+      (await metadata(dir))?.isDirectory() &&
+      (await metadata(NodePath.join(dir, "CACHEDIR.TAG")))?.isFile()
+    )
+      return true;
+  }
+  return false;
+}
+
+function revision(file: string, info: NonNullable<Awaited<ReturnType<typeof metadata>>>) {
+  return fingerprint(
+    [file, info.dev, info.ino, info.birthtimeNs, info.ctimeNs, info.mtimeNs].join("-"),
+  );
 }
 
 const files = Effect.fnUntraced(function* (
@@ -338,6 +380,8 @@ const files = Effect.fnUntraced(function* (
 ) {
   const entries: HostDevCacheEntry[] = [];
   const revisions = new Map<string, string>();
+  const requestedNames =
+    requested && new Set([...requested].map((id) => id.replace(/:[0-9a-f]{24}$/, "")));
   let partial = false;
   const deadline = AbortSignal.timeout(120000);
   for (const item of devCacheCatalog(host)) {
@@ -349,8 +393,8 @@ const files = Effect.fnUntraced(function* (
         ? "subdir:" + item.key + ":"
         : "cache:" + item.key;
     if (
-      requested &&
-      ![...requested].some((id) => (item.depth ? id.startsWith(prefix) : id === prefix))
+      requestedNames &&
+      ![...requestedNames].some((id) => (item.depth ? id.startsWith(prefix) : id === prefix))
     )
       continue;
     const volume = host.volumes.find((v) => within(v.mount, item.root));
@@ -380,22 +424,25 @@ const files = Effect.fnUntraced(function* (
         partial = true;
         break;
       }
-      const id = prefix + encodeURIComponent(name);
-      if (requested && !requested.has(id)) continue;
+      const baseId = prefix + encodeURIComponent(name);
+      if (requestedNames && !requestedNames.has(baseId)) continue;
       const file = NodePath.join(item.root, name);
       const candidate = yield* Effect.tryPromise({
         try: async (signal) => {
           const info = await inspect(volume, file, binary);
-          if (!info) return null;
+          if (!info || (item.key === "ccache" && !(await isCompilerCache(file)))) return null;
+          const current = revision(file, info);
+          const id = item.depth || item.key === "ccache" ? baseId + ":" + current : baseId;
           if (requested) {
-            revisions.set(file, revision(info));
-            return { sizeBytes: null, lastModifiedAt: Number(info.mtimeMs) };
+            revisions.set(file, current);
+            return { id, sizeBytes: null, lastModifiedAt: Number(info.mtimeMs) };
           }
           const size = binary
             ? { bytes: Number(info.size), partial: false }
             : await folderSize(volume, file, AbortSignal.any([deadline, signal]));
           if (size.partial) partial = true;
           return {
+            id,
             sizeBytes: size.partial ? null : size.bytes,
             lastModifiedAt: Number(info.mtimeMs),
           };
@@ -411,9 +458,8 @@ const files = Effect.fnUntraced(function* (
         entries.push({
           ...copy(item.key),
           ...candidate,
-          id,
           path: file,
-          detail: name,
+          detail: item.key === "ccache" ? file : name,
           category: item.category,
           safety: item.safety,
           actionKind: "file",
@@ -469,6 +515,21 @@ function managed(host: CacheHost, input: HostScanDevCachesInput, requested?: Set
       ),
       Effect.orElseSucceed(() => [] as HostDevCacheEntry[]),
     );
+  const docker = host.dockerEndpoint.pipe(
+    Effect.flatMap((endpoint) => {
+      const suffix = ":" + fingerprint(endpoint);
+      if (
+        requested &&
+        ![...requested].some((id) => id.startsWith("docker:") && id.endsWith(suffix))
+      )
+        return Effect.succeed({ entries: [], suffix });
+      return query(
+        host.execDocker(["--host", endpoint, "system", "df", "--format", "json"]),
+        (text) => parseDockerDf(text, endpoint),
+      ).pipe(Effect.map((entries) => ({ entries, suffix })));
+    }),
+    Effect.orElseSucceed(() => null),
+  );
   return Effect.all(
     [
       host.platform === "darwin" && include("simulators", "simctl:runtime:")
@@ -485,12 +546,15 @@ function managed(host: CacheHost, input: HostScanDevCachesInput, requested?: Set
             ),
           )
         : Effect.succeed([]),
-      include("docker", "docker:")
-        ? query(host.execDocker(["system", "df", "--format", "json"]), parseDockerDf)
-        : Effect.succeed([]),
+      include("docker", "docker:") ? docker : Effect.succeed(null),
     ],
     { concurrency: 3 },
-  ).pipe(Effect.map((groups) => groups.flat()));
+  ).pipe(
+    Effect.map(([runtimes, devices, daemon]) => ({
+      entries: [...runtimes, ...devices, ...(daemon?.entries ?? [])],
+      dockerSuffix: daemon?.suffix,
+    })),
+  );
 }
 
 export const scanHostDevCaches = Effect.fn("HostStorage.scanDevCaches")(function* (
@@ -500,17 +564,23 @@ export const scanHostDevCaches = Effect.fn("HostStorage.scanDevCaches")(function
   const [local, native] = yield* Effect.all([files(host, input), managed(host, input)], {
     concurrency: 2,
   });
-  return { entries: [...native, ...local.entries], partial: local.partial };
+  return { entries: [...native.entries, ...local.entries], partial: local.partial };
 });
 
 function nativeAction(host: CacheHost, entry: HostDevCacheEntry) {
   switch (entry.actionKind) {
     case "docker-prune": {
-      const key = (["builder", "system", "volume"] as const).find(
-        (k) => entry.id === "docker:" + k + "-prune",
+      return host.dockerEndpoint.pipe(
+        Effect.mapError(failed(dockerContextChanged)),
+        Effect.flatMap((endpoint) => {
+          const key = (["builder", "system", "volume"] as const).find(
+            (k) => entry.id === dockerId(k, endpoint),
+          );
+          return key
+            ? host.execDocker(["--host", endpoint, ...dockerPrunes[key]])
+            : Effect.fail(failed(dockerContextChanged)());
+        }),
       );
-      if (key) return host.execDocker(dockerPrunes[key]);
-      break;
     }
     case "simctl-runtime":
       return host.execSimctl(["runtime", "delete", entry.id.slice("simctl:runtime:".length)]);
@@ -532,7 +602,9 @@ const removeFile = Effect.fnUntraced(function* (
   recycle: Recycle,
 ) {
   const volume = host.volumes.find((v) => within(v.mount, file));
-  const changed = failed("Cache changed or protected. Scan again.");
+  const changed = failed(
+    binary ? "Cache changed or protected. Scan again." : cacheDirectoryChanged,
+  );
   if (!volume) return yield* changed();
   if (binary) {
     const name = NodePath.basename(file);
@@ -553,7 +625,7 @@ const removeFile = Effect.fnUntraced(function* (
   yield* Effect.tryPromise({
     try: async () => {
       const info = await inspect(volume, file, binary);
-      if (!info || revision(info) !== expected) throw changed();
+      if (!info || revision(file, info) !== expected) throw changed();
       if (mode === "permanent") await NodeFSP.rm(file, { recursive: !binary });
     },
     catch: changed,
@@ -570,16 +642,30 @@ export const cleanHostDevCaches = Effect.fn("HostStorage.cleanDevCaches")(functi
   const ids = new Set(input.ids);
   const local = yield* files(host, {}, ids);
   const native = yield* managed(host, {}, ids);
-  const inventory = new Map([...local.entries, ...native].map((entry) => [entry.id, entry]));
+  const inventory = new Map(
+    [...local.entries, ...native.entries].map((entry) => [entry.id, entry]),
+  );
   const deletedIds: string[] = [];
   const failures: { id: string; error: string }[] = [];
   // Removing runtimes or containers first could make additional devices or volumes eligible for pruning.
   const last = (id: string) =>
-    Number(id === "docker:system-prune" || inventory.get(id)?.actionKind === "simctl-runtime");
+    Number(
+      id.startsWith("docker:system-prune:") || inventory.get(id)?.actionKind === "simctl-runtime",
+    );
   for (const id of [...ids].sort((a, b) => last(a) - last(b))) {
     const entry = inventory.get(id);
     if (!entry) {
-      failures.push({ id, error: "Unknown, active or protected item. Scan again." });
+      const staleDocker =
+        id.startsWith("docker:") && (!native.dockerSuffix || !id.endsWith(native.dockerSuffix));
+      const staleFile = /^(subdir:|claude:version:|cache:ccache:)/.test(id);
+      failures.push({
+        id,
+        error: staleDocker
+          ? dockerContextChanged
+          : staleFile
+            ? cacheDirectoryChanged
+            : "Unknown, active or protected item. Scan again.",
+      });
       continue;
     }
     if (beforeChange) yield* beforeChange;

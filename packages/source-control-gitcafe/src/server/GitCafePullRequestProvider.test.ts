@@ -796,6 +796,7 @@ describe("GitCafePullRequestProvider", () => {
       const provider = yield* GitCafePullRequestProvider.make;
       const detail = yield* provider.getChangeRequest(target);
       assert.deepInclude(detail, {
+        headRepositoryNameWithOwner: "owner/repo",
         additions: 6,
         deletions: 3,
         changedFiles: 3,
