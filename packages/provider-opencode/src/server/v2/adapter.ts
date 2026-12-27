@@ -303,6 +303,8 @@ interface ThreadState {
   publishedBackgroundWork?: boolean;
   sessionScopedBackground?: boolean;
   readonly scriptJobs: Set<string>;
+  /** Background commands that died with the server, kept until reconcile tells the agent. */
+  lostCommands?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   /** Present until a resume inventory succeeds. Reports received meanwhile outrank a stale list. */
   pendingScriptDiscovery?: Set<string>;
   readonly imageJobs: Map<
@@ -2470,7 +2472,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
-      function* (state: ThreadState) {
+      function* (state: ThreadState, serverExited: boolean) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
@@ -2553,6 +2555,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
             );
             if (info === undefined) {
+              if (serverExited) {
+                const root = rootOf(shell.state);
+                root.lostCommands = [
+                  ...(root.lostCommands ?? []),
+                  ...(root.providerThread.pendingBackgroundTasks ?? []).filter(
+                    (task) => task.taskId === id,
+                  ),
+                ];
+              }
               shellInfo.delete(id);
               shell.running = false;
               yield* emitShell(id, "interrupted");
@@ -4909,6 +4920,22 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (serverExited: boolean) {
+      const reportLost = Effect.fnUntraced(function* (
+        state: ThreadState,
+        lost: NonNullable<ThreadState["lostCommands"]>,
+      ) {
+        // A server that only dropped its stream still reports a finished subagent to the agent.
+        const tasks = [...(serverExited ? lost : []), ...(state.lostCommands ?? [])];
+        delete state.lostCommands;
+        if (tasks.length === 0) return;
+        yield* emit({
+          type: "background_work.lost",
+          driver,
+          threadId: state.providerThread.appThreadId ?? input.threadId,
+          providerThreadId: state.providerThread.id,
+          tasks,
+        });
+      });
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -4924,7 +4951,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         !marked &&
         strays.size === 0
       ) {
-        return;
+        return yield* lock.withPermit(
+          Effect.forEach(threads.values(), (state) => reportLost(state, []), { discard: true }),
+        );
       }
       const active = { ...(yield* client.session.active()) };
       for (const sessionId of busy) if (!(sessionId in active)) busy.delete(sessionId);
@@ -4962,22 +4991,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         for (const session of sessions.toReversed()) yield* syncRoster(session);
         return roster.filter((task) => lost.has(task.taskId));
-      });
-      const reportLost = Effect.fnUntraced(function* (
-        state: ThreadState,
-        tasks: ReadonlyArray<
-          import("@t3tools/contracts/orchestrationV2").OrchestrationV2PendingBackgroundTask
-        >,
-      ) {
-        // A server that only dropped its stream still reports a finished subagent to the agent.
-        if (!serverExited || tasks.length === 0) return;
-        yield* emit({
-          type: "background_work.lost",
-          driver,
-          threadId: state.providerThread.appThreadId ?? input.threadId,
-          providerThreadId: state.providerThread.id,
-          tasks,
-        });
       });
       for (const [sessionId, state] of running) {
         const turn = state.active;
@@ -5028,7 +5041,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const state of threads.values()) yield* recoverJobs(state);
       yield* lock.withPermit(
         Effect.gen(function* () {
-          for (const state of background) yield* reportLost(state, yield* settleLost(state));
+          for (const state of threads.values()) {
+            yield* reportLost(state, background.includes(state) ? yield* settleLost(state) : []);
+          }
           // Stopped off the lock this reconcile holds; one still running waits for a Stop.
           for (const thread of new Set([...strays.values()].map(rootOf))) {
             yield* Effect.forkIn(stopStrays(thread), sessionScope);
@@ -5123,7 +5138,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
       }
       for (const state of threads.values()) {
-        yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+        yield* recoverShells(state, serverExited).pipe(Effect.ignore({ log: true }));
       }
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
@@ -6593,7 +6608,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               Effect.ignore({ log: true }),
             );
           }
-          if (!loaded) yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+          if (!loaded) yield* recoverShells(state, false).pipe(Effect.ignore({ log: true }));
           if (!loaded && compareSemverVersions(connection.version, "2.3.1") >= 0) {
             if (!hasBackground(state)) state.sessionScopedBackground = true;
             state.pendingScriptDiscovery = new Set();
