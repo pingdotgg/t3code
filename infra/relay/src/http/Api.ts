@@ -1584,12 +1584,13 @@ const turnOffEnvironmentTunnelRecord = Effect.fn("relay.api.turnOffEnvironmentTu
 
 /** False once that tunnel is off, also when the owner has since given the machine a new one. */
 const isHandoverPending = Effect.fnUntraced(function* (handover: RelayTokens.TunnelHandover) {
+  if (handover.tunnelId === null) return false;
   const links = yield* EnvironmentLinks.EnvironmentLinks;
   const from = yield* links.getWithAllocationForUser({
     userId: handover.userId,
     environmentId: handover.from,
   });
-  return (from?.allocation?.tunnelId ?? null) === handover.tunnelId;
+  return from?.allocation?.tunnelId === handover.tunnelId;
 });
 
 const turnOnEnvironmentTunnelRecord = Effect.fn("relay.api.turnOnEnvironmentTunnelRecord")(

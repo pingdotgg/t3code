@@ -1083,12 +1083,16 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       });
       // A machine that joins without a tunnel waits for the user to give it one. One that had a
       // tunnel and came back to a full account asks again on its next start.
-      const joinedWithout =
-        link.tunnelLimitReached !== undefined &&
-        Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const linkRequested = Option.isSome(yield* secrets.get(CLOUD_CLI_LINK_REQUESTED_SECRET));
+      const joinedWithout = link.tunnelLimitReached !== undefined && linkRequested;
       const linkedMode = joinedWithout ? "direct" : mode;
+      yield* installLink(relayUrl, link, {
+        confirmedOrigin: parsedOrigin.origin,
+        replaceRevokedLink: linkRequested,
+      });
+      // After the install, which forgets what the CLI asked for when it replaces another account's
+      // link.
       yield* setCliDesiredCloudLink(true, linkedMode).pipe(withSecrets);
-      yield* installLink(relayUrl, link, { confirmedOrigin: parsedOrigin.origin });
       yield* secrets.remove(CLOUD_CLI_LINK_REQUESTED_SECRET);
       if (link.tunnelLimitReached !== undefined) {
         yield* Effect.logWarning(
@@ -1349,7 +1353,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Option.getOrNull(Option.map(directAccess, bytesToString)) !== CLOUD_ACCESS_WITHOUT_TUNNEL;
     const turnedOffWhileStopped = mode === "direct" && hadTunnel;
     if (Option.isNone(revoked)) {
-      if (turnedOffWhileStopped) return yield* turnOffStoppedTunnel;
+      // An explicit link command first asks whether there still is a link to turn it off on.
+      if (turnedOffWhileStopped && Option.isNone(linkRequested)) return yield* turnOffStoppedTunnel;
       // Nothing links this one again, so the next address report can find out if it was removed.
       if (Option.isNone(runtimeConfig) && mode !== "managed") {
         return { status: Option.isNone(directAccess) ? "not_linked" : "tunnel_off" } as const;
@@ -1823,9 +1828,13 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       const giveUpTunnel = dropTunnel(connection.environmentCredential).pipe(
         Effect.orElseSucceed(() => true),
         Effect.flatMap((sameLink) =>
-          sameLink ? Effect.ignore(request({ enabled: false }), { log: true }) : Effect.void,
+          sameLink
+            ? request({ enabled: false }).pipe(
+                Effect.ignore({ log: true }),
+                Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
+              )
+            : Effect.void,
         ),
-        Effect.andThen(wantedTunnel ? setDesiredTunnel(true) : Effect.void),
         Effect.ignore({ log: true }),
       );
       const limit = yield* Effect.gen(function* () {

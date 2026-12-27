@@ -605,7 +605,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
       startup: true,
       cloudUserId: "user-456",
     },
-  ])("$name", ({ revoked, startup, cloudUserId, partialDrop }) => {
+    {
+      name: "replaces a revoked link when a link command asked for another account",
+      revoked: true,
+      startup: true,
+      requested: true,
+      cloudUserId: "user-456",
+    },
+  ])("$name", ({ revoked, startup, requested, cloudUserId, partialDrop }) => {
     let awarenessLinkForgets = 0;
     const { values, run } = makeReleaseHarness(
       [
@@ -614,6 +621,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
         ...(revoked ? [[CLOUD_LINK_REVOKED, "true"] as const] : []),
         [CLOUD_CLI_DESIRED_LINK_SECRET, startup ? "publish_only" : "managed"],
+        ...(requested ? [[CLOUD_CLI_LINK_REQUESTED_SECRET, "true"] as const] : []),
       ],
       {
         forgetAwarenessLink: Effect.sync(() => {
@@ -664,7 +672,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
         Effect.flip,
         Effect.option,
       );
-      if (revoked && !startup) {
+      if (revoked && (!startup || requested)) {
         expect(result).toEqual(Option.none());
         expect(yield* link.linkState()).toMatchObject({
           linked: true,
@@ -674,7 +682,9 @@ describe("releaseManagedTunnelOnShutdown", () => {
         expect(new TextDecoder().decode(values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET))).toBe(
           "fresh-credential",
         );
-        expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(cloudUserId === "user-123");
+        expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(
+          requested === true || cloudUserId === "user-123",
+        );
         expect(awarenessLinkForgets).toBe(1);
       } else {
         expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
@@ -1141,6 +1151,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
     {
       name: "is linked by a new link command after a crash",
       mode: "managed",
+      requested: true,
+      crashed: true,
+      answer: null,
+      status: "not_linked",
+    },
+    {
+      name: "is linked by a new link command without a tunnel after a crash",
+      mode: "direct",
       requested: true,
       crashed: true,
       answer: null,
