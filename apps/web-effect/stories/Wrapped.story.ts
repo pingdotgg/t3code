@@ -42,6 +42,7 @@ import {
   WRAPPED_AWAY_HISTORY,
   WRAPPED_AWAY_THREADS,
   WRAPPED_HISTORY,
+  WRAPPED_POINTED_HISTORY,
   WRAPPED_SPEND_HISTORY,
   WRAPPED_USAGE_SCANNING,
   WRAPPED_USAGE_SUMMARY,
@@ -270,7 +271,12 @@ const queryCache = (records: Map<string, string>) =>
   });
 
 const decodeSavedYear = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ fromThreads: Schema.optional(Schema.Number) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      fromThreads: Schema.optional(Schema.Number),
+      namesRetired: Schema.optional(Schema.Number),
+    }),
+  ),
 );
 
 /** apps/web's key for a machine's year: its wrapped-history query's label and empty input. */
@@ -333,6 +339,66 @@ it.effect("a server from before Wrapped tells its year from its threads, and it 
             },
           },
         }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "a year read from threads before retired providers' models had a name is read again, as apps/web",
+  () => {
+    const records = new Map([
+      [`local ${SAVED_YEAR_KEY}`, JSON.stringify({ ...WRAPPED_HISTORY, fromThreads: 1 })],
+    ]);
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+      yield* play.click(button("Start"));
+      // The threads' 24 prompts, not the 28 saved.
+      yield* play.expect(heading(/^24 prompts since /)).toExist();
+      const stored = yield* decodeSavedYear(records.get(`local ${SAVED_YEAR_KEY}`));
+      assert.strictEqual(stored.namesRetired, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: "outdated" },
+              shell: { threads: [OLD_SERVER_THREAD] },
+              threads: {
+                timelines: {
+                  [OLD_SERVER_THREAD.id]: {
+                    projection: { runs: OLD_SERVER_RUNS, messages: OLD_SERVER_MESSAGES },
+                  },
+                },
+              },
+            },
+          }).pipe(Layer.provide(queryCache(records))),
+          queryCache(records),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("a saved year still counts when reading it again fails, as apps/web", () => {
+  // Saved before retired providers' models had a name, so it is read again.
+  const records = new Map([[`local ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_HISTORY)]]);
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({ url: "/wrapped", primary: { wrapped: { history: "failing" } } }).pipe(
+          Layer.provide(queryCache(records)),
+        ),
         queryCache(records),
         TestGlobalEvents.layer,
       ),
@@ -740,6 +806,83 @@ it.effect("a pointer on a thread in the workday clock shows its hours and title,
       ),
     ),
   ),
+);
+
+const mouse = {
+  button: 0,
+  x: 400,
+  y: 400,
+  shift: false,
+  ctrl: false,
+  alt: false,
+  meta: false,
+  pointerId: 1,
+  pointerType: "mouse",
+};
+
+/** Plays the pointed year up to `slide`. */
+const toPointedSlide = Effect.fn("toPointedSlide")(function* (
+  slide: "launches" | "handoffs" | "agents",
+) {
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+  yield* play.click(button("Start"));
+  yield* play.expect(button("Pause")).toExist();
+  const report = buildWrappedReport(
+    [WRAPPED_POINTED_HISTORY],
+    new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+  );
+  for (let index = 0; index < slidesOf(report).indexOf(slide); index += 1) {
+    yield* play.press("ArrowRight");
+  }
+  yield* play.expect(Locator.attr("data-wrapped-art", slide)).toExist();
+  return play;
+});
+
+const pointedApp = wrappedApp("/wrapped", { history: WRAPPED_POINTED_HISTORY });
+const row = (index: number) => Locator.attr("data-wrapped-row", String(index));
+
+it.effect("a pointer on a launch shows when the model was first tried, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* toPointedSlide("launches");
+    const tried = new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(Date.parse("2026-09-22T16:30:00.000Z"));
+    yield* play.expect(Locator.inside(row(0), Locator.text("under an hour"))).toExist();
+    yield* play.fire(row(0), "pointerenter", mouse);
+    yield* play.expect(Locator.inside(row(0), Locator.text(tried, { exact: true }))).toExist();
+    yield* play.expect(Locator.inside(row(0), Locator.text("under an hour"))).toBeAbsent();
+    yield* play.fire(Locator.attr("data-wrapped-art", "launches"), "pointerleave", mouse);
+    yield* play.expect(Locator.inside(row(0), Locator.text("under an hour"))).toExist();
+  }).pipe(Effect.provide(pointedApp)),
+);
+
+it.effect("a pointer on a handoff band says who gave whom how many tasks, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* toPointedSlide("handoffs");
+    const band = Locator.attr("data-thread", "Opus 5.5>Fable 5.2");
+    const said = Locator.text("Opus 5.5 gave Fable 5.2 10 tasks.", { exact: true });
+    yield* play.expect(said).toBeAbsent();
+    yield* play.fire(band, "pointerenter", mouse);
+    yield* play.expect(said).toExist();
+    yield* play.fire(band, "pointerleave", mouse);
+    yield* play.expect(said).toBeAbsent();
+  }).pipe(Effect.provide(pointedApp)),
+);
+
+it.effect("a pointer on an agent's run shows its start, end and minutes, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* toPointedSlide("agents");
+    const pointed = Locator.attr("data-wrapped-pointed");
+    yield* play.expect(pointed).toBeAbsent();
+    // The runs are in the order they started; the third ran from 10:10 to 10:30.
+    yield* play.fire(row(2), "pointerenter", mouse);
+    yield* play.expect(pointed).toHaveText(/ to .+, 20 min$/);
+    yield* play.fire(Locator.attr("data-wrapped-art", "agents"), "pointerleave", mouse);
+    yield* play.expect(pointed).toBeAbsent();
+  }).pipe(Effect.provide(pointedApp)),
 );
 
 it.effect("a failed usage access save says so, as apps/web, and asks again", () =>

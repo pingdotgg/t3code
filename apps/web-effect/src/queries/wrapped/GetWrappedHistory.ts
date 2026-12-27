@@ -78,6 +78,24 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
               Effect.timeoutOrElse({ duration: "2 minutes", orElse: () => Effect.fail(failed) }),
             );
 
+      /**
+       * A year read from threads before stays until the server can send its own, unless it was
+       * saved before retired providers' models had a name.
+       */
+      const yearFromThreads = (
+        environmentId: EnvironmentId,
+        previous: Option.Option<WrappedHistory>,
+      ) => {
+        if (Option.isNone(previous)) return fromThreads(environmentId);
+        const old = previous.value;
+        if (old.fromThreads !== 1 || old.namesRetired === 1) return Effect.succeed(old);
+        // Threads that cannot be read now may have been when this year was saved.
+        return fromThreads(environmentId).pipe(
+          Effect.map((history) => (history.namesRetired === 1 ? history : old)),
+          Effect.orElseSucceed(() => old),
+        );
+      };
+
       /** The machine's year; null from a server from before `server.getWrappedHistory`. */
       const read = (environmentId: EnvironmentId) =>
         route
@@ -117,10 +135,12 @@ export class GetWrappedHistory extends Query.Service<GetWrappedHistory>()(
           if (Option.isSome(previous) && isFinalWrappedHistory(previous.value)) {
             return previous.value;
           }
-          const history = yield* read(environmentId);
-          // A year read from threads before stays until the server can send its own.
-          if (history === null && Option.isSome(previous)) return previous.value;
-          const year = history ?? (yield* fromThreads(environmentId));
+          // Reading it again can fail, and the saved year is still good then.
+          const history = yield* Option.match(previous, {
+            onNone: () => read(environmentId),
+            onSome: (old) => read(environmentId).pipe(Effect.orElseSucceed(() => old)),
+          });
+          const year = history ?? (yield* yearFromThreads(environmentId, previous));
           yield* persisted(saved.save(environmentId, SAVED_KEY, year));
           return year;
         });
