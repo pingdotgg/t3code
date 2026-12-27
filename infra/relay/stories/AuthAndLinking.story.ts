@@ -309,10 +309,12 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
               .where(eq(RelaySchema.relayEnvironmentCredentials.environmentId, box.id)),
           ),
         ),
+        // Using the shared entry does not extend it.
+        Story.advance("20 seconds"),
         authIs(true),
 
-        // After 31s, re-queries DB and caches the rejection for minutes.
-        Story.advance("31 seconds"),
+        // At 30s, re-queries DB and caches the rejection for minutes.
+        Story.advance("10 seconds"),
         authIs(false),
 
         Story.do("restore credential in DB", ({ ctx }) =>

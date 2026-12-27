@@ -54,9 +54,9 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
    proposing messages, or surviving a closed or replaced share.
 5. **Revocation that doesn't take effect.** A revoked session, device key,
    pairing link, or peer link that still works. Documented exceptions: signed
-   asset URLs last until they expire, and a relay Worker isolate that already
-   accepted a host's environment credential keeps accepting it for up to 30
-   seconds after the credential or link is revoked.
+   asset URLs last until they expire, and the relay keeps accepting a host's
+   environment credential for up to 30 seconds after the credential or link is
+   revoked, because its Worker isolates share recent acceptances.
 6. **Credential exposure.** Tokens or secrets reaching logs, traces, telemetry,
    the relay, socket URLs (outside short-lived tickets), the access read model,
    or error messages. A token sent to an address that has not answered as the

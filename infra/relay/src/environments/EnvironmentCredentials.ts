@@ -14,6 +14,7 @@ import { QueryBuilder } from "drizzle-orm/pg-core";
 import * as RelayDb from "../db.ts";
 import { PLAN_SEPARATELY } from "../persistence/planSeparately.ts";
 import { relayEnvironmentCredentials, relayEnvironmentLinks } from "../persistence/schema.ts";
+import * as SharedCache from "../SharedCache.ts";
 
 export class EnvironmentCredentialCreatePersistenceError extends Schema.TaggedError<EnvironmentCredentialCreatePersistenceError>()(
   "EnvironmentCredentialCreatePersistenceError",
@@ -127,23 +128,29 @@ function makeIsolateCache<A>(ttlMs: number, limit: number) {
 // the old one. Revoked hosts retry every thread every minute, so remembering the rejection keeps
 // that traffic off Postgres.
 const isolateRejectedCredentials = makeIsolateCache<true>(10 * 60_000, 10_000);
-// Every host request authenticates; a short positive cache means a revoked credential keeps working
-// in an isolate for at most this long after revocation.
-const ACCEPTED_CREDENTIAL_TTL_MS = 30_000;
-const isolateAcceptedCredentials = makeIsolateCache<EnvironmentCredentialPrincipal>(
-  ACCEPTED_CREDENTIAL_TTL_MS,
-  10_000,
+// Every host request authenticates, so isolates share accepted credentials. A revoked one keeps
+// working for at most this long: the entry carries its own deadline and is never extended.
+const ACCEPTED_CREDENTIAL_TTL_SECONDS = 30;
+const AcceptedCredential = Schema.fromJsonString(
+  Schema.Struct({
+    credentialId: Schema.String,
+    environmentId: Schema.String,
+    environmentPublicKey: Schema.String,
+    expiresAtMs: Schema.Number,
+  }),
 );
+const decodeAcceptedCredential = Schema.decodeUnknownOption(AcceptedCredential);
+const encodeAcceptedCredential = Schema.encodeSync(AcceptedCredential);
 
 export function __resetCredentialCachesForTest(): void {
   isolateRejectedCredentials.clear();
-  isolateAcceptedCredentials.clear();
 }
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const sharedCache = yield* SharedCache.SharedCache;
   const hashToken = (token: string) =>
     digest
       .digest(Digest.sha256, new TextEncoder().encode(token))
@@ -251,13 +258,15 @@ const make = Effect.gen(function* () {
         yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
         return Option.none();
       }
-      const accepted = isolateAcceptedCredentials.get(credentialHash, nowMs);
-      if (accepted !== undefined) {
+      const sharedKey = `environment-credential:${credentialHash}`;
+      const accepted = decodeAcceptedCredential(yield* sharedCache.get(sharedKey));
+      if (Option.isSome(accepted) && accepted.value.expiresAtMs > nowMs) {
+        const { expiresAtMs: _, ...principal } = accepted.value;
         yield* Effect.annotateCurrentSpan({
           "relay.auth.accepted_credential_cached": true,
-          "relay.environment_id": accepted.environmentId,
+          "relay.environment_id": principal.environmentId,
         });
-        return Option.some(accepted);
+        return Option.some(principal);
       }
       const rows = yield* db
         .select({
@@ -312,7 +321,14 @@ const make = Effect.gen(function* () {
         environmentId: row.environmentId,
         environmentPublicKey: row.environmentPublicKey,
       };
-      isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
+      yield* sharedCache.put(
+        sharedKey,
+        encodeAcceptedCredential({
+          ...principal,
+          expiresAtMs: nowMs + ACCEPTED_CREDENTIAL_TTL_SECONDS * 1_000,
+        }),
+        ACCEPTED_CREDENTIAL_TTL_SECONDS,
+      );
       return Option.some(principal);
     }),
 
