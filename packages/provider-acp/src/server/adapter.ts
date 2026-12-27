@@ -11364,6 +11364,45 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
         });
 
+        const failPrompt = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          failure: OrchestrationV2ProviderFailure,
+          hiddenFailure?: AcpPromptOutcomeFailure,
+        ) {
+          // The agent still takes prompts after these errors, and a restart ends its commands.
+          const keepsRunningCommands =
+            hiddenFailure?.threadDisposition === "reusable" &&
+            (context.tools.values().some(isDetachableOpenPromptCommand) ||
+              (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
+                commandsOnly: true,
+              })));
+          // A blank reply left the session intact, and a restart ends its dev servers.
+          if (
+            hiddenFailure !== undefined &&
+            hiddenFailure.blankReply !== true &&
+            !keepsRunningCommands
+          ) {
+            yield* requireRuntimeRestart;
+          }
+          if (keepsRunningCommands) {
+            // The run decides whether to keep reading as soon as it sees the failure.
+            yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
+            yield* detachUnawaitedTools(context);
+          }
+          yield* terminalizeOpenForegroundTools(context, "failed", {
+            keepsRunningCommands,
+          });
+          // Unlike an RPC failure, the agent survives an idle error, so its
+          // background tools and subagents keep reporting to this run.
+          yield* finalizeTurn(context, "failed", failure, {
+            childTurnsContinue: hasSurvivingBackgroundWork(context),
+            keepsBackgroundWork: keepsRunningCommands,
+            ...(hiddenFailure === undefined
+              ? {}
+              : { threadDisposition: hiddenFailure.threadDisposition }),
+          });
+        });
+
         scheduleDeferredFinalize = Effect.fn("scheduleDeferredFinalize")(function* (context) {
           if (!defersFinalizeForBackgroundWork) return;
           if (!context.promptSettled || context.finalized || context.interrupted) return;
@@ -11373,12 +11412,48 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const replyOpen = context.replyOpen;
           const debounce = replyOpen ? ACP_OPEN_REPLY_QUIET_LIMIT : ACP_DEFERRED_FINALIZE_DEBOUNCE;
           yield* Effect.gen(function* () {
-            yield* Effect.sleep(debounce);
             const stillCurrent = () =>
               !context.finalized &&
               !context.interrupted &&
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
+            // A wake has no prompt response. agy can record a quota failure without closing
+            // the reply with usage_update, and a reply that ended early can still carry the
+            // error. Silence alone still gets the full quiet limit.
+            const check =
+              context.promptSentAt === null ? context.inactivityOutcomeCheck : undefined;
+            if (check && unsettledReplyVerifyGraceMillis !== undefined) {
+              const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(debounce);
+              yield* Effect.sleep(
+                Duration.millis(
+                  replyOpen ? unsettledReplyVerifyGraceMillis : Duration.toMillis(debounce),
+                ),
+              );
+              if (!stillCurrent()) return;
+              const outcome = yield* check({ stopReason: "end_turn" }, { retired: true }).pipe(
+                Effect.timeout(PROMPT_OUTCOME_CHECK_TIMEOUT),
+                Effect.catchCause(() => Effect.undefined),
+              );
+              if (outcome && outcome !== "completed" && outcome.failure.class === "usage_limit") {
+                yield* runtimeCallbackPermit.withPermit(
+                  Effect.gen(function* () {
+                    if (!stillCurrent() || !context.promptSettled) return;
+                    if (
+                      openAgentRequests.size > 0 ||
+                      (yield* Ref.get(pendingRuntimeRequests)).size > 0
+                    )
+                      return;
+                    yield* failPrompt(context, outcome.failure, outcome);
+                  }),
+                );
+              }
+              if (!stillCurrent()) return;
+              yield* Effect.sleep(
+                Duration.millis(Math.max(0, deadline - (yield* Clock.currentTimeMillis))),
+              );
+            } else {
+              yield* Effect.sleep(debounce);
+            }
             if (!stillCurrent()) return;
             const pendingReply =
               !replyOpen && flavor.hasPendingReply !== undefined
@@ -12378,21 +12453,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     return;
                   }
-                  // The agent still takes prompts after these errors, and a restart ends its commands.
-                  const keepsRunningCommands =
-                    hiddenFailure?.threadDisposition === "reusable" &&
-                    (context.tools.values().some(isDetachableOpenPromptCommand) ||
-                      (yield* hasRunningDetachedOutlivingCommands(context.nativeThreadId, {
-                        commandsOnly: true,
-                      })));
-                  // A blank reply left the session intact, and a restart ends its dev servers.
-                  if (
-                    hiddenFailure !== undefined &&
-                    hiddenFailure.blankReply !== true &&
-                    !keepsRunningCommands
-                  ) {
-                    yield* requireRuntimeRestart;
-                  }
                   const failure =
                     hiddenFailure?.failure ??
                     (context.interrupted
@@ -12411,23 +12471,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                   }
                   if (failure !== undefined) {
-                    if (keepsRunningCommands) {
-                      // The run decides whether to keep reading as soon as it sees the failure.
-                      yield* keepAwaitingTools(context, isDetachableOpenPromptCommand);
-                      yield* detachUnawaitedTools(context);
-                    }
-                    yield* terminalizeOpenForegroundTools(context, "failed", {
-                      keepsRunningCommands,
-                    });
-                    // Unlike an RPC failure, the agent survives an idle error, so its
-                    // background tools and subagents keep reporting to this run.
-                    yield* finalizeTurn(context, "failed", failure, {
-                      childTurnsContinue: hasSurvivingBackgroundWork(context),
-                      keepsBackgroundWork: keepsRunningCommands,
-                      ...(hiddenFailure === undefined
-                        ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
-                    });
+                    yield* failPrompt(context, failure, hiddenFailure);
                     return;
                   }
                   yield* reconcileOutlivingSubagents(context);
@@ -13004,6 +13048,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }),
                 );
                 return;
+              }
+              if (flavor.watchPromptOutcome && unsettledReplyVerifyGraceMillis !== undefined) {
+                context.inactivityOutcomeCheck =
+                  yield* flavor.watchPromptOutcome(requestedSessionId);
               }
               const drainedWakeCount = yield* takeWakeBuffer.pipe(
                 Effect.tap((drained) =>
