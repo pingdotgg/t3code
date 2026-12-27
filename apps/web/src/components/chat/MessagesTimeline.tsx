@@ -1054,7 +1054,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const anchoredEndSpaceConfig = resolveChatListAnchoredEndSpace(
     rows,
-    anchorMessageId,
+    // An unloaded earlier page can hold a user message, so the first loaded one may not be the thread's first.
+    historyControls?.hasMoreHistory ? null : anchorMessageId,
     (row) => (row.kind === "message" && row.message.role === "user" ? row.message.id : null),
     { anchorOffset: CHAT_TIMELINE_ANCHOR_OFFSET },
   );
