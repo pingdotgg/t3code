@@ -107,7 +107,8 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
     const held = accessOf(registry.get(viewerAccessAtom(environmentId)(viewer)));
     registry.set(refusedAtom(environmentId)(viewer), held);
     // Another viewer may already have renewed it.
-    if (accessOf(registry.get(accessAtom(environmentId))) !== held) return;
+    const shared = accessOf(registry.get(accessAtom(environmentId)));
+    if (shared !== null && shared !== held) return;
     if (delayMs <= 0) {
       registry.refresh(accessAtom(environmentId));
       return;

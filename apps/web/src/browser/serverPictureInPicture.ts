@@ -99,11 +99,19 @@ export async function openServerPictureInPicture(input: {
   const onLeave = () => {
     if (active === current) closeServerPictureInPicture();
   };
+  const retry = () => {
+    if (stopped) return;
+    if (refusals >= 5) {
+      onLeave();
+      return;
+    }
+    retryTimer = setTimeout(() => void connect(), 1_000 * 2 ** refusals++);
+  };
   const connect = async () => {
     const access = await readFreshPreviewAccess(input.environmentId).catch(() => null);
     if (stopped) return;
     if (!access) {
-      closeServerPictureInPicture();
+      retry();
       return;
     }
     client = createPreviewStreamClient(
@@ -122,14 +130,7 @@ export async function openServerPictureInPicture(input: {
         },
         onViewport: () => undefined,
         onConnectedChange: () => undefined,
-        onUnauthorized: () => {
-          if (stopped) return;
-          if (refusals >= 5) {
-            onLeave();
-            return;
-          }
-          retryTimer = setTimeout(() => void connect(), 1_000 * 2 ** refusals++);
-        },
+        onUnauthorized: retry,
         onGone: onLeave,
         onHostSetup: onLeave,
         onUnavailable: onLeave,
