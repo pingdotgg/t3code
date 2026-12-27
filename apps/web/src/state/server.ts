@@ -238,9 +238,9 @@ export const themeServerSettingsAtom = Atom.make(
   (get): ServerSettings => get(themeServerConfigAtom)?.settings ?? DEFAULT_SERVER_SETTINGS,
 ).pipe(Atom.withLabel("web-theme-server-settings"));
 
-function sameProviderMaps(
-  left: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
-  right: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>,
+function sameProviderMaps<T>(
+  left: ReadonlyMap<EnvironmentId, T>,
+  right: ReadonlyMap<EnvironmentId, T>,
 ): boolean {
   if (left.size !== right.size) return false;
   for (const [environmentId, providers] of left) {
@@ -313,7 +313,8 @@ export const uncheckedProvidersByEnvironmentAtom = Atom.make((get) => {
     const names = get(environmentUncheckedProvidersAtom(environmentId));
     if (names !== "") next.set(environmentId, names);
   }
-  return next;
+  const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, string>>());
+  return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-unchecked-providers-by-environment"));
 
 export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {

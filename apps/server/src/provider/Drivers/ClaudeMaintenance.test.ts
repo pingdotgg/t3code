@@ -219,15 +219,16 @@ it.layer(NodeServices.layer)("ClaudeMaintenance", (it) => {
     }),
   );
 
-  it.effect("retries a stalled feed once, then says the check failed", () =>
+  it.effect.each([
+    ["stalled", () => new ReadableStream()],
+    ["dropped", () => new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })],
+  ] as const)("retries a %s feed once, then says the check failed", ([, body]) =>
     Effect.gen(function* () {
       const f = yield* fixture();
       let requests = 0;
       const client = HttpClient.make((request) => {
         requests++;
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(request, new Response(new ReadableStream())),
-        );
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body())));
       });
       const resolve = yield* f.makeResolution.pipe(
         Effect.provideService(HttpClient.HttpClient, client),

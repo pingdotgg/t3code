@@ -288,19 +288,19 @@ export function uncheckedProvidersNote(
   return resolve(msg`Could not check for provider updates: ${{ machines: list }}`);
 }
 
-/** What "Update all" says on a page: what it updates, then the machines it could not check. */
+/** What "Update all" says on a page: what it updates, if anything, then what it could not check. */
 export function providerUpdateFooter(
-  summary: string,
+  summary: string | null,
   environments: ReadonlyArray<ProvidersEnvironment>,
   resolve: M = mSource,
-): string {
+): string | null {
   const note = uncheckedProvidersNote(
     environments.flatMap(({ label, online, canManage, providers }) =>
       online && canManage ? [{ label, names: uncheckedProviderNames(providers) }] : [],
     ),
     resolve,
   );
-  return note === null ? summary : `${summary}\n${note}`;
+  return [summary, note].filter((line) => line !== null).join("\n") || null;
 }
 
 /** Updates every machine's providers at once. */

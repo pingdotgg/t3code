@@ -1,3 +1,4 @@
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { useAtomValue } from "@effect/atom-react";
 import {
   canRemoveRoute,
@@ -486,6 +487,12 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                   update === undefined || update.status === "idle"
                     ? undefined
                     : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
+                  providerUpdateCheckFailed(
+                    provider.versionAdvisory,
+                    provider.compatibilityAdvisory,
+                  )
+                    ? m(msg("Could not check for updates"))
+                    : undefined,
                   provider.compatibilityAdvisory?.message,
                   provider.unavailableReason ?? provider.message,
                   provider.versionAdvisory?.status === "behind_latest" &&

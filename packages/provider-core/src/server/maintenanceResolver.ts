@@ -1213,37 +1213,37 @@ export const resolveHomebrewProviderMaintenance = Effect.fn("resolveHomebrewProv
         updateCommand: ["brew", ...args].join(" "),
         // Brew's release can lag npm; only its own channel can say what upgrade installs.
         latestVersion: null,
-        ...(isUnversionedCask
-          ? {}
-          : {
-              lookupLatestVersion: runProbe(
-                brewPath,
-                ["info", "--json=v2", homebrew.name],
-                context.env,
-              ).pipe(
-                Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
-                Effect.provideContext(services),
-              ),
-            }),
       }),
-      // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
-      // does first. Every keg of this brew shares the one update lock, hence the one key.
-      refreshLatestVersionSource: {
-        key: ["homebrew-update", brewPath].join("\0"),
-        lockKey: HOMEBREW_UPDATE_LOCK_KEY,
-        run: Effect.gen(function* () {
-          // Brew reports the opt-out itself, since brew.env can set it too.
-          const config = yield* runProbe(brewPath, ["config"], context.env);
-          if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
-          yield* runProbe(
-            brewPath,
-            ["update", "--auto-update"],
-            context.env,
-            [0],
-            HOMEBREW_UPDATE_TIMEOUT_MS,
-          );
-        }).pipe(Effect.provideContext(services)),
-      },
+      ...(isUnversionedCask
+        ? {}
+        : {
+            lookupLatestVersion: runProbe(
+              brewPath,
+              ["info", "--json=v2", homebrew.name],
+              context.env,
+            ).pipe(
+              Effect.map((info) => (info ? parseHomebrewLatestVersion(info, homebrew) : null)),
+              Effect.provideContext(services),
+            ),
+            // `brew info` reads local metadata that only `brew update` refreshes, as `brew upgrade`
+            // does first. Every keg of this brew shares the one update lock, hence the one key.
+            refreshLatestVersionSource: {
+              key: ["homebrew-update", brewPath].join("\0"),
+              lockKey: HOMEBREW_UPDATE_LOCK_KEY,
+              run: Effect.gen(function* () {
+                // Brew reports the opt-out itself, since brew.env can set it too.
+                const config = yield* runProbe(brewPath, ["config"], context.env);
+                if (config === null || config.includes("HOMEBREW_NO_AUTO_UPDATE: set")) return;
+                yield* runProbe(
+                  brewPath,
+                  ["update", "--auto-update"],
+                  context.env,
+                  [0],
+                  HOMEBREW_UPDATE_TIMEOUT_MS,
+                );
+              }).pipe(Effect.provideContext(services)),
+            },
+          }),
     };
   },
 );
@@ -1695,6 +1695,10 @@ export function latestProviderVersionCacheKeys(
   );
 }
 
+/** The package whose npm registry entry answers when this install's own installer cannot. */
+const npmFallbackPackage = (capabilities: ProviderMaintenanceCapabilities) =>
+  capabilities.latestVersion === undefined ? capabilities.packageName : null;
+
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
 ) {
@@ -1707,20 +1711,11 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
     );
     if (installable !== null) return installable;
   }
-  if (maintenanceCapabilities.latestVersion !== undefined) {
-    return maintenanceCapabilities.latestVersion;
-  }
-  const packageName = maintenanceCapabilities.packageName;
-  if (!packageName) {
-    return null;
-  }
-
-  return yield* latestVersions.cached(packageName, fetchNpmLatestVersion(packageName));
+  const npmPackage = npmFallbackPackage(maintenanceCapabilities);
+  return npmPackage
+    ? yield* latestVersions.cached(npmPackage, fetchNpmLatestVersion(npmPackage))
+    : (maintenanceCapabilities.latestVersion ?? null);
 });
-
-/** Whether npm's registry answers for this install when its installer cannot. */
-const canFallBackToNpm = (capabilities: ProviderMaintenanceCapabilities) =>
-  capabilities.latestVersion === undefined && capabilities.packageName !== null;
 
 const lastKnownProviderVersion = Effect.fn("lastKnownProviderVersion")(function* (
   capabilities: ProviderMaintenanceCapabilities,
@@ -1730,9 +1725,8 @@ const lastKnownProviderVersion = Effect.fn("lastKnownProviderVersion")(function*
   const installerKey = installerLatestVersionKey(capabilities);
   const installable = installerKey ? yield* latestVersions.lastKnown(installerKey) : null;
   if (installable !== null) return installable;
-  return capabilities.packageName !== null && canFallBackToNpm(capabilities)
-    ? yield* latestVersions.lastKnown(capabilities.packageName)
-    : null;
+  const npmPackage = npmFallbackPackage(capabilities);
+  return npmPackage ? yield* latestVersions.lastKnown(npmPackage) : null;
 });
 
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
@@ -1783,7 +1777,9 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
       ? yield* lastKnownProviderVersion(capabilities)
       : liveVersion;
   // An install T3 Code has no source to ask about was never checked, which is not a failure.
-  const canCheck = capabilities.lookupLatestVersion !== undefined || canFallBackToNpm(capabilities);
+  const canCheck = Boolean(
+    installerLatestVersionKey(capabilities) || npmFallbackPackage(capabilities),
+  );
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({

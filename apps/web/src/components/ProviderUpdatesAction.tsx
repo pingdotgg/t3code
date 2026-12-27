@@ -22,6 +22,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import {
   getProviderUpdateRunToastView,
   type ProviderUpdateRun,
+  uncheckedProviderNames,
   uncheckedProvidersNote,
   updateProvidersOn,
 } from "@t3tools/client-runtime/provider-update-all";
@@ -48,6 +49,7 @@ export function useCheckProviderUpdates() {
   const setCheckFailed = useAtomSet(providerUpdateCheckFailedAtom);
 
   const check = async (quiet: boolean) => {
+    const unchecked: string[] = [];
     const failures = await Promise.all(
       environments
         .filter(
@@ -57,7 +59,11 @@ export function useCheckProviderUpdates() {
         )
         .map(async ({ environmentId, label }) => {
           const result = await refreshProviders({ environmentId, input: { refreshModels: true } });
-          if (result._tag !== "Failure") return [];
+          if (result._tag !== "Failure") {
+            const names = uncheckedProviderNames(result.value.providers);
+            if (names !== "") unchecked.push(`${label}: ${names}`);
+            return [];
+          }
           if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
           return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];
@@ -67,6 +73,8 @@ export function useCheckProviderUpdates() {
     if (lines.length > 0 || (failures.length > 0 && !failures.includes(null))) {
       setCheckFailed(lines.length > 0);
     }
+    // The server answered for these, so they do not count as a failed refresh above.
+    lines.push(...unchecked);
     if (quiet || lines.length === 0) return;
     toastManager.add(
       stackedThreadToast({

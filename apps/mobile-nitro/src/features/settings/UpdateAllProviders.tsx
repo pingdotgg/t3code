@@ -14,7 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { ActionRow } from "./controls.tsx";
+import { ActionRow, Note } from "./controls.tsx";
 import { showReason } from "./ProblemRow.tsx";
 
 /** Updates every provider that is behind on the environments the page covers, as web's button does. */
@@ -29,7 +29,6 @@ export function UpdateAllProviders({
   const [updating, setUpdating] = useState<string | null>(null);
   const running = useRef(false);
   const [failure, setFailure] = useState<{ title: string; reason: string } | null>(null);
-  if (machines.length === 0 && updating === null && failure === null) return null;
   const updateAll = async () => {
     if (running.current) return;
     running.current = true;
@@ -45,6 +44,10 @@ export function UpdateAllProviders({
   };
   const canUpdate = machines.length > 0;
   const summary = updating ?? (canUpdate ? providerUpdateSummary(machines, m) : null);
+  const footer = providerUpdateFooter(summary, environments, m);
+  if (summary === null && failure === null) {
+    return footer === null ? null : <Note>{footer}</Note>;
+  }
   const press = () => {
     if (failure === null) void updateAll();
     else
@@ -55,9 +58,7 @@ export function UpdateAllProviders({
       );
   };
   return (
-    <GroupedSection
-      {...(summary === null ? {} : { footer: providerUpdateFooter(summary, environments, m) })}
-    >
+    <GroupedSection {...(footer === null ? {} : { footer })}>
       <ActionRow
         icon="arrow.up.circle"
         title={m(msg("Update all"))}
