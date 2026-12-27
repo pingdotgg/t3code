@@ -913,6 +913,12 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
+  authentication_failed:
+    "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.",
+  host_key_unverified:
+    "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry.",
+  remote_unreachable:
+    "Git could not access the remote repository. Check the remote URL, network connection and repository permissions on the server, then retry.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
