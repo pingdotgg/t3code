@@ -757,6 +757,7 @@ const make = Effect.gen(function* () {
           host: project.host,
           scope: project.scope,
           key: input.key,
+          brief: true,
         }).pipe(
           Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
           Effect.mapError(toIssueError("detail")),

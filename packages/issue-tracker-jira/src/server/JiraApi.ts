@@ -84,7 +84,6 @@ const Issue = Schema.Struct({
     Schema.Struct({
       histories: Schema.Array(History),
       total: Schema.optional(Schema.Number),
-      maxResults: Schema.optional(Schema.Number),
     }),
   ),
 });
@@ -201,9 +200,8 @@ export class JiraApi extends Context.Service<
     >;
     /** With the description, the transitions the account may make, and the most recent changes. */
     readonly getIssue: (key: string) => Effect.Effect<JiraIssue, IssueTrackerError>;
-    readonly getChangelog: (
-      issue: JiraIssue,
-    ) => Effect.Effect<ReadonlyArray<JiraHistory>, IssueTrackerError>;
+    /** Every change, newest first. Only the issue's own recent ones when the rest cannot be read. */
+    readonly getChangelog: (issue: JiraIssue) => Effect.Effect<ReadonlyArray<JiraHistory>>;
     /** Newest first, `startAt` counting from the newest. */
     readonly getComments: (input: {
       readonly key: string;
@@ -422,40 +420,45 @@ export const make = Effect.gen(function* () {
       },
     });
 
-  // The issue expands only the newest changes. The paged endpoint starts at the oldest,
-  // so read just the missing prefix and keep the issue's newest-first order.
-  const getChangelog = Effect.fn("JiraApi.getChangelog")(function* (issue: JiraIssue) {
-    if (!issue.changelog) return [];
-    const { histories: recent, total, maxResults = PAGE } = issue.changelog;
-    if (total === undefined && (recent.length === 0 || recent.length < Math.min(maxResults, PAGE)))
-      return recent;
-
-    const seen = new Set(recent.map((entry) => entry.id));
+  const olderChanges = Effect.fn("JiraApi.olderChanges")(function* (
+    key: string,
+    recent: ReadonlyArray<JiraHistory>,
+  ) {
+    const known = new Set(recent.map((entry) => entry.id));
     const older: JiraHistory[] = [];
-    const complete = () => [...recent, ...older.toReversed()];
-    while (total === undefined || seen.size < total) {
-      const startAt = older.length;
-      const page = yield* send("getIssue", Schema.Struct({ values: Schema.Array(History) }), {
-        method: "GET",
-        path: `/rest/api/3/issue/${encodeURIComponent(issue.key)}/changelog`,
-        query: {
-          startAt,
-          maxResults: total === undefined ? PAGE : Math.min(PAGE, total - seen.size),
+    while (true) {
+      const { values } = yield* send(
+        "getChangelog",
+        Schema.Struct({ values: Schema.Array(History) }),
+        {
+          method: "GET",
+          path: `/rest/api/3/issue/${encodeURIComponent(key)}/changelog`,
+          query: { startAt: older.length, maxResults: PAGE },
         },
-      });
-      for (const entry of page.values) {
-        // Without a count, stop at the first shared change. The rest of the page may
-        // include edits made after we read the issue.
-        if (total === undefined && entry.id === recent.at(-1)?.id) return complete();
-        if (seen.has(entry.id)) continue;
-        seen.add(entry.id);
-        older.push(entry);
-      }
-      if (older.length === startAt)
-        return yield* fail("getIssue", "failed", "Jira returned an incomplete changelog.");
+      );
+      // Past the first known change come only known ones and edits made since the issue was read.
+      const met = values.findIndex((entry) => known.has(entry.id));
+      older.push(...(met === -1 ? values : values.slice(0, met)));
+      if (met !== -1 || values.length === 0) return older.toReversed();
     }
-    return complete();
   });
+
+  // The issue carries its newest changes and the changelog endpoint pages from the oldest, so
+  // read forward until the two meet. Jira documents `total` as the size of the page, so a full
+  // page may have more behind it whatever `total` says.
+  const getChangelog: JiraApi["Service"]["getChangelog"] = (issue) => {
+    const recent = issue.changelog?.histories ?? [];
+    if (recent.length < PAGE && (issue.changelog?.total ?? 0) <= recent.length) {
+      return Effect.succeed(recent);
+    }
+    return olderChanges(issue.key, recent).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.map((older) => [...recent, ...older]),
+      Effect.catch((error) =>
+        Effect.logWarning("could not read older Jira changes", { error }).pipe(Effect.as(recent)),
+      ),
+    );
+  };
 
   const getComments: JiraApi["Service"]["getComments"] = (input) =>
     send("getComments", Schema.Struct({ comments: Schema.Array(Comment), total: Schema.Number }), {

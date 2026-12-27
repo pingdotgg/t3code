@@ -250,20 +250,16 @@ describe("JiraIssueTracker", () => {
             },
           );
         },
-        // The expansion has only the newest change. The changelog pages from the oldest,
-        // and Jira can return fewer entries than requested.
+        // Pages from the oldest change, here one at a time, up to the one the issue carries.
         "GET /rest/api/3/issue/ENG-7/changelog": ({ query }) => {
           const startAt = Number(query.get("startAt"));
           return {
-            startAt,
-            total: 3,
-            maxResults: 1,
-            values: ["In Progress", "Done"]
-              .map((toString, index) => ({
-                id: `older-${index}`,
+            values: ["older-0", "older-1", "h1", "since"]
+              .map((id, index) => ({
+                id,
                 author: JULIUS,
                 created: `2026-07-01T1${index}:00:00.000+0000`,
-                items: [{ field: "status", toString }],
+                items: [{ field: "status", toString: id }],
               }))
               .slice(startAt, startAt + 1),
           };
@@ -334,8 +330,8 @@ describe("JiraIssueTracker", () => {
         ["unassigned", "Julius"],
         ["assigned", "Theo"],
         ["renamed", "Issue ENG-7"],
-        ["state-changed", "Done"],
-        ["state-changed", "In Progress"],
+        ["state-changed", "older-1"],
+        ["state-changed", "older-0"],
       ]);
     }),
   );
