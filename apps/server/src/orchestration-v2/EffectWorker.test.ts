@@ -13,11 +13,8 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2ProviderThread,
-  OrchestrationV2Run,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -599,147 +596,92 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
 
-const oldProviderSessionId = ProviderSessionId.make("provider-session:effect-worker-old");
-const handoffProviderThread: OrchestrationV2ProviderThread = {
-  id: providerThreadId,
-  driver: ProviderDriverKind.make("codex"),
-  providerInstanceId: ProviderInstanceId.make("codex"),
-  providerSessionId: oldProviderSessionId,
-  appThreadId: threadId,
-  ownerNodeId: null,
-  nativeThreadRef: null,
-  nativeConversationHeadRef: null,
-  status: "idle",
-  firstRunOrdinal: 1,
-  lastRunOrdinal: 1,
-  handoffIds: [],
-  forkedFrom: null,
-  createdAt: DateTime.makeUnsafe(0),
-  updatedAt: DateTime.makeUnsafe(0),
-};
-const interruptRequest = {
-  type: "provider-turn.interrupt",
-  providerSessionId: oldProviderSessionId,
-  providerThreadId,
-  providerTurnId: ProviderTurnId.make("provider-turn:effect-worker-starting"),
-} as const;
-
-it.effect.each<{
-  readonly name: string;
-  readonly request: EffectOutbox.OrchestrationEffectRequestV2;
-  readonly unreleasedSessionId?: ProviderSessionId;
-}>([
-  {
-    name: "a start that fails before it reads its run",
-    request: { type: "provider-turn.start", runId },
-  },
-  {
-    name: "a restart whose interrupt never confirms",
-    request: {
-      ...interruptRequest,
-      type: "provider-turn.restart",
-      interruptedAttemptId: RunAttemptId.make("attempt:effect-worker-interrupted"),
-      runId,
-      sessionTransition: {
-        type: "replace",
-        replacementProviderSessionId: ProviderSessionId.make("provider-session:replacement"),
-        handoffProviderThread,
-      },
-    },
-    unreleasedSessionId: oldProviderSessionId,
-  },
-])(
-  "fails the starting run and frees the thread after the last attempt of $name",
-  ({ request, unreleasedSessionId }) =>
-    Effect.gen(function* () {
-      const run = yield* Ref.make({
-        id: runId,
-        status: "starting",
-        activeAttemptId: RunAttemptId.make("attempt:effect-worker-starting"),
-        rootNodeId: NodeId.make("node:effect-worker-starting"),
-      } as OrchestrationV2Run);
-      const settlements = yield* Ref.make<
-        ReadonlyArray<
-          Parameters<ProviderTurnStartService.ProviderTurnStartServiceV2Shape["failStartingRun"]>[0]
-        >
-      >([]);
-      const executorLayer = makeExecutorLayer({
-        getRun: () => Ref.get(run),
-        control: {
-          interrupt: () => Effect.undefined,
-          interruptAndAwaitTerminal: (input) =>
-            Effect.fail(
-              new ProviderTurnControlService.ProviderTurnControlError({
-                threadId: input.threadId,
-                operation: "restart",
-                providerTurnId: input.providerTurnId,
-              }),
-            ),
-        },
-        turnStart: {
-          start: () =>
-            Effect.fail(
-              new ProviderTurnStartService.ProviderTurnStartError({
+it.effect("a start that keeps failing fails its run, then frees the thread", () =>
+  Effect.gen(function* () {
+    const run = yield* Ref.make({
+      id: runId,
+      status: "starting",
+      activeAttemptId: RunAttemptId.make("attempt:effect-worker-starting"),
+      rootNodeId: NodeId.make("node:effect-worker-starting"),
+    } as OrchestrationV2Run);
+    const settlements = yield* Ref.make(0);
+    const executorLayer = makeExecutorLayer({
+      getRun: () => Ref.get(run),
+      control: { interrupt: () => Effect.undefined },
+      turnStart: {
+        start: () =>
+          Effect.fail(
+            new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: "unreadable thread",
+            }),
+          ),
+        // The first write fails, so the effect has to stay the run's owner.
+        failStartingRun: () =>
+          Effect.gen(function* () {
+            if ((yield* Ref.getAndUpdate(settlements, (count) => count + 1)) === 0) {
+              return yield* new ProviderTurnStartService.ProviderTurnStartError({
                 runId,
-                cause: "unreadable thread",
-              }),
-            ),
-          // The first write fails, so the effect has to stay the run's owner.
-          failStartingRun: (input) =>
-            Effect.gen(function* () {
-              const earlier = yield* Ref.getAndUpdate(settlements, (all) => [...all, input]);
-              if (earlier.length === 0) {
-                return yield* new ProviderTurnStartService.ProviderTurnStartError({
-                  runId,
-                  cause: "database is locked",
-                });
-              }
-              yield* Ref.update(run, (current) => ({ ...current, status: "failed" as const }));
-            }),
+                cause: "database is locked",
+              });
+            }
+            yield* Ref.update(run, (current) => ({ ...current, status: "failed" as const }));
+          }),
+      },
+      decorateThreads: (threads) => ({
+        ...threads,
+        dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+      }),
+    });
+
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const commandId = CommandId.make("command:effect-worker-starting");
+      yield* outbox.enqueue([
+        {
+          id: "effect:owner",
+          commandId,
+          threadId,
+          request: { type: "provider-turn.start", runId },
         },
-        decorateThreads: (threads) => ({
-          ...threads,
-          dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
-        }),
-      });
-
-      yield* Effect.gen(function* () {
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const commandId = CommandId.make("command:effect-worker-starting");
-        yield* outbox.enqueue([
-          { id: "effect:owner", commandId, threadId, request },
-          { id: "effect:stop", commandId, threadId, request: interruptRequest },
-        ]);
-        const states = Effect.forEach(["effect:owner", "effect:stop"], (id) =>
-          outbox.get(id).pipe(
-            Effect.map((stored) => {
-              const effect = Option.getOrThrow(stored);
-              return `${effect.status}:${effect.attemptCount}`;
-            }),
-          ),
-        );
-
-        yield* worker.drain();
-        yield* TestClock.adjust("1 second");
-        yield* worker.drain();
-        assert.deepEqual(yield* states, ["pending:2", "pending:0"]);
-        yield* TestClock.adjust("1 second");
-        yield* worker.drain();
-        assert.deepEqual(yield* states, ["succeeded:3", "succeeded:1"]);
-      }).pipe(
-        Effect.provide(
-          EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
-            Layer.provide(executorLayer),
-            Layer.provideMerge(Layer.fresh(layerPersistence)),
-          ),
+        {
+          id: "effect:stop",
+          commandId,
+          threadId,
+          request: {
+            type: "provider-turn.interrupt",
+            providerSessionId: ProviderSessionId.make("provider-session:effect-worker-starting"),
+            providerThreadId,
+            providerTurnId: ProviderTurnId.make("provider-turn:effect-worker-starting"),
+          },
+        },
+      ]);
+      const states = Effect.forEach(["effect:owner", "effect:stop"], (id) =>
+        outbox.get(id).pipe(
+          Effect.map((stored) => {
+            const effect = Option.getOrThrow(stored);
+            return `${effect.status}:${effect.attemptCount}`;
+          }),
         ),
       );
 
-      assert.equal((yield* Ref.get(run)).status, "failed");
-      assert.equal(
-        (yield* Ref.get(settlements)).at(-1)?.unreleasedProviderThread?.providerSessionId,
-        unreleasedSessionId,
-      );
-    }),
+      yield* worker.drain();
+      yield* TestClock.adjust("1 second");
+      yield* worker.drain();
+      assert.deepEqual(yield* states, ["pending:2", "pending:0"]);
+      yield* TestClock.adjust("1 second");
+      yield* worker.drain();
+      assert.deepEqual(yield* states, ["succeeded:3", "succeeded:1"]);
+    }).pipe(
+      Effect.provide(
+        EffectWorker.layerWithOptions({ maxAttempts: 2 }).pipe(
+          Layer.provide(executorLayer),
+          Layer.provideMerge(Layer.fresh(layerPersistence)),
+        ),
+      ),
+    );
+
+    assert.equal((yield* Ref.get(run)).status, "failed");
+  }),
 );

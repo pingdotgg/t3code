@@ -7398,6 +7398,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
+      // Ahead of the detach below, whose plain interrupt the restart already found ignored.
+      yield* interruptFailedRunTurns(command, effects);
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
 
@@ -17706,10 +17708,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   /**
    * A restart that gives up fails its run while the provider may still be running the old turn.
-   * No live run leads Stop to it.
+   * No live run leads Stop, archive or settle to it.
    */
   const interruptFailedRunTurns = Effect.fn("Orchestrator.interruptFailedRunTurns")(function* (
-    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
+    command: Extract<
+      OrchestrationV2ServerCommand,
+      { readonly type: "thread.stop" | "thread.archive" | "thread.settle" }
+    >,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const read = <K extends ProjectionRecordField>(
@@ -17805,6 +17810,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }).length > 0
         ? latestRun
         : undefined);
+    // A run that got past its start already stopped the turns earlier runs left behind.
+    const stopFailedRunTurns =
+      latestRun === undefined ||
+      latestRun.status === "running" ||
+      latestRun.status === "waiting" ||
+      latestRun.status === "completed"
+        ? Effect.void
+        : interruptFailedRunTurns(command, effects);
     if (target !== undefined) {
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
@@ -17830,7 +17843,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(events, (existing) => [...existing, ...written]);
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
-        yield* interruptFailedRunTurns(command, effects);
+        yield* stopFailedRunTurns;
         yield* stopDelegatedTasks;
         return interrupted.value;
       }
@@ -17897,7 +17910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
-    yield* interruptFailedRunTurns(command, effects);
+    yield* stopFailedRunTurns;
     yield* stopDelegatedTasks;
     return undefined;
   });

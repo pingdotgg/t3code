@@ -443,32 +443,39 @@ describe("Regressions: Selection Restart & Workspace Handoff", () => {
     );
   });
 
-  it.effect.each(["same model", "create_with_handoff"] as const)(
-    "[#66223] Stop reaches the turn a restart gave up on (%s)",
-    (mode) => {
-      const story = handoffStory("restart-gave-up-stop");
-      const t1 = Thread.ref("restart-gave-up-stop");
-      return story(
-        Story.runningTurn(t1, "first"),
-        Story.when(
-          Thread.restart(t1, "second", mode === "same model" ? {} : { modelSelection: otherModel }),
-        ),
-        ...unconfirmedRestartInterrupts(t1),
-        Story.runs(t1, ["failed"]),
+  it.effect.each([
+    ["Stop", "same model"],
+    ["Stop", "create_with_handoff"],
+    ["archive", "same model"],
+  ] as const)("[#66223] %s reaches the turn a restart gave up on (%s)", ([action, mode]) => {
+    const story = handoffStory("restart-gave-up-stop");
+    const t1 = Thread.ref("restart-gave-up-stop");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(
+        Thread.restart(t1, "second", mode === "same model" ? {} : { modelSelection: otherModel }),
+      ),
+      ...unconfirmedRestartInterrupts(t1),
+      Story.runs(t1, ["failed"]),
 
-        Story.when(Thread.stop(t1)),
-        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
-        Story.succeed(Provider.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t1)),
-        Story.projection(t1, (p) => {
-          assert.deepEqual(
-            p.providerTurns.map((turn) => turn.status),
-            ["interrupted"],
-          );
-        }),
-      );
-    },
-  );
+      Story.when(action === "Stop" ? Thread.stop(t1) : Thread.archive(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      ...(action === "archive"
+        ? [
+            Story.call(Provider.unloadThread, { threadId: t1 }),
+            Story.succeed(Provider.unloadThread),
+          ]
+        : []),
+      Story.projection(t1, (p) => {
+        assert.deepEqual(
+          p.providerTurns.map((turn) => turn.status),
+          ["interrupted"],
+        );
+      }),
+    );
+  });
 
   it.effect("[#66223] the message after a restart gave up stops the old turn first", () => {
     const story = handoffStory("restart-gave-up-send");
