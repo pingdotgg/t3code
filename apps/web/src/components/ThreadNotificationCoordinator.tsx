@@ -401,8 +401,6 @@ export function startThreadNotifications(
         continue;
       }
       const prior = previous.get(rawThread.id);
-      // A side chat first seen at rest has nothing to announce, so it is tracked from its next run.
-      if (sideChat && prior === undefined && isAtRest(rawThread)) continue;
       const subagentRequest = subagentRequests.get(rawThread.id) ?? null;
       if (
         !entry.reconnecting &&
@@ -437,6 +435,8 @@ export function startThreadNotifications(
         completed && (hasUnseenPermissionDenial(thread) || !monitorHoldsWakeCompletion(rawThread));
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;
+      // An open question must not make a result that was there at first sight look new once it closes.
+      const oldSideChatResult = sideChat && prior === undefined && isAtRest(rawThread);
       const state = {
         raw: rawThread,
         subagentRequest,
@@ -445,7 +445,7 @@ export function startThreadNotifications(
         attention,
         requestId,
         settled,
-        completedAt: settled ? completedAt : null,
+        completedAt: settled || oldSideChatResult ? completedAt : null,
         backgroundWake: rawThread.latestRunBackgroundWake === true,
       };
       next.set(thread.id, state);
