@@ -61,10 +61,14 @@ const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
-// Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
-// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
-export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
+const LONG_REPLY_LENGTH = 400;
+// A read, edit and build can follow an answer before a one-paragraph status update.
+const MAX_WORK_AFTER_DETAILED_ANSWER = 3;
+const MAX_STATUS_LENGTH = 512;
+const DETAILED_ANSWER_LENGTH = 2 * MAX_STATUS_LENGTH;
+// Server paging substitutes a string of this length for longer replies. Keep the
+// largest classification threshold so paged and live turns make the same decision.
+export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = DETAILED_ANSWER_LENGTH;
 
 function isShortInterimNarration(text: string): boolean {
   return (
@@ -77,9 +81,9 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+function isThinReply(text: string, maxLength = 260): boolean {
   return (
-    text.length <= 260 &&
+    text.length <= maxLength &&
     !RICH_STRUCTURE_RE.test(text) &&
     (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
   );
@@ -194,11 +198,7 @@ export function isSubstantiveReply(reply: { readonly text: string }): boolean {
 
 function isBriefUpdate(reply: AssistantReply): boolean {
   const text = reply.text.trim();
-  return (
-    reply.hasAttachments !== true &&
-    text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS &&
-    !IMAGE_RE.test(text)
-  );
+  return reply.hasAttachments !== true && text.length < LONG_REPLY_LENGTH && !IMAGE_RE.test(text);
 }
 
 /**
@@ -295,6 +295,12 @@ export function selectRetainedTurnFoldAssistantIds(
       if (reply === null || reply.phase === "commentary") continue;
       if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
     }
+    if (entry.kind === "wake" || entry.kind === "background-wake") {
+      // The wake starts another segment. Check the preceding sign-off before
+      // the new terminal message replaces it.
+      const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
+      if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
+    }
     if (entry.kind === "wake") {
       const reply = replyBefore(
         entries,
@@ -308,8 +314,6 @@ export function selectRetainedTurnFoldAssistantIds(
     }
     if (entry.kind === "background-wake") {
       const reply = entries[runReplyIndex];
-      const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
-      if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
       if (
         reply?.kind === "assistant" &&
         !superseded?.has(reply.id) &&
@@ -341,7 +345,13 @@ function answerBeforeSignOff(
   const signOff = entries[signOffIndex];
   if (signOff?.kind !== "assistant") return null;
   const signOffText = signOff.text.trim();
-  if (!isThinReply(signOffText)) return null;
+  const shortSignOff = isThinReply(signOffText);
+  const status =
+    !signOff.hasAttachments &&
+    !signOffText.includes("\n") &&
+    !IMAGE_RE.test(signOffText) &&
+    isThinReply(signOffText, MAX_STATUS_LENGTH);
+  if (!shortSignOff && !status) return null;
   let housekeepingTools = 0;
   let workItems = 0;
   const reply = replyBefore(entries, signOffIndex, (skipped) => {
@@ -355,10 +365,13 @@ function answerBeforeSignOff(
     }
     if (skipped.kind !== "work") return false;
     workItems += 1;
-    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
+    return workItems <= (status ? MAX_WORK_AFTER_DETAILED_ANSWER : MAX_WORK_AFTER_LONG_ANSWER);
   });
   if (reply === null || reply.phase !== undefined) return null;
   const text = reply.text.trim();
-  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return null;
+  if (!shortSignOff || workItems > MAX_WORK_AFTER_LONG_ANSWER) {
+    return workItems > 0 && text.length >= DETAILED_ANSWER_LENGTH ? reply : null;
+  }
+  if (workItems > 0 && text.length < LONG_REPLY_LENGTH) return null;
   return text.length >= signOffText.length * 1.5 && !isShortInterimNarration(text) ? reply : null;
 }

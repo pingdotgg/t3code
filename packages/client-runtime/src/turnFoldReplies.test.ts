@@ -138,6 +138,36 @@ describe("turnFoldReplies", () => {
       expect(retained(longAnswer, edit, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
     });
+    it("keeps a detailed answer across a read, edit and build status without a wake", () => {
+      const status = "Build succeeded. ".padEnd(443, "x");
+      const keep = (text: string, update = status, count = 3) =>
+        selectRetainedTurnFoldAssistantIds([
+          { ...answer, text },
+          { kind: "work", toolName: "Read" },
+          ...Array.from({ length: count - 1 }, () => ({ kind: "work" as const })),
+          { kind: "assistant", id: "status", text: update },
+        ]).has("answer");
+
+      const detailed = "Detailed findings. ".padEnd(2731, "x");
+      expect(keep(detailed)).toBe(true);
+      const withWake: TurnFoldReplyEntry[] = [
+        { ...answer, text: detailed },
+        { kind: "work" },
+        { kind: "work" },
+        { kind: "work" },
+        { ...answer, id: "status", text: status },
+        { kind: "wake" },
+        { ...answer, id: "done", text: "Build finished." },
+      ];
+      expect(selectRetainedTurnFoldAssistantIds(withWake).has("answer")).toBe(true);
+      expect(keep("x".repeat(1024))).toBe(true); // Paged history placeholder.
+      expect(keep(detailed, "Done.")).toBe(true);
+      expect(keep(detailed, status, 4)).toBe(false);
+      expect(keep(detailed, "## Revised findings")).toBe(false);
+      expect(keep(detailed, "First paragraph.\n\nSecond paragraph.")).toBe(false);
+      expect(keep(detailed, "x".repeat(513))).toBe(false);
+      expect(keep("x".repeat(1023))).toBe(false);
+    });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {
         kind: "assistant",
