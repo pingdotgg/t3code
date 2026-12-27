@@ -24,7 +24,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { caseInsensitiveMac } from "../../testkit/caseInsensitiveMac.ts";
+import { caseInsensitiveMac } from "../../testkit/CaseInsensitiveMac.ts";
 import { makeThread, threadCreatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";

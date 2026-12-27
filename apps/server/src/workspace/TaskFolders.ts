@@ -369,7 +369,10 @@ interface ClearedLayoutCommand {
 const layoutRefusedDetail = (refusal: string) =>
   `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
 
-/** A path as written, resolved, and on macOS also in the letter case it has on disk. */
+/**
+ * A path as written, resolved, and on macOS also in the letter case it has on disk.
+ * Untraced: it runs for every stored path.
+ */
 const pathSpellings = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   platform: NodeJS.Platform,
