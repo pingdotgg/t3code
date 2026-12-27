@@ -39,6 +39,10 @@ describe("subagent card text", () => {
     expect(subagentCardPreview({ status: "running", progress: "_Reading_ files" })).toBe(
       "Reading files",
     );
+    const joinedByServer = "Summary. ## Follow-up **Fixed `a*b` now** and **cut o…";
+    expect(subagentCardPreview({ status: "completed", result: joinedByServer })).toBe(
+      "Summary. Follow-up Fixed a*b now and cut o…",
+    );
   });
 
   it("keeps characters that are not Markdown syntax", () => {

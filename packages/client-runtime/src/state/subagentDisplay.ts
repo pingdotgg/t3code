@@ -203,10 +203,13 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
 
 /**
  * Markdown as the text it stands for, lines kept. Headings and bullets are read per line, so this
- * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
+ * runs before the client joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
+  const code: string[] = [];
+  let restored = 0;
+  const joined = !markdown.includes("\n");
   return (
     markdown
       // Brackets that are no link are matched and kept whole: retrying from each `[` is quadratic.
@@ -216,21 +219,24 @@ function markdownText(markdown: string): string {
       )
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
-      // Odd parts are code spans, where `*` and `_` are literal.
-      .split(/(`[^`\n]+`)/)
-      .map((part, index) =>
-        index % 2 === 1
-          ? part.slice(1, -1)
-          : part
-              .replace(/`/g, "")
-              // Delimiters must hug words, which leaves globs, products and snake_case alone.
-              .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
-              .replace(
-                /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
-                "$2",
-              ),
+      // Code is literal, so it sits out as NUL while the marks around it go. A fence is no code here:
+      // once lines are joined it can hold a whole report.
+      .replace(/(?<!`)`([^`\n]+)`(?!`)/g, (_, inner: string) => {
+        code.push(inner);
+        return "\0";
+      })
+      .replace(/`/g, "")
+      // The server joins the lines of a long result, which leaves its headings inside the line.
+      .replace(/(?<!\S)#{2,6}(?=[\s…]|$)/g, (marks) => (joined ? "" : marks))
+      // Delimiters must hug words, which leaves globs, products and snake_case alone.
+      .replace(/(?<![\w*\\/])(\*{2,3})(?=[^\s*/])([^\n]+?)(?<=[^\s*/])\1(?![\w*/])/g, "$2")
+      .replace(
+        /(?<![\w*\\/])([*_])(?=[\p{L}\p{N}"'(\0])([^*_\n]+?)(?<=[^\s*_/])\1(?![\w*/])/gu,
+        "$2",
       )
-      .join("")
+      // Bold text that the server cut off has no closing mark.
+      .replace(/(?<![\w*\\/])\*{2,3}(?=[^\s*/])((?:(?!\*\*)[^\n])*?)\*?…$/, "$1…")
+      .replace(/\0/g, () => code[restored++] ?? "")
   );
 }
 
@@ -238,6 +244,9 @@ export function subagentCardDetail(detail: string | null | undefined): string | 
   if (!detail || CHILD_TASK_ENDED.test(detail)) return null;
   return markdownText(detail).replace(/\s+/g, " ").trim() || null;
 }
+
+// Far more than the preview shows, so a long report is not parsed whole on every render.
+const PREVIEW_SOURCE_CHARS = 4_096;
 
 /** The one-line preview of a subagent's progress or result, as plain text. */
 export function subagentCardPreview(input: {
@@ -247,8 +256,8 @@ export function subagentCardPreview(input: {
 }): string | null {
   const preview = subagentDetailPreview({
     status: input.status,
-    result: input.result && markdownText(input.result),
-    progress: input.progress && markdownText(input.progress),
+    result: input.result && markdownText(input.result.slice(0, PREVIEW_SOURCE_CHARS)),
+    progress: input.progress && markdownText(input.progress.slice(0, PREVIEW_SOURCE_CHARS)),
   });
   return preview === null || CHILD_TASK_ENDED.test(preview) ? null : preview;
 }
