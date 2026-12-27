@@ -1943,7 +1943,8 @@ function codexShellExcludes(policy: unknown, name: string): boolean {
     new RegExp(
       `^${pattern
         .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replaceAll("*", ".*")
+        // A run of stars as one, or matching it could backtrack for minutes.
+        .replace(/\*+/g, ".*")
         .replaceAll("?", ".")}$`,
       "i",
     ).test(name),
