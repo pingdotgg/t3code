@@ -7179,6 +7179,40 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("drops merge base counts when the HEAD comparison fails", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add file"]);
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "restored.txt"]);
+        yield* git(cwd, ["commit", "-m", "remove file"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\nthree\n");
+        yield* writeTextFile(cwd, "new.txt", "one\n");
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("diff-index") &&
+          command.args.includes("--no-renames")
+            ? Effect.succeed(makeNonRepositoryHandle())
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "new.txt", insertions: 1, deletions: 0 },
+          { path: "restored.txt", insertions: 0, deletions: 0 },
+        ]);
+      }),
+    );
+
     it.effect("counts untracked commit selections before and after the first commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

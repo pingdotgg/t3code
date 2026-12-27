@@ -8273,10 +8273,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const stat = untrackedStats.get(filePath);
         return stat === undefined || stat.previousPath !== null || stat.deletions > 0;
       });
+      const pairedPaths = new Set(paired);
       let againstHead: ReadonlyMap<string, number> | undefined;
       if (paired.length > 0) {
         // The same base content and the same +/- always add up to the same number of lines, so
-        // polls reuse the answer. A failed read is remembered too and leaves the branch's counts.
+        // polls reuse the answer. A failed read is remembered too, as no count.
         const key = [
           options?.headOid,
           mergeBase,
@@ -8296,7 +8297,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "--no-renames",
             toPathspecs([...pairedRoots]),
           ).pipe(Effect.orElseSucceed(() => null));
-          const pairedPaths = new Set(paired);
           againstHead = new Map(
             head?.exitCode === 0
               ? parseReviewNumstatWithMeta(head.stdout)
@@ -8315,9 +8315,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       for (const filePath of untrackedPaths) {
         const root = untrackedRootOf(filePath, rootSet);
         if (root === undefined) continue;
-        const additions =
-          againstHead?.get(filePath) ?? untrackedStats.get(filePath)?.additions ?? 0;
-        untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + additions);
+        const additions = pairedPaths.has(filePath)
+          ? againstHead?.get(filePath)
+          : untrackedStats.get(filePath)?.additions;
+        untrackedInsertions.set(root, (untrackedInsertions.get(root) ?? 0) + (additions ?? 0));
       }
     }
     return { branchChanges: { baseRef, insertions, deletions }, untrackedInsertions };
