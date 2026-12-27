@@ -15,7 +15,7 @@ export function useDelayedStatus<A>(
 ): A | null {
   // The delay starts over when the app is opened, so a brief reconnect then stays hidden too.
   const foreground = useAppForeground();
-  const key = foreground ? statusKey : "";
+  const key = foreground ? statusKey : "app-closed";
   const value = foreground ? status : null;
   const [state, setState] = useState(() =>
     stepDelayedStatus<A>(null, { key, value, deadlinePassed: false, showDelayMs }, Date.now),

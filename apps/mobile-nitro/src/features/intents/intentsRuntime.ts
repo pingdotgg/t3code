@@ -111,12 +111,14 @@ function waitForValue<A>(atom: Atom.Atom<A | null>, timeoutMs = 15_000): Promise
   });
 }
 
-/** Resolves once the environment is connected. An action can open an app that is still reconnecting. */
+/** Waits while the environment connects. An action can open an app that is still reconnecting. */
 const waitForConnection = (environmentId: EnvironmentId) =>
   waitForValue(
     Atom.map(environmentPresentations.connectionPhaseAtom(environmentId), (phase) =>
-      phase === "connected" ? phase : null,
+      phase === undefined || phase === "connecting" || phase === "reconnecting" ? null : phase,
     ),
+    // Ends before the request expires, so the reply can name the real failure.
+    10_000,
   );
 
 const threadTitle = (ref: ThreadRef) =>
@@ -144,10 +146,10 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
     case "sendMessage": {
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
       openAppLink({ kind: "thread", ...ref });
+      await waitForConnection(request.environmentId);
       if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
         return threadMissingReply();
       }
-      await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
       const outcome = await sendMessage({
         ...ref,
