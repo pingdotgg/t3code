@@ -6726,7 +6726,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 cwd,
                 ["config", "--fixed-value", "--unset", mergeKey, mergeRef],
                 { writesSharedConfig: true },
-              ).pipe(retryWhileConfigLocked, Effect.ignore)
+              ).pipe(
+                retryWhileConfigLocked,
+                Effect.catch((cause) =>
+                  Effect.logWarning(
+                    "Could not undo a partial Git config write. Check the branch upstream before pushing again.",
+                    { cause },
+                  ),
+                ),
+              )
             : Effect.void,
         ),
       );
