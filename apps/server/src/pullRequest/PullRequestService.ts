@@ -561,8 +561,10 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  if (error.reason === "missing-tool") return requirement.missing;
-  return requirement.unauthenticated ?? error.detail;
+  return (
+    (error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated) ??
+    error.detail
+  );
 }
 
 /** Clients name repositories without it, and know only the identity of a project's own folder. */

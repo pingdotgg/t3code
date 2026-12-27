@@ -10,7 +10,7 @@ const link = (repository: string, url: string) => ({ repository, number: 7, url 
 
 const migrate = Effect.fnUntraced(function* (threads: Record<string, unknown>) {
   const sql = yield* SqlClient.SqlClient;
-  yield* runMigrations({ toMigrationInclusive: 189 });
+  yield* runMigrations({ toMigrationInclusive: 190 });
   yield* sql`
     INSERT INTO orchestration_v2_projection_metadata
       (projection_name, schema_version, last_sequence, updated_at)
@@ -25,7 +25,7 @@ const migrate = Effect.fnUntraced(function* (threads: Record<string, unknown>) {
         ${typeof payload === "string" ? payload : JSON.stringify(payload)})
     `;
   }
-  yield* runMigrations({ toMigrationInclusive: 190 });
+  yield* runMigrations({ toMigrationInclusive: 191 });
   const rows = yield* sql<{ readonly thread_id: string; readonly payload_json: string }>`
     SELECT thread_id, payload_json FROM orchestration_v2_projection_threads
   `;
