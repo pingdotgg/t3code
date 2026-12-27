@@ -75,9 +75,10 @@ const ABBREVIATION =
 const NUMBER_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:No|Nr|Fig)$/u;
 // The first period of the German "z. B." and "d. h.", written without the space between.
 const SPACED_ABBREVIATION = /(?:^|[^\p{L}\p{N}])(?:z\.B|d\.h)\.$/u;
-// "Dr." after a capitalised word that does not open its sentence ("on Main Dr.", "12 Main Dr.") is
-// a drive, which can end a sentence. A title follows no name: "Ask Dr. Smith", "ask Dr. Smith".
-const STREET_DRIVE = /[^\s.!?][^\S\n]+\p{Lu}[\p{L}\p{M}\p{N}'’-]*[^\S\n]+Dr$/u;
+// "Dr." after a capitalised word can be a drive ("Main Dr.", "12 Main Dr."), which can end a
+// sentence, so it stays an end unless that word is one no street is named after ("Ask Dr. Smith").
+const STREET_DRIVE =
+  /(?<![\p{L}\p{N}])(?!(?:Ask|Tell|Call|Contact|Email|See|Meet|Thank|Dear|Hi|Hello|The|And|But|Per|With|From|If|When|Herr|Frau)\s)\p{Lu}[\p{L}\p{M}\p{N}'’-]*[^\S\n]+Dr$/u;
 const PERIOD_AND_SPACES = /^\.[^\S\n]+$/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.

@@ -606,6 +606,7 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     ["Nimm z. B. ripgrep dafür.", "dafür", "Nimm"],
     ["Ship to 12 Main Dr. Then notify Sam.", "Sam", "Then"],
     ["Turn left on Main Dr. Then notify Sam.", "Sam", "Then"],
+    ["Main Dr. Then go.", "go", "Then"],
     ["Is it safe? No. Run the tests.", "tests", "Run"],
     ['It asks (“Ready?”) "Run the tests."', "tests", '"Run'],
     ["Fue «¿Listo?» Después seguimos.", "seguimos", "Después"],
