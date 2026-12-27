@@ -35,11 +35,16 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
       const route = yield* environmentRouter<ThreadApi | T3Server>();
       const settings = yield* SettingsCoreApi;
       return ({ environmentId, threadId, finding, revealedMessageId }) => {
-        const visibility = settings.clientSettings.pipe(
-          Stream.map(({ toolCallVisibility }) =>
-            finding === true && toolCallVisibility === "zen" ? "hideAll" : toolCallVisibility,
+        const display = settings.clientSettings.pipe(
+          Stream.map(({ toolCallVisibility, foldBackgroundUpdates }) => ({
+            visibility:
+              finding === true && toolCallVisibility === "zen" ? "hideAll" : toolCallVisibility,
+            // apps/web: Find shows zen as "Hide all", but zen ignores this toggle either way.
+            fold: foldBackgroundUpdates && toolCallVisibility !== "zen",
+          })),
+          Stream.changesWith(
+            (left, right) => left.visibility === right.visibility && left.fold === right.fold,
           ),
-          Stream.changes,
         );
         return route.stream(
           environmentId,
@@ -49,18 +54,21 @@ export class LiveThreadSnapshot extends Query.StreamService<LiveThreadSnapshot>(
               const server = yield* T3Server;
               const snapshots = api.snapshots;
               return snapshots
-                ? visibility.pipe(
-                    Stream.switchMap((shown) =>
+                ? display.pipe(
+                    Stream.switchMap(({ visibility: shown, fold }) =>
                       snapshots(threadId, {
                         visibility: shown,
+                        ...(fold ? { foldBackgroundUpdates: true } : {}),
                         ...(shown === "zen" && revealedMessageId !== undefined
                           ? { revealedMessageId }
                           : {}),
                       }),
                     ),
                   )
-                : Stream.zipLatest(visibility, server.threadStream(threadId)).pipe(
-                    Stream.map(([shown, detail]) => snapshotFromDetail(detail, shown)),
+                : Stream.zipLatest(display, server.threadStream(threadId)).pipe(
+                    Stream.map(([{ visibility: shown }, detail]) =>
+                      snapshotFromDetail(detail, shown),
+                    ),
                   );
             }),
           ),

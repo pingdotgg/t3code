@@ -209,6 +209,20 @@ function LabsSettingsContent(
               }),
             })
           : null,
+        Settings.Row(h, {
+          id: "fold-background-updates",
+          title: settingTitle("fold-background-updates", m),
+          description: m(
+            msg(
+              "Fold short subagent and pull request updates once a newer reply replaces them. Expand the work duration to see them again.",
+            ),
+          ),
+          control: Switch(h, {
+            checked: client.foldBackgroundUpdates,
+            label: m(msg("Fold background updates")),
+            onToggle: setClient({ foldBackgroundUpdates: !client.foldBackgroundUpdates }),
+          }),
+        }),
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
         cloudAuthStatus === "signed-out"
           ? Settings.Row(h, {

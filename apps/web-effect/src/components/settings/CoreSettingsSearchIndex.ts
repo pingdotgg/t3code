@@ -347,6 +347,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("streaming screen sharing privacy secrets")],
   },
   {
+    id: "fold-background-updates",
+    title: msg("Fold background updates"),
+    to: "labs",
+    searchTerms: [msg("beta collapse hide subagent review pull request watch status replies chat")],
+  },
+  {
     id: "tool-call-visibility",
     title: msg("Tool calls in chat"),
     to: "chat",

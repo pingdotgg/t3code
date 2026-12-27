@@ -43,6 +43,7 @@ import {
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import {
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldUpdateIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
@@ -208,6 +209,7 @@ import { WorkflowOpening } from "./workflowOpening.ts";
 import {
   countLiveSubagentTurnItems,
   createSubagentWakeMatcher,
+  isMonitorWake,
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 
@@ -636,6 +638,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
   /** apps/web notification work rows: a monitor, subagent or task reporting back. */
   Notification: {
     id: Schema.String,
+    /** A wake notice joined to the turn above folds with it. */
+    foldId: FoldId,
     summary: Schema.String,
     icon: Schema.Literals(["eye", "bot", "terminal", "zap", "t3", "alert"]),
     childThreadId: Schema.NullOr(ThreadId),
@@ -2132,20 +2136,67 @@ function withoutSupersededBlankReplies(entries: ReadonlyArray<Entry>): ReadonlyA
   );
 }
 
+/** Labs: brief background updates fold once a newer reply replaces them. */
+interface BackgroundUpdateFold {
+  /** The wake notices joined to their turns. */
+  readonly wakes: ReadonlySet<Entry>;
+}
+
+/** apps/web withoutSubagentDelegationRows: a delegate call whose run shows the child's own card. */
+function subagentDelegationCalls(body: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const appOwnedRuns = new Set(
+    body.flatMap(({ item }) =>
+      item.type === "subagent" && item.origin === "app_owned" && item.runId !== null
+        ? [item.runId]
+        : [],
+    ),
+  );
+  if (appOwnedRuns.size === 0) return new Set();
+  return new Set(
+    body.filter(
+      ({ kind, item }) =>
+        kind === "work" &&
+        item.type === "dynamic_tool" &&
+        item.runId !== null &&
+        appOwnedRuns.has(item.runId) &&
+        (item.status === "running" || item.status === "completed") &&
+        compactDynamicToolOutput(item.output)?.isError !== true &&
+        resolveT3McpToolDefinition(item.toolName)?.summaryAction === "delegate",
+    ),
+  );
+}
+
 /**
  * apps/web deriveFoldRetainedAssistantEntryIds: the replies a settled turn's fold keeps in view
- * besides its last one, by the shared rules. `body` is the turn after its prompt.
+ * besides its last one, by the shared rules, and with `background` the brief updates a newer
+ * reply replaced. `body` is the turn after its prompt.
  */
 function foldRetainedReplies(
   body: ReadonlyArray<Entry>,
   wakeRuns: ReadonlySet<RunId> = new Set(),
-): ReadonlySet<Entry> {
+  background?: BackgroundUpdateFold,
+): { readonly retained: ReadonlySet<Entry>; readonly superseded: ReadonlySet<Entry> } {
   const replies: Array<TurnFoldReplyEntry> = [];
   const byId = new Map<string, Entry>();
+  // The mobile feed drops delegate calls too, so both clients count the same work.
+  const delegations = background === undefined ? new Set<Entry>() : subagentDelegationCalls(body);
   let wakeRun: RunId | null = null;
   for (const entry of body) {
-    // A subagent wake joined to this turn starts its own part, as apps/web's wake segments do.
-    if (entry.runId !== null && entry.runId !== wakeRun && wakeRuns.has(entry.runId)) {
+    if (delegations.has(entry)) continue;
+    if (background !== undefined) {
+      // Each wake notice starts its own part; one wake run can take several.
+      if (background.wakes.has(entry)) {
+        wakeRun = entry.runId;
+        replies.push({ kind: "background-wake" });
+        continue;
+      }
+      // A finished delegated task's notice left the timeline, so its run's start stands in.
+      if (entry.runId !== null && entry.runId !== wakeRun && wakeRuns.has(entry.runId)) {
+        wakeRun = entry.runId;
+        replies.push({ kind: "background-wake" });
+      }
+    } else if (entry.runId !== null && entry.runId !== wakeRun && wakeRuns.has(entry.runId)) {
+      // A subagent wake joined to this turn starts its own part, as apps/web's wake segments do.
       wakeRun = entry.runId;
       replies.push({ kind: "wake" });
       if (entry.kind === "notification") continue;
@@ -2164,6 +2215,7 @@ function foldRetainedReplies(
         kind: "assistant",
         id: entry.row.id,
         text: entry.row.text,
+        hasAttachments: (assistant?.attachments?.length ?? 0) > 0,
         phase: assistant?.phase,
         delivery: assistant?.delivery,
       });
@@ -2175,12 +2227,19 @@ function foldRetainedReplies(
       replies.push(turnItemFoldReplyEntry(entry.item));
     }
   }
-  return new Set(
-    [...selectRetainedTurnFoldAssistantIds(replies)].flatMap((id) => {
-      const entry = byId.get(id);
-      return entry === undefined ? [] : [entry];
-    }),
-  );
+  const entriesOf = (ids: ReadonlySet<string>) =>
+    new Set(
+      [...ids].flatMap((id) => {
+        const entry = byId.get(id);
+        return entry === undefined ? [] : [entry];
+      }),
+    );
+  const superseded =
+    background === undefined ? undefined : selectSupersededTurnFoldUpdateIds(replies);
+  return {
+    retained: entriesOf(selectRetainedTurnFoldAssistantIds(replies, undefined, superseded)),
+    superseded: superseded === undefined ? new Set() : entriesOf(superseded),
+  };
 }
 
 /** What a superseded attempt never folds: answers, results, open requests and live agents. */
@@ -2754,10 +2813,16 @@ const deferredAnchors = (entries: ReadonlyArray<Entry>) =>
  * launched every subagent it reports on joins that turn, unless its run is still answering
  * (`separate`). Returns each joined run's target and the wake notifications themselves.
  */
-function subagentWakeTargets(entries: ReadonlyArray<Entry>, separate: ReadonlySet<RunId>) {
+function subagentWakeTargets(
+  entries: ReadonlyArray<Entry>,
+  separate: ReadonlySet<RunId>,
+  /** Labs: a pull request or monitor update joins the turn above it too. */
+  foldBackgroundUpdates = false,
+) {
   const wakeTargets = new Map<RunId, RunId>();
   const wakes = new Set<Entry>();
   const matcher = createSubagentWakeMatcher();
+  const turns = new Set<RunId>();
   let previous: RunId | null = null;
   for (const entry of entries) {
     if (
@@ -2766,19 +2831,26 @@ function subagentWakeTargets(entries: ReadonlyArray<Entry>, separate: ReadonlySe
       entry.runId !== null &&
       entry.runId !== previous &&
       !separate.has(entry.runId) &&
-      matcher.matches(entry.item, previous)
+      (matcher.matches(entry.item, previous) ||
+        (foldBackgroundUpdates && turns.has(previous) && isMonitorWake(entry.item)))
     ) {
       wakeTargets.set(entry.runId, previous);
       wakes.add(entry);
       continue;
     }
     if (startsResponse(entry)) {
-      previous = entry.runId;
+      previous =
+        (foldBackgroundUpdates && entry.runId !== null
+          ? wakeTargets.get(entry.runId)
+          : undefined) ?? entry.runId;
       continue;
     }
     if (entry.kind === "user") continue;
     const runId = entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
-    if (runId !== null) matcher.record(entry.item, runId);
+    if (runId !== null) {
+      matcher.record(entry.item, runId);
+      turns.add(runId);
+    }
     previous = runId;
   }
   return { wakeTargets, wakes };
@@ -2867,7 +2939,7 @@ function threadFoldRetainedReplies(entries: ReadonlyArray<Entry>): ReadonlySet<E
       (entry) => entry.kind !== "user" && entry.kind !== "notification",
     );
     if (leading === -1) continue;
-    for (const entry of foldRetainedReplies(segment.slice(leading))) retained.add(entry);
+    for (const entry of foldRetainedReplies(segment.slice(leading)).retained) retained.add(entry);
   }
   return retained;
 }
@@ -2930,6 +3002,8 @@ export function projectThreadSnapshot(
   revealedMessageId?: string,
   /** The environment's provider instances, so a starting run names its instance. */
   providers?: ProviderDrivers,
+  /** Labs: a brief background update folds once a newer reply replaces it; zen ignores it. */
+  foldBackgroundUpdates = false,
 ): ThreadSnapshot {
   let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
@@ -3446,6 +3520,7 @@ export function projectThreadSnapshot(
           row: cached(rowCache, item, item.summary, () =>
             ThreadRow.Notification({
               id: item.id,
+              foldId: null,
               summary: item.summary,
               icon: notificationIcon(item),
               childThreadId: notificationChildThreadId(item.source) ?? null,
@@ -3678,12 +3753,14 @@ export function projectThreadSnapshot(
         : kept.filter((entry) => !isPendingSteer(entry) && !isPendingSecret(entry)),
     ),
   );
+  const background = foldBackgroundUpdates && !zen;
   const { wakeTargets, wakes } = subagentWakeTargets(
     kept,
     new Set([
       ...projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
       ...(latestRun !== null && latestRun.status !== "completed" ? [latestRun.runId] : []),
     ]),
+    background,
   );
   const runOf = (entry: Entry) =>
     entry.runId === null ? null : (wakeTargets.get(entry.runId) ?? entry.runId);
@@ -3800,9 +3877,14 @@ export function projectThreadSnapshot(
     // A steer after the turn has output splits it: the steer stays visible and the work after
     // it folds under its own "Continued for" row.
     // apps/web: a failed turn folds too, its failure kept in view.
+    const replies = foldRetainedReplies(body, wakeRuns, background ? { wakes } : undefined);
     const kept = new Set([
-      ...retained,
-      ...foldRetainedReplies(body, wakeRuns),
+      ...[...retained].filter((entry) => !replies.superseded.has(entry)),
+      ...replies.retained,
+      // A wake that ended without a reply is still the newest update.
+      ...(background
+        ? body.filter((entry, at) => wakes.has(entry) && (terminal === -1 || at > terminal))
+        : []),
       ...body.filter((entry) => isRunFailure(entry.item)),
       ...body.filter(showsLiveAgents),
       ...foreignNotices,

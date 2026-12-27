@@ -399,6 +399,8 @@ export interface MintedAsset {
 export interface SnapshotDisplay {
   readonly visibility?: ToolCallVisibility;
   readonly revealedMessageId?: string;
+  /** Labs: brief background updates fold once a newer reply replaces them. */
+  readonly foldBackgroundUpdates?: boolean;
 }
 
 export class ThreadApi extends Context.Service<
@@ -860,6 +862,7 @@ const make = Effect.gen(function* () {
       readonly history: EnvironmentThreadState["history"];
       readonly failed: ReadonlySet<string> | undefined;
       readonly visibility: ToolCallVisibility;
+      readonly foldBackgroundUpdates: boolean;
       readonly revealed: string | undefined;
       readonly providers: ProviderDrivers | undefined;
       readonly snapshot: ThreadSnapshot;
@@ -868,7 +871,7 @@ const make = Effect.gen(function* () {
   const snapshotOf = (
     state: EnvironmentThreadState,
     failed: ReadonlySet<string> | undefined,
-    { visibility = "showAll", revealedMessageId }: SnapshotDisplay,
+    { visibility = "showAll", revealedMessageId, foldBackgroundUpdates = false }: SnapshotDisplay,
     providers: ProviderDrivers | undefined,
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
@@ -879,6 +882,7 @@ const make = Effect.gen(function* () {
       hit !== undefined &&
       hit.failed === failed &&
       hit.visibility === visibility &&
+      hit.foldBackgroundUpdates === foldBackgroundUpdates &&
       hit.revealed === revealedMessageId &&
       hit.providers === providers &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
@@ -899,11 +903,13 @@ const make = Effect.gen(function* () {
       visibility,
       revealedMessageId,
       providers,
+      foldBackgroundUpdates,
     );
     projected.set(projection, {
       history: state.history,
       failed,
       visibility,
+      foldBackgroundUpdates,
       revealed: revealedMessageId,
       providers,
       snapshot,

@@ -1212,43 +1212,68 @@ it.each([false, true])(
         text: id,
         streaming: false,
       });
-    const present = (intervening: Projection.TurnItemFields[] = []) =>
-      projectThreadSnapshot({
-        ...projection,
-        runs: [
-          run("run-1", 1, "completed", "msg-user"),
-          run("wake-a", 2, "completed", "msg-user"),
-          run("other", 3, "completed", "msg-user"),
-          run(
-            "wake-b",
-            4,
-            working ? "running" : "completed",
-            "msg-user",
-            working ? { completedAt: null } : {},
-          ),
-        ],
-        visibleTurnItems: [
-          ...projection.visibleTurnItems.slice(0, 3),
-          child(4, "wake-a"),
-          child(5, "wake-b"),
-          answer(6, "run-1", "launched"),
-          wake(20, "wake-a", "wake-a-notice"),
-          item(21, {
-            id: "monitor-notice",
-            runId: "wake-a",
-            type: "notification",
-            source: { kind: "monitor" },
-            outcome: "completed",
-            summary: "monitor-notice",
-          }),
-          command(22, "wake-a", "read-a"),
-          answer(25, "wake-a", "ack-a"),
-          ...intervening.map((fields, index) => item(30 + index, fields)),
-          wake(40, "wake-b", "wake-b-notice"),
-          command(41, "wake-b", "read-b"),
-          ...(working ? [] : [answer(45, "wake-b", "summary")]),
-        ],
-      }).rows;
+    const present = (
+      intervening: Projection.TurnItemFields[] = [],
+      watch = false,
+      foldBackgroundUpdates = false,
+    ) =>
+      projectThreadSnapshot(
+        {
+          ...projection,
+          runs: [
+            run("run-1", 1, "completed", "msg-user"),
+            run("wake-a", 2, "completed", "msg-user"),
+            run("other", 3, "completed", "msg-user"),
+            ...(watch ? [run("watch", 5, "completed", "msg-user")] : []),
+            run(
+              "wake-b",
+              4,
+              working ? "running" : "completed",
+              "msg-user",
+              working ? { completedAt: null } : {},
+            ),
+          ],
+          visibleTurnItems: [
+            ...projection.visibleTurnItems.slice(0, 3),
+            child(4, "wake-a"),
+            child(5, "wake-b"),
+            answer(6, "run-1", "launched"),
+            wake(20, "wake-a", "wake-a-notice"),
+            item(21, {
+              id: "monitor-notice",
+              runId: "wake-a",
+              type: "notification",
+              source: { kind: "monitor" },
+              outcome: "completed",
+              summary: "monitor-notice",
+            }),
+            command(22, "wake-a", "read-a"),
+            answer(25, "wake-a", "ack-a"),
+            ...(watch
+              ? [
+                  item(28, {
+                    id: "watch",
+                    runId: "watch",
+                    type: "notification",
+                    source: { kind: "monitor" },
+                    outcome: "completed",
+                    summary: "watch",
+                  }),
+                  answer(29, "watch", "watch-update"),
+                ]
+              : []),
+            ...intervening.map((fields, index) => item(30 + index, fields)),
+            wake(40, "wake-b", "wake-b-notice"),
+            command(41, "wake-b", "read-b"),
+            ...(working ? [] : [answer(45, "wake-b", "summary")]),
+          ],
+        },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        foldBackgroundUpdates,
+      ).rows;
     const shown = (rows: ReadonlyArray<ThreadRow>) =>
       rows.flatMap((row) =>
         row._tag === "TurnFold" ||
@@ -1257,7 +1282,7 @@ it.each([false, true])(
           ? []
           : row._tag === "AssistantMessage"
             ? [row.text]
-            : row._tag === "Notification"
+            : row._tag === "Notification" && row.foldId === null
               ? [row.id]
               : [],
       );
@@ -1300,6 +1325,23 @@ it.each([false, true])(
       );
       assert.include(separated, "unrelated");
       assert.include(separated, "summary");
+    }
+
+    const unfolded = shown(present([], true));
+    assert.include(unfolded, "watch");
+    assert.include(unfolded, "watch-update");
+    // With the Labs toggle on, pull request updates join too, and only replaced ones fold.
+    const foldedRows = present([], true, true);
+    assert.deepStrictEqual(
+      foldedRows.filter((row) => row._tag === "TurnFold").map((row) => row.id),
+      ["fold:run-1"],
+      "as apps/web (#63592)",
+    );
+    const folded = shown(foldedRows);
+    assert.include(folded, "launched");
+    assert.include(folded, working ? "watch-update" : "summary");
+    for (const hidden of ["ack-a", "watch", ...(working ? [] : ["watch-update"])]) {
+      assert.notInclude(folded, hidden);
     }
   },
 );
