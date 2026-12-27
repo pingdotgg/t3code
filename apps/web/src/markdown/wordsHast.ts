@@ -46,7 +46,10 @@ export interface MarkdownExtensions {
   readonly userMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
-  /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
+  /**
+   * A saved file's Markdown, which must not load URLs or act: links, images and HTML are text.
+   * Pictures saved in the file (`attachment:name`) load no URL and stay images.
+   */
   readonly inert?: boolean;
   /**
    * The whole message flattened to one line of text and math, or `fallback` when empty.
@@ -1120,6 +1123,8 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
       const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;
       props.src = windowsPath(src) ?? normalizeUri(src);
+      // Sanitizing drops the scheme from `src`.
+      if (walk.options.extensions.inert && src.startsWith("attachment:")) props.dataLocalSrc = src;
     } else if (tagName === "code" && isElement(node, "pre")) {
       if (props.dataMeta !== undefined) {
         props.dataCodeMeta = props.dataMeta;
@@ -1868,7 +1873,10 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
-/** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
+/**
+ * Links become their text, images their alt text unless the file holds them, inline code plain
+ * text, Mermaid plain code.
+ */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
   let expanded: ReturnType<typeof expandChildren> | undefined;
@@ -1882,6 +1890,7 @@ function makeInert(node: Root | Element) {
       continue;
     }
     if (child.tagName === "img") {
+      if (String(child.properties.dataLocalSrc ?? "").startsWith("attachment:")) continue;
       children[index] = { type: "text", value: String(child.properties.alt ?? "") };
       continue;
     }

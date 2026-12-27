@@ -495,6 +495,15 @@ describe("document preview contents", () => {
           cells: [
             { cell_type: "markdown", source: ["# Results"] },
             {
+              cell_type: "markdown",
+              source: ["![plot](attachment:plot.png)"],
+              attachments: {
+                "plot.png": { "image/png": ["iVBORw0KGgoAAAAN\n", "SUhEUgAAAAIAAAAB"] },
+                "damaged.png": { "image/png": "not base64" },
+                "large.png": { "image/png": "a".repeat(4 * 1024 * 1024 + 4) },
+              },
+            },
+            {
               cell_type: "code",
               source: ["print(42)"],
               outputs: [
@@ -598,6 +607,12 @@ describe("document preview contents", () => {
       language: "python",
       cells: [
         { kind: "markdown", source: "# Results", outputs: [] },
+        {
+          kind: "markdown",
+          source: "![plot](attachment:plot.png)",
+          images: new Map([["plot.png", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB"]]),
+          outputs: [],
+        },
         {
           kind: "code",
           source: "print(42)",
