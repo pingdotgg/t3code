@@ -1,3 +1,4 @@
+import { providerUpdateCheckFailed } from "@t3tools/client-runtime/provider-update";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -440,7 +441,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           </View>
                           <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
+                            {provider.versionAdvisory?.latestVersion &&
+                            !providerUpdateCheckFailed(
+                              provider.versionAdvisory,
+                              provider.compatibilityAdvisory,
+                            )
                               ? gt`${{
                                   version: provider.installed
                                     ? (provider.version ?? gt`Version unknown`)
@@ -473,6 +478,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                                   failed: gt`Update failed`,
                                   unchanged: gt`Update unchanged`,
                                 }[provider.updateState.status]}
+                            </Text>
+                          ) : null}
+                          {providerUpdateCheckFailed(
+                            provider.versionAdvisory,
+                            provider.compatibilityAdvisory,
+                          ) ? (
+                            <Text className="text-sm text-foreground-muted">
+                              {gt`Could not check for updates`}
                             </Text>
                           ) : null}
                           {provider.compatibilityAdvisory?.message ? (

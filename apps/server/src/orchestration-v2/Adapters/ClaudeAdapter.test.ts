@@ -2189,6 +2189,8 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
             ({ turnItem }) => turnItem.type === "system_notice",
           );
           assert.isTrue(notice.sessionScoped);
+          // Its retry shares the row.
+          yield* h.claude.emitAndWait(F.permissionDenied("Bash", "agent-retry", "No", "agent"));
           yield* h.claude.emitAll([wakeNotification, wakeTurnInit, ...block]);
           yield* h.awaitContinuation(1);
           yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
@@ -4986,6 +4988,64 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
       const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
       assert.match(told, /backgrounded by (the )?user/i);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("waits only for the command a steer moved to the background", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: () => Effect.succeed(true) },
+      });
+      const turn = yield* h.startTurn("Start the dev server, then run the build and wait for it.");
+      const bash = (id: string, input: Record<string, unknown>) =>
+        F.assistantToolUse(
+          { id, name: "Bash", input },
+          { messageId: `msg-${id}`, userMessageUuids: [h.claude.promptUuid(0)] },
+        );
+      const server = { task_id: "server", task_type: "local_bash", description: "Dev server" };
+      const build = { task_id: "build", task_type: "local_bash", description: "Build" };
+      const awaited = () =>
+        h
+          .publishedRoster()
+          .filter((task) => task.awaited === true)
+          .map((task) => task.taskId);
+      yield* h.claude.emitAll([
+        bash("toolu-server", { command: "pnpm dev", run_in_background: true }),
+        F.taskStarted({
+          taskId: "server",
+          toolUseId: "toolu-server",
+          description: "Dev server",
+          isBackgrounded: true,
+          taskType: "local_bash",
+        }),
+        F.bgTasksChanged([server]),
+        bash("toolu-build", { command: "pnpm build" }),
+      ]);
+      yield* h.claude.emitAndWait(
+        F.taskStarted({
+          taskId: "build",
+          toolUseId: "toolu-build",
+          description: "Build",
+          isBackgrounded: false,
+          taskType: "local_bash",
+        }),
+      );
+      yield* h.steerTurn(turn, "What is 30 plus 14?");
+      yield* TestClock.adjust(0);
+      yield* h.claude.emitAndWait(F.bgTasksChanged([server, build]));
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 2);
+      assert.deepEqual(awaited(), ["build"]);
+
+      // The agent can stop waiting, and a later roster must not mark the command again.
+      yield* h.runtime.awaitBackgroundTasks!({
+        providerThread: h.lastProviderThread(),
+        taskIds: ["build"],
+        awaited: false,
+      });
+      const logs = { task_id: "logs", task_type: "local_bash", description: "Logs" };
+      yield* h.claude.emitAndWait(F.bgTasksChanged([server, build, logs]));
+      yield* h.harness.awaitMatchingEvent(() => h.publishedRoster().length === 3);
+      assert.deepEqual(awaited(), []);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
