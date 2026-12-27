@@ -3062,6 +3062,45 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect(
+    "keeps the parent asleep when a subagent launched while Stop is in flight reports after a new call",
+    () =>
+      Effect.gen(function* () {
+        const offered = yield* Deferred.make<string | null>();
+        const { w, turn, thread } = yield* watchedTurn([
+          ...promptSeq(),
+          execStart(),
+          out("session.interrupt", { sessionID: SESSION }),
+          ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+          returnedRunning(),
+          execStart(CHILD),
+          reply("session.interrupt", { interrupted: true }),
+          execInt(),
+          ...interruptSeq(CHILD),
+          ...promptSeq(),
+          execStart(),
+          ...callAgain(),
+          execOk(),
+          execInt(CHILD, { reason: "user" }),
+          stoppedReport,
+          execStart(),
+          ...interruptSeq(),
+          execInt(),
+          execStart(CHILD),
+          childStep(2),
+          childSaid("AGAIN_OK", 2),
+          execOk(CHILD),
+          childReport("msg_report_2", "AGAIN_OK"),
+          execStart(),
+        ]).pipe(offerLayer((request) => Deferred.succeed(offered, request.detail)));
+        yield* turn.awaitStarted();
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        yield* turn.awaitTerminal();
+        yield* thread.turn("hi");
+        assert.equal(yield* Deferred.await(offered), "AGAIN_OK");
+      }),
+  );
+
+  it.effect(
     "keeps the parent asleep when a stopped subagent's interrupted wake reports after a new call",
     () =>
       Effect.gen(function* () {
