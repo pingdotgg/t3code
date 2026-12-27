@@ -401,7 +401,8 @@ function RowPage(
                 }
                 style={props.source ? undefined : { width: props.sizes[column] }}
               >
-                {row?.[column] ?? ""}
+                {/* Copying skips an empty block, so a blank line of text needs its own break. */}
+                {row?.[column] || (props.source && row ? <br /> : "")}
               </div>
             ))}
           </div>
