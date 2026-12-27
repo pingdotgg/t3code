@@ -38,6 +38,7 @@ const idleSnapshot: DesktopBackendSnapshot = {
   desiredRunning: false,
   ready: false,
   activePid: Option.none(),
+  hasBeenReady: false,
   restartAttempt: 5,
   restartScheduled: false,
 };
@@ -46,6 +47,7 @@ const primarySnapshot: DesktopBackendSnapshot = {
   desiredRunning: true,
   ready: true,
   activePid: Option.some(123),
+  hasBeenReady: false,
   restartAttempt: 0,
   restartScheduled: false,
 };
