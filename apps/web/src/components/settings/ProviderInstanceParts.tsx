@@ -234,7 +234,7 @@ export function ProviderEnableControl({
   readonly instance: ProviderInstanceConfig;
   readonly projectOverride: ProjectOverrideControl | undefined;
   readonly readOnly: boolean;
-  /** Set when the policy pins this instance, which holds in every project too. */
+  /** Set when the policy pins this instance. A project's stored choice can still be cleared. */
   readonly managedReason: string | undefined;
   readonly onUpdate: (next: ProviderInstanceConfig) => Promise<boolean>;
 }) {
@@ -255,7 +255,7 @@ export function ProviderEnableControl({
           <SettingResetButton
             ariaLabel={gt`Reset ${{ provider: name }} enablement to default`}
             tooltip={gt`Reset to the device setting`}
-            disabled={projectOverride.disabled || managedReason !== undefined}
+            disabled={projectOverride.disabled}
             onClick={projectOverride.onReset}
           />
         </span>

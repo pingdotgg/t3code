@@ -336,9 +336,7 @@ function ProviderDetail(props: {
   };
 
   const enableLocked =
-    pending ||
-    managedReason !== undefined ||
-    (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly);
+    pending || (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly);
   const { enablementNote, enableDenial, enablement } = description;
   // Off in some checkouts only: the switch can still turn off the rest.
   const denied = !enablement.enabled && !enablement.mixed && enableDenial !== undefined;
@@ -404,7 +402,12 @@ function ProviderDetail(props: {
           <SettingsSwitchRow
             label={gt({ context: "setting state" })`Enabled`}
             value={enablement.enabled}
-            disabled={enableLocked || denied || isProviderSwitchFixed(row.driver)}
+            disabled={
+              enableLocked ||
+              managedReason !== undefined ||
+              denied ||
+              isProviderSwitchFixed(row.driver)
+            }
             onValueChange={(enabled) =>
               projectScoped
                 ? setProjectEnabled(enabled && enableDenial === undefined)

@@ -173,6 +173,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { providerManualRefreshStampAtom } from "../../state/server";
+import { ProviderEnableControl } from "./ProviderInstanceParts";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -433,6 +434,33 @@ describe("EnvironmentProviderSettings managed policy", () => {
     );
     expect(usable).toEqual([]);
     await expect.element(page.getByText("Managed by Example Corp.").first()).toBeVisible();
+  });
+
+  it("still clears a project's stored choice for a locked provider", async () => {
+    await setup();
+    const onReset = vi.fn();
+    await using _screen = await render(
+      <ProviderEnableControl
+        environmentId={environmentId}
+        instance={{ driver: ProviderDriverKind.make("codex"), enabled: true }}
+        projectOverride={{
+          overridden: true,
+          mixed: false,
+          effectiveEnabled: true,
+          disabled: false,
+          denial: undefined,
+          onChange: vi.fn(),
+          onReset,
+        }}
+        readOnly={false}
+        managedReason="Managed by Example Corp."
+        onUpdate={async () => true}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("button", { name: "Reset Codex enablement to default" }));
+    expect(onReset).toHaveBeenCalledOnce();
+    expect(document.querySelector("[inert] [role=switch]")).not.toBeNull();
   });
 
   it("keeps the paths of a locked managed Codex selectable", async () => {
