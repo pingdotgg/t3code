@@ -174,12 +174,15 @@ export function armLiveActivityForThread(ref: ThreadRef, fallbackTitle = "") {
   });
 }
 
-export function stopThread(ref: ThreadRef) {
+/** Stops only the target the button showed: another run can start before the screen renders it. */
+export function stopThread(ref: ThreadRef, targetId: string) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   const runtime = thread === null ? null : deriveThreadRuntime(thread.projection);
+  const input = threadStopInput(ref.threadId, runtime, targetId);
+  if (input === null) return;
   return runAtomCommand(appAtomRegistry, threadEnvironment.interruptTurn, {
     environmentId: ref.environmentId,
-    input: threadStopInput(ref.threadId, runtime),
+    input,
   });
 }
 

@@ -1180,13 +1180,27 @@ describe("V2 environment commands", () => {
       expect(threadStopTargetId(runtime)).toBe(turnId);
       expect(threadStopTargetId(deriveThreadRuntime(withTurn("interrupted")))).toBeNull();
 
+      // Another client's run took over between the render that showed Stop and the press.
+      const nextRunId = RunId.make("run-next");
+      const movedOn = deriveThreadRuntime({
+        ...withTurn("running"),
+        runs: [{ id: nextRunId, ordinal: 2, status: "running", requestedAt: v2Now }],
+      } as unknown as OrchestrationV2ThreadProjection);
+      expect(threadStopInput(v2ThreadId, movedOn, turnId)).toBeNull();
+      expect(threadStopInput(v2ThreadId, movedOn, nextRunId)).toEqual({
+        threadId: v2ThreadId,
+        runId: nextRunId,
+      });
+
+      const input = threadStopInput(v2ThreadId, runtime, turnId);
+      assert(input !== null);
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({
         commands,
         projects: [],
         advertiseThreadStop: true,
       });
-      yield* interruptThreadTurn(threadStopInput(v2ThreadId, runtime)).pipe(
+      yield* interruptThreadTurn(input).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       );
       expect(commands).toEqual([

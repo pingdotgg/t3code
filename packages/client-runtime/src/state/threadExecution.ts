@@ -516,8 +516,6 @@ export function canResumeThread(
 
 /** A restart that gives up fails its run while the old turn can still be running. */
 function unstoppedTurnId(projection: ThreadStructure) {
-  const latestRun = latestMatchingRun(projection, (run) => run.status !== "queued");
-  if (latestRun === null || !UNSTOPPED_TURN_RUN_STATUSES.has(latestRun.status)) return undefined;
   return projection.providerTurns.find((turn) => {
     if (turn.status !== "running") return false;
     const attempt = projection.attempts.find((candidate) => candidate.id === turn.runAttemptId);
@@ -572,10 +570,27 @@ export function deriveThreadStructureRuntime(
   );
   // A pull request watch can hold a thread that never ran.
   if (latestRunProjection === null && !backgroundWorkHoldsRun) return null;
-  const activeRunId =
-    latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
+  let activeRun: ThreadStructure["runs"][number] | null = null;
+  let latestSentRun: ThreadStructure["runs"][number] | null = null;
+  let hasFailedRun = false;
+  for (const run of projection.runs) {
+    if (run.status === "queued") continue;
+    if (run.status === "failed") hasFailedRun = true;
+    if (latestSentRun === null || run.ordinal > latestSentRun.ordinal) latestSentRun = run;
+    if (
+      INTERRUPTIBLE_RUN_STATUSES.has(run.status) &&
+      (activeRun === null || run.ordinal > activeRun.ordinal)
+    )
+      activeRun = run;
+  }
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
-  const unstoppedTurn = unstoppedTurnId(projection);
+  const unstoppedTurn =
+    hasFailedRun &&
+    activeRun === null &&
+    latestSentRun !== null &&
+    UNSTOPPED_TURN_RUN_STATUSES.has(latestSentRun.status)
+      ? unstoppedTurnId(projection)
+      : undefined;
   const activityStatus = (liveActivityRun ?? latestRunProjection)?.status ?? "idle";
   return {
     status: usageLimitedRun
@@ -583,7 +598,7 @@ export function deriveThreadStructureRuntime(
       : backgroundWorkHoldsRun && latestRunProjection?.status !== "failed"
         ? "idle"
         : activityStatus,
-    activeRunId,
+    activeRunId: activeRun?.id ?? null,
     ...(unstoppedTurn === undefined ? {} : { unstoppedTurnId: unstoppedTurn }),
     activityStartedAt:
       liveActivityRun === null
@@ -775,11 +790,16 @@ export function threadStopTargetId(
   );
 }
 
-/** The Stop command's input. Without a run it names only the thread, and the server finds the turn. */
+/**
+ * The command that stops `targetId`, or null once the thread moved on to other work. Without a run
+ * it names only the thread, and the server finds the turn.
+ */
 export function threadStopInput(
   threadId: ThreadId,
   runtime: ThreadStructureRuntime | null | undefined,
-): { readonly threadId: ThreadId; readonly runId?: RunId } {
+  targetId: string,
+): { readonly threadId: ThreadId; readonly runId?: RunId } | null {
+  if (threadStopTargetId(runtime) !== targetId) return null;
   const runId = threadRuntimeHasInterruptibleRun(runtime) ? runtime?.activeRunId : null;
   return { threadId, ...(runId == null ? {} : { runId }) };
 }

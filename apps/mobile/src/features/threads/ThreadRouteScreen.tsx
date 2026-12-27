@@ -1129,17 +1129,22 @@ function ThreadRouteContent(
         !selectedThread ||
         scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
         !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-        composer.stopTargetId === null ||
-        (confirmedTargetId !== null && confirmedTargetId !== composer.stopTargetId)
+        composer.stopTargetId === null
       ) {
         return;
       }
+      const input = threadStopInput(
+        selectedThread.id,
+        composer.selectedThreadRuntime,
+        confirmedTargetId ?? composer.stopTargetId,
+      );
+      if (input === null) return;
       confirmedStopTargetsRef.current.add(
         JSON.stringify([selectedThread.environmentId, selectedThread.id, composer.stopTargetId]),
       );
       return interruptThreadTurn({
         environmentId: selectedThread.environmentId,
-        input: threadStopInput(selectedThread.id, composer.selectedThreadRuntime),
+        input,
       });
     },
   );

@@ -37,11 +37,9 @@ import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   isBackgroundWorkRefusal,
-  threadStopTargetId,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
@@ -525,13 +523,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         destructive: true,
       });
       if (!confirmed) return;
-      // The run can end, or another start, while the alert is up.
-      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (threadStopTargetId(runtime) !== targetId) return;
       confirmedStopTargetIds.current.add(targetId);
     }
-    void stopThread(threadRef);
+    void stopThread(threadRef, targetId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
   const resume = async () => {
