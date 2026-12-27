@@ -95,7 +95,7 @@ const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
 // A request no frame has followed for this many checks probes the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more. A busy server can
 // take seconds to answer on a working socket, and a probe may dial a second one.
-const UNANSWERED_REQUEST_CHECKS = 5;
+const UNANSWERED_REQUEST_CHECKS = 4;
 // Off the LAN one lost packet can stall a live socket for a second plus some
 // round trips, so a remote socket must stay silent that long, except after a
 // long resume. The limit must end before QUICK_CONNECTION_PROBE_TIMEOUT so a
@@ -1698,6 +1698,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // session if it answers first.
           silentSocket = undefined;
           silentAtFrames = yield* lease.session.inboundFrames;
+          // A resume's shorter deadline would end the session before either has answered.
+          deadline =
+            (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(CONNECTION_PROBE_TIMEOUT);
           yield* startReplacement;
           continue;
         }

@@ -2112,6 +2112,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("13 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
+        // A short app switch on the LAN gives a busy server the same time.
+        Story.Host.setProbeBehavior(mobileBox, { mode: "ok", delay: "4 seconds" }),
+        Story.Network.wakeup("application-active-probe"),
+        Story.advance("3500 millis"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+        Story.advance("5 seconds"),
+        Story.Client.expectConnected(mobileBox, { generation: 1 }),
+
         // Foreground silent-socket stall detection replaces socket under 15s on an unanswered RPC without restoring pongs/probes.
         Connection.setEndpoint(mobileBox, { socketOpenDelay: null }),
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
