@@ -12,6 +12,7 @@ import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchema
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
 import {
   VcsProcessExitError,
+  VcsProcessTimeoutError,
   type VcsError,
   type VcsProcessExitFailureKind,
 } from "@t3tools/contracts/vcs";
@@ -30,6 +31,7 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 const DEFAULT_TIMEOUT_MS = 30_000;
 const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+const isVcsProcessTimeoutError = Schema.is(VcsProcessTimeoutError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
 
@@ -134,9 +136,15 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
 ) {
   get detail(): string {
     // Use the classified failure, never the upstream text, which can include credentials.
-    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
-      ? RESOURCE_NOT_FOUND
-      : "GitLab CLI command failed.";
+    if (isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found") {
+      return RESOURCE_NOT_FOUND;
+    }
+    if (isVcsProcessTimeoutError(this.cause)) {
+      return Number.isFinite(this.cause.timeoutMs) && this.cause.timeoutMs > 0
+        ? `GitLab CLI command timed out after ${this.cause.timeoutMs}ms.`
+        : "GitLab CLI command timed out.";
+    }
+    return "GitLab CLI command failed.";
   }
 
   override get message(): string {
