@@ -33,7 +33,15 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  startTransition,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -464,15 +472,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
+  const shouldMeasureLabel = labelOnly ? !expanded : opensFileName && !labelCutOff;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the label fits on one line
   useLayoutEffect(() => {
     const label = labelRef.current;
-    const measures = labelOnly ? !expanded : opensFileName && !labelCutOff;
-    if (!label || !measures || !previewText) return;
-    const measure = () => setLabelCutOff(label.scrollWidth > label.clientWidth);
-    measure();
-    return observeResize(label, measure);
-  }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
+    if (!label || !shouldMeasureLabel || !previewText) return;
+    return observeResize(label, () => {
+      const cutOff = label.scrollWidth > label.clientWidth;
+      if (opensFileName) {
+        setLabelCutOff(cutOff);
+      } else {
+        // Adding the disclosure chevron resizes the label. Don't change it mid-delivery.
+        startTransition(() => setLabelCutOff(cutOff));
+      }
+    });
+  }, [shouldMeasureLabel, opensFileName, previewText]);
   const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
   // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
   const threadNames =
