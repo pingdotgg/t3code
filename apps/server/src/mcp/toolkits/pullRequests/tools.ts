@@ -249,7 +249,7 @@ export class PullRequestCursorInvalidError extends Schema.TaggedError<PullReques
   {},
 ) {
   override get message(): string {
-    return "This cursor is not from this tool. Pass a nextCursor from its last result.";
+    return "Use a cursor from the same PR. Repeat its URL or repository and number.";
   }
 }
 
@@ -816,13 +816,13 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
     ...ThreadPullRequestReadInput.fields,
     include: Schema.optional(
       Schema.Array(PullRequestReadSection).annotate({
-        description: "threads: unresolved. artifacts: GitHub metadata. Large diff: file.",
+        description: "threads: unresolved. artifacts: GitHub metadata. diff: a file when large.",
       }),
     ),
     includeResolved: Schema.optional(Schema.Boolean),
     artifact: Schema.optional(
       PullRequestArtifactSelector.annotate({
-        description: "Number or exact name. See artifacts.nextCursor.",
+        description: "Body by number or exact name. Follow artifacts.nextCursor.",
       }),
     ),
     cursor: Schema.optional(TrimmedNonEmptyString),
@@ -836,7 +836,7 @@ const ReadPullRequestTool = Tool.make("pull_request_read", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForgeOrScratch);
 
 const ListPullRequestsTool = Tool.make("pull_request_list", {
   description: "List PRs in this thread's repository, recently updated first.",
@@ -1028,7 +1028,7 @@ export const RerunChecksResult = Schema.Struct({
 export type RerunChecksResult = typeof RerunChecksResult.Type;
 
 const CheckLogsTool = Tool.make("ci_logs", {
-  description: "Tail failing checks or one by name.",
+  description: "Read the tail of a PR's failing check logs, or one named check's.",
   parameters: Schema.Struct({
     ...ThreadPullRequestReadInput.fields,
     check: Schema.optional(TrimmedNonEmptyString),
@@ -1047,7 +1047,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForgeOrScratch);
 
 const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Re-run a PR's failing checks, or one named check.",

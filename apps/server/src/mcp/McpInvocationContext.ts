@@ -181,8 +181,8 @@ export interface McpInvocationScope {
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
-  /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
-  readonly forge?: boolean;
+  /** Scratch can read explicit PR targets without a project forge. Unset until lookup completes. */
+  readonly forge?: "project" | "scratch" | "none";
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -297,7 +297,13 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.forge !== false;
+  return scope?.forge === undefined || scope.forge === "project";
+};
+
+export const hiddenWithoutForgeOrScratch = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.forge !== "none";
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

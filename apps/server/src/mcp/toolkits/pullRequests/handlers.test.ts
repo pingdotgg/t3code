@@ -1159,13 +1159,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           { ...input, host: "github.com" },
           { ...input, host: "gitlab.com" },
         ]);
-        const gitlab = "https://gitlab.com/acme/app/-/merge_requests/42";
-        const page = yield* harness.call("pull_request_read", { url: gitlab, include: ["checks"] });
+        const page = yield* harness.call("pull_request_read", { url, include: ["checks"] });
         const cursor = page.passedAndSkippedRunsCursor!;
         for (const other of [
           input,
-          { url: gitlab.replace("app/", "other/") },
-          { url: gitlab.replace("/42", "/43") },
+          { url: url.replace("app/", "other/") },
+          { url: url.replace("/42", "/43") },
         ]) {
           const mismatch = yield* harness
             .call("pull_request_read", { ...other, cursor })
@@ -1173,12 +1172,21 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           expect(mismatch._tag).toBe("PullRequestCursorInvalidError");
         }
         expect(asked).toHaveLength(3);
-        const next = yield* harness.call("pull_request_read", { url: gitlab, cursor });
+        const next = yield* harness.call("pull_request_read", { url, cursor });
         expect(next.checkRuns).toHaveLength(detail.checks.length);
         expect(yield* harness.call("ci_rerun", input).pipe(Effect.flip)).toMatchObject({
           _tag: "PullRequestHostRequiredError",
         });
         expect(yield* Ref.get(harness.commands)).toEqual([]);
+        const project = yield* makeHarness({
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+          },
+        });
+        expect(yield* project.call("pull_request_read", { url })).toMatchObject({
+          host: "gitlab.com",
+        });
       }),
     );
 

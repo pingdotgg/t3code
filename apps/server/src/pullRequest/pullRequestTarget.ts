@@ -246,7 +246,10 @@ export const resolveNumberedTarget = Effect.fn("PullRequestsToolkit.resolveNumbe
       repository ??
       (identity == null ? undefined : sourceControlDefinitions.repositorySelector(identity));
     const key = selector?.toLowerCase();
-    const host = projectHostAndProvider(project).host?.toLowerCase();
+    const host =
+      identity == null
+        ? undefined
+        : sourceControlDefinitions.changeRequestHost(identity, identity.provider)?.toLowerCase();
     const links = visibleThreadPullRequests(threadPullRequestsOf(thread));
     // A link may supply a missing host, never override the project's own host.
     const matches = links.filter(

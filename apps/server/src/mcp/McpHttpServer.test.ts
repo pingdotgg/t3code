@@ -59,6 +59,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as PullRequestProviderRegistry from "../pullRequest/PullRequestProviderRegistry.ts";
 import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -1487,7 +1488,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
 );
 
 it.effect(
-  "lists watch tools only to threads that are not delegated children, and forge tools only where the project has a forge",
+  "limits watch tools to parent threads and exposes only PR and CI reads in Scratch without a forge",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1495,14 +1496,20 @@ it.effect(
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
-            Effect.succeed(projectId !== "project-noForgeToken"),
+            Effect.succeed(
+              projectId === "project-parentToken" || projectId === "project-childToken",
+            ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
-        const issueFor = (name: string, subagent: boolean) =>
+        const issueFor = (
+          name: string,
+          subagent: boolean,
+          projectId = ProjectId.make(`project-${name}`),
+        ) =>
           Effect.gen(function* () {
             const tid = ThreadId.make(`thread-${name}`);
-            yield* seedThread(eventSink, tid, ProjectId.make(`project-${name}`));
+            yield* seedThread(eventSink, tid, projectId);
             const issued = yield* registry.issue({
               threadId: tid,
               providerInstanceId: ProviderInstanceId.make("codex"),
@@ -1514,6 +1521,11 @@ it.effect(
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
         const noForgeToken = yield* issueFor("noForgeToken", false);
+        const scratch = yield* Context.get(
+          supportContext,
+          ManagedProjectFolders.ManagedProjectFolders,
+        ).ensureScratchProject;
+        const scratchToken = yield* issueFor("scratch", false, scratch.projectId);
         const serverLayer = McpHttpServer.layerMcpTransport(
           McpHttpServer.layerPullRequestsToolkit,
         ).pipe(
@@ -1582,6 +1594,12 @@ it.effect(
         expect(
           noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
         ).toEqual([]);
+        const scratchTools = yield* listedTools(scratchToken);
+        expect(
+          scratchTools
+            .filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_"))
+            .sort(),
+        ).toEqual(["ci_logs", "pull_request_read"]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
