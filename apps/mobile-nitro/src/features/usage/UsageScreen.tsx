@@ -42,6 +42,7 @@ import { type MessageResolver, useFormattingLocale, useMessages } from "../../i1
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
+import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -107,6 +108,7 @@ function useIsFocused(): boolean {
 export function UsageScreen() {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
+  const isWrappedUnopened = useWrappedUnopened();
   const m = useMessages();
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const insets = useSafeArea("left", "right");
@@ -301,9 +303,17 @@ export function UsageScreen() {
         }}
       >
         <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
-            {m(msg("Wrapped 2026"))}
-          </Text>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text fontSize={12} fontWeight="semibold" color={theme.primary}>
+              {m(msg("Wrapped 2026"))}
+            </Text>
+            {isWrappedUnopened ? (
+              <View
+                layout={{ width: 8, height: 8 }}
+                style={{ background: theme.primary, cornerRadius: 4 }}
+              />
+            ) : null}
+          </View>
           <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
             {m(msg("See your year across connected machines"))}
           </Text>

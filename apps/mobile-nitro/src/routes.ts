@@ -1,3 +1,4 @@
+import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -92,12 +93,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly path?: string;
     /** A draft line comment written on an older head; the next line pressed moves it there. */
     readonly replacingDraftId?: string;
-    /** Lines of `path` drawn selected, as a review guide excerpt opens them. */
-    readonly focus?: {
-      readonly side: "old" | "new";
-      readonly start: number;
-      readonly end: number;
-    };
+    /** Lines of `path` drawn selected, as a guide excerpt or a comment on a line opens them. */
+    readonly focus?: GuideDiffFocus | undefined;
   };
   /** One stop of the pull request's review guide, from the guide it was opened in. */
   PullRequestGuideStop: DetailRoutes["PullRequest"] & {

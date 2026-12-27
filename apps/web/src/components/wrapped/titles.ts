@@ -11,13 +11,13 @@ export function useWrappedTitle(title: WrappedTitle): string {
     case "absenteeBoss":
       return gt`Absentee Boss`;
     case "speedrunner":
-      return gt`Speedrunner`;
+      return gt`Sprinter`;
     case "nightShift":
       return gt`Night Shift`;
     case "openingShift":
       return gt`Opening Shift`;
     case "weekendWarrior":
-      return gt`Weekend Warrior`;
+      return gt`Weekend Shift`;
     case "remoteWorker":
       return gt`Remote Worker`;
     case "freeAgent":

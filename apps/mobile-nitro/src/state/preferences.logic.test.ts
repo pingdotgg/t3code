@@ -105,6 +105,7 @@ describe("decodePreferences", () => {
       ],
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
+      foldBackgroundUpdates: true,
       labsWarningAccepted: true,
       useLastProjectForNewThreads: false,
       lastThreadProject: { environmentId: "env-1", projectId: "proj-1" },
@@ -142,6 +143,7 @@ describe("decodePreferences", () => {
         },
       ],
       dismissedStoreUpdate: "2.7.0",
+      openedWrapped2026: true,
       reviewPrompt: {
         startedAt: 1_750_000_000_000,
         finishedRunIds: ["run-1"],

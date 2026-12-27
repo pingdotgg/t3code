@@ -434,6 +434,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Electron 44.13.2+ crashes the window when a size container inside a content-visibility:auto row has
+   its style update postponed to a layout that never reaches it (electron/electron#56405). Chromium
+   does not postpone containers that set scroll-marker-group. The marker group itself stays hidden:
+   it would take up a flex gap next to a clipped container. */
+@utility container-unskipped {
+  scroll-marker-group: after;
+
+  &::scroll-marker-group {
+    display: none;
+  }
+}
+
 /* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
    opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
    as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
@@ -750,9 +762,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @utility live-activity-focus {
   --live-activity-focus-width: 4.5rem;
 
-  right: auto;
+  /* Insets and margins size this box and its text. Adding the overhang to a percentage width and
+     subtracting it again can leave the text a fraction too narrow in Gecko, which draws an ellipsis. */
+  right: calc(-1 * var(--live-activity-focus-width));
   left: calc(-1 * var(--live-activity-focus-width));
-  width: calc(100% + var(--live-activity-focus-width) + var(--live-activity-focus-width));
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0,
@@ -801,13 +814,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility live-activity-focus-aligned {
-  width: calc(100% - var(--live-activity-focus-width) - var(--live-activity-focus-width));
-  margin-inline-start: var(--live-activity-focus-width);
+  margin-inline: var(--live-activity-focus-width);
 }
 
 @utility live-tool-shine {
   & > .live-activity-focus {
-    width: calc(100% + var(--live-activity-focus-width));
+    right: 0;
     -webkit-mask-image: linear-gradient(
       to right,
       transparent,
@@ -824,8 +836,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   .live-activity-focus-aligned {
     /* The overlay only overhangs on the left, so a right-to-left label needs the physical margin. */
-    width: calc(100% - var(--live-activity-focus-width));
-    margin-inline: 0;
+    margin-right: 0;
     margin-left: var(--live-activity-focus-width);
   }
 }
