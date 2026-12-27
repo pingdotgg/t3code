@@ -1844,6 +1844,7 @@ export function createDeviceStreamClient(
           if (!iosKeyboardLayout) return;
           iosKeySent = false;
           iosKeyboard.typeText(text, iosKeyboardLayout);
+          retryIosLookup();
           void confirmIosKeyboardLayout();
         }, "typing");
       }

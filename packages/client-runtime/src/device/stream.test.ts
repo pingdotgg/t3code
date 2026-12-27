@@ -655,19 +655,30 @@ describe("iOS key protocol", () => {
       tap("KeyA", "q");
       await expectPackets(["+14", "-14"]);
 
-      // Without new access, typing goes on with the layout it had.
-      expireTicket();
-      renewAccess.mockResolvedValueOnce(null);
-      renewAccess.mockResolvedValueOnce(null);
-      openApp((lastPid += 1));
-      tap("KeyA", "q");
-      await expectPackets(["+14", "-14"]);
-      expect(onUnauthorized).not.toHaveBeenCalled();
+      const us = ["+14", "-14"];
+      const french = ["+4", "-4"];
+      const compose = () => {
+        key("down", "KeyA", "q", ["Composing"]);
+        client.typeText("q");
+      };
+      for (const { typeQ, keys, packets, nextPackets } of [
+        { typeQ: () => tap("KeyA", "q"), keys: FRENCH_KEYS, packets: us, nextPackets: french },
+        { typeQ: compose, keys: US_KEYS, packets: french, nextPackets: us },
+      ]) {
+        // Without new access, typing goes on with the layout it had.
+        expireTicket();
+        renewAccess.mockResolvedValueOnce(null);
+        renewAccess.mockResolvedValueOnce(null);
+        openApp((lastPid += 1));
+        typeQ();
+        await expectPackets(packets);
+        expect(onUnauthorized).not.toHaveBeenCalled();
 
-      // Typing asks again, without a tap.
-      setKeys(FRENCH_KEYS);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(tap("KeyA", "q")).toEqual(["+4", "-4"]);
+        // Typing asks again, without a tap.
+        setKeys(keys);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(tap("KeyA", "q")).toEqual(nextPackets);
+      }
 
       // Its answer is not for the app that Enter opens meanwhile.
       expireTicket();
@@ -681,7 +692,7 @@ describe("iOS key protocol", () => {
           answer = resolve;
         }),
       );
-      await expectPackets(["+4", "-4"]);
+      await expectPackets(["+14", "-14"]);
       await vi.advanceTimersByTimeAsync(0);
       key("down", "Enter", "Enter");
       key("up", "Enter", "Enter");
