@@ -21,4 +21,14 @@ describe("applyCommandOutputFrame", () => {
     expect(view.output.text).toBe("install\n\u001b[0;32m100%\u001b[0m\n");
     expect(view.running).toBe(true);
   });
+
+  it("drops the blank rows a 0.1.17 server sends to scroll cleared output away", () => {
+    const view = applyCommandOutputFrame(EMPTY_COMMAND_OUTPUT, {
+      kind: "replace",
+      text: `build line 1\nbuild line 2\n${"\n".repeat(63)}\u001b[2Jafter clear 1\nafter clear 2\n`,
+      truncated: false,
+      running: true,
+    });
+    expect(view.output.text).toBe("build line 1\nbuild line 2\nafter clear 1\nafter clear 2\n");
+  });
 });
