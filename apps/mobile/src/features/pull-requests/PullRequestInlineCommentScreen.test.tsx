@@ -5,8 +5,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 type ButtonProps = { label: string; loading?: boolean; onPress: () => void };
 const mocks = vi.hoisted(() => {
-  let markLoaded!: () => void;
-  const loaded = new Promise<void>((resolve) => (markLoaded = resolve));
   let ids = 0;
   return {
     write: vi.fn<(file: unknown, contents: string) => Promise<void>>(),
@@ -16,8 +14,8 @@ const mocks = vi.hoisted(() => {
     saving: Promise.resolve() as Promise<unknown>,
     changeText: (_text: string) => {},
     uuid: () => `comment-${++ids}`,
-    loaded,
-    markLoaded,
+    reading: Promise.withResolvers<void>(),
+    savedFile: Promise.withResolvers<string>(),
   };
 });
 vi.mock("expo-file-system", () => ({
@@ -25,10 +23,10 @@ vi.mock("expo-file-system", () => ({
     create() {}
   },
   File: class {
-    // The draft store reads this once while loading and sets ready in the same tick.
-    get exists() {
-      mocks.markLoaded();
-      return false;
+    exists = true;
+    text() {
+      mocks.reading.resolve();
+      return mocks.savedFile.promise;
     }
   },
   Paths: { document: {} },
@@ -92,8 +90,10 @@ vi.mock("./PullRequestCompletionSuggestions", () => ({
 }));
 vi.mock("./usePullRequestCompletions", () => ({ usePullRequestCompletions: () => ({}) }));
 
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { PullRequestInlineCommentScreen } from "./PullRequestInlineCommentScreen";
+import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 
 function renderScreen() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -119,10 +119,42 @@ function renderScreen() {
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
 
+// Runs first: the draft store reads its file once per module load.
+it("keeps a reply typed while the saved drafts load", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const params = {
+    environmentId: "environment",
+    projectId: "project",
+    repository: "owner/repo",
+    number: 1,
+  } as Parameters<typeof usePullRequestReviewDraft>[0];
+  let store!: ReturnType<typeof usePullRequestReviewDraft>;
+  function Reply() {
+    store = usePullRequestReviewDraft(params, "discussion");
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  using _mounted = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <Reply />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(() => mocks.reading.promise);
+  act(() => store.update((draft) => ({ ...draft, comment: "Typed reply" })));
+  expect(store).toMatchObject({ ready: false, draft: { comment: "Typed reply" } });
+
+  const key = pullRequestReviewKey(params, "discussion");
+  const drafts = { [key]: { summary: "", comment: "Saved reply", comments: [] } };
+  await act(async () => mocks.savedFile.resolve(JSON.stringify({ version: 1, drafts })));
+  expect(store).toMatchObject({ ready: true, draft: { comment: "Typed reply" } });
+});
+
 it("keeps a new comment open after a failed save and saves it once on retry", async () => {
   using screen = renderScreen();
   const { container } = screen;
-  await act(() => mocks.loaded);
   act(() => mocks.changeText("Rename this"));
   const failure = Promise.withResolvers<void>();
   mocks.write.mockImplementationOnce(async () => {
