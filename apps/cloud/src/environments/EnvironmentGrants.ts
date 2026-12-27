@@ -4,8 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { isActiveUser } from "../auth/IdentityProvider.ts";
-import { holdsRole } from "../auth/organizations.ts";
+import { holdsRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, user } from "../persistence/auth-schema.ts";
 import { environmentGrants, environmentLinks } from "../persistence/schema.ts";

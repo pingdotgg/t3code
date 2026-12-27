@@ -1,6 +1,17 @@
 import { and, eq, sql } from "drizzle-orm";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import type { CabriCodeOrgId } from "@t3tools/contracts/cabricodeCloud";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
+import * as CloudDb from "../db.ts";
+import * as Server from "../server.ts";
+import { layerConfig } from "../testkit/cloudDb.ts";
+import { loadAdminPrincipal } from "./AdminAuth.ts";
+import * as AdminService from "./AdminService.ts";
+
+import { invitationRef } from "../auth/audit.ts";
 import { invitation, member, organization, session, user } from "../persistence/auth-schema.ts";
 import { auditLogs, environmentGrants, issueScopes } from "../persistence/schema.ts";
 import { type Cloud, type CloudUser, makeMachine, startCloud } from "../testkit/cloudServer.ts";
@@ -275,7 +286,9 @@ describe("organizations", () => {
       statusOf(owner, "PATCH", `${rootPath}/role`, { role: "member" }),
       statusOf(root, "PATCH", `${ownerPath}/role`, { role: "member" }),
     ]);
-    expect(demoted.toSorted()).toEqual([204, 409]);
+    // The second would leave no owner (409), or is no owner anymore (403).
+    expect(demoted.filter((outcome) => outcome === 204)).toHaveLength(1);
+    expect([403, 409]).toContain(demoted.find((outcome) => outcome !== 204));
     const last = demoted[0] === 204 ? ownerPath : rootPath;
     expect(await status("PATCH", `${last}/role`, { role: "admin" })).toBe(409);
     expect(await status("DELETE", last)).toBe(409);
@@ -287,7 +300,7 @@ describe("organizations", () => {
     const invite = (by: CloudUser, email: string, role = "member") =>
       by.api("POST", path, { email, role });
     const pending = async () =>
-      ((await admin.api("GET", path)).json.invitations as Array<{ id: string }>).map(
+      ((await owner.api("GET", path)).json.invitations as Array<{ id: string }>).map(
         ({ id }) => id,
       );
 
@@ -299,7 +312,7 @@ describe("organizations", () => {
       invitation: { email: "new@example.com", role: "member", inviterEmail: admin.email },
       invitePath: `/accept-invitation?id=${first.json.invitation.id}`,
     });
-    const second = await invite(owner, "new@example.com", "owner");
+    const second = await invite(owner, "new@example.com", "viewer");
     expect(await pending()).toEqual([second.json.invitation.id]);
 
     const { id } = second.json.invitation;
@@ -310,7 +323,8 @@ describe("organizations", () => {
     expect(await statusOf(admin, "DELETE", `${path}/${id}`)).toBe(204);
     expect(await statusOf(admin, "DELETE", `${path}/${id}`)).toBe(404);
     expect(await pending()).toEqual([]);
-    expect((await auditOf(id)).map(({ action }) => action).toSorted()).toEqual([
+    expect(await auditOf(id)).toEqual([]);
+    expect((await auditOf(invitationRef(id))).map(({ action }) => action).toSorted()).toEqual([
       "invitation.canceled",
       "invitation.created",
     ]);
@@ -434,7 +448,7 @@ describe("users", () => {
         expect.objectContaining({
           action: "user.banned",
           actorUserId: root.id,
-          metadata: { reason: "Left the company", revokedSessions: 1 },
+          metadata: expect.objectContaining({ reason: "Left the company", revokedSessions: 1 }),
           ...AUDITED,
         }),
         expect.objectContaining({ action: "user.unbanned", actorUserId: root.id }),
@@ -479,9 +493,74 @@ describe("users", () => {
     expect(await auditOf(target.id)).toContainEqual(
       expect.objectContaining({
         action: "user.sessions_revoked",
-        metadata: { revokedSessions: 1 },
+        metadata: { revokedSessions: 1, revokedCliTokens: 0, revokedApiKeys: 0 },
       }),
     );
+  });
+});
+
+describe("a caller who lost their role while the request was under way", () => {
+  it("changes nothing", async () => {
+    const stale = await cloud.signUp("Stale");
+    await makeSuperadmin(stale);
+    const invited = await owner.api("POST", `/v1/admin/orgs/${orgId}/invitations`, {
+      email: "waiting@example.com",
+      role: "member",
+    });
+    const machine = makeMachine();
+    await cloud.link(owner, machine);
+    const membership = (await memberOf(orgId, viewer))!;
+    // Read before the ban, as a request that waited for a lock did.
+    const principal = (await loadAdminPrincipal(cloud.db, stale.id))!;
+    expect(principal.instanceRole).toBe("superadmin");
+    expect(await status("POST", `/v1/admin/users/${stale.id}/ban`, {})).toBe(204);
+
+    const org = orgId as CabriCodeOrgId;
+    const target = {
+      orgId: org,
+      environmentId: machine.environmentId as AdminService.GrantTarget["environmentId"],
+    };
+    const caller = { principal, headers: null };
+    const grant = { subjectType: "role", subjectId: "viewer", accessLevel: "connect" } as const;
+    const outcomes = await Effect.gen(function* () {
+      const service = yield* AdminService.AdminService;
+      return yield* Effect.forEach(
+        [
+          service.createOrg(caller, { name: "Late" }),
+          service.setMemberRole(caller, { orgId: org, memberId: membership.id, role: "admin" }),
+          service.removeMember(caller, { orgId: org, memberId: membership.id }),
+          service.invite(caller, org, { email: "late@example.com", role: "owner" }),
+          service.cancelInvitation(caller, {
+            orgId: org,
+            invitationId: invited.json.invitation.id,
+          }),
+          service.setUserRole(caller, plain.id, "superadmin"),
+          service.banUser(caller, plain.id, {}),
+          service.unbanUser(caller, stale.id),
+          service.revokeSessions(caller, plain.id),
+          service.createGrant(caller, target, grant),
+          service.revokeGrant(caller, { ...target, grantId: "any" }),
+          service.unlinkEnvironment(caller, machine.environmentId),
+        ] as ReadonlyArray<Effect.Effect<unknown, { readonly _tag: string }>>,
+        (change) => Effect.flip(Effect.asVoid(change)).pipe(Effect.map(({ _tag }) => _tag)),
+      );
+    }).pipe(
+      Effect.provide(
+        Server.layerServices.pipe(
+          Layer.provide(Layer.sync(CloudDb.CloudDb, () => CloudDb.make(cloud.db))),
+          Layer.provide(layerConfig),
+          Layer.provide(NodeHttpServer.layerHttpServices),
+        ),
+      ),
+      Effect.runPromise,
+    );
+    // An unlink finds no machine they manage; the rest say why.
+    expect(outcomes).toEqual([
+      ...Array.from({ length: 11 }, () => "CabriCodeForbiddenError"),
+      "CabriCodeNotFoundError",
+    ]);
+    expect(await memberOf(orgId, viewer)).toEqual(membership);
+    expect(await statusOf(plain, "GET", "/v1/orgs")).toBe(200);
   });
 });
 
@@ -557,31 +636,32 @@ describe("environments", () => {
 describe("grants", () => {
   it("are created, replaced and revoked by those who manage the org", async () => {
     const machine = makeMachine();
-    await cloud.link(owner, machine);
+    await plain.auth("POST", "/api/auth/organization/set-active", { organizationId: orgId });
+    await cloud.link(plain, machine);
     const path = `/v1/admin/orgs/${orgId}/environments/${machine.environmentId}/grants`;
     const grant = (by: CloudUser, input: object) =>
       by.api("POST", path, { accessLevel: "connect", ...input });
-    const toPlain = { subjectType: "user", subjectId: plain.id };
+    const toViewer = { subjectType: "user", subjectId: viewer.id };
 
     // Nobody outside the org gets in, and roles are the org's own.
     expect((await grant(admin, { subjectType: "user", subjectId: outsider.id })).status).toBe(404);
     expect((await grant(admin, { subjectType: "role", subjectId: "stranger" })).status).toBe(400);
-    expect((await grant(admin, { ...toPlain, accessLevel: "root" })).status).toBe(400);
-    expect((await grant(outsider, toPlain)).status).toBe(404);
+    expect((await grant(admin, { ...toViewer, accessLevel: "root" })).status).toBe(400);
+    expect((await grant(outsider, toViewer)).status).toBe(404);
     // An org's admin cannot grant a machine of another org by naming it under their own.
     const foreign = makeMachine();
     await cloud.link(outsider, foreign);
     const foreignPath = `/v1/admin/orgs/${orgId}/environments/${foreign.environmentId}/grants`;
-    expect(await statusOf(admin, "POST", foreignPath, { ...toPlain, accessLevel: "admin" })).toBe(
+    expect(await statusOf(admin, "POST", foreignPath, { ...toViewer, accessLevel: "admin" })).toBe(
       404,
     );
     expect(await statusOf(admin, "GET", foreignPath)).toBe(404);
 
-    const first = await grant(admin, toPlain);
+    const first = await grant(admin, toViewer);
     expect(first.json).toEqual({
       id: expect.any(String),
       environmentId: machine.environmentId,
-      ...toPlain,
+      ...toViewer,
       accessLevel: "connect",
       grantedByUserId: admin.id,
       createdAt: expect.any(String),
@@ -589,7 +669,7 @@ describe("grants", () => {
     // Concurrent changes for one subject leave one grant.
     const changed = await Promise.all(
       ["operate", "admin", "operate"].map((accessLevel) =>
-        grant(owner, { ...toPlain, accessLevel }),
+        grant(owner, { ...toViewer, accessLevel }),
       ),
     );
     expect(changed.map((reply) => reply.status)).toEqual([200, 200, 200]);
@@ -624,7 +704,7 @@ describe("grants", () => {
         action: "grant.revoked",
         orgId,
         actorUserId: admin.id,
-        metadata: expect.objectContaining({ grantId: id, ...toPlain }),
+        metadata: expect.objectContaining({ grantId: id, ...toViewer }),
         ...AUDITED,
       }),
     );

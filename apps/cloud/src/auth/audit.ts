@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- hashes inside Better Auth callbacks, which run outside Effect.
+import * as NodeCrypto from "node:crypto";
+
 import { lt, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -18,6 +21,13 @@ export interface AuditEvent {
   readonly metadata?: Readonly<Record<string, unknown>>;
   readonly headers?: { readonly get: (name: string) => string | null } | null | undefined;
 }
+
+/**
+ * Names an invitation in the log. Its id lets whoever holds it sign up as the invitee, and more
+ * people read the log than may invite owners.
+ */
+export const invitationRef = (id: string) =>
+  `sha256:${NodeCrypto.createHash("sha256").update(id).digest("hex").slice(0, 16)}`;
 
 export type AuditHeaders = AuditEvent["headers"];
 

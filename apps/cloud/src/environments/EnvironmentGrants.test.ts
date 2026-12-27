@@ -158,13 +158,12 @@ describe("a grant to a user", () => {
     await activate(leaver, owner.orgId);
     expect(await listed(leaver)).toEqual([]);
 
-    // The same when they left by themselves, which revokes no grant.
+    // The same when the membership ends in a way that revokes no grant.
     await grant("user", leaver.id);
     expect(await listed(leaver)).toEqual([machine.environmentId]);
-    const left = await leaver.auth("POST", "/api/auth/organization/leave", {
-      organizationId: owner.orgId,
-    });
-    expect(left.status).toBe(200);
+    await cloud.db
+      .delete(member)
+      .where(and(eq(member.organizationId, owner.orgId), eq(member.userId, leaver.id)));
     await expectRefused(call);
     await cloud.join(owner, leaver, "member");
     await expectRefused(call);

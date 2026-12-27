@@ -195,12 +195,13 @@ describe("a linked machine", () => {
     const members = (
       await boss.auth("GET", `/api/auth/organization/list-members?organizationId=${boss.orgId}`)
     ).json.members as Array<{ id: string; userId: string }>;
-    const demoted = await boss.auth("POST", "/api/auth/organization/update-member-role", {
-      memberId: members.find(({ userId }) => userId === dev.id)!.id,
-      role: "viewer",
-      organizationId: boss.orgId,
-    });
-    expect(demoted.status).toBe(200);
+    const membership = members.find(({ userId }) => userId === dev.id)!.id;
+    const demoted = await boss.api(
+      "PATCH",
+      `/v1/admin/orgs/${boss.orgId}/members/${membership}/role`,
+      { role: "viewer" },
+    );
+    expect(demoted.status).toBe(204);
     expect(await listed()).toEqual([own.environmentId]);
   });
 

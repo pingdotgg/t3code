@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 
 import * as IdentityProvider from "../auth/IdentityProvider.ts";
-import { highestOrgRole, parseRoles } from "../auth/organizations.ts";
+import { highestOrgRole, isActiveUser, parseRoles } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 
@@ -40,6 +40,32 @@ export const requireAdmin = CabriCodeAdminPrincipal.pipe(
   ),
 );
 
+/** Who the user is now; null once they are banned or gone. */
+export const loadAdminPrincipal = async (
+  tx: CloudDb.CloudDatabase,
+  userId: string,
+): Promise<AdminPrincipal | null> => {
+  const [account] = await tx
+    .select({ email: user.email, role: user.role })
+    .from(user)
+    .where(and(eq(user.id, userId), isActiveUser));
+  if (!account) return null;
+  const memberships = await tx
+    .select({ orgId: organization.id, roles: member.role })
+    .from(member)
+    .innerJoin(organization, eq(organization.id, member.organizationId))
+    .where(and(eq(member.userId, userId), isNull(organization.suspendedAt)));
+  return {
+    userId,
+    email: account.email,
+    instanceRole: instanceRoleOf(account.role),
+    orgMemberships: memberships.flatMap(({ orgId, roles }) => {
+      const role = highestOrgRole(roles);
+      return role ? [{ orgId: orgId as CabriCodeOrgId, role }] : [];
+    }),
+  };
+};
+
 export const layer = Layer.effect(
   CabriCodeAdminAuth,
   Effect.gen(function* () {
@@ -49,28 +75,7 @@ export const layer = Layer.effect(
     const resolve = Effect.fn("AdminAuth.resolvePrincipal")(function* (token: string) {
       const caller = Option.getOrNull(yield* identity.verifySessionJwt(token));
       if (!caller?.session) return null;
-      const { userId } = caller;
-      return yield* db.run("load-admin-principal", async (tx): Promise<AdminPrincipal | null> => {
-        const [account] = await tx
-          .select({ email: user.email, role: user.role })
-          .from(user)
-          .where(and(eq(user.id, userId), IdentityProvider.isActiveUser));
-        if (!account) return null;
-        const memberships = await tx
-          .select({ orgId: organization.id, roles: member.role })
-          .from(member)
-          .innerJoin(organization, eq(organization.id, member.organizationId))
-          .where(and(eq(member.userId, userId), isNull(organization.suspendedAt)));
-        return {
-          userId,
-          email: account.email,
-          instanceRole: instanceRoleOf(account.role),
-          orgMemberships: memberships.flatMap(({ orgId, roles }) => {
-            const role = highestOrgRole(roles);
-            return role ? [{ orgId: orgId as CabriCodeOrgId, role }] : [];
-          }),
-        };
-      });
+      return yield* db.run("load-admin-principal", (tx) => loadAdminPrincipal(tx, caller.userId));
     });
 
     return {

@@ -1,4 +1,4 @@
-import { CabriCodeAdminApi } from "@t3tools/contracts/cabricodeAdmin";
+import { CabriCodeAdminApi, CabriCodeAdminPrincipal } from "@t3tools/contracts/cabricodeAdmin";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as Layer from "effect/Layer";
@@ -8,9 +8,18 @@ import * as AdminService from "../admin/AdminService.ts";
 import { requestHeaders } from "../auth/audit.ts";
 import * as CloudDb from "../db.ts";
 
+type Use<A, E> = (caller: AdminService.AdminCaller) => Effect.Effect<A, E>;
+
 /** Runs `use` as the caller, once they are known to administer something. */
-const asAdmin = <A, E>(use: (caller: AdminService.AdminCaller) => Effect.Effect<A, E>) =>
+const asAdmin = <A, E>(use: Use<A, E>) =>
   Effect.all({ principal: AdminAuth.requireAdmin, headers: requestHeaders }).pipe(
+    Effect.flatMap(use),
+    CloudDb.dieOnDatabaseError,
+  );
+
+/** The same for what someone may also do with a machine of their own. The service refuses the rest. */
+const asMachineOwner = <A, E>(use: Use<A, E>) =>
+  Effect.all({ principal: CabriCodeAdminPrincipal, headers: requestHeaders }).pipe(
     Effect.flatMap(use),
     CloudDb.dieOnDatabaseError,
   );
@@ -109,14 +118,16 @@ const layerGrants = HttpApiBuilder.group(
     const admin = yield* AdminService.AdminService;
     return handlers
       .handle("list", ({ params }) =>
-        asAdmin((caller) =>
+        asMachineOwner((caller) =>
           admin.listGrants(caller, params).pipe(Effect.map((grants) => ({ grants }))),
         ),
       )
       .handle("create", ({ params, payload }) =>
         asAdmin((caller) => admin.createGrant(caller, params, payload)),
       )
-      .handle("revoke", ({ params }) => asAdmin((caller) => admin.revokeGrant(caller, params)));
+      .handle("revoke", ({ params }) =>
+        asMachineOwner((caller) => admin.revokeGrant(caller, params)),
+      );
   }),
 );
 

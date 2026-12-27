@@ -12,8 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { isActiveUser } from "../auth/IdentityProvider.ts";
-import { highestOrgRole } from "../auth/organizations.ts";
+import { highestOrgRole, isActiveUser } from "../auth/organizations.ts";
 import * as CloudDb from "../db.ts";
 import { member, organization, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";

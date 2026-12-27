@@ -39,7 +39,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { type AuditHeaders, recordAudit } from "../auth/audit.ts";
-import { isActiveUser } from "../auth/IdentityProvider.ts";
+import { isActiveUser } from "../auth/organizations.ts";
 import * as CloudConfig from "../config.ts";
 import * as CloudDb from "../db.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";

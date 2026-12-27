@@ -106,6 +106,7 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
   });
   const page = await openPage("/environments", () => <GrantsPanel environment={environment} />);
   expect(await page.html()).toContain("Only its owner can reach it.");
+  expect(await page.html()).toContain("can stay active for up to 1 hour");
 
   const input = { subjectType: "user", subjectId: "user_grace", accessLevel: "operate" } as const;
   await page.mutate(() => createGrant(environment, input));

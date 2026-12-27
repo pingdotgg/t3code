@@ -37,8 +37,11 @@ services:
       retries: 12
       start_period: 30s
 
+    networks: [backend]
+
   migrate:
     <<: *cloud
+    networks: [backend]
     command: ["migrate"]
     restart: "no"
     healthcheck:
@@ -49,6 +52,7 @@ services:
 
   cloud:
     <<: *cloud
+    networks: [backend, frontend]
     restart: unless-stopped
     depends_on:
       postgres:
@@ -59,7 +63,7 @@ services:
       # This machine only. Anything public goes through the reverse proxy.
       - "127.0.0.1:${CLOUD_PORT:-8080}:8080"
 
-  # The dashboard's static files. No port: it only works on one hostname with the cloud's
+  # The dashboard's static files, out of the database's reach. No port: it only works on one hostname with the cloud's
   # `/api/auth` and `/v1`, which the reverse proxy puts together (see Caddyfile).
   admin:
     image: cabricode-admin
@@ -67,8 +71,9 @@ services:
       context: ..
       dockerfile: apps/admin/Dockerfile
       args:
-        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:-}
+        VITE_CABRICODE_WEB_URL: ${VITE_CABRICODE_WEB_URL:?Set it in .env}
     restart: unless-stopped
+    networks: [frontend]
 
   caddy:
     profiles: ["caddy"]
@@ -95,11 +100,16 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
+    networks: [frontend]
     depends_on:
       cloud:
         condition: service_healthy
       admin:
         condition: service_started
+
+networks:
+  backend:
+  frontend:
 
 volumes:
   cabricode_pgdata:

@@ -16,6 +16,9 @@ import { usersQuery } from "../lib/queries";
 
 const COLUMNS = ["User", "Instance role", "Status", "Active sessions", "Organizations", ""];
 const route = getRouteApi("/users");
+/** The machine issued those sessions itself, and the cloud cannot take them back. */
+const OPEN_CONNECTIONS =
+  "Connections already open to someone else's environment can stay active for up to 1 hour, unless you force unlink it.";
 
 function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
   const isSelf = user.id === useAdmin().userId;
@@ -49,8 +52,8 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
           title={`Revoke every session of ${user.email}?`}
           description={
             isSelf
-              ? "You are signed out everywhere, this dashboard included."
-              : "They are signed out everywhere and can sign in again."
+              ? `You are signed out everywhere, this dashboard included. Your command line sign-ins end and your API keys are deleted. ${OPEN_CONNECTIONS}`
+              : `They are signed out everywhere and can sign in again. Their command line sign-ins end and their API keys are deleted. ${OPEN_CONNECTIONS}`
           }
           onConfirm={() => callAdmin((client) => client.users.revokeSessions({ params }))}
         />
@@ -69,7 +72,7 @@ function Actions({ user }: { readonly user: CabriCodeAdminUser }) {
             variant="danger"
             disabled={isSelf}
             title={`Ban ${user.email}?`}
-            description="They are signed out everywhere, cannot sign in, and their machines stop being reachable."
+            description={`They are signed out everywhere, cannot sign in, and their machines stop being reachable. Their API keys are deleted and the invitations they sent are canceled. ${OPEN_CONNECTIONS}`}
             onConfirm={(fields) => {
               const reason = String(fields.get("reason")).trim();
               return callAdmin((client) =>

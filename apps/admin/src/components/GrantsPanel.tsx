@@ -118,7 +118,8 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
       >
         A grant lets someone find this environment and connect to it. The access level is recorded
         in the audit log, but the machine does not enforce it yet: until Phase 3, whoever connects
-        can do everything its owner can.
+        can do everything its owner can. Revoking a grant refuses new connections at once, but one
+        that is already open can stay active for up to 1 hour. To end it now, use Force unlink.
       </p>
       <GrantForm environment={environment} />
       <QueryState query={grants}>
@@ -147,7 +148,7 @@ export function GrantsPanel({ environment }: { readonly environment: Environment
                     accessibleLabel={`Revoke access of ${subjectName(grant)}`}
                     variant="danger"
                     title={`Revoke access of ${subjectName(grant)}?`}
-                    description="They can no longer find or connect to this environment, unless another grant covers them."
+                    description="They can no longer find or connect to this environment, unless another grant covers them. A connection they already opened can stay active for up to 1 hour, unless you force unlink the environment."
                     onConfirm={() => revokeGrant(environment, grant.id)}
                   />
                 </Cell>

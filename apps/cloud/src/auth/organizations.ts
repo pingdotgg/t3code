@@ -2,10 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { CabriCodeIssueScopeKey, CabriCodeOrgRole } from "@t3tools/contracts/cabricodeCloud";
-import { and, asc, eq, isNull, sql, type SQLWrapper } from "drizzle-orm";
+import { and, asc, eq, isNull, type SQL, sql, type SQLWrapper } from "drizzle-orm";
 
 import { type CloudDatabase, utcNow } from "../db.ts";
-import { member, organization } from "../persistence/auth-schema.ts";
+import { member, organization, user } from "../persistence/auth-schema.ts";
 import { issueScopes } from "../persistence/schema.ts";
 
 /** Better Auth stores several roles comma-separated. */
@@ -29,6 +29,9 @@ export const highestOrgRole = (roles: string): CabriCodeOrgRole | undefined => {
 /** `parseRoles(roles).has(role)` in SQL. */
 export const holdsRole = (roles: SQLWrapper, role: SQLWrapper | string) =>
   sql`${role} = any(regexp_split_to_array(${roles}, '\\s*,\\s*'))`;
+
+/** Every credential check ends here, so a banned account is refused whatever it presents. */
+export const isActiveUser: SQL = sql`(${user.banned} is not true or ${user.banExpires} <= ${utcNow})`;
 
 /** `Acme Web` becomes `ACME`; a key taken by another org gets a suffix. */
 export async function createDefaultScope(

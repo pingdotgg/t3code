@@ -61,9 +61,9 @@ Every PR and every upstream sync must preserve these invariants:
 
 1. **Auth & RBAC fail closed.**
    - Every protected `apps/cloud` route verifies Better Auth identity + active org membership + required role/grant.
-   - Instance and org administration goes through `/v1/admin/*` only. Better Auth's raw `/api/auth/admin/*` stays blocked (`404`), whatever a Better Auth upgrade adds there: it skips the last-superadmin guard and leaves a banned user's tunnels open.
+   - Instance and org administration goes through `/v1/admin/*` only. Better Auth's raw `/api/auth/admin/*` stays blocked (`404`), whatever a Better Auth upgrade adds there: it skips the last-superadmin guard and leaves a banned user's tunnels open. So do `/api/auth/organization/{update-member-role,remove-member,delete,leave}`, which check the last owner without a lock. A Better Auth upgrade that adds another endpoint for changing members must have it blocked too.
    - Every reverse-tunnel request verifies an active link with a non-suspended owner and org at the edge; `apps/server` then authorizes it. Guest links carry no cloud identity and must keep working.
-   - `apps/cloud` alone enforces `cabricode_environment_grants`, on `/v1/environments`, `/connect`, and `/status`. Until Phase 3 the relay proof's `sub` stays the link owner's id, so every grantee connect must be audited with the real `actorUserId` and `accessLevel` (see TRD.md, Auth & security).
+   - `apps/cloud` alone enforces `cabricode_environment_grants`, on `/v1/environments`, `/connect`, and `/status`. Grants end in the transaction that unlinks the machine, moves it, or gives it another owner. Until Phase 3 the relay proof's `sub` stays the link owner's id, so every grantee connect must be audited with the real `actorUserId` and `accessLevel` (see TRD.md, Auth & security).
    - Zero Clerk fallback in CabriCode builds; zero cross-organization data or environment access.
    - `fork-tests/` must keep explicit **allow AND deny** tests for every auth/RBAC boundary.
 2. **Environment trust boundary preserved.**

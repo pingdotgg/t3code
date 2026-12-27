@@ -399,6 +399,7 @@ const EnvironmentsGroup = HttpApiGroup.make("environments")
   )
   .middleware(CabriCodeAdminAuth);
 
+/** Whoever linked the machine may list and revoke its grants without managing the org. */
 const GrantsGroup = HttpApiGroup.make("grants")
   .add(
     HttpApiEndpoint.get("list", "/v1/admin/orgs/:orgId/environments/:environmentId/grants", {
@@ -410,7 +411,8 @@ const GrantsGroup = HttpApiGroup.make("grants")
       params: GrantsParams,
       payload: CabriCodeEnvironmentGrantCreateInput,
       success: CabriCodeEnvironmentGrant,
-      error: Errors,
+      // Several machines are linked under the id, so it does not say which one to open.
+      error: GuardedErrors,
     }),
     HttpApiEndpoint.delete(
       "revoke",
