@@ -1342,30 +1342,41 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
     "another desktop with the same connection details neither owns nor stops the server",
     () =>
       Effect.gen(function* () {
-        const { fs, home, fakeServer, sshAsLocalShell, stateDir } =
-          yield* prepare("an unrelated process");
-        const launch = (launcherId: string) =>
+        const { fs, home, fakeServer, sshAsLocalShell, stateDir } = yield* prepare(
+          "an unrelated process",
+          { T3CODE_HOME: "~/custom" },
+        );
+        yield* fs.makeDirectory(`${home}/.t3/userdata`, { recursive: true });
+        yield* fs.writeFileString(`${home}/.t3/userdata/environment-id`, "saved-environment\n");
+        const launch = (launcherId: string, expectedEnvironmentId?: string) =>
           SshTunnel.launchOrReuseRemoteServer(
             target,
             undefined,
             { nodeScriptPath: fakeServer },
             launcherId,
+            expectedEnvironmentId,
           ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
-        const runtimePid = fs
-          .readFileString(`${home}/.t3/userdata/server-runtime.json`)
-          .pipe(Effect.map((runtime) => Number(JSON.parse(runtime).pid)));
+        const launchedPid = (base: string) =>
+          Effect.gen(function* () {
+            const runtime = yield* fs.readFileString(`${base}/userdata/server-runtime.json`);
+            const pid = Number(JSON.parse(runtime).pid);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                try {
+                  process.kill(pid, "SIGKILL");
+                } catch {}
+              }),
+            );
+            return pid;
+          });
 
-        assert.equal((yield* launch("a".repeat(32))).remoteServerKind, "managed");
-        const serverPid = yield* runtimePid;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            try {
-              process.kill(serverPid, "SIGKILL");
-            } catch {}
-          }),
+        assert.equal(
+          (yield* launch("a".repeat(32), "saved-environment")).remoteServerKind,
+          "managed",
         );
+        const serverPid = yield* launchedPid(`${home}/.t3`);
 
-        const otherDesktop = yield* launch("b".repeat(32));
+        const otherDesktop = yield* launch("b".repeat(32), "saved-environment");
         assert.equal(
           yield* fs.readFileString(`${stateDir}/launcher`),
           `${"a".repeat(32)}\n`,
@@ -1373,24 +1384,38 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         );
         assert.equal(otherDesktop.remoteServerKind, "external");
 
-        const layer = Layer.mergeAll(
-          NodeServices.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
-          Layer.succeed(HttpClient.HttpClient, testHttpClient),
-          Layer.succeed(NetService.NetService, testNetService),
-          SshAuth.SshPasswordPrompt.disabledLayer,
-          SshTunnel.SshEnvironmentManager.layer({
-            resolveCliRunner: Effect.succeed(ARCHIVE),
-            resolveLauncherId: Effect.succeed("b".repeat(32)),
-          }),
-        );
-        yield* Effect.flatMap(SshTunnel.SshEnvironmentManager, (manager) =>
-          manager.disconnectEnvironment(target),
-        ).pipe(Effect.provide(layer));
+        const disconnect = (launcherId: string) =>
+          Effect.flatMap(SshTunnel.SshEnvironmentManager, (manager) =>
+            manager.disconnectEnvironment(target),
+          ).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell),
+                Layer.succeed(HttpClient.HttpClient, testHttpClient),
+                Layer.succeed(NetService.NetService, testNetService),
+                SshAuth.SshPasswordPrompt.disabledLayer,
+                SshTunnel.SshEnvironmentManager.layer({
+                  resolveCliRunner: Effect.succeed(ARCHIVE),
+                  resolveLauncherId: Effect.succeed(launcherId),
+                }),
+              ),
+            ),
+          );
+        yield* disconnect("b".repeat(32));
         assert.isTrue(
           yield* isRunning(serverPid),
           "the second desktop's disconnect stopped the server the first desktop launched",
         );
+
+        assert.equal((yield* launch("b".repeat(32))).remoteServerKind, "managed");
+        const customPid = yield* launchedPid(`${home}/custom`);
+        yield* disconnect("a".repeat(32));
+        assert.isFalse(
+          yield* isRunning(serverPid),
+          "the first desktop left its server running after the second chose another home",
+        );
+        assert.isTrue(yield* isRunning(customPid), "it stopped the second desktop's server");
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
