@@ -31,11 +31,8 @@ export async function openFileSuggestionsUnderTallDraft(browser: Browser, screen
   await browser.keyboard.type(" @");
   await expect
     .poll(() =>
-      // The menu mounts only the rows near its viewport, so read the full count off one of them.
-      browser.evaluate(() =>
-        Number(
-          document.querySelector('[data-composer-command-drawer] [role="option"]')?.ariaSetSize,
-        ),
+      browser.evaluate(
+        () => document.querySelectorAll('[data-composer-command-drawer] [role="option"]').length,
       ),
     )
     .toBeGreaterThan(FILE_NAMES.length);
@@ -79,7 +76,7 @@ export const findHittableRow = (browser: Browser, which: "first" | "last-file") 
     ({ which, names }) => {
       const options = [
         ...document.querySelectorAll<HTMLElement>('[data-composer-command-drawer] [role="option"]'),
-      ].toSorted((a, b) => Number(a.ariaPosInSet) - Number(b.ariaPosInSet));
+      ];
       const row =
         which === "first"
           ? options[0]

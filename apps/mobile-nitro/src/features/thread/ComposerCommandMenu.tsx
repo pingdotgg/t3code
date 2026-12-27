@@ -127,8 +127,8 @@ const PATH_SEARCH_DEBOUNCE_MS = 200;
 const PATH_SEARCH_LIMIT = 20;
 const PULL_REQUEST_SEARCH_DEBOUNCE_MS = 180;
 const MAX_LIST_HEIGHT = 180;
-// A row is 20pt of padding plus its text, so this many overflow the menu at any text size.
-const OVERFLOWING_ROW_COUNT = 7;
+// Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
+const MAX_PLAIN_ROWS = 50;
 const ESTIMATED_ROW_HEIGHT = 40;
 
 type CommandItem =
@@ -808,8 +808,8 @@ const menuRenderers: ListRenderers<MenuRows> = {
   row: ({ item }) => <MenuRow {...item.data} />,
 };
 
-/** The results when they overflow the menu, mounting only the rows near its viewport. */
-function OverflowingRows(props: { readonly rows: ReadonlyArray<MenuRows["row"]> }) {
+/** A long result list, mounting only the rows near its viewport. */
+function VirtualizedRows(props: { readonly rows: ReadonlyArray<MenuRows["row"]> }) {
   const [source] = useState(() => new ListDataSource<MenuRows>());
   // The native List owns its rows outside React; a layout effect fills it in the frame that mounts it.
   useLayoutEffect(() => {
@@ -1101,8 +1101,8 @@ function MenuPopover(props: {
       )}
       {pullRequestNotice === null ? (
         <SelectContext value={select}>
-          {rows.length >= OVERFLOWING_ROW_COUNT ? (
-            <OverflowingRows rows={rows} />
+          {rows.length > MAX_PLAIN_ROWS ? (
+            <VirtualizedRows rows={rows} />
           ) : (
             <ScrollView layout={{ flex: undefined, maxHeight: MAX_LIST_HEIGHT }}>
               <ScrollViewContent>

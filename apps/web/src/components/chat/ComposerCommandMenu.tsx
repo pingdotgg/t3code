@@ -112,6 +112,9 @@ export type ComposerCommandItem =
       modelSearchText: string;
     };
 
+// Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
+const MAX_PLAIN_ROWS = 50;
+
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -218,14 +221,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     };
   }, [props.listId]);
 
-  const pinnedIndices = [
-    // aria-activedescendant names the highlighted row even when it is scrolled away.
-    props.items.findIndex((item) => item.id === props.activeItemId),
-    // Badges make skill rows taller. One measured skill row gives the list the height of the rest.
-    props.items.findIndex((item) => item.type === "skill"),
-  ].filter((index) => index >= 0);
+  const virtualized = props.items.length > MAX_PLAIN_ROWS;
+  const pinnedIndices = () =>
+    [
+      // aria-activedescendant names the highlighted row even when it is scrolled away.
+      props.items.findIndex((item) => item.id === props.activeItemId),
+      // Badges make skill rows taller. One measured skill row gives the list the height of the rest.
+      props.items.findIndex((item) => item.type === "skill"),
+    ].filter((index) => index >= 0);
   const renderRow = ({ item, index }: { item: ComposerCommandItem; index: number }) => (
     <ComposerCommandMenuItem
+      key={item.id}
       index={index}
       itemCount={props.items.length}
       optionId={composerSuggestionOptionId(props.listId, item.id)}
@@ -281,22 +287,29 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             scrollAreaClassName="max-h-72"
           >
             <CommandGroup
-              ref={(node) =>
-                setScrollElement(
-                  node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
-                )
+              ref={
+                virtualized
+                  ? (node) =>
+                      setScrollElement(
+                        node?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null,
+                      )
+                  : undefined
               }
             >
-              <LegendList<ComposerCommandItem>
-                scrollElement={scrollElement}
-                data={props.items}
-                keyExtractor={(item) => item.id}
-                renderItem={renderRow}
-                extraData={renderRow}
-                getItemType={(item) => (item.type === "skill" ? "skill" : "other")}
-                estimatedItemSize={28}
-                alwaysRender={{ indices: pinnedIndices }}
-              />
+              {virtualized ? (
+                <LegendList<ComposerCommandItem>
+                  scrollElement={scrollElement}
+                  data={props.items}
+                  keyExtractor={(item) => item.id}
+                  renderItem={renderRow}
+                  extraData={renderRow}
+                  getItemType={(item) => (item.type === "skill" ? "skill" : "other")}
+                  estimatedItemSize={28}
+                  alwaysRender={{ indices: pinnedIndices() }}
+                />
+              ) : (
+                props.items.map((item, index) => renderRow({ item, index }))
+              )}
             </CommandGroup>
           </CommandList>
         ) : (
@@ -372,7 +385,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ref={rowRef}
       render={<div id={props.optionId} />}
       index={props.index}
-      // Only the rows near the viewport are mounted, so the browser cannot count the set itself.
+      // A long list mounts only the rows near the viewport, so the browser cannot count the set itself.
       aria-posinset={props.index + 1}
       aria-setsize={props.itemCount}
       aria-selected={props.isActive}

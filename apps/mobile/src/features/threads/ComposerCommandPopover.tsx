@@ -26,8 +26,8 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 const MAX_LIST_HEIGHT = 180;
-// A row is 20pt of padding plus its text, so this many overflow the menu at any text size.
-const OVERFLOWING_ROW_COUNT = 7;
+// Mounting every row only gets slow well past this; below it, plain rows cost less than a list.
+const MAX_PLAIN_ROWS = 50;
 const ESTIMATED_ROW_HEIGHT = 42;
 
 export type ComposerCommandItem =
@@ -276,7 +276,7 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
           </Text>
         </View>
       ) : null}
-      {props.items.length >= OVERFLOWING_ROW_COUNT ? (
+      {props.items.length > MAX_PLAIN_ROWS ? (
         // oxlint-disable-next-line t3code/require-registered-list-scroll -- Floats above the composer, outside the screen's own scroll view.
         <LegendList
           data={props.items}
