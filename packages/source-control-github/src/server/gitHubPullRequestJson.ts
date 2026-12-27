@@ -730,8 +730,9 @@ function toCheckStatus(raw: CheckFields): PullRequestCheckStatus {
   }
 }
 
-/** A check run that has not started: pending by its status alone, and not in progress. */
-function isWaitingCheckRun(raw: CheckFields): boolean {
+/** A check that has not started: a pending run that is not in progress, or an expected check. */
+function isWaitingCheck(raw: CheckFields): boolean {
+  if (raw.state?.trim().toUpperCase() === "EXPECTED") return true;
   const status = raw.status?.trim().toUpperCase();
   return status !== "IN_PROGRESS" && toCheckStatus({ status }) === "pending";
 }
@@ -796,7 +797,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
-          ...(status === "pending" && isWaitingCheckRun(check) ? { waiting: true } : {}),
+          ...(status === "pending" && isWaitingCheck(check) ? { waiting: true } : {}),
           ...(check.placeholder ? { placeholder: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
