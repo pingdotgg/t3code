@@ -83,8 +83,11 @@ export class UpdateFleet extends Context.Service<
       candidate: ProviderUpdateCandidate,
       m: M,
     ) => Effect.Effect<ProviderUpdateOutcome>;
-    /** Drops each manageable machine's cached latest provider versions, so new updates show. */
-    readonly refreshProviders: Effect.Effect<void>;
+    /**
+     * Drops each manageable machine's cached latest provider versions, so new updates show. With
+     * `report` it also returns apps/web's lines for the machines that could not check.
+     */
+    readonly refreshProviders: (report: M | null) => Effect.Effect<ReadonlyArray<string>>;
     /** Threads now running on these machines, which a restart interrupts. */
     readonly runningThreads: (ids: ReadonlyArray<EnvironmentId>) => Effect.Effect<number>;
     /** One machine's server version as it changes; null while unknown. */
@@ -344,12 +347,12 @@ const make = Effect.gen(function* () {
             line: `${label}: ${provider?.updateState?.message ?? m(msg("Provider update did not finish."))}`,
           } as const);
     }),
-    refreshProviders: Effect.gen(function* () {
+    refreshProviders: Effect.fn("UpdateFleet.refreshProviders")(function* (report) {
       const list = yield* machines.pipe(
         Stream.runHead,
         Effect.map(Option.getOrElse((): ReadonlyArray<FleetMachine> => [])),
       );
-      yield* Effect.forEach(
+      const results = yield* Effect.forEach(
         list.filter((machine) => machine.connected),
         (machine) =>
           grantsOf(machine.environmentId, true).pipe(
@@ -359,16 +362,33 @@ const make = Effect.gen(function* () {
                     Effect.flatMap((client) =>
                       client[WS_METHODS.serverRefreshProviders]({
                         refreshModels: true,
-                        omitProviders: true,
+                        // The pushed state lags this reply, so a check that reports reads the reply.
+                        omitProviders: report === null,
                       }),
                     ),
+                    Effect.exit,
+                    Effect.map((exit) => ({ machine, exit })),
                   )
-                : Effect.void,
+                : Effect.succeed(null),
             ),
-            Effect.ignore,
           ),
-        { concurrency: "unbounded", discard: true },
+        { concurrency: "unbounded" },
       );
+      if (report === null) return [];
+      const failed = results.flatMap((result) => {
+        if (result === null || Exit.isSuccess(result.exit)) return [];
+        if (Cause.hasInterruptsOnly(result.exit.cause)) return [];
+        const error = Cause.squash(result.exit.cause);
+        return [
+          `${result.machine.label}: ${thrownErrorMessage(error, report) ?? report(msg("Refresh failed."))}`,
+        ];
+      });
+      const unchecked = results.flatMap((result) => {
+        if (result === null || Exit.isFailure(result.exit)) return [];
+        const names = uncheckedProviderNames(result.exit.value.providers);
+        return names === "" ? [] : [`${result.machine.label}: ${names}`];
+      });
+      return [...failed, ...unchecked];
     }),
     runningThreads: Effect.fn("UpdateFleet.runningThreads")(function* (ids) {
       const counts = yield* Effect.forEach(
@@ -525,7 +545,7 @@ export const layerFor = (input: {
             input.updateProvider?.(machine, candidate) ??
             Effect.succeed({ status: "updated", driver: candidate.driver } as const),
         ),
-        refreshProviders: Effect.void,
+        refreshProviders: Effect.fn("UpdateFleet.refreshProviders")(() => Effect.succeed([])),
         runningThreads: Effect.fn("UpdateFleet.runningThreads")(() => Effect.succeed(0)),
         serverVersion: (environmentId) =>
           SubscriptionRef.changes(state).pipe(

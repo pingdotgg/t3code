@@ -13,8 +13,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { messagesFor } from "../../../i18n/messages.ts";
+import { Toast } from "../../../ui/index.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
 import {
   localSwitchBlockReason,
@@ -107,15 +109,36 @@ export class CountRunningThreads extends Command.Service<CountRunningThreads>()(
   );
 }
 
-/** Machines that still cache an older latest provider version add their rows while it runs. */
+/**
+ * Machines that still cache an older latest provider version add their rows while it runs. With a
+ * `locale`, it answers the lines for apps/web's "Could not check provider updates" toast.
+ */
 export class RefreshProviderUpdates extends Command.Service<RefreshProviderUpdates>()(
   "desktop-updates/RefreshProviderUpdates",
-  { args: {}, success: Schema.Void, mode: "queue" },
+  {
+    args: { locale: Schema.NullOr(Schema.String) },
+    success: Schema.Array(Schema.String),
+    mode: "queue",
+  },
 ) {
   static readonly layer = this.toLayer(
-    Effect.map(Effect.service(UpdateFleet), (fleet) => () => fleet.refreshProviders),
+    Effect.map(
+      Effect.service(UpdateFleet),
+      (fleet) =>
+        ({ locale }) =>
+          fleet.refreshProviders(locale === null ? null : messagesFor(locale)),
+    ),
   );
 }
+
+/** apps/web's toast for a provider update check that some machines could not make. */
+export const providerCheckFailedToast = (m: M, lines: ReadonlyArray<string>) =>
+  Toast.add({
+    id: "provider-update-check",
+    variant: "error",
+    title: m(msg("Could not check provider updates")),
+    description: lines.join("\n"),
+  });
 
 /** Plans the run again from the machines as they are now, then starts it in the background. */
 export class StartUpdateEverything extends Command.Service<StartUpdateEverything>()(
