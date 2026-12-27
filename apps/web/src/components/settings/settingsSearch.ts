@@ -118,7 +118,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
-  "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/scheduled-tasks": msg("Automations"),
   "/settings/tools": msg("Tools"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
@@ -1492,6 +1492,14 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("refresh availability versions auth state models background probes seconds off"),
     ],
     providerSettingsOnly: true,
+  },
+  {
+    id: "issue-autofix",
+    title: msg("Issue Auto-Fix"),
+    to: "/settings/scheduled-tasks",
+    searchTerms: [
+      msg("auto-fix issues automation prefix regex dedupe auto-merge worktree provider fallback"),
+    ],
   },
   {
     id: "scheduled-tasks",

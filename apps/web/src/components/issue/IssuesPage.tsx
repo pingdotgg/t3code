@@ -87,6 +87,7 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { type MessageResolver, type Unresolved } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import { AutoFixSelected } from "./AutoFixSelected";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
@@ -954,6 +955,19 @@ export function IssuesPage() {
                   >
                     <T>Clear</T>
                   </Button>
+                  <AutoFixSelected
+                    issues={groups.flatMap((group) =>
+                      group.rows.filter(
+                        (row) => writable.has(row.environmentId) && fixes.checked(row),
+                      ),
+                    )}
+                    supported={capableEnvironments
+                      .filter((entry) => entry.serverConfig?.environment.capabilities.issueAutoFix)
+                      .map((entry) => entry.environmentId)}
+                    pending={selection.pending}
+                    onPending={(pending) => setSelection({ ...selection, pending })}
+                    onDone={() => setSelection(emptyIssueSelection())}
+                  />
                   <Button size="sm" disabled={selection.pending} onClick={() => void startFixes()}>
                     {selection.pending ? gt`Starting…` : resolve(fixes.label)}
                   </Button>

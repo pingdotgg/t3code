@@ -199,6 +199,7 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSearchableSetting } from "./settingsSearch";
+import { IssueAutoFixSettings } from "./IssueAutoFixSettings";
 import {
   SettingsPageContainer,
   SettingsRow,
@@ -593,6 +594,7 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
+      <IssueAutoFixSettings />
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}

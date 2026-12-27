@@ -14,6 +14,7 @@ import {
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
+import { createIssueAutoFixEnvironmentAtoms } from "@t3tools/client-runtime/issueAutoFix";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
@@ -31,6 +32,7 @@ import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
 import { type ProviderUpdateCandidate } from "@t3tools/client-runtime/provider-update-all";
 import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
 
+export const issueAutoFixCommands = createIssueAutoFixEnvironmentAtoms(connectionAtomRuntime);
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   omitRefreshedProviders: true,
