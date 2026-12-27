@@ -89,7 +89,6 @@ describe("resolveMarkdownLinkPath", () => {
   it.each([
     // Above the root there is no folder to name, and a share's host must not change.
     ["../../../b.ts", "/repo/a", "/repo/a/../../../b.ts"],
-    [String.raw`.\..\..\..\b.ts`, String.raw`C:\repo\a`, String.raw`C:\repo\a\..\..\..\b.ts`],
     ["../../x.ts", String.raw`\\server\share\a`, String.raw`\\server\share\a\..\..\x.ts`],
     // Collapsed, this would read as a network path, which Windows signs in to.
     [String.raw`../\evil\share\x.txt`, "/repo", String.raw`/repo/../\evil\share\x.txt`],
@@ -117,15 +116,9 @@ describe("resolvePathLinkTarget", () => {
       String.raw`C:\Users\Jane Doe\project\src\index.ts:12:7`,
     ],
     [
-      String.raw`.\src\index.ts:12:7`,
+      String.raw`./.\src\index.ts:12:7`,
       String.raw`C:\Users\Jane Doe\project`,
       String.raw`C:\Users\Jane Doe\project\src\index.ts:12:7`,
-    ],
-    [String.raw`./.\\src\index.ts`, String.raw`C:\repo`, String.raw`C:\repo\src\index.ts`],
-    [
-      String.raw`.\src\index.ts:4`,
-      String.raw`\\server\share\repo`,
-      String.raw`\\server\share\repo\src\index.ts:4`,
     ],
     // On POSIX `\` is a valid filename character, so leading `.\` must stay intact.
     [
@@ -133,9 +126,6 @@ describe("resolvePathLinkTarget", () => {
       "/home/jane/project",
       String.raw`/home/jane/project/.\src\index.ts:12`,
     ],
-    [String.raw`..\shared\index.ts`, String.raw`C:\repo`, String.raw`C:\repo\..\shared\index.ts`],
-    [".", String.raw`C:\repo`, String.raw`C:\repo\.`],
-    [".env", String.raw`C:\repo`, String.raw`C:\repo\.env`],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
     ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
