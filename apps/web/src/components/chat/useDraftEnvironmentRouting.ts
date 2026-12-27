@@ -17,8 +17,10 @@ import {
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts/settings";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   projectHasReadyProvider,
+  selectProjectWithProvider,
   selectReadyMachineProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import {
@@ -77,6 +79,7 @@ interface DraftEnvironmentRoutingInput {
   readonly environmentById: ReadonlyMap<EnvironmentId, EnvironmentPresentation>;
   readonly providersByEnvironment: ReturnType<typeof useEnvironmentProviders>;
   readonly loadBalancingSettings: {
+    readonly loadBalancingEnabled: boolean;
     readonly loadBalancingWeights: Readonly<Record<string, number>>;
   };
   readonly referencedThreadContexts: ReadonlyArray<ThreadContextRecord>;
@@ -124,7 +127,8 @@ function canFollowProjectDefault(draft: DraftSessionState, input: DraftEnvironme
     !draft.checkoutPullRequest &&
     !draft.worktreeRepositories &&
     draft.environmentSelection !== "user-auto" &&
-    isAutomaticDraftEnvironment(draft)
+    (isAutomaticDraftEnvironment(draft) ||
+      (draft.environmentSelection === "project-default" && !draft.worktreePath))
   );
 }
 
@@ -134,6 +138,18 @@ function matchesSelectedProvider(
   instanceId: ProviderInstanceId | null,
 ) {
   return provider.driver === driver && (instanceId === null || instanceId === provider.instanceId);
+}
+
+function draftProviderReady(candidate: EnvironmentProject, input: DraftEnvironmentRoutingInput) {
+  const environment = input.environmentById.get(candidate.environmentId);
+  if (environment?.connection.phase !== "connected") return false;
+  const providers =
+    input.providersByEnvironment
+      .get(candidate.environmentId)
+      ?.filter((provider) =>
+        matchesSelectedProvider(provider, input.selectedProvider, input.activeProviderInstanceId),
+      ) ?? [];
+  return projectHasReadyProvider(true, { ...environment.serverConfig, providers }, candidate.id);
 }
 
 // Home can open on a fallback while the preferred machine is still connecting.
@@ -162,26 +178,25 @@ function selectDraftDefault(
   );
   const environmentId = defaults[groupKey];
   if (!environmentId) return null;
-  const environment = input.environmentById.get(environmentId);
-  if (environment?.connection.phase !== "connected") return null;
-  const providers =
-    input.providersByEnvironment
-      .get(environmentId)
-      ?.filter((provider) =>
-        matchesSelectedProvider(provider, input.selectedProvider, input.activeProviderInstanceId),
-      ) ?? [];
-  const config = { ...environment.serverConfig, providers };
-  return (
-    selectReadyMachineProject(project, members, environmentId, (candidate) =>
-      projectHasReadyProvider(true, config, candidate.id),
-    ) ?? null
-  );
+  const ready = (candidate: typeof project) => draftProviderReady(candidate, input);
+  const following = draft.environmentSelection === "project-default";
+  const target = following
+    ? selectProjectWithProvider(project, members, ready, environmentId)
+    : selectReadyMachineProject(project, members, environmentId, ready);
+  if (!target || (following && target === project)) return null;
+  if (target.environmentId === environmentId)
+    return { project: target, selection: "project-default" } as const;
+  return {
+    project: target,
+    selection: input.loadBalancingSettings.loadBalancingEnabled ? "balance" : "auto",
+  } as const;
 }
 
 function readReadyDraftDefault(
   draftId: DraftId | null,
   target: ReturnType<typeof selectDraftDefault>,
-  canOperate = target && readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope),
+  canOperate = target &&
+    readEnvironmentScope(target.project.environmentId, AuthOrchestrationOperateScope),
   store = useComposerDraftStore.getState(),
 ) {
   if (!draftId || !target || !canOperate) return null;
@@ -203,10 +218,10 @@ function automaticDraftDestination(
   environments: DraftEnvironmentRoutingInput["logicalProjectEnvironments"],
   balancedId: EnvironmentId | null,
 ) {
-  if (preferred) {
+  if (preferred && preferred.selection !== "balance") {
     return {
-      projectRef: scopeProjectRef(preferred.environmentId, preferred.id),
-      environmentSelection: "project-default",
+      projectRef: scopeProjectRef(preferred.project.environmentId, preferred.project.id),
+      environmentSelection: preferred.selection,
       loadBalancedEnvironmentId: null,
     } as const;
   }
@@ -214,7 +229,7 @@ function automaticDraftDestination(
   if (!target?.projectId) return null;
   return {
     projectRef: scopeProjectRef(target.environmentId, target.projectId),
-    environmentSelection: draft.environmentSelection ?? "auto",
+    environmentSelection: draft.environmentSelection === "user-auto" ? "user-auto" : "auto",
     loadBalancedEnvironmentId: target.environmentId,
   } as const;
 }
@@ -264,7 +279,6 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     draftId,
     draftThread,
     envLocked,
-    automaticEnvironment,
     logicalProjectEnvironments,
     environmentById,
     providersByEnvironment,
@@ -291,20 +305,25 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const { openScratchProject } = useScratchProject();
   const defaultProject = draftThread && selectDraftDefault(draftThread, input, allProjects);
   const canOperateDefault = useEnvironmentScope(
-    defaultProject?.environmentId ?? null,
+    defaultProject?.project.environmentId ?? null,
     AuthOrchestrationOperateScope,
   );
-  const preferredProject = useComposerDraftStore((store) =>
+  const route = useComposerDraftStore((store) =>
     readReadyDraftDefault(draftId, defaultProject, canOperateDefault, store),
   );
+  const preferredProject = route?.selection === "balance" ? null : route;
+  // Send can see a newly granted scope before the next render needs load samples.
+  const automaticEnvironment =
+    input.automaticEnvironment || defaultProject?.selection === "balance";
   const balancedId = draftThread?.loadBalancedEnvironmentId;
   const needsLoadBalancing =
-    !preferredProject &&
-    automaticEnvironment &&
-    (!balancedId ||
-      (!composerHasAttachments &&
-        !draftThread?.promotedTo &&
-        environmentById.get(balancedId)?.connection.phase !== "connected"));
+    route?.selection === "balance" ||
+    (!route &&
+      input.automaticEnvironment &&
+      (!balancedId ||
+        (!composerHasAttachments &&
+          !draftThread?.promotedTo &&
+          environmentById.get(balancedId)?.connection.phase !== "connected")));
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
@@ -357,7 +376,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       mountedRoutingScope.current = null;
     };
   }, [draftId, activeProjectKey]);
-  const readRouting = useStableCallback(() => ({ input, loadBalancingCandidates }));
+  const readRouting = useStableCallback(() => ({
+    input,
+    automaticEnvironment,
+    loadBalancingCandidates,
+  }));
   const readWorktreeBase = async (projectRef: ScopedProjectRef, branch: string | null) => {
     const cwd = readProject(projectRef)?.workspaceRoot;
     if (!cwd) return null;
@@ -398,11 +421,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       readReadyDraftDefault(draftId, selectDraftDefault(originalDraft, routing, readProjects()));
     const preferred = readPreferred(input);
     const shouldBalance =
-      !preferred &&
-      automaticEnvironment &&
-      isAutomaticDraftEnvironment(originalDraft) &&
-      originalDraft.loadBalancedEnvironmentId != null &&
-      !composerHasAttachments;
+      preferred?.selection === "balance" ||
+      (!preferred &&
+        automaticEnvironment &&
+        isAutomaticDraftEnvironment(originalDraft) &&
+        originalDraft.loadBalancedEnvironmentId != null &&
+        !composerHasAttachments);
     const routeMachine = preferred !== null || shouldBalance;
     if (!routeMachine && !needsInitialBranch(originalDraft, isGitRepo, activeProjectIsScratch))
       return null;
@@ -419,10 +443,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       if (!routeMachine) return current;
 
       if (useComposerDraftStore.getState().getComposerDraft(draftId) !== composerDraft) return null;
-      if (readPreferred(current.input) !== preferred) return null;
+      if (!shallow(readPreferred(current.input), preferred)) return null;
       if (!shouldBalance) return current;
 
-      if (!current.input.automaticEnvironment || current.input.composerHasAttachments) return null;
+      if (!current.automaticEnvironment || current.input.composerHasAttachments) return null;
       if (
         current.input.loadBalancingSettings.loadBalancingWeights !==
         loadBalancingSettings.loadBalancingWeights
@@ -455,9 +479,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         return true;
       });
     }
-    const selection = preferred
-      ? Promise.resolve(preferred.environmentId)
-      : loadBalancing.refreshSelection(loadBalancingCandidates);
+    const selection =
+      preferred && !shouldBalance
+        ? Promise.resolve(preferred.project.environmentId)
+        : loadBalancing.refreshSelection(loadBalancingCandidates);
     return selection.then(async (environmentId) => {
       const current = readCurrentRouting();
       if (!current) return "changed";
@@ -496,7 +521,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const latest = readCurrentRouting();
       if (
         !latest ||
-        (!preferred &&
+        (shouldBalance &&
           !latest.input.logicalProjectEnvironments.some(
             (candidate) =>
               candidate.environmentId === environmentId &&

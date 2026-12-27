@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import * as routing from "@t3tools/client-runtime/state/new-thread-project";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { DraftEnvironmentSelection } from "../composerDraftStore";
@@ -401,7 +402,7 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
-  it("falls back outside a machine filter only when this project has no default", async () => {
+  it("falls back outside a machine filter only when the visible machine has no provider", async () => {
     const [remote, local] = readProjects();
     const ref = { environmentId: local!.environmentId, projectId: local!.id };
     const excluded = new Set([remote!.environmentId]);
@@ -414,10 +415,17 @@ describe("useNewThreadHandler", () => {
     });
     testState.projectDefaultEnvironmentIds = { "remote-project": remote!.environmentId };
     await openScopedNewThread(useNewThreadHandler(), ref, excluded);
+    expect(testState.draftStore.setLogicalProjectDraftThreadId.mock.lastCall?.[1]).toEqual({
+      environmentId: remote!.environmentId,
+      projectId: remote!.id,
+    });
+    using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
+    await openScopedNewThread(useNewThreadHandler(), ref, excluded);
     expect(testState.draftStore.setLogicalProjectDraftThreadId.mock.lastCall?.[1]).toEqual(ref);
   });
 
   it("releases a filtered draft when New thread runs again without the filter", async () => {
+    using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
     const [remote, local] = readProjects();
     const ref = { environmentId: local!.environmentId, projectId: local!.id };
     testState.reset(null);

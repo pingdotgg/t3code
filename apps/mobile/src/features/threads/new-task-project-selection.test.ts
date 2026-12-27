@@ -242,6 +242,9 @@ describe("newTaskDestination", () => {
     ).toBe(local.id);
     const filtered = { ...input, filteredEnvironmentId: local.environmentId };
     expect(
+      newTaskDestination({ ...filtered, onReadyMachine: route("repo", false) }).draft.projectId,
+    ).toBe(remote.id);
+    expect(
       newTaskDestination({ ...filtered, onReadyMachine: route("other", false) }).draft.projectId,
     ).toBe(remote.id);
     expect(

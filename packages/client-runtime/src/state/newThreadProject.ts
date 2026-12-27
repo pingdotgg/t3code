@@ -72,7 +72,7 @@ interface ProjectMachineInput<TProject extends EnvironmentProject> {
 }
 
 export interface NewThreadProjectScope {
-  /** Limits saved-machine routing. Legacy provider fallback searches all machines. */
+  /** With a saved machine, try visible machines before falling back to the full group. */
   readonly projects?: ReadonlyArray<EnvironmentProject>;
   readonly draftProject?: EnvironmentProject | null;
   readonly manualEnvironmentId?: EnvironmentId | null;
@@ -230,25 +230,48 @@ function draftProjectCandidates<TProject extends EnvironmentProject>(
   input: ProjectMachineInput<TProject>,
 ) {
   const { project, projects, settings, projectDefaultEnvironmentIds } = input;
-  const { groupKey, members: allMembers } = projectGroupMembers(project, projects, settings);
+  const { groupKey, members } = projectGroupMembers(project, projects, settings);
   const defaultEnvironmentId = project.isScratch
     ? undefined
     : projectDefaultEnvironmentIds?.[groupKey];
-  const visible =
-    defaultEnvironmentId && input.visibleProjects
-      ? new Set(input.visibleProjects.map((entry) => entry.environmentId))
-      : null;
-  const members = visible
-    ? allMembers.filter((entry) => visible.has(entry.environmentId))
-    : allMembers;
-  return { members, defaultEnvironmentId };
+  if (!defaultEnvironmentId || !input.visibleProjects)
+    return { members, candidates: members, defaultEnvironmentId };
+
+  const visible = new Set(input.visibleProjects.map((entry) => entry.environmentId));
+  const candidates = members.filter((member) => visible.has(member.environmentId));
+  if (
+    candidates.some(
+      (member) => isMachineCandidate(member) && input.hasReadyProvider(member) === true,
+    )
+  )
+    return { members, candidates, defaultEnvironmentId };
+  return {
+    members,
+    candidates: members,
+    defaultEnvironmentId: visible.has(defaultEnvironmentId) ? defaultEnvironmentId : undefined,
+  };
+}
+
+function reusableDraftProject<TProject extends EnvironmentProject>(
+  { draftProject, manualEnvironmentId, hasReadyProvider }: ProjectMachineInput<TProject>,
+  members: ReadonlyArray<TProject>,
+) {
+  if (!draftProject || !isMachineCandidate(draftProject)) return null;
+  const manualEnvironment = manualEnvironmentId === draftProject.environmentId;
+  if (!manualEnvironment && hasReadyProvider(draftProject) === false) return null;
+  return members.some(
+    (member) =>
+      member.environmentId === draftProject.environmentId && member.id === draftProject.id,
+  )
+    ? { project: draftProject, manualEnvironment }
+    : null;
 }
 
 /** Only a usable explicit choice stays pinned, even if fallback returns the same machine. */
 export function resolveDraftProject<TProject extends EnvironmentProject>(
   input: ProjectMachineInput<TProject>,
 ) {
-  const { hasReadyProvider, project, draftProject: current, projectDefaultEnvironmentIds } = input;
+  const { hasReadyProvider, project, projectDefaultEnvironmentIds } = input;
   const manualEnvironmentId = project.isScratch ? null : input.manualEnvironmentId;
   if (
     !manualEnvironmentId &&
@@ -258,17 +281,9 @@ export function resolveDraftProject<TProject extends EnvironmentProject>(
     hasReadyProvider(project) !== false
   )
     return { project, manualEnvironment: false };
-  const { members, defaultEnvironmentId } = draftProjectCandidates(input);
-  if (
-    defaultEnvironmentId &&
-    current &&
-    isMachineCandidate(current) &&
-    members.some(
-      (member) => member.environmentId === current.environmentId && member.id === current.id,
-    )
-  ) {
-    return { project: current, manualEnvironment: manualEnvironmentId === current.environmentId };
-  }
+  const { members, candidates, defaultEnvironmentId } = draftProjectCandidates(input);
+  const current = defaultEnvironmentId && reusableDraftProject(input, candidates);
+  if (current) return current;
   if (manualEnvironmentId) {
     const picked = selectReadyMachineProject(
       project,
@@ -280,7 +295,7 @@ export function resolveDraftProject<TProject extends EnvironmentProject>(
     if (picked) return { project: picked, manualEnvironment: true };
   }
   return {
-    project: selectProjectWithProvider(project, members, hasReadyProvider, defaultEnvironmentId),
+    project: selectProjectWithProvider(project, candidates, hasReadyProvider, defaultEnvironmentId),
     manualEnvironment: false,
   };
 }

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/new-thread-project";
 import type { ProjectGroup } from "@t3tools/client-runtime/state/project-grouping";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import {
   T3_TOOLS_TITLE,
@@ -52,7 +52,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { confirmAlert, prompt } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -87,6 +87,28 @@ function ProjectMachineSection({ group }: { group: ProjectGroup }) {
     m,
   );
   if (!setting) return null;
+  async function saveMachine(environmentId: EnvironmentId | null) {
+    const current = () => readPreferences().projectDefaultEnvironmentIds;
+    const stillSelected = () => (current()[group.key] ?? null) === environmentId;
+    try {
+      await savePreferences({
+        projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
+          current(),
+          group.key,
+          environmentId,
+        ),
+      });
+    } catch {
+      if (!stillSelected()) return;
+      const retry = await confirmAlert({
+        title: m(msg("Could not save settings")),
+        message: m(msg("Default machine")),
+        confirmTitle: m(msg("Retry")),
+      });
+      if (retry && stillSelected()) void saveMachine(environmentId);
+    }
+  }
+
   return (
     <GroupedSection title={setting.title} footer={setting.description}>
       {setting.choices.map((choice) => (
@@ -95,15 +117,7 @@ function ProjectMachineSection({ group }: { group: ProjectGroup }) {
           title={choice.label}
           selected={setting.defaultEnvironmentId === choice.environmentId}
           disabled={choice.disabled}
-          onPress={() =>
-            void savePreferences({
-              projectDefaultEnvironmentIds: withProjectDefaultEnvironment(
-                projectDefaultEnvironmentIds,
-                group.key,
-                choice.environmentId,
-              ),
-            })
-          }
+          onPress={() => void saveMachine(choice.environmentId)}
         />
       ))}
     </GroupedSection>

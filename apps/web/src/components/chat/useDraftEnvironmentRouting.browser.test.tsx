@@ -248,7 +248,7 @@ function setup() {
       ]),
     ),
     providersByEnvironment: new Map([a, b].map((id) => [id, [provider]])),
-    loadBalancingSettings: { loadBalancingWeights: {} },
+    loadBalancingSettings: { loadBalancingEnabled: true, loadBalancingWeights: {} },
     referencedThreadContexts: [],
     activeProviderInstanceId: provider.instanceId,
     selectedProvider: provider.driver,
@@ -274,7 +274,10 @@ function withOfflineMachine(
 
 it("moves an automatic draft off the preferred machine when it goes offline", async () => {
   const { a, b, draftId, input, store } = setup();
-  const preferred = { ...input, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } };
+  const preferred = {
+    ...input,
+    loadBalancingSettings: { loadBalancingEnabled: true, loadBalancingWeights: { [a]: 100 } },
+  };
   await using screen = await render(<Harness input={preferred} />);
   expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
   await screen.rerender(<Harness input={withOfflineMachine(preferred, a)} />);
@@ -364,7 +367,13 @@ it.each([
     if (picked) await act(async () => store.setDraftThreadContext(draftId, { branch: picked }));
     await screen.rerender(
       <Harness
-        input={{ ...props, loadBalancingSettings: { loadBalancingWeights: { [a]: 100 } } }}
+        input={{
+          ...props,
+          loadBalancingSettings: {
+            loadBalancingEnabled: false,
+            loadBalancingWeights: { [a]: 100 },
+          },
+        }}
         onPrepared={prepared}
       />,
     );
@@ -471,6 +480,10 @@ function lateDefaultSetup(automaticEnvironment: boolean) {
     input: {
       ...input,
       automaticEnvironment,
+      loadBalancingSettings: {
+        ...input.loadBalancingSettings,
+        loadBalancingEnabled: automaticEnvironment,
+      },
       draftThread: store.getDraftSession(draftId),
       projectDefaultEnvironmentIds: { repo: b },
     },
@@ -638,11 +651,84 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it.each(["manual", "project-default", "attachments", "promoted"] as const)(
+it.each([false, true])(
+  "leaves an offline project default and returns when it reconnects with balancing %s",
+  async (balance) => {
+    const { a, b, draftId, store, input } = lateDefaultSetup(balance);
+    const defaults = { repo: a };
+    store.setDraftThreadContext(draftId, {
+      environmentSelection: "project-default",
+      loadBalancedEnvironmentId: null,
+    });
+    const current = () => {
+      const draftThread = store.getDraftSession(draftId);
+      return {
+        ...input,
+        draftThread,
+        automaticEnvironment: balance && isAutomaticDraftEnvironment(draftThread),
+        projectDefaultEnvironmentIds: defaults,
+        loadBalancingSettings: {
+          loadBalancingEnabled: balance,
+          loadBalancingWeights: { [b]: 100 },
+        },
+      };
+    };
+    await using screen = await render(<Harness input={current()} />);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    await screen.rerender(<Harness input={withOfflineMachine(current(), a)} />);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      environmentSelection: "auto",
+      loadBalancedEnvironmentId: balance ? b : null,
+    });
+    expect(defaults).toEqual({ repo: a });
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
+    await screen.rerender(<Harness input={current()} />);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: a,
+      environmentSelection: "project-default",
+      loadBalancedEnvironmentId: null,
+    });
+  },
+);
+
+it.each([false, true])(
+  "rechecks a disconnected project default when send beats routing with balancing %s",
+  async (balance) => {
+    const { a, b, draftId, store, input } = lateDefaultSetup(balance);
+    store.setDraftThreadContext(draftId, {
+      environmentSelection: "project-default",
+      loadBalancedEnvironmentId: null,
+    });
+    const onPrepared = vi.fn();
+    const offline = withOfflineMachine(
+      {
+        ...input,
+        automaticEnvironment: false,
+        draftThread: store.getDraftSession(draftId),
+        projectDefaultEnvironmentIds: { repo: a },
+      },
+      a,
+    );
+    resources.canOperate = false;
+    await using screen = await render(<Harness input={offline} onPrepared={onPrepared} />);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+    resources.canOperate = true;
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalled());
+    expect(onPrepared).toHaveBeenCalledWith(true);
+    expect(store.getDraftSession(draftId)).toMatchObject({
+      environmentId: b,
+      loadBalancedEnvironmentId: balance ? b : null,
+    });
+  },
+);
+
+it.each(["manual", "filter", "attachments", "promoted"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
-    const { a, draftId, input, store } = setup();
-    if (kind === "manual" || kind === "project-default")
+    const { a, draftId, input, store } = lateDefaultSetup(true);
+    if (kind === "manual" || kind === "filter")
       store.setDraftThreadContext(draftId, { environmentSelection: kind });
     const guardedInput = {
       ...input,
@@ -945,7 +1031,7 @@ it("keeps a remote base the user picked when Auto balance moves the draft to ano
     <Harness
       input={{
         ...input,
-        loadBalancingSettings: { loadBalancingWeights: { [b]: 100 } },
+        loadBalancingSettings: { loadBalancingEnabled: true, loadBalancingWeights: { [b]: 100 } },
         draftThread: store.getDraftSession(draftId),
       }}
     />,

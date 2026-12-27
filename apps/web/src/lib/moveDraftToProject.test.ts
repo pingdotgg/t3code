@@ -29,7 +29,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { startFollowingWorkspaceDefaults } from "./followWorkspaceDefaults";
 import { moveDraftToProject, switchDraftProject } from "./moveDraftToProject";
-import { readNewThreadProject } from "./newThreadProject";
+import { openScopedNewThread, readNewThreadProject } from "./newThreadProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
@@ -68,6 +68,14 @@ const current = makeProject("current");
 const added = makeProject("added");
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
+const repositoryIdentity = {
+  canonicalKey: "repo",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://example.org/repo.git",
+  },
+};
 
 beforeEach(() => {
   destinationWorkspace.read = null;
@@ -81,22 +89,32 @@ beforeEach(() => {
   useComposerDraftStore.getState().setProjectDraftThreadId(currentRef, draftId);
 });
 
+it("keeps the machine filter when an older registration identifies the repository", async () => {
+  const older = {
+    ...added,
+    id: ProjectId.make("older"),
+    updatedAt: "2026-02-01T00:00:00.000Z",
+    repositoryIdentity,
+  };
+  const remote = { ...older, environmentId: EnvironmentId.make("remote") };
+  using _projects = vi.spyOn(entities, "readProjects").mockReturnValue([older, added, remote]);
+  using _project = vi.spyOn(entities, "readProject").mockReturnValue(added);
+  using _settings = vi.spyOn(settings, "getClientSettings").mockReturnValue({
+    ...settings.getClientSettings(),
+    projectDefaultEnvironmentIds: { repo: remote.environmentId },
+  });
+  using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
+  const open = vi.fn<NewThreadHandler>().mockResolvedValue(null);
+  await openScopedNewThread(open, addedRef, new Set([remote.environmentId]));
+  expect(open).toHaveBeenCalledWith(addedRef, { environmentSelection: "filter" });
+});
+
 describe("moveDraftToProject", () => {
   it.each(["empty", "populated"] as const)(
     "keeps the manually selected machine when switching projects on a draft (%s)",
     async (content) => {
       const store = useComposerDraftStore.getState();
-      const local = {
-        ...added,
-        repositoryIdentity: {
-          canonicalKey: "repo",
-          locator: {
-            source: "git-remote" as const,
-            remoteName: "origin",
-            remoteUrl: "https://example.org/repo.git",
-          },
-        },
-      };
+      const local = { ...added, repositoryIdentity };
       const remote = { ...local, environmentId: EnvironmentId.make("remote") };
       using _projects = vi
         .spyOn(entities, "readProjects")

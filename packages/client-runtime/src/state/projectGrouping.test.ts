@@ -329,6 +329,20 @@ describe("buildProjectGroups", () => {
       manualEnvironment: false,
     });
     expect(resolveNewThreadProject({ ...input, draftProject: local })).toBe(local);
+    const reselected = { ...input, draftProject: local, project: remote };
+    expect(resolveNewThreadProject({ ...reselected, hasReadyProvider: (p) => p !== local })).toBe(
+      remote,
+    );
+    expect(
+      resolveNewThreadProject({
+        ...reselected,
+        hasReadyProvider: (p) => (p === local ? null : true),
+      }),
+    ).toBe(local);
+    expect(resolveDraftProject({ ...manual, draftProject: local })).toEqual({
+      project: local,
+      manualEnvironment: true,
+    });
     expect(
       resolveNewThreadProject({
         ...input,
@@ -355,6 +369,36 @@ describe("buildProjectGroups", () => {
     }
     expect(resolveNewThreadProject({ ...input, hasReadyProvider: () => null })).toBe(local);
   });
+
+  it.each([
+    { saved: "workshop", workshopReady: null },
+    { saved: "studio", workshopReady: false },
+  ])(
+    "prefers a ready visible machine when the saved machine is $saved",
+    ({ saved, workshopReady }) => {
+      const machine = (id: string) =>
+        makeProject(id, `/${id}/demo`, { environmentId: EnvironmentId.make(id) });
+      const studio = machine("studio");
+      const workshop = machine("workshop");
+      const laptop = machine("laptop");
+      const input = {
+        project: workshop,
+        projects: [studio, workshop, laptop],
+        visibleProjects: [workshop, laptop],
+        settings: settings("repository"),
+        projectDefaultEnvironmentIds: {
+          [repositoryIdentity.canonicalKey]: EnvironmentId.make(saved),
+        },
+        hasReadyProvider: (project: EnvironmentProject) =>
+          project === workshop ? workshopReady : true,
+      };
+      expect(resolveNewThreadProject(input)).toBe(laptop);
+      expect(resolveNewThreadProject({ ...input, visibleProjects: [workshop] })).toBe(studio);
+      expect(resolveNewThreadProject({ ...input, projectDefaultEnvironmentIds: {} })).toBe(
+        workshopReady === null ? workshop : studio,
+      );
+    },
+  );
 
   it("keeps a missing machine clearable while editing only the selected logical group", () => {
     const project = makeProject("local", "/work/demo");

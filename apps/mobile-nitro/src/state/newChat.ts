@@ -36,6 +36,7 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
   moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
@@ -46,6 +47,7 @@ import {
   composerDraftsAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
   moveComposerDraft,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -57,6 +59,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import {
   moveReviewComments,
+  readPendingReviewComments,
   takeReviewComments,
   waitForReviewCommentsLoaded,
 } from "./reviewComments.ts";
@@ -147,7 +150,14 @@ export function selectNewChatProject(
       const threadId = draft.threadId;
       const to = `${environmentId}:${threadId}`;
       // Manual machine switches can leave a separate, unsent composer on the destination.
-      if (!appAtomRegistry.get(composerDraftsAtom)[to] && !readDraftAttachments(to).length) {
+      const destination = appAtomRegistry.get(composerDraftsAtom)[to];
+      if (
+        isEmptyComposerDraft(destination) &&
+        !destination?.newChatPicks?.attachments.length &&
+        !readDraftAttachments(to).length &&
+        !draftImportsPending(to) &&
+        !readPendingReviewComments({ environmentId, threadId }).length
+      ) {
         moveNewChatContent(threadId, fromEnvironmentId, environmentId);
       }
     }

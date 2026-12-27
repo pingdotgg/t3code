@@ -6,7 +6,7 @@ import {
   resolveNewThreadProject,
 } from "@t3tools/client-runtime/state/new-thread-project";
 import {
-  deriveLogicalProjectKeyFromSettings,
+  projectGroupMembers,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -67,11 +67,8 @@ function readRoutingInput(
   };
 }
 
-export function readNewThreadProject(
-  project: EnvironmentProject,
-  excludedEnvironmentIds?: ReadonlySet<string>,
-) {
-  return resolveNewThreadProject(readRoutingInput(project, excludedEnvironmentIds));
+export function readNewThreadProject(project: EnvironmentProject) {
+  return resolveNewThreadProject(readRoutingInput(project));
 }
 
 export function readDraftProject(
@@ -113,12 +110,17 @@ export function openScopedNewThread(
 ) {
   const project = readProject(projectRef);
   if (!project) return handleNewThread(projectRef);
-  const target = readNewThreadProject(project, excludedEnvironmentIds);
+  const input = readRoutingInput(project, excludedEnvironmentIds);
+  const target = resolveNewThreadProject(input);
   const ref = scopeProjectRef(target.environmentId, target.id);
-  if (!excludedEnvironmentIds.size || target.isScratch) return handleNewThread(ref);
-  const settings = getClientSettings();
-  const key = deriveLogicalProjectKeyFromSettings(target, selectProjectGroupingSettings(settings));
-  const preferred = settings.projectDefaultEnvironmentIds?.[key];
+  if (
+    !excludedEnvironmentIds.size ||
+    target.isScratch ||
+    excludedEnvironmentIds.has(target.environmentId)
+  )
+    return handleNewThread(ref);
+  const { groupKey } = projectGroupMembers(target, input.projects, input.settings);
+  const preferred = input.projectDefaultEnvironmentIds?.[groupKey];
   return preferred && excludedEnvironmentIds.has(preferred)
     ? handleNewThread(ref, { environmentSelection: "filter" })
     : handleNewThread(ref);

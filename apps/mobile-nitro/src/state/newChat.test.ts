@@ -1,4 +1,5 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
+import * as routing from "@t3tools/client-runtime/state/new-thread-project";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
@@ -61,6 +62,7 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  draftImportsPending: () => false,
   moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
@@ -337,7 +339,7 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   await expect(failing).rejects.toThrow("disk full");
 });
 
-it("routes a late project seed and only restricts folder fallback for a configured project", () => {
+it("routes a late project seed and falls back when the filtered folder has no provider", () => {
   const previous = saved.preferences;
   const projects = appAtomRegistry.get(projectsAtom);
   const preferences = {
@@ -361,7 +363,11 @@ it("routes a late project seed and only restricts folder fallback for a configur
       projectId: "remote",
     });
     expect(appAtomRegistry.get(newChatDraftAtom)?.awaitingProject).toBeUndefined();
-    expect(readNewThreadProject(local, { projects: [local] })).toBe(local);
+    expect(readNewThreadProject(local, { projects: [local] })).toBe(target);
+    {
+      using _ready = vi.spyOn(routing, "projectHasReadyProvider").mockReturnValue(true);
+      expect(readNewThreadProject(local, { projects: [local] })).toBe(local);
+    }
     saved.preferences = preferences;
     expect(readNewThreadProject(local, { projects: [local] }).environmentId).toBe("other");
   } finally {
@@ -408,11 +414,22 @@ it("keeps the prompt when picking a project opens it on another machine", () => 
   const draft = appAtomRegistry.get(newChatDraftAtom)!;
   const source = `env:${draft.threadId}`;
   const destination = `other:${draft.threadId}`;
+  const other = EnvironmentId.make("other");
+  const remote = ProjectId.make("remote");
   drafts.setComposerDraftText(source, "Read this");
-  selectNewChatProject(EnvironmentId.make("other"), ProjectId.make("remote"), draft.environmentId);
+  selectNewChatProject(other, remote, draft.environmentId);
   expect(drafts.readComposerDraft(destination).text).toBe("Read this");
   expect(drafts.readComposerDraft(source).text).toBe("");
   expect(appAtomRegistry.get(newChatDraftAtom)?.pullRequestReference).toBeUndefined();
+  selectNewChatProject(draft.environmentId!, draft.projectId!, other);
+  expect(drafts.readComposerDraft(source).text).toBe("Read this");
+  expect(drafts.readComposerDraft(destination).text).toBe("");
+  expect(moveDraftAttachments).toHaveBeenLastCalledWith(destination, source, draft.environmentId);
+  drafts.setComposerDraftText(destination, "Separate draft");
+  selectNewChatProject(other, remote, draft.environmentId);
+  expect(drafts.readComposerDraft(destination).text).toBe("Separate draft");
+  expect(drafts.readComposerDraft(source).text).toBe("Read this");
+  drafts.clearComposerDraft(source);
   drafts.clearComposerDraft(destination);
 });
 
