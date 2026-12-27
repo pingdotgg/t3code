@@ -4085,9 +4085,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const tracked = yield* openBranch(selected, { prListSequence: [[], []] });
       expect(tracked.created).toMatchObject([{ headSelector: selected }]);
       expect(yield* remoteHead(selected)).toBe(yield* localHead());
-      expect(
-        (yield* runGit(repoDir, ["config", "--get", `branch.${selected}.merge`], true)).exitCode,
-      ).toBe(1);
+      const upstream = yield* runGit(repoDir, ["rev-parse", "--symbolic-full-name", "@{upstream}"]);
+      expect(upstream.stdout.trim()).toBe("refs/remotes/origin/feature/unpushed");
 
       const forkDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);

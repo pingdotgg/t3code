@@ -6718,27 +6718,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     function* (cwd: string, branch: string, remoteName: string, publishBranch: string) {
       const mergeKey = `branch.${branch}.merge`;
       const mergeRef = `refs/heads/${publishBranch}`;
-      // If the remote write fails, don't pair the new ref with the old remote or remove an unchanged ref.
       const previousMerge = yield* readConfigValue(cwd, mergeKey);
+      const restoreMerge = Effect.gen(function* () {
+        if (previousMerge === mergeRef) return;
+        // Git appends a value if its pattern no longer matches. Leave a later edit alone.
+        if ((yield* readConfigValue(cwd, mergeKey)) !== mergeRef) return;
+        yield* executeGitWithStableDiagnostics(
+          "GitVcsDriver.pushCurrentBranch.restoreMerge",
+          cwd,
+          previousMerge === null
+            ? ["config", "--fixed-value", "--unset", mergeKey, mergeRef]
+            : ["config", "--fixed-value", mergeKey, previousMerge, mergeRef],
+        );
+      }).pipe(retryWhileConfigLocked);
       yield* writeConfigValue({ cwd, key: mergeKey, value: mergeRef });
       yield* writeConfigValue({ cwd, key: `branch.${branch}.remote`, value: remoteName }).pipe(
         Effect.tapError(() =>
-          previousMerge !== mergeRef
-            ? executeGitWithStableDiagnostics(
-                "GitVcsDriver.pushCurrentBranch.clearPartialUpstream",
-                cwd,
-                ["config", "--fixed-value", "--unset", mergeKey, mergeRef],
-                { writesSharedConfig: true },
-              ).pipe(
-                retryWhileConfigLocked,
-                Effect.catch((cause) =>
-                  Effect.logWarning(
-                    "Could not undo a partial Git config write. Check the branch upstream before pushing again.",
-                    { cause },
-                  ),
-                ),
-              )
-            : Effect.void,
+          withSharedConfigLock(cwd, restoreMerge).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning(
+                "Could not undo a partial Git config write. Check the branch upstream before pushing again.",
+                { cause },
+              ),
+            ),
+          ),
         ),
       );
       // Matches what `push -u` sets for a remote upstream.
