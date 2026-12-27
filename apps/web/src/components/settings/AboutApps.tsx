@@ -95,12 +95,11 @@ function AppCard({
   );
 }
 
-function BetterT3Controls() {
+function BetterT3Card() {
   const gt = useGT();
   const status = useBetterT3Update(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  if (!status?.app) return null;
   const run = async (action: "install" | "standard" | "on" | "off") => {
     setBusy(true);
     setMessage("");
@@ -109,43 +108,89 @@ function BetterT3Controls() {
       if (action === "install") setMessage(gt`Up to date`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : gt`Update failed`);
-    } finally {
-      setBusy(false);
     }
+    setBusy(false);
   };
   return (
-    <div className="mt-3 flex flex-col gap-2">
-      {status.target && (
-        <span>
-          {status.target === status.app ? gt`Matches T3 Code` : gt`Built for T3 Code`}{" "}
-          {status.target}
-        </span>
-      )}
-      {status.auto !== undefined && (
-        <label className="flex items-center justify-between gap-2">
-          {gt`Automatic updates`}
-          <Switch
-            disabled={busy}
-            checked={status.auto}
-            onCheckedChange={(on) => void run(on ? "on" : "off")}
-          />
-        </label>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {status.auto !== undefined && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void run("install")}>
-            {status.ready ? gt`Install update` : gt`Check and install updates`}
+    <AppCard
+      mark={<BetterT3Mark className="size-full" />}
+      name="Better T3"
+      description={
+        <T>
+          The interface you are looking at: a calmer T3 Code for the Mac. Unofficial, and not made,
+          supported or endorsed by T3 Tools, Inc.
+        </T>
+      }
+      version={
+        BETTER_T3_BUILD ? (
+          <>
+            <span>
+              <T context="noun, an identifier of a built app">Build</T>
+            </span>
+            <CopyableVersion
+              value={BETTER_T3_BUILD}
+              label={gt`Copy build ${{ build: BETTER_T3_BUILD }}`}
+            />
+          </>
+        ) : null
+      }
+      note={
+        isElectron && isMacPlatform(navigator.platform) ? (
+          <div className="flex flex-col gap-2">
+            <span>
+              <T>
+                <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
+              </T>
+            </span>
+            {status?.target &&
+              (status.target === status.app ? (
+                <span>{gt`Matches T3 Code`}</span>
+              ) : (
+                <span>
+                  {gt`Built for T3 Code`} {status.target}
+                </span>
+              ))}
+            {status?.auto !== undefined && (
+              <label className="flex items-center justify-between gap-2">
+                {gt`Automatic updates`}
+                <Switch
+                  disabled={busy}
+                  checked={status.auto}
+                  onCheckedChange={(on) => void run(on ? "on" : "off")}
+                />
+              </label>
+            )}
+            {message && <span role="status">{message}</span>}
+          </div>
+        ) : undefined
+      }
+      actions={
+        <>
+          {status?.auto !== undefined && (
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void run("install")}>
+              {gt`Update now`}
+            </Button>
+          )}
+          {status?.app && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void run("standard")}
+            >
+              {gt`Use standard interface`}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            render={<a href={BETTER_T3_URL} target="_blank" rel="noreferrer noopener" />}
+          >
+            <T>See what's different</T>
           </Button>
-        )}
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void run("standard")}
-        >{gt`Use standard interface`}</Button>
-      </div>
-      {message && <span role="status">{message}</span>}
-    </div>
+        </>
+      }
+    />
   );
 }
 
@@ -193,49 +238,7 @@ export function AboutApps({
             </>
           }
         />
-        <AppCard
-          mark={<BetterT3Mark className="size-full" />}
-          name="Better T3"
-          description={
-            <T>
-              The interface you are looking at: a calmer T3 Code for the Mac. Unofficial, and not
-              made, supported or endorsed by T3 Tools, Inc.
-            </T>
-          }
-          version={
-            BETTER_T3_BUILD ? (
-              <>
-                <span>
-                  <T context="noun, an identifier of a built app">Build</T>
-                </span>
-                <CopyableVersion
-                  value={BETTER_T3_BUILD}
-                  label={gt`Copy build ${{ build: BETTER_T3_BUILD }}`}
-                />
-              </>
-            ) : null
-          }
-          note={
-            isElectron && isMacPlatform(navigator.platform) ? (
-              <>
-                {" "}
-                <T>
-                  <KbdShortcut>⇧⌘F</KbdShortcut> switches to the standard interface and back.
-                </T>
-                <BetterT3Controls />
-              </>
-            ) : undefined
-          }
-          actions={
-            <Button
-              size="sm"
-              variant="outline"
-              render={<a href={BETTER_T3_URL} target="_blank" rel="noreferrer noopener" />}
-            >
-              <T>See what's different</T>
-            </Button>
-          }
-        />
+        <BetterT3Card />
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
         <T>
