@@ -128,18 +128,19 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectTransport(paired, { socketCount: 1, ...tickets(0) }),
 
         Connection.setEndpoint(paired, { rejectSocketHeaders: true }),
+        Auth.setHostFault(paired, { wsTicket: { status: 503, once: true } }),
         Story.Host.dropSockets(paired, { code: 1012 }),
         Story.Client.awaitPhase(paired, "backoff"),
+        Story.Client.retryNow(paired),
+        Story.settle(),
+        Story.Client.awaitPhase(paired, "backoff"),
+        Connection.expectTransport(paired, { socketCount: 2, ...tickets(1) }),
+
+        // The address is remembered even though the ticket failed too, so the next connects do
+        // not repeat the refused upgrade.
         Story.Client.retryNow(paired),
         Story.Client.awaitConnected(paired, { minGeneration: 2 }),
-        Connection.expectTransport(paired, { socketCount: 3, ...tickets(1) }),
-
-        // The address is remembered, so the next connect does not repeat the refused upgrade.
-        Story.Host.dropSockets(paired, { code: 1012 }),
-        Story.Client.awaitPhase(paired, "backoff"),
-        Story.Client.retryNow(paired),
-        Story.Client.awaitConnected(paired, { minGeneration: 3 }),
-        Connection.expectTransport(paired, { socketCount: 4, ...tickets(2) }),
+        Connection.expectTransport(paired, { socketCount: 3, ...tickets(2) }),
 
         // An hour later the reason may have passed, so headers are tried again.
         Connection.setEndpoint(paired, { rejectSocketHeaders: false }),
@@ -147,8 +148,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.dropSockets(paired, { code: 1012 }),
         Story.Client.awaitPhase(paired, "backoff"),
         Story.Client.retryNow(paired),
-        Story.Client.awaitConnected(paired, { minGeneration: 4 }),
-        Connection.expectTransport(paired, { socketCount: 5, ...tickets(2) }),
+        Story.Client.awaitConnected(paired, { minGeneration: 3 }),
+        Connection.expectTransport(paired, { socketCount: 4, ...tickets(2) }),
       );
     },
   );
