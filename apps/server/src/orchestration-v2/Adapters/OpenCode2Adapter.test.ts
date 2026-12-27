@@ -4416,7 +4416,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+      const uMcp = (s: string) => `t3u-0f6fcc0f-${s}`;
       const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
         setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -4514,58 +4514,89 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("leaves a user MCP server alone once another provider instance has added it", () =>
+  const docsServer = {
+    servers: [
+      {
+        name: "docs",
+        transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
+      },
+    ],
+    disabledSkills: [],
+    fingerprint: "docs",
+  };
+
+  it.effect("removes only its own copy of a user MCP server another instance also added", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      yield* setMcpSession(mcp, {
-        servers: [
-          {
-            name: "docs",
-            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
-          },
-        ],
-        disabledSkills: [],
-        fingerprint: "docs",
-      });
-      const target = { server: "t3u-c26f2f1f-docs", "location[directory]": WORK };
-      const runTurn = Effect.fnUntraced(function* (
-        thread: Effect.Success<ReturnType<typeof openResumed>>["thread"],
-      ) {
+      yield* setMcpSession(mcp, docsServer);
+      const busy = { status: 500, body: { message: "busy" } };
+      const copies = [
+        { instanceId: "opencode", server: "t3u-0f6fcc0f-docs" },
+        { instanceId: "opencode_second", server: "t3u-7bf39b4b-docs" },
+      ];
+      for (const { instanceId, server } of copies) {
+        const target = { server, "location[directory]": WORK };
+        const { thread, session } = yield* openResumed(
+          [
+            ...req("session.update", "<any>"),
+            ...req("mcp.add", target),
+            ...listMcp(server, "connected"),
+            ...promptSeq(),
+            execOk(),
+            ...req("mcp.remove", target, busy),
+            // Retried when the session closes, though the other instance has added its copy by then.
+            ...req("mcp.remove", target),
+          ],
+          { external: true, instanceId },
+        );
         const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
         yield* TestClock.adjust("250 millis");
         assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
-      });
-      const first = yield* openResumed(
+        yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      }
+    }),
+  );
+
+  it.effect("keeps a user MCP server added again after its first add got no answer", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const target = { server: "t3u-0f6fcc0f-docs", "location[directory]": WORK };
+      const { thread } = yield* openResumed(
         [
           ...req("session.update", "<any>"),
-          ...Array.from({ length: 3 }, () =>
-            req("mcp.add", target, { status: 500, body: { message: "busy" } }),
-          ).flat(),
+          ...req("mcp.add", target, "<hang>"),
           ...promptSeq(),
           execOk(),
+          ...req("session.update", "<any>"),
           ...req("mcp.remove", target, {
             status: 404,
             body: { _tag: "McpServerNotFoundError", server: target.server, message: "missing" },
           }),
-          // The other instance owns it by the time this session closes, so no removal follows.
-        ],
-        { external: true },
-      );
-      yield* runTurn(first.thread);
-      yield* first.session.unloadThread!({ providerThread: first.thread.currentProviderThread() });
-      const second = yield* openResumed(
-        [
+          ...promptSeq(),
+          execOk(),
           ...req("session.update", "<any>"),
           ...req("mcp.add", target),
           ...listMcp(target.server, "connected"),
+          // Announces the new add, so nothing may remove it before the session closes.
+          ev("mcp.status.changed", { server: target.server }),
           ...promptSeq(),
           execOk(),
           ...req("mcp.remove", target),
         ],
         { external: true },
       );
-      yield* runTurn(second.thread);
+      for (const tools of [
+        docsServer,
+        { servers: [], disabledSkills: [], fingerprint: "" },
+        docsServer,
+      ]) {
+        yield* setMcpSession(mcp, tools);
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("6 seconds");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
     }),
   );
 
@@ -4575,7 +4606,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         const mcp = yield* McpProviderSessions.McpProviderSessions;
         yield* Effect.addFinalizer(() => mcp.clear(threadId));
-        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const uMcp = (s: string) => `t3u-0f6fcc0f-${s}`;
         const servers = ["alpha", "beta", "gamma"];
         yield* setMcpSession(mcp, {
           servers: servers.map((name) => ({
@@ -4649,7 +4680,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             external: true,
             replayGate: gate,
             beforeResponse: (path) => {
-              if (!path.endsWith("/t3u-c26f2f1f-alpha")) return Effect.void;
+              if (!path.endsWith("/t3u-0f6fcc0f-alpha")) return Effect.void;
               return landed
                 ? Deferred.succeed(removedAlpha, undefined).pipe(Effect.asVoid)
                 : Deferred.await(addAlpha);

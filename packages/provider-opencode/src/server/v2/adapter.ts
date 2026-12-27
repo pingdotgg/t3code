@@ -448,15 +448,16 @@ export const t3McpServerName = Effect.fn("t3McpServerName")(function* (threadId:
   return `t3-code-${Hex.encode(digest).slice(0, 16)}`;
 });
 
-/**
- * The user's servers are registered per directory like T3's own, so each
- * thread registers its own copies under `t3u-<thread digest>-<name>` (at most
- * 61 characters, under OpenCode's 64) and its rules allow only those.
- */
-const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (threadId: string) {
+// Registered per directory like T3's own, so each thread has its own copies, named
+// `t3u-<digest>-<name>` (at most 61 characters, under OpenCode's 64). Instances can share an
+// external server, so the digest covers the instance too: one must not remove another's copy.
+const userMcpServerPrefix = Effect.fn("userMcpServerPrefix")(function* (
+  instanceId: ProviderInstanceId,
+  threadId: string,
+) {
   const crypto = yield* Digest.Digest;
   const digest = yield* crypto
-    .digest(Digest.sha256, new TextEncoder().encode(threadId))
+    .digest(Digest.sha256, new TextEncoder().encode(`${instanceId}:${threadId}`))
     .pipe(Effect.orDie);
   return `t3u-${Hex.encode(digest).slice(0, 8)}`;
 });
@@ -938,7 +939,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
   const userMcpPrefixFor = (threadId: string) =>
-    userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
+    userMcpServerPrefix(instanceId, threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
   const borrow = Effect.gen(function* () {
     const lent = yield* Deferred.make<
@@ -977,10 +978,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return goalHoldsTurn(state);
     };
     let client = connection.client;
-    // Two addresses can lead to one external server, so those all count as the same.
-    const registrations = McpRegistration.forSession(() =>
-      connection.external ? "external" : connection.url,
-    );
+    const registrations = McpRegistration.make();
     const sessionScope = yield* Effect.scope;
     const platform = yield* HostProcess.Platform;
     const directoryKey = (directory: string) => {
@@ -4316,9 +4314,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             yield* Deferred.succeed(mcp.statusChanged, undefined);
         }
         // An add cut short can land long after its server was removed. This tells of it.
-        for (const mcp of registrations.unsettled()) {
-          if (mcp.name === event.data.server)
-            yield* Effect.forkIn(requestMcpRemoval(mcp), sessionScope);
+        for (const mcp of registrations.named(event.data.server)) {
+          yield* Effect.forkIn(requestMcpRemoval(mcp), sessionScope);
         }
         return;
       }
@@ -5064,6 +5061,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.as(true),
           Effect.raceFirst(Effect.succeed(false)),
         ));
+      // Its registrations ended with it.
+      if (serverExited) registrations.clear();
       connection = next;
       client = next.client;
       nativeGoalSupport = supportsNativeGoals();
@@ -5708,11 +5707,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
-          ...registrations.unsettled(),
+          ...registrations.all(),
         ]),
         requestMcpRemoval,
         { concurrency: 8, discard: true },
-      ).pipe(Effect.ensuring(Effect.sync(registrations.close))),
+      ),
     );
 
     /**
