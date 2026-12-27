@@ -52,6 +52,45 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
+  it.effect("a peer's follow-up to a finished child leaves the settled parent settled", () => {
+    const parent = Thread.ref("settled-followup-parent");
+    const child = Thread.ref("settled-followup-child");
+    const peer = Thread.ref("settled-followup-peer");
+    return story(
+      Story.runningTurn(parent, "delegate a build"),
+      Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /build it/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "BUILT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /BUILT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.settle(parent)),
+      Story.call(Provider.unloadThread, { threadId: parent }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(
+        Thread.send(child, "clear the old copies", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: peer,
+        }),
+      ),
+      Story.turnStarts(child, /clear the old copies/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.thread.settledOverride, "settled");
+        assert.equal(p.subagents[1]?.status, "running");
+      }),
+      Story.emit(Provider.assistantMessage(child, "CLEARED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[1]?.result, "CLEARED");
+        assert.equal(p.thread.settledOverride, "settled");
+        assert.isNotNull(p.thread.settledAt);
+        assert.lengthOf(p.runs, 2);
+      }),
+    );
+  });
+
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {
