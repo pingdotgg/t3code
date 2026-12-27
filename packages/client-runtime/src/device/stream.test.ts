@@ -517,10 +517,18 @@ describe("iOS key protocol", () => {
       await expectTyped(["+4", "-4"]);
 
       // Spotlight opens an app without a touch.
-      expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]);
+      expect(key("down", "Enter", "Enter")).toEqual(["+28"]);
       bringToFront(pid);
-      tap("KeyA", "a");
-      await expectTyped(["+14", "-14"]);
+      expect(key("down", "KeyA", "a")).toEqual([]);
+      expect(key("up", "Enter", "Enter")).toEqual(["-28"]);
+      await expectPackets(["-28", "+14"]);
+      expect(key("up", "KeyA", "a")).toEqual(["-14"]);
+
+      expect(key("down", "Enter", "Enter", ["Shift"])).toEqual(["+e1", "+28"]);
+      expect(key("down", "KeyA", "A", ["Shift"])).toEqual([]);
+      client.releaseKeys();
+      expect(readPackets()).toEqual(["-28", "-e1"]);
+      await expectPackets(["-28", "-e1", "+e1", "+14", "-14", "-e1"]);
 
       // iOS saves a keyboard picked just before the first key only once it gets a character.
       setKeys(US_KEYS);
