@@ -7,28 +7,28 @@ const HORIZON_LIGHT_COLORS: ThemeColors = {
   canvas: "#fafafb",
   chrome: "#fafafb",
   toolbar: "#fafafb",
-  toolbarForeground: "#1d1e21",
-  toolbarBorder: "#fafafb",
+  toolbarForeground: "#050506",
+  toolbarBorder: "#dedee0",
   toolbarControl: "#e6e7e9",
-  toolbarControlForeground: "#1d1e21",
+  toolbarControlForeground: "#050506",
   toolbarControlHover: "#ededef",
   surface: "#fafafb",
   surfaceRaised: "#ffffff",
   surfaceOverlay: "#ffffff",
-  text: "#1d1e21",
-  textMuted: "#67696d",
-  border: "#e8e9eb",
-  input: "#dcdde0",
-  focus: "#a3a5a9",
+  text: "#050506",
+  textMuted: "#232426",
+  border: "#cfd0d2",
+  input: "#c4c5c8",
+  focus: "#88898d",
   accent: "#1d1e21",
   accentForeground: "#fafafb",
   secondary: "#e6e7e9",
-  secondaryForeground: "#1d1e21",
+  secondaryForeground: "#050506",
   muted: "#f1f1f3",
-  mutedForeground: "#6b6d71",
-  placeholder: "#6f7175",
-  secondaryLabel: "#6b6d71",
-  iconMuted: "#85878b",
+  mutedForeground: "#252627",
+  placeholder: "#272729",
+  secondaryLabel: "#252627",
+  iconMuted: "#303132",
   error: "#cf4038",
   errorForeground: "#b5322b",
   errorSurface: "#fceceb",
@@ -38,10 +38,10 @@ const HORIZON_LIGHT_COLORS: ThemeColors = {
   update: "#e6e7e9",
   updateForeground: "#1d1e21",
   updateSurface: "#f1f1f3",
-  accentSurface: "#f1f1f3",
-  accentSurfaceForeground: "#1d1e21",
+  accentSurface: "#d6d7d9",
+  accentSurfaceForeground: "#050506",
   messageSurface: "#eeeef0",
-  messageForeground: "#1d1e21",
+  messageForeground: "#050506",
   messageAction: "#e6e7e9",
   messageActionForeground: "#1d1e21",
   messageActionHover: "#dadbde",
@@ -52,13 +52,13 @@ const HORIZON_LIGHT_COLORS: ThemeColors = {
   searchMatchActiveBackground: "#c9cbcf",
   searchMatchActiveForeground: "#0c0d0f",
   sidebar: "#fafafb",
-  sidebarForeground: "#45474b",
-  sidebarMutedForeground: "#67696d",
+  sidebarForeground: "#151617",
+  sidebarMutedForeground: "#232426",
   sidebarControlSurface: "#f1f1f3",
-  sidebarRowHover: "#f8f8fa",
-  sidebarRowActive: "#f5f5f7",
-  sidebarRowSelected: "#f6f6f8",
-  sidebarBorder: "#fafafb",
+  sidebarRowHover: "#e2e2e4",
+  sidebarRowActive: "#dfdfe2",
+  sidebarRowSelected: "#e0e0e2",
+  sidebarBorder: "#e3e4e5",
   terminalBackground: "#fafafb",
   terminalForeground: "#2b2c30",
   terminalCursor: "#1d1e21",
@@ -71,28 +71,28 @@ const HORIZON_DARK_COLORS: ThemeColors = {
   canvas: "#0c0d0f",
   chrome: "#0c0d0f",
   toolbar: "#0c0d0f",
-  toolbarForeground: "#e1e2e4",
-  toolbarBorder: "#0c0d0f",
+  toolbarForeground: "#f0f0f1",
+  toolbarBorder: "#27282a",
   toolbarControl: "#2f3131",
-  toolbarControlForeground: "#e1e2e4",
+  toolbarControlForeground: "#f0f0f1",
   toolbarControlHover: "#232427",
   surface: "#0c0d0f",
   surfaceRaised: "#16171a",
   surfaceOverlay: "#1a1b1e",
-  text: "#e1e2e4",
-  textMuted: "#87898a",
-  border: "#1c1d20",
-  input: "#2a2b2f",
-  focus: "#5a5c60",
+  text: "#f0f0f1",
+  textMuted: "#c1c2c3",
+  border: "#353639",
+  input: "#414246",
+  focus: "#6d6f72",
   accent: "#e1e2e4",
   accentForeground: "#0c0d0f",
   secondary: "#2f3134",
-  secondaryForeground: "#e1e2e4",
+  secondaryForeground: "#f0f0f1",
   muted: "#16171a",
-  mutedForeground: "#87898a",
-  placeholder: "#76777a",
-  secondaryLabel: "#7a7b7e",
-  iconMuted: "#6b6d70",
+  mutedForeground: "#c1c2c3",
+  placeholder: "#b8b9ba",
+  secondaryLabel: "#babbbc",
+  iconMuted: "#b2b3b5",
   error: "#e5726b",
   errorForeground: "#f08a83",
   errorSurface: "#2a1615",
@@ -102,10 +102,10 @@ const HORIZON_DARK_COLORS: ThemeColors = {
   update: "#2f3134",
   updateForeground: "#e1e2e4",
   updateSurface: "#1a1b1e",
-  accentSurface: "#292a2e",
-  accentSurfaceForeground: "#f1f2f4",
+  accentSurface: "#404145",
+  accentSurfaceForeground: "#f8f8f9",
   messageSurface: "#1d1e21",
-  messageForeground: "#e8e9eb",
+  messageForeground: "#f3f4f5",
   messageAction: "#2f3134",
   messageActionForeground: "#e1e2e4",
   messageActionHover: "#3a3c40",
@@ -116,13 +116,13 @@ const HORIZON_DARK_COLORS: ThemeColors = {
   searchMatchActiveBackground: "#4a4c50",
   searchMatchActiveForeground: "#fafbfc",
   sidebar: "#0c0d0f",
-  sidebarForeground: "#b6b7bb",
-  sidebarMutedForeground: "#6b6d70",
+  sidebarForeground: "#dadadd",
+  sidebarMutedForeground: "#b2b3b5",
   sidebarControlSurface: "#16171a",
-  sidebarRowHover: "#141517",
-  sidebarRowActive: "#1a1b1e",
-  sidebarRowSelected: "#16171a",
-  sidebarBorder: "#0c0d0f",
+  sidebarRowHover: "#28292c",
+  sidebarRowActive: "#2e2f32",
+  sidebarRowSelected: "#2a2b2e",
+  sidebarBorder: "#212225",
   terminalBackground: "#0c0d0f",
   terminalForeground: "#d4d5d8",
   terminalCursor: "#e1e2e4",
@@ -143,6 +143,17 @@ const HORIZON_CSS = `
   --horizon-under-composer: #85878b;
   --horizon-bubble: #eeeef0;
   --horizon-scrollbar: #dcdde0;
+  --horizon-soft-text: #1d1e21;
+  --horizon-soft-muted: #6b6d71;
+  --horizon-soft-placeholder: #6f7175;
+  --horizon-soft-border: #e8e9eb;
+  --horizon-soft-input: #dcdde0;
+  --horizon-soft-ring: #a3a5a9;
+  --horizon-soft-accent: #f1f1f3;
+  --horizon-slider-boost: var(--appearance-contrast-boost);
+  --horizon-slider-border-boost: var(--appearance-contrast-border-boost);
+  --horizon-boost: min(100%, var(--appearance-contrast-boost) + 50%);
+  --horizon-border-boost: min(25%, var(--appearance-contrast-border-boost) + 12.5%);
 }
 :root.dark {
   --horizon-composer-shadow: 0 12px 34px -6px #000b, inset 0 1px 2px #ffffff09;
@@ -153,12 +164,42 @@ const HORIZON_CSS = `
   --horizon-under-composer: #555659;
   --horizon-bubble: #1a1b1e;
   --horizon-scrollbar: #232427;
+  --horizon-soft-text: #e1e2e4;
+  --horizon-soft-muted: #87898a;
+  --horizon-soft-placeholder: #76777a;
+  --horizon-soft-border: #1c1d20;
+  --horizon-soft-input: #2a2b2f;
+  --horizon-soft-ring: #5a5c60;
+  --horizon-soft-accent: #292a2e;
+}
+/* The palette is strong on its own. Surfaces that skip the contrast setting keep these softer
+   tones, and effects that read the setting directly start as strong as the palette. The sidebar
+   works out its own contrast, so it gets the palette and the plain setting, and what is in it the
+   softer tones again. */
+[data-app-sidebar] {
+  --placeholder: var(--app-theme-placeholder);
+  --ring: var(--app-theme-focus);
+  --appearance-contrast-boost: var(--horizon-slider-boost);
+  --appearance-contrast-border-boost: var(--horizon-slider-border-boost);
+}
+body, [data-app-sidebar] > * {
+  --foreground: var(--horizon-soft-text);
+  --muted-foreground: var(--horizon-soft-muted);
+  --placeholder: var(--horizon-soft-placeholder);
+  --border: var(--horizon-soft-border);
+  --ring: var(--horizon-soft-ring);
+  --accent: var(--horizon-soft-accent);
+  --appearance-contrast-boost: var(--horizon-boost);
+  --appearance-contrast-border-boost: var(--horizon-border-boost);
+}
+:root:not(.dark, [data-diff-color-scheme="blue-orange"]) body {
+  --diff-modified-icon: color-mix(in srgb, var(--info-foreground) 50%, var(--horizon-soft-muted));
 }
 
 [data-workspace-area="conversation"] { background: var(--app-theme-canvas) !important; }
 .messages-timeline-scroll, [data-chat-composer-form], [data-chat-header] { background: transparent !important; }
 [data-chat-canvas]:has([data-chat-composer-stack] h1) [data-thread-details-card]:not([role="dialog"]) { display: none !important; }
-[data-chat-composer-stack] h1 { color: var(--app-theme-text); }
+[data-chat-composer-stack] h1 { color: var(--horizon-soft-text); }
 [data-slot="composer-shell"] { --chat-composer-contrast-outline: transparent !important; --chat-composer-highlight: transparent !important; }
 /* Attached banners sit above the card, so the space around them stays clear. */
 [data-slot="composer-host"]:not(:has([data-composer-banner-surface="attached"])),
@@ -168,8 +209,8 @@ const HORIZON_CSS = `
   border-radius: 16px !important;
   box-shadow: var(--horizon-composer-shadow) !important;
 }
-[data-chat-composer-form] .text-placeholder { color: var(--app-theme-placeholder) !important; }
-[data-chat-composer-form] { --placeholder: var(--app-theme-placeholder) !important; --muted-foreground: var(--app-theme-muted-foreground) !important; }
+[data-chat-composer-form] .text-placeholder { color: var(--horizon-soft-placeholder) !important; }
+[data-chat-composer-form] { --app-theme-toolbar-border: var(--app-theme-toolbar); --app-theme-input: var(--horizon-soft-input); }
 [data-chat-composer-stack] [data-slot="composer-shell"] + div { --muted-foreground: var(--horizon-under-composer) !important; }
 [data-chat-composer-form] button[type="submit"] {
   background: var(--app-theme-secondary) !important;
