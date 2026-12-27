@@ -9,6 +9,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
+import { SaveMark, useSaveFeedback } from "./SaveFeedback";
 
 export function SourceControlHostSettings({
   environmentId,
@@ -29,6 +30,7 @@ export function SourceControlHostSettings({
     label: `save ${definition.label} settings`,
   });
   const [saving, setSaving] = useState(false);
+  const removal = useSaveFeedback();
   const formDefinition = { settingsSchema: definition.settings };
   const hasSaved = Object.values(saved ?? {}).some((value) => value !== "");
 
@@ -39,12 +41,15 @@ export function SourceControlHostSettings({
       input: { patch: { sourceControlHosts: { [definition.kind]: fields } } },
     });
     setSaving(false);
-    if (result._tag === "Success") onSaved();
+    const succeeded = result._tag === "Success";
+    if (succeeded) onSaved();
+    return succeeded;
   };
 
   return (
     // Locked while saving, so an edit made mid-request is not overwritten by the saved value.
-    <fieldset disabled={saving} className="contents">
+    // Not a disabled <fieldset>: in one, Chromium can drop a row's layout when its save mark changes.
+    <div inert={saving}>
       <ProviderSettingsForm
         definition={formDefinition}
         value={saved ?? {}}
@@ -56,22 +61,26 @@ export function SourceControlHostSettings({
             Object.entries(fields).filter(([key, value]) => !Equal.equals(saved?.[key], value)),
           );
           const cleared = Object.keys(saved ?? {}).filter((key) => !(key in fields));
-          void save({ ...changed, ...Object.fromEntries(cleared.map((key) => [key, ""])) });
+          removal.track();
+          return save({ ...changed, ...Object.fromEntries(cleared.map((key) => [key, ""])) });
         }}
       />
       {hasSaved ? (
-        <div className="flex justify-end pt-2">
+        <div className="flex items-center justify-between pt-2">
+          <SaveMark status={removal.status} />
           <Button
             size="xs"
             variant="outline"
             onClick={() =>
-              void save(Object.fromEntries(Object.keys(saved ?? {}).map((key) => [key, ""])))
+              removal.track(
+                save(Object.fromEntries(Object.keys(saved ?? {}).map((key) => [key, ""]))),
+              )
             }
           >
             <T>Remove</T>
           </Button>
         </div>
       ) : null}
-    </fieldset>
+    </div>
   );
 }
