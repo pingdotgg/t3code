@@ -141,6 +141,11 @@ function hexToRgb(value: string): VsCodeRgb {
   return parseVsCodeColor(themeColorToHex(value) ?? value) ?? { r: 0, g: 0, b: 0, a: 1 };
 }
 
+const JSON_KEY_SCOPE =
+  "source.json meta.structure.dictionary.json string.json support.type.property-name.json";
+const NESTED_JSON_KEY_SCOPE =
+  "source.json meta.structure.dictionary.json meta.structure.dictionary.value.json meta.structure.dictionary.json string.json support.type.property-name.json";
+
 // Highlights token types and the TextMate scopes that stand for them, tried in order.
 // An unmatched subtype such as `keyword.import` inherits its parent's style.
 // A token type with one grammar position names its parent scopes first, so that descendant
@@ -150,10 +155,7 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["string", "string.quoted"],
   ["string.escape", "constant.character.escape"],
   ["string.regex", "string.regexp"],
-  [
-    "property.json_key",
-    "source.json meta.structure.dictionary.json string.json support.type.property-name.json",
-  ],
+  ["property.json_key", JSON_KEY_SCOPE],
   ["number", "constant.numeric"],
   ["boolean", "constant.language.boolean", "constant.language"],
   ["constant", "variable.other.constant", "constant"],
@@ -252,6 +254,14 @@ function parseTokenColors(
       break;
     }
   }
+  // Highlights styles JSON keys alike at every depth, so keys a theme colors by depth keep the
+  // `property` style rather than all taking the outermost color.
+  if (
+    (["foreground", "fontStyle"] as const).some(
+      (key) => lookup(JSON_KEY_SCOPE, key) !== lookup(NESTED_JSON_KEY_SCOPE, key),
+    )
+  )
+    delete syntax["property.json_key"];
   if (Object.keys(syntax).length === 0) return undefined;
   // Unscoped code takes the editor's text color, as it does in VS Code.
   return foreground ? { ...syntax, foreground: { color: foreground } } : syntax;

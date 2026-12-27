@@ -183,6 +183,18 @@ describe("VS Code theme import", () => {
       font_style: "normal",
       font_weight: 400,
     });
+    const keysByDepth = parseVsCodeThemeFile({
+      colors: { "editor.background": "#101820" },
+      tokenColors: [
+        { scope: "support.type.property-name", settings: { foreground: "#d27e99" } },
+        {
+          scope:
+            "meta.structure.dictionary.value.json meta.structure.dictionary.json support.type.property-name.json",
+          settings: { foreground: "#e6c384" },
+        },
+      ],
+    });
+    expect(keysByDepth.syntax?.dark).toEqual({ property: { color: "#d27e99" } });
     const file = {
       version: THEME_FILE_VERSION,
       name: theme.label,
