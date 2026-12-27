@@ -2133,7 +2133,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           <ContextDivider
             label={props.row.compactionCommandLabel}
             active={props.row.compactionActive}
-            failed={false}
+            failed={entry.message.projectedItem?.item.status === "failed"}
           />
         );
       }
