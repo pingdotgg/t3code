@@ -86,7 +86,7 @@ export const fetchFork = Effect.fn("cloud.fork_build.fetch")(function* (input: {
     terminal,
   );
   const notAFork = (cause: unknown) =>
-    new ForkError({ reason: `${repository} is not a fork of T3 Code.`, cause });
+    new ForkError({ reason: `Git found no T3 Code in ${repository}.`, cause });
   // Reading a file downloads it, so this can ask for a passphrase too.
   const git = Effect.fn("cloud.fork_build.git")(function* (args: ReadonlyArray<string>) {
     const resolved = yield* resolveSpawnCommand("git", ["-C", checkout, ...args]);

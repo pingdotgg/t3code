@@ -7,8 +7,10 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as BootService from "../cloud/bootService.ts";
 import { isForkBuild, readForkRepository } from "../cloud/forkHome.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as CliService from "./service.ts";
 import { CliUpdateError, layerUpdate, runForkUpdate, runUpdate, updatePaths } from "./update.ts";
 
 export const forkCommand = Command.make("fork", {
@@ -43,8 +45,16 @@ export const forkCommand = Command.make("fork", {
         return yield* new CliUpdateError({ reason: "`t3 fork --reset` takes no repository." });
       }
       if (flags.reset) {
-        // A fork's t3 without the record is a reset that stopped halfway.
-        if (repository === undefined && !isForkBuild(packageJson.version)) {
+        // Without the record, a fork's t3 or service is a reset that stopped halfway.
+        const { installedVersion = "" } = yield* BootService.BootService.pipe(
+          Effect.flatMap((service) => service.status),
+          Effect.provide(CliService.layer(config)),
+        );
+        if (
+          repository === undefined &&
+          !isForkBuild(packageJson.version) &&
+          !isForkBuild(installedVersion)
+        ) {
           yield* Console.log(
             "This T3 home already follows T3 Code releases. Run `t3 update` to move to a newer one.",
           );

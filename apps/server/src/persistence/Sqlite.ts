@@ -225,8 +225,11 @@ const makeLayerConfig = <E, R>(
       const { baseDir, dbPath, stateDir } = yield* ServerConfig.ServerConfig;
       // The service runs what this machine selected, which stays the old build until a switch
       // ends. The record is about `userdata`; a source checkout can keep its own data in `dev`.
-      const exempt =
-        path.basename(stateDir) === "dev" || (yield* resolveServiceLauncherMode()).managed;
+      const { managed } = yield* resolveServiceLauncherMode().pipe(
+        // A context left over from another server is not this command's.
+        Effect.orElseSucceed(() => ({ managed: false })),
+      );
+      const exempt = managed || path.basename(stateDir) === "dev";
       const message = exempt ? undefined : yield* homeMismatch(baseDir);
       if (message !== undefined) {
         return yield* new Migrator.MigrationError({ kind: "BadState", message });

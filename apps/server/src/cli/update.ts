@@ -512,8 +512,6 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     | "reset";
 }) {
   const fork = input.fork === "reset" ? undefined : input.fork;
-  const recordFork =
-    input.fork === undefined ? Effect.void : followRepository(input.baseDir, fork?.repository);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -607,9 +605,10 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ? serviceVersion
       : currentVersion;
 
-  // A reset still has to check the database: only the fork's record says whose data it is.
-  if (executableCurrent && serviceCurrent && input.fork !== "reset") {
-    yield* recordFork;
+  // A home that changes what it follows needs its database checked, whatever this t3 runs.
+  const sourceCurrent =
+    input.fork === undefined || (yield* readForkRepository(input.baseDir)) === fork?.repository;
+  if (executableCurrent && serviceCurrent && sourceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
         ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
@@ -751,7 +750,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     targetEntryPath: runtime.entryPath,
   });
   // After `t3` and before the service, whose install refuses a home that does not match it.
-  yield* recordFork;
+  if (input.fork !== undefined) yield* followRepository(input.baseDir, fork?.repository);
 
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.
