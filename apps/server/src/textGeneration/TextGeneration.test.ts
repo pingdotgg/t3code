@@ -120,7 +120,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     const projectId = ProjectId.make("project-a");
     const selection = {
       instanceId: primary,
-      model: "chat-model",
+      // A hub lists the base model of a thinking suffix.
+      model: behindHub ? "chat-model(high)" : "chat-model",
       options: [{ id: "effort", value: "high" }],
     };
     const threadDefault = {
@@ -242,7 +243,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
                 accounts: [100, secondUsed].map((usedPercent, index) => ({
                   id: String(index),
                   driver: ProviderDriverKind.make("codex"),
-                  models: [selection.model, DEFAULT_TEXT_GENERATION_MODEL],
+                  models: ["chat-model", DEFAULT_TEXT_GENERATION_MODEL],
                   usageLimits: {
                     checkedAt,
                     windows: [
@@ -273,7 +274,6 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           : selection,
       projectId,
     });
-    if (behindHub) yield* TestClock.adjust("7 minutes");
     const generated = yield* Effect.exit(generate);
     if (primaryState === "disabled, fallback disabled for project") {
       expect(Exit.isFailure(generated)).toBe(true);

@@ -67,19 +67,19 @@ const CodexUsage = Schema.Struct({
   credits: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
-        has_credits: Schema.Boolean,
-        unlimited: Schema.Boolean,
-        balance: Schema.optional(
-          Schema.NullOr(Schema.Union([Schema.Finite, Schema.FiniteFromString])),
-        ),
+        has_credits: Schema.optional(Schema.NullOr(Schema.Boolean)),
+        unlimited: Schema.optional(Schema.NullOr(Schema.Boolean)),
+        balance: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
       }),
     ),
   ),
-  spend_control: Schema.optional(Schema.NullOr(Schema.Struct({ reached: Schema.Boolean }))),
+  spend_control: Schema.optional(
+    Schema.NullOr(Schema.Struct({ reached: Schema.optional(Schema.NullOr(Schema.Boolean)) })),
+  ),
   rate_limit: Schema.NullOr(
     Schema.Struct({
-      allowed: Schema.optional(Schema.Boolean),
-      limit_reached: Schema.optional(Schema.Boolean),
+      allowed: Schema.optional(Schema.NullOr(Schema.Boolean)),
+      limit_reached: Schema.optional(Schema.NullOr(Schema.Boolean)),
       primary_window: Schema.optional(Schema.NullOr(CodexWindow)),
       secondary_window: Schema.optional(Schema.NullOr(CodexWindow)),
     }),
@@ -349,7 +349,8 @@ const CODEX_HUB: HubProvider = {
       usage.rate_limit?.allowed === true ||
       usage.rate_limit?.limit_reached === false ||
       (!usage.spend_control?.reached &&
-        (usage.credits?.unlimited || (balance == null ? usage.credits?.has_credits : balance > 0)));
+        (usage.credits?.unlimited ||
+          (balance == null ? usage.credits?.has_credits : Number(balance) > 0)));
     return {
       ...listedIdentity(account),
       plan: codexPlanLabel(planType),

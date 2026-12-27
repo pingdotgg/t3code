@@ -15,7 +15,12 @@ import {
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
 import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes, instanceHubs, windowLimitsModel } from "@t3tools/shared/usageLimits";
+import {
+  hubModelSlug,
+  hubRoutes,
+  instanceHubs,
+  windowLimitsModel,
+} from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -450,12 +455,13 @@ export function codexHubPoolExhausted(
   // A failed probe can retain old bars. Only this poll's readings for known routes can
   // move generation to another account.
   const accounts = hub.accounts.filter(hubRoutes(hubs, provider.driver, model));
+  const slug = hubModelSlug(hubs, model) ?? model;
   return (
     accounts.every(({ driver, models, usageLimits }) => {
       const readAt = Date.parse(usageLimits.checkedAt);
       return (
         driver === provider.driver &&
-        models?.includes(model) &&
+        models?.includes(slug) &&
         readAt >= checkedAt &&
         readAt <= now &&
         !usageLimits.windows.some((window) => window.overageAllowed)

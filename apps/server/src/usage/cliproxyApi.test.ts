@@ -206,10 +206,9 @@ describe("CLIProxyAPI built-in management API", () => {
         }),
       }).api;
       const result = yield* api.readAccounts(config);
-      expect(result.accounts.map((a) => a.usageLimits.windows[0]?.overageAllowed)).toEqual([
-        true,
-        undefined,
-      ]);
+      expect(
+        result.accounts.map((a) => a.usageLimits.windows.map((window) => window.overageAllowed)),
+      ).toEqual([[true], [undefined]]);
     }),
   );
 
