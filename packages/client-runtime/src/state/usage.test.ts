@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
@@ -13,7 +14,45 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
-import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  refreshUsage,
+  refreshUsageLimits,
+  resetCountInHeading,
+  resetCreditsForWindow,
+} from "./usage.ts";
+
+it("keeps older Claude servers' Fable grants out of the weekly reset choices", () => {
+  const fable = {
+    creditId: "fb",
+    label: "Fable reset",
+    description: "Refills Fable",
+    availableCount: 2,
+  };
+  const weekly = {
+    creditId: "wk",
+    label: "Weekly reset",
+    description: "Refills weekly",
+    availableCount: 1,
+  };
+  const account = {
+    driver: ProviderDriverKind.make("claudeAgent"),
+    limits: {
+      checkedAt: "2026-09-05T12:00:00Z",
+      windows: [],
+      resetCredits: { availableCount: 3, nextCreditId: "fb", options: [fable, weekly] },
+    },
+  };
+  expect(resetCountInHeading(account)).toBe(0);
+  expect(resetCreditsForWindow(account, "five_hour")).toBeUndefined();
+  expect(resetCreditsForWindow(account, "seven_day")).toEqual({
+    availableCount: 1,
+    options: [weekly],
+  });
+  expect(resetCreditsForWindow(account, "seven_day_fable")).toEqual({
+    availableCount: 2,
+    options: [fable],
+  });
+});
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),

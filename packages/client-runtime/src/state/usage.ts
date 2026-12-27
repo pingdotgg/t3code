@@ -1,11 +1,15 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerProviderResetCredits } from "@t3tools/contracts/providerUsageLimits";
+import type {
+  ServerProviderResetCreditOption,
+  ServerProviderResetCredits,
+} from "@t3tools/contracts/providerUsageLimits";
 import {
   UsageProviderKind,
   type UsageModelFilter,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts/usage";
+import { claudeScopedWindowId, type LimitAccount } from "@t3tools/shared/usageLimits";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import type * as Atom from "effect/reactivity/Atom";
@@ -63,23 +67,43 @@ export function toggleUsageProvider(
   return next;
 }
 
+// Older Claude servers sent only these fixed labels to distinguish reset kinds.
+const legacyClaudeResetWindows = new Map([
+  ["5-hour reset", "five_hour"],
+  ["Weekly reset", "seven_day"],
+  ["Fable reset", claudeScopedWindowId("Fable")],
+]);
+
+type ResetAccount = Pick<LimitAccount, "driver" | "limits">;
+
+function resetWindowId(account: ResetAccount, option: ServerProviderResetCreditOption) {
+  return (
+    option.displayWindowId ??
+    (account.driver === "claudeAgent" ? legacyClaudeResetWindows.get(option.label) : undefined)
+  );
+}
+
 /** A single account can show one total in its heading unless the choices differ by bar. */
-export function accountResetCount(credits: ServerProviderResetCredits | undefined): number {
-  return credits?.options?.some((option) => option.displayWindowId !== undefined)
+export function resetCountInHeading(account: ResetAccount): number {
+  const credits = account.limits.resetCredits;
+  return credits?.options?.some((option) => resetWindowId(account, option) !== undefined)
     ? 0
     : (credits?.availableCount ?? 0);
 }
 
 export function resetCreditsForWindow(
-  credits: ServerProviderResetCredits | undefined,
+  account: ResetAccount,
   windowId: string,
 ): ServerProviderResetCredits | undefined {
-  if (!credits?.options) return credits;
-  const options = credits.options.filter(
-    (option) => option.displayWindowId === undefined || option.displayWindowId === windowId,
-  );
-  if (options.length === credits.options.length) return credits;
+  const credits = account.limits.resetCredits;
+  if (!credits?.availableCount) return undefined;
+  if (!credits.options) return credits;
+  const options = credits.options.filter((option) => {
+    const target = resetWindowId(account, option);
+    return target === undefined || target === windowId;
+  });
   if (options.length === 0) return undefined;
+  if (options.length === credits.options.length) return credits;
   return {
     options,
     availableCount: options.reduce((total, option) => total + option.availableCount, 0),

@@ -259,7 +259,7 @@ const OUTCOME_TEXT: Record<ProviderConsumeResetCreditOutcome, string> = {
 export function ResetCredits(props: {
   readonly environmentId: EnvironmentId;
   readonly input: ProviderConsumeResetCreditInput;
-  readonly credits: ServerProviderResetCredits;
+  readonly credits: ServerProviderResetCredits | undefined;
   readonly now: number;
   readonly dense?: boolean;
 }) {
@@ -272,7 +272,6 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
-  if (dense && credits.availableCount === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
@@ -295,9 +294,14 @@ export function ResetCredits(props: {
     ]);
   };
 
-  return (
+  const choices = credits?.availableCount ? resetCreditChoices(credits, input, now, false, m) : [];
+  const using = gt({ context: "reset credit is being used" })`Using…`;
+  // A refresh can remove the last matching choice before the redemption result arrives.
+  const feedback = busyKey && !choices.some((choice) => choice.key === busyKey) ? using : status;
+  if (choices.length === 0 && !feedback) return null;
+  const content = (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
@@ -319,9 +323,7 @@ export function ResetCredits(props: {
                     : "text-sm font-t3-medium text-foreground"
                 }
               >
-                {busyKey === choice.key
-                  ? gt({ context: "reset credit is being used" })`Using…`
-                  : choice.actionLabel}
+                {busyKey === choice.key ? using : choice.actionLabel}
               </Text>
             </Pressable>
           ) : null}
@@ -332,7 +334,16 @@ export function ResetCredits(props: {
           <T>This connection cannot manage provider accounts.</T>
         </Text>
       ) : null}
-      {status ? <Text className="text-sm text-foreground">{status}</Text> : null}
+      {feedback ? <Text className="text-sm text-foreground">{feedback}</Text> : null}
+    </View>
+  );
+  if (dense) return content;
+  return (
+    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+      <Text className="text-sm font-t3-medium text-foreground">
+        <T>Reset credits</T>
+      </Text>
+      {content}
     </View>
   );
 }

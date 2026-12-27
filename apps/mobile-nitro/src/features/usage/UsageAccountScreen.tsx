@@ -87,7 +87,8 @@ function PillButton(props: {
 export function ResetCredits(props: {
   readonly environmentId: EnvironmentId;
   readonly input: ProviderConsumeResetCreditInput;
-  readonly credits: ServerProviderResetCredits;
+  readonly credits: ServerProviderResetCredits | undefined;
+  readonly inCard?: boolean;
   readonly now: number;
 }) {
   const theme = useTheme();
@@ -100,6 +101,7 @@ export function ResetCredits(props: {
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
+  const { credits, input, now } = props;
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
@@ -119,9 +121,14 @@ export function ResetCredits(props: {
     );
   };
 
-  return (
+  const choices = credits ? resetCreditChoices(credits, input, now, false, m) : [];
+  const using = m(msg({ context: "reset credit is being used" })`Using…`);
+  // A refresh can remove the last matching choice before the redemption result arrives.
+  const feedback = busyKey && !choices.some((choice) => choice.key === busyKey) ? using : status;
+  if (choices.length === 0 && !feedback) return null;
+  const content = (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
@@ -129,11 +136,7 @@ export function ResetCredits(props: {
             </Text>
             {choice.availableCount > 0 && confirming !== choice.key ? (
               <PillButton
-                label={
-                  busyKey === choice.key
-                    ? m(msg({ context: "reset credit is being used" })`Using…`)
-                    : choice.actionLabel
-                }
+                label={busyKey === choice.key ? using : choice.actionLabel}
                 disabled={busyKey !== null || !canManage}
                 onPress={() => setConfirming(choice.key)}
               />
@@ -160,12 +163,21 @@ export function ResetCredits(props: {
           {m(msg("This connection cannot manage provider accounts."))}
         </Text>
       )}
-      {status === null ? null : (
+      {feedback === null ? null : (
         <Text fontSize={14} color={theme.foreground} numberOfLines={0}>
-          {status}
+          {feedback}
         </Text>
       )}
     </View>
+  );
+  if (!props.inCard) return content;
+  return (
+    <Card>
+      <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+        {m(msg("Reset credits"))}
+      </Text>
+      {content}
+    </Card>
   );
 }
 
@@ -188,7 +200,6 @@ export function UsageAccountScreen() {
     .find((candidate) => candidate.driver === account?.driver)
     ?.windows.find((candidate) => candidate.id === windowId && candidate.kind === windowKind);
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
-  const credits = window && resetCreditsForWindow(account?.limits.resetCredits, window.id);
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
 
@@ -286,19 +297,15 @@ export function UsageAccountScreen() {
               </Text>
             )}
           </Card>
-          {account.redeem && credits ? (
-            <Card>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {m(msg("Reset credits"))}
-              </Text>
-              <ResetCredits
-                key={account.key}
-                environmentId={account.redeem.environmentId}
-                input={account.redeem.input}
-                credits={credits}
-                now={now}
-              />
-            </Card>
+          {account.redeem ? (
+            <ResetCredits
+              key={JSON.stringify([account.key, window.id])}
+              environmentId={account.redeem.environmentId}
+              input={account.redeem.input}
+              credits={resetCreditsForWindow(account, window.id)}
+              now={now}
+              inCard
+            />
           ) : null}
         </>
       )}
