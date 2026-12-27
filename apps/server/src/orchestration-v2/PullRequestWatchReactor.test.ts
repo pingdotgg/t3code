@@ -1628,6 +1628,72 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }),
   );
 
+  // A status that waits for a reviewer stays pending for days; its settling moves the fingerprint.
+  it.effect.each([
+    { name: "only a commit status", pendingStatuses: 1, extra: [], reads: [1, 2] },
+    {
+      name: "a failing or running check run",
+      pendingStatuses: undefined,
+      extra: [],
+      reads: [3, 4],
+    },
+    { name: "a workflow run without jobs", pendingStatuses: 1, extra: ["pending"], reads: [3, 4] },
+    {
+      name: "a workflow awaiting approval",
+      pendingStatuses: 1,
+      extra: ["action-required"],
+      reads: [3, 4],
+    },
+  ] as const)(
+    "reads the detail $reads times over three sweeps and a ten minute wait with $name pending",
+    ({ name, pendingStatuses, extra, reads }) =>
+      Effect.gen(function* () {
+        const { threadId, key } = yield* createWatchedThread(`status-${name.replaceAll(" ", "-")}`);
+        let detailReads = 0;
+        const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              layerWatchSource({
+                watchFingerprint: () =>
+                  Effect.succeed({
+                    status: "unchanged",
+                    remarks: "",
+                    ...(pendingStatuses !== undefined && { pendingStatuses }),
+                  }),
+                detail: ({ projectId }) =>
+                  Effect.sync(() => {
+                    // Watches of earlier tests in this layer are swept too.
+                    if (projectId === `${threadId}-project`) detailReads += 1;
+                    return {
+                      ...watchedPullRequestDetail({
+                        projectId: ProjectId.make(`${threadId}-project`),
+                        number: key.number,
+                        at: "2026-10-02T12:00:00.000Z",
+                      }),
+                      checks: (["success", "pending", ...extra] as const).map((status, index) => ({
+                        name: `check-${index}`,
+                        status,
+                        description: null,
+                        url: null,
+                      })),
+                    };
+                  }),
+              }),
+            ),
+          ),
+        );
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+        assert.equal(detailReads, reads[0]);
+        yield* TestClock.adjust("10 minutes");
+        yield* reactor.sweep;
+        assert.equal(detailReads, reads[1]);
+      }),
+  );
+
   it.effect.each(["left on", "turned off and on"] as const)(
     "tells a busy thread of a failed check after its turn with the watch %s",
     (mode) =>

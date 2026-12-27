@@ -1162,6 +1162,7 @@ export function toPullRequestSummary(
 export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
+  readonly pendingStatuses?: number;
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];
@@ -1181,11 +1182,35 @@ const stateCounts = (counts: StateCounts) =>
     .toSorted()
     .join(",");
 
+const PASSED_RUN_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+const PENDING_STATUS_STATES = new Set(["PENDING", "EXPECTED"]);
+
+/**
+ * Counts cannot show two checks trading states. Among passed runs and passed or pending statuses
+ * a trade hides no failure, so only then is the number of pending statuses given.
+ */
+function pendingStatusCount(runs: StateCounts, statuses: StateCounts): number | undefined {
+  // GitHub lists every run state, at zero without runs, so a missing list is one it did not give.
+  if (runs === null || statuses === null) return undefined;
+  if (runs.some(({ state, count }) => count > 0 && !PASSED_RUN_STATES.has(state))) return undefined;
+  let pending = 0;
+  for (const { state, count } of statuses) {
+    if (PENDING_STATUS_STATES.has(state)) pending += count;
+    else if (count > 0 && state !== "SUCCESS") return undefined;
+  }
+  return pending > 0 ? pending : undefined;
+}
+
 export function toPullRequestWatchFingerprint(
   pr: WatchedPullRequest,
 ): GitHubPullRequestWatchFingerprint {
   const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
+  const pendingStatuses = pendingStatusCount(
+    contexts?.checkRunCountsByState ?? null,
+    contexts?.statusContextCountsByState ?? null,
+  );
   return {
+    ...(pendingStatuses !== undefined && { pendingStatuses }),
     status: [
       pr.state,
       pr.mergeable,

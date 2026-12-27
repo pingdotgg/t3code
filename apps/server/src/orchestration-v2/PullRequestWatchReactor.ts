@@ -93,6 +93,8 @@ const CURSOR_FAILURE_LIMIT = 3;
 const GROUP_READS = 4;
 /** Without fingerprints, reread quiet PRs on snapshot changes or this interval to catch edits. */
 const QUIET_REREAD_MS = 10 * 60_000;
+/** Reread while only commit statuses are pending; state counts miss two of them trading states. */
+const STATUS_REREAD_MS = 10 * 60_000;
 /** Reread despite unchanged fingerprints; they miss review-thread comment edits. */
 const FINGERPRINT_REREAD_MS = 30 * 60_000;
 
@@ -140,8 +142,10 @@ interface LastRead {
   readonly pending?: PendingRemarks;
   readonly deferredThrough?: number;
   readonly at: number;
+  readonly detailAt: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
+  readonly awaitsStatuses: boolean;
   readonly pendingChecks?: string;
   readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
@@ -220,6 +224,17 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .sort()
     .join("\n");
 
+/** Whether the pending commit statuses the fingerprint counted are all the detail has unfinished. */
+function awaitsOnlyStatuses(checks: PullRequestDetail["checks"], pendingStatuses: number) {
+  let pending = 0;
+  for (const check of checks) {
+    // Runs awaiting approval, and a failed read of them, stay out of GitHub's rollup.
+    if (check.status === "action-required") return false;
+    if (check.status === "pending") pending += 1;
+  }
+  return pending === pendingStatuses;
+}
+
 function planRead(
   group: WatchGroup,
   last: LastRead | undefined,
@@ -254,7 +269,10 @@ function planRead(
       activity ||
       checksDue ||
       last.status !== fingerprint.status ||
-      (last.inFlight && fingerprint.coversDetail !== true),
+      (last.inFlight &&
+        fingerprint.coversDetail !== true &&
+        // A commit status can wait days for a person, and settling moves the fingerprint.
+        (!last.awaitsStatuses || now - last.detailAt >= STATUS_REREAD_MS)),
     activity,
   };
 }
@@ -876,7 +894,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         plan.activity || last === undefined
           ? (threadTails.get(group.key)?.fetchedAt ?? now)
           : last.at,
+      detailAt: now,
       fingerprint: group.fingerprint,
+      awaitsStatuses:
+        fingerprint?.pendingStatuses !== undefined &&
+        detail.mergeability !== "unknown" &&
+        awaitsOnlyStatuses(detail.checks, fingerprint.pendingStatuses),
       // GitHub's rollup can miss approval changes until the workflow creates jobs.
       inFlight:
         detail.mergeability === "unknown" ||

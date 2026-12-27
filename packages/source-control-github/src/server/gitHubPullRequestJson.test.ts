@@ -1306,6 +1306,49 @@ describe("pull request watch fingerprints", () => {
     const queued = fingerprint({ ...base, timelineItems: 4 });
     expect(queued.status).toBe(before.status);
   });
+
+  // Two checks trading states leave the counts alike, which only hides news when one can fail.
+  it.each([
+    { name: "passed runs", runs: { SUCCESS: 2, SKIPPED: 1 }, statuses: { PENDING: 1 }, pending: 1 },
+    {
+      name: "a status not yet reported",
+      runs: {},
+      statuses: { EXPECTED: 1, PENDING: 1 },
+      pending: 2,
+    },
+    { name: "a failed run", runs: { SUCCESS: 1, FAILURE: 1 }, statuses: { PENDING: 1 } },
+    { name: "a running run", runs: { IN_PROGRESS: 1 }, statuses: { PENDING: 1 } },
+    { name: "a failed status", runs: {}, statuses: { PENDING: 1, ERROR: 1 } },
+    { name: "no pending status", runs: { SUCCESS: 1 }, statuses: { SUCCESS: 1 } },
+  ])("counts pending statuses beside $name as $pending", ({ runs, statuses, pending }) => {
+    const counts = (states: Record<string, number>) =>
+      Object.entries({ SUCCESS: 0, ...states }).map(([state, count]) => ({ state, count }));
+    const fingerprint = toPullRequestWatchFingerprint(
+      decodeWatched({
+        state: "OPEN",
+        mergeable: "MERGEABLE",
+        headRefOid: "abc123",
+        comments: { totalCount: 0, nodes: [] },
+        reviews: { totalCount: 0, nodes: [] },
+        reviewThreads: { totalCount: 0 },
+        commits: {
+          nodes: [
+            {
+              commit: {
+                statusCheckRollup: {
+                  contexts: {
+                    checkRunCountsByState: counts(runs),
+                    statusContextCountsByState: counts(statuses),
+                  },
+                },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(fingerprint.pendingStatuses).toBe(pending);
+  });
 });
 
 describe("head workflow runs", () => {
