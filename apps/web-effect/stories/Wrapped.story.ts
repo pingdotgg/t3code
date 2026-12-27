@@ -270,7 +270,12 @@ const queryCache = (records: Map<string, string>) =>
   });
 
 const decodeSavedYear = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ fromThreads: Schema.optional(Schema.Number) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      fromThreads: Schema.optional(Schema.Number),
+      namesRetired: Schema.optional(Schema.Number),
+    }),
+  ),
 );
 
 /** apps/web's key for a machine's year: its wrapped-history query's label and empty input. */
@@ -333,6 +338,66 @@ it.effect("a server from before Wrapped tells its year from its threads, and it 
             },
           },
         }).pipe(Layer.provide(queryCache(records))),
+        queryCache(records),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "a year read from threads before retired providers' models had a name is read again, as apps/web",
+  () => {
+    const records = new Map([
+      [`local ${SAVED_YEAR_KEY}`, JSON.stringify({ ...WRAPPED_HISTORY, fromThreads: 1 })],
+    ]);
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+      yield* play.click(button("Start"));
+      // The threads' 24 prompts, not the 28 saved.
+      yield* play.expect(heading(/^24 prompts since /)).toExist();
+      const stored = yield* decodeSavedYear(records.get(`local ${SAVED_YEAR_KEY}`));
+      assert.strictEqual(stored.namesRetired, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/wrapped",
+            primary: {
+              wrapped: { history: "outdated" },
+              shell: { threads: [OLD_SERVER_THREAD] },
+              threads: {
+                timelines: {
+                  [OLD_SERVER_THREAD.id]: {
+                    projection: { runs: OLD_SERVER_RUNS, messages: OLD_SERVER_MESSAGES },
+                  },
+                },
+              },
+            },
+          }).pipe(Layer.provide(queryCache(records))),
+          queryCache(records),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("a saved year still counts when reading it again fails, as apps/web", () => {
+  // Saved before retired providers' models had a name, so it is read again.
+  const records = new Map([[`local ${SAVED_YEAR_KEY}`, JSON.stringify(WRAPPED_HISTORY)]]);
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local", { exact: true })).toExist();
+    yield* play.click(button("Start"));
+    yield* play.expect(firstSlide).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({ url: "/wrapped", primary: { wrapped: { history: "failing" } } }).pipe(
+          Layer.provide(queryCache(records)),
+        ),
         queryCache(records),
         TestGlobalEvents.layer,
       ),

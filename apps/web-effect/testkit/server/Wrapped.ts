@@ -7,10 +7,10 @@ import type { ServerContext } from "./Context.ts";
 
 export interface WrappedOptions {
   /**
-   * The machine's year; `"outdated"` is a T3 Code from before Wrapped, which rejects the method.
-   * A year with no prompts unless set.
+   * The machine's year; `"outdated"` is a T3 Code from before Wrapped, which rejects the method,
+   * and `"failing"` a server whose read fails. A year with no prompts unless set.
    */
-  readonly history?: WrappedHistory | "outdated";
+  readonly history?: WrappedHistory | "outdated" | "failing";
   /** The year answers only once this completes, for a story that reads the start page meanwhile. */
   readonly held?: Effect.Effect<void>;
 }
@@ -33,7 +33,9 @@ export const install = (ctx: ServerContext, options: WrappedOptions = {}) => {
           Effect.die(
             new WsDefect({ message: `Unknown request tag: ${WS_METHODS.serverGetWrappedHistory}` }),
           )
-        : Effect.succeed(history);
+        : history === "failing"
+          ? Effect.die(new WsDefect({ message: "The year could not be read." }))
+          : Effect.succeed(history);
     return options.held === undefined ? reply : Effect.andThen(options.held, reply);
   });
 };
