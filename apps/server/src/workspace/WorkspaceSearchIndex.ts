@@ -2692,9 +2692,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : kind === undefined || entry.kind === kind),
     );
     // A second word changes how fff parses a lone path, so that page is filtered here instead.
+    // The glob goes first because a "/" at the end of the query asks fff for folders only.
     const filterPage = questionMarkOnly && isLoneFuzzyPath(nameQuery);
     const query =
-      questionMarkOnly && !filterPage ? `${nameQuery} ${QUESTION_MARK_GLOB}` : nameQuery;
+      questionMarkOnly && !filterPage ? `${QUESTION_MARK_GLOB} ${nameQuery}` : nameQuery;
     // Index results that are filtered-out links get dropped in the merge, so fetch past them.
     const indexLimit = limit + linkPaths.size - symlinks.length;
     const pageSize = filterPage ? WORKSPACE_INDEX_PAGE_SIZE : Math.max(1, indexLimit + 1);
