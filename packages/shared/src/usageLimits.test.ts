@@ -436,6 +436,39 @@ describe("pools", () => {
     expect(account?.environments).toEqual([{ environmentId: "env-a", label: "Laptop" }]);
   });
 
+  it("drops an offline environment's old reset credit once an online one has a newer reading", () => {
+    const reading = (checkedAt: string, resetCredits?: { availableCount: number }) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("claude"),
+        auth: { status: "authenticated", email: "same@example.com" },
+        usageLimits: { checkedAt, windows: [window], ...(resetCredits ? { resetCredits } : {}) },
+      });
+    const input = new Map([
+      [
+        EnvironmentId.make("env-offline"),
+        {
+          ...laptop,
+          connection: { phase: "offline" },
+          serverConfig: {
+            providers: [reading("2026-08-29T11:00:00.000Z", { availableCount: 1 })],
+          },
+        },
+      ],
+      [
+        EnvironmentId.make("env-online"),
+        {
+          entry: { target: { label: "Desktop" } },
+          connection: { phase: "connected" },
+          serverConfig: { providers: [reading(checkedAt)] },
+        },
+      ],
+    ]);
+    const [account] = collectLimitAccounts(input);
+    expect(account?.limits.checkedAt).toBe(checkedAt);
+    expect(account?.limits.resetCredits?.availableCount ?? 0).toBe(0);
+  });
+
   it("redeems on the environment whose snapshot supplied the credits on show", () => {
     const stale = provider({
       auth: { status: "authenticated", email: "same@example.com" },
