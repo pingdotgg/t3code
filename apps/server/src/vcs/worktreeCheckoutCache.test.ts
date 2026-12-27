@@ -287,10 +287,14 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
       const fixture = yield* setup.pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, held),
       );
-      const path = yield* fixture.create("cold");
+      const path = yield* fixture.create("Cold");
       yield* Deferred.await(running);
       yield* fixture.provide(
-        fixture.driver.removeWorktree({ cwd: fixture.repo, path, force: true }),
+        fixture.driver.removeWorktree({
+          cwd: fixture.repo,
+          path: NodePath.join(fixture.root, "COLD"),
+          force: true,
+        }),
       );
       assert.isTrue(yield* Deferred.isDone(stopped));
       assert.isFalse(NodeFS.existsSync(path));
@@ -397,7 +401,9 @@ describe.skipIf(!windows && !symlinksSupported)("worktree checkout cache", () =>
               }),
           }),
         );
-        const away = yield* fixture.create("away", "main", false);
+        // A background index refresh from the driver can pin this directory during the rename.
+        const away = NodePath.join(fixture.root, "away");
+        sh(fixture.repo, ["worktree", "add", "-q", "-b", "away", away, "main"]);
         const expected = snapshot(away);
         yield* fixture.build(away);
         yield* fs.rename(away, `${away}-unmounted`);

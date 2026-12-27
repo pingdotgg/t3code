@@ -80,6 +80,13 @@ export const runPostCheckoutHook = Effect.fn("runPostCheckoutHook")(function* (
   });
 });
 
+// A Windows worktree can be removed with different casing while a cache build or index
+// refresh still has it open. Only fold the task key, keeping Git's original path intact.
+export function worktreeTaskKey(path: Path.Path, worktreePath: string): string {
+  const resolved = path.resolve(worktreePath);
+  return path.sep === "\\" ? resolved.toLowerCase() : resolved;
+}
+
 // How a case- and normalization-insensitive volume such as default APFS compares names.
 const foldCase = (file: string) => file.normalize("NFC").toLowerCase();
 
@@ -1022,14 +1029,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     build(worktreePath, generationAtStart, checkoutWorkers).pipe(
       builds.withPermits(1),
       Effect.ignoreCause({ log: true }),
-      FiberMap.run(pendingBuilds, path.resolve(worktreePath), {
+      FiberMap.run(pendingBuilds, worktreeTaskKey(path, worktreePath), {
         onlyIfMissing: true,
         startImmediately: false,
       }),
       Effect.asVoid,
     );
 
-  const cancelBuild = (worktreePath: string) => FiberMap.remove(pendingBuilds, worktreePath);
+  const cancelBuild = (worktreePath: string) =>
+    FiberMap.remove(pendingBuilds, worktreeTaskKey(path, worktreePath));
 
   /** Deletes every cached checkout in the background; builds already running are dropped. */
   const clear = Effect.suspend(() => {

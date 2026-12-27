@@ -36,6 +36,7 @@ const makeCopiedCheckout = Effect.acquireRelease(
     const repo = NodePath.join(root, "repo");
     NodeFS.mkdirSync(repo);
     git(repo, ["init", "-q"]);
+    if (windows) git(repo, ["config", "core.symlinks", "false"]);
     git(repo, ["config", "filter.probe.clean", "echo read >> ../clean-runs; cat"]);
     NodeFS.writeFileSync(NodePath.join(repo, ".gitattributes"), "*.txt filter=probe\n");
     NodeFS.mkdirSync(NodePath.join(repo, "nested"));
@@ -46,7 +47,11 @@ const makeCopiedCheckout = Effect.acquireRelease(
     if (windows) NodeFS.writeFileSync(NodePath.join(repo, "link"), "a.txt");
     else NodeFS.symlinkSync("a.txt", NodePath.join(repo, "link"));
     git(repo, ["add", "."]);
-    if (windows) git(repo, ["update-index", "--chmod=+x", "run.sh"]);
+    if (windows) {
+      const target = git(repo, ["rev-parse", ":link"]).trim();
+      git(repo, ["update-index", "--cacheinfo", `120000,${target},link`]);
+      git(repo, ["update-index", "--chmod=+x", "run.sh"]);
+    }
     git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
     const tree = git(repo, ["rev-parse", "HEAD^{tree}"]).trim();
     const source = NodePath.join(root, "source");

@@ -77,7 +77,11 @@ import {
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
 } from "./VcsProcess.ts";
-import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
+import {
+  makeWorktreeCheckoutCache,
+  runPostCheckoutHook,
+  worktreeTaskKey,
+} from "./worktreeCheckoutCache.ts";
 import {
   linkedAdminDir,
   removeLinkedWorktree,
@@ -5332,7 +5336,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (yield* isRefreshed) return true;
       const stamp = yield* currentStamp;
       if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
-      const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
+      const key = worktreeTaskKey(path, repositoryPaths?.worktreeRoot ?? cwd);
       yield* FiberMap.run(
         indexRefreshes,
         key,
@@ -10624,7 +10628,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(
       Effect.ensuring(fileSystem.remove(copyPath).pipe(Effect.ignore)),
       Effect.ignore({ log: "Debug" }),
-      FiberMap.run(indexRefreshes, path.resolve(worktreePath)),
+      FiberMap.run(indexRefreshes, worktreeTaskKey(path, worktreePath)),
     );
   });
 
@@ -12007,7 +12011,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // folder than this path. Resolving it once keeps Git, the folder deletion
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
-    yield* FiberMap.remove(indexRefreshes, target);
+    yield* FiberMap.remove(indexRefreshes, worktreeTaskKey(path, target));
     // A cache build runs Git with this worktree as its cwd, which pins the folder on Windows.
     if (hostPlatform === "win32" && checkoutCache) yield* checkoutCache.cancelBuild(target);
     const result = yield* removeLinkedWorktree({

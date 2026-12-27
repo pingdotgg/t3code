@@ -47,7 +47,7 @@ export async function supportsRefsCloning(directory: string, release: string) {
     runInNewThread: true,
   });
   return (
-    result === 1 &&
+    result !== 0 &&
     name.toString("utf16le").split("\0")[0] === "ReFS" &&
     (flags.readUInt32LE() & FILE_SUPPORTS_BLOCK_REFCOUNTING) !== 0 &&
     (await NodeFSP.stat(real)).dev === serial.readUInt32LE()

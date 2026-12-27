@@ -39,6 +39,9 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const platform = yield* HostProcess.Platform;
     if (platform === "win32") {
+      // The volume probe passes 64-bit null pointers to GetVolumeInformationW.
+      const architecture = yield* HostProcess.Architecture;
+      if (architecture !== "x64" && architecture !== "arm64") return undefined;
       const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
       const release = yield* HostProcess.KernelRelease;
       const supported = yield* Effect.tryPromise({
