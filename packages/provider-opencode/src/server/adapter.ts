@@ -4330,7 +4330,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               const rejected = { sessionID: fork.id };
               yield* sdkCall("session.delete", rejected, (signal) =>
                 client.session.delete(rejected, { signal }),
-              ).pipe(Effect.ignore);
+              ).pipe(Effect.timeout("10 seconds"), Effect.ignore);
               return yield* protocolError(
                 "OpenCode did not preserve the requested fork or rewind boundary.",
               );
