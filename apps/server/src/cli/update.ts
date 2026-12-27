@@ -443,8 +443,7 @@ export const runForkUpdate = Effect.fn("cli.update.run_fork")(
       ...updatePaths(input.config),
       channel: undefined,
       requestedVersion: fork.version,
-      archive: fork.archive,
-      beforeServiceSwitch: followRepository(baseDir, fork.repository),
+      fork,
       // The branch decides what runs, also after a force push to an older commit.
       allowDowngrade: true,
       assumeYes: input.assumeYes,
@@ -507,11 +506,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
-  /** Builds `requestedVersion` on this machine; without it a release is downloaded. */
-  readonly archive?: Effect.Effect<Uint8Array, ForkError>;
-  /** Runs once the target passed its checks and `t3` points at it, before the service does. */
-  readonly beforeServiceSwitch?: ReturnType<typeof followRepository>;
+  /** The fork whose build is `requestedVersion`, or "reset" to go back from one to a release. */
+  readonly fork?:
+    | { readonly repository: string; readonly archive: Effect.Effect<Uint8Array, ForkError> }
+    | "reset";
 }) {
+  const fork = input.fork === "reset" ? undefined : input.fork;
+  const recordFork =
+    input.fork === undefined ? Effect.void : followRepository(input.baseDir, fork?.repository);
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -533,7 +535,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (refusal !== undefined) {
     return yield* new CliUpdateError({ reason: refusal });
   }
-  if (input.archive !== undefined && mirror !== undefined) {
+  if (fork !== undefined && mirror !== undefined) {
     return yield* new CliUpdateError({
       reason: `${mirror.organization} sends updates from its own mirror, so this machine cannot run a fork.`,
     });
@@ -558,7 +560,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         ? resolveNewestVersion(channel, githubToken, retryCommand)
         : resolveMirrorVersion(mirror, channel)
   ).pipe(Effect.ensuring(Effect.sync(progress.finish)));
-  const targetChannel = input.archive === undefined ? cliReleaseChannelOf(targetVersion) : "fork";
+  const targetChannel = fork === undefined ? cliReleaseChannelOf(targetVersion) : "fork";
 
   const currentChannel = cliReleaseChannelOf(currentVersion);
   if (targetChannel === "preview" && currentChannel !== "preview") {
@@ -606,9 +608,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : currentVersion;
 
   // A reset still has to check the database: only the fork's record says whose data it is.
-  const resets = input.archive === undefined && input.beforeServiceSwitch !== undefined;
-  if (executableCurrent && serviceCurrent && !resets) {
-    yield* input.beforeServiceSwitch ?? Effect.void;
+  if (executableCurrent && serviceCurrent && input.fork !== "reset") {
+    yield* recordFork;
     yield* Console.log(
       serviceVersion !== undefined
         ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
@@ -652,7 +653,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     } else if (process.stdin.isTTY && process.stdout.isTTY) {
       restartService = yield* Prompt.run(
         Prompt.Confirm({
-          message: `Restart the background service once the ${input.archive === undefined ? "download" : "build"} is verified?`,
+          message: `Restart the background service once the ${fork === undefined ? "download" : "build"} is verified?`,
           initial: true,
         }),
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
@@ -677,7 +678,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     arch,
     releaseBaseUrl,
     githubToken: releaseBaseUrl === undefined ? githubToken : undefined,
-    archive: input.archive,
+    archive: fork?.archive,
     requirePublishedRelease: mirror !== undefined,
     validate: (runtime) =>
       runStagedServicePreflight({
@@ -749,7 +750,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     baseDir: input.baseDir,
     targetEntryPath: runtime.entryPath,
   });
-  yield* input.beforeServiceSwitch ?? Effect.void;
+  // After `t3` and before the service, whose install refuses a home that does not match it.
+  yield* recordFork;
 
   // Use today's service manager for the target version. Inside the service it hands off to
   // the target CLI, so stopping this process cannot interrupt the switch.

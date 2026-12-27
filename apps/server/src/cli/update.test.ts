@@ -705,7 +705,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
         channel: undefined,
         requestedVersion: targetVersion,
-        beforeServiceSwitch: followRepository(baseDir, undefined),
+        fork: "reset",
         allowDowngrade: true,
         assumeYes: true,
       }).pipe(

@@ -7,7 +7,7 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { followRepository, isForkBuild, readForkRepository } from "../cloud/forkHome.ts";
+import { isForkBuild, readForkRepository } from "../cloud/forkHome.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { CliUpdateError, layerUpdate, runForkUpdate, runUpdate, updatePaths } from "./update.ts";
 
@@ -54,7 +54,7 @@ export const forkCommand = Command.make("fork", {
           ...updatePaths(config),
           channel: "stable",
           requestedVersion: undefined,
-          beforeServiceSwitch: followRepository(config.baseDir, undefined),
+          fork: "reset",
           allowDowngrade: true,
           assumeYes: flags.yes,
         }).pipe(Effect.provide(layerUpdate(config)));

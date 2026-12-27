@@ -1589,13 +1589,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       }
     });
     yield* refuseOtherBaseDir;
-    const reason = yield* homeMismatch(input.baseDir, input.cliVersion).pipe(
+    const refuseHomeMismatch = homeMismatch(input.baseDir, input.cliVersion).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
+      Effect.flatMap((reason) =>
+        reason === undefined
+          ? Effect.void
+          : new PinnedRuntimePreflightBlockedError({ version: input.cliVersion, reason }),
+      ),
     );
-    if (reason !== undefined) {
-      return yield* new PinnedRuntimePreflightBlockedError({ version: input.cliVersion, reason });
-    }
+    yield* refuseHomeMismatch;
     yield* fs
       .makeDirectory(path.dirname(logPath), { recursive: true })
       .pipe(Effect.mapError((cause) => new BootServiceInstallError({ cause })));
@@ -1715,6 +1718,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       withSelectionLock(
         unitPath,
         Effect.gen(function* () {
+          // `t3 fork` can finish while this install downloads.
+          yield* refuseHomeMismatch;
           const currentlyInstalled = yield* fs.exists(unitPath);
           const previousStateText = yield* fs.readFileString(statePath).pipe(Effect.option);
           if (Option.isSome(previousStateText)) {
