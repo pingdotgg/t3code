@@ -707,6 +707,43 @@ it.effect("an agent here works on a linked environment's threads within its own 
         title: "thread:laptop-full",
       });
 
+      // A workflow run here names itself through the link. The box names its own runs, and a call
+      // made for an agent here stays that agent's.
+      const workflowRun = {
+        environmentId: laptop.environmentId,
+        runId: "run-1",
+        workflow: "review/é",
+        step: `deliver-${"写".repeat(2000)}`,
+      };
+      const deliver = (
+        run: typeof workflowRun,
+        sender?: Parameters<typeof a.peers.call>[0]["sender"],
+      ) =>
+        a.peers.call({
+          environmentId: box.environmentId,
+          tool: "t3_thread_send",
+          arguments: { threadId: boxThread, message: "Findings." },
+          limits: { runtimeMode: "auto", interactionMode: "default" },
+          workflowRun: run,
+          ...(sender === undefined ? {} : { sender }),
+          success: Schema.Unknown,
+        });
+      yield* deliver(workflowRun);
+      yield* deliver({ ...workflowRun, environmentId: box.environmentId });
+      yield* deliver(workflowRun, {
+        environmentId: laptop.environmentId,
+        threadId: ThreadId.make("thread:laptop-full"),
+        title: "Laptop",
+      });
+      const delivered = (yield* Ref.get(seen)).sends.slice(1);
+      expect(delivered.map((send) => send.workflowRun)).toEqual([
+        // Whole, the step's name would not fit in a header.
+        { ...workflowRun, step: `deliver-${"写".repeat(92)}` },
+        undefined,
+        undefined,
+      ]);
+      expect(delivered[2]?.linkedSender?.threadId).toBe("thread:laptop-full");
+
       // A plan-mode agent here may not steer that thread there: the box
       // refuses it, because the call carries the agent's own modes.
       const planned = yield* a.call("thread:laptop-plan", "t3_thread_send", {
@@ -715,7 +752,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         message: "Change course.",
       });
       expect(failureOf(planned)).toMatchObject({ code: "interaction_mode_escalation_denied" });
-      expect((yield* Ref.get(seen)).sends).toHaveLength(1);
+      expect((yield* Ref.get(seen)).sends).toHaveLength(4);
 
       // stop=true stops the thread there as its Stop button does: the whole
       // thread and the tasks it delegated, not just the running turn.
@@ -902,6 +939,38 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       expect(failureOf(withUpload)).toMatchObject({ code: "invalid_request" });
       expect(yield* Ref.get(b.bearers)).toEqual([]);
       expect((yield* Ref.get(seen)).launches).toHaveLength(2);
+
+      // A run here names itself as it launches a step's thread, whole: the thread's origin shows
+      // the step, and two steps can share their first hundred characters. An agent cannot.
+      const steps = ["ios", "android"].map((suffix) => `review-${"a".repeat(93)}-${suffix}`);
+      const run = { environmentId: laptop.environmentId, runId: "run-1", workflow: "fix" };
+      for (const step of steps) {
+        yield* a.peers.call({
+          environmentId: box.environmentId,
+          tool: "t3_thread_launch",
+          arguments: {
+            projectId: boxProject,
+            title: "Write the fix",
+            modelSelection: codex,
+            message: "Write the fix.",
+            clientRequestId: `workflow-${step}`,
+            workflowRun: { ...run, step },
+          },
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Schema.Unknown,
+        });
+      }
+      const claimed = yield* launch("thread:laptop-plan", {
+        clientRequestId: "launch-3",
+        workflowRun: { ...run, step: "claimed" },
+      });
+      expect(claimed.isError).toBe(false);
+      const [ios, android, byAgent] = (yield* Ref.get(seen)).launches.slice(2);
+      expect([ios, android].map((step) => step?.workflowRun?.step)).toEqual(steps);
+      expect(byAgent?.workflowRun).toBeUndefined();
+      expect(byAgent?.initialMessage?.linkedSender).toMatchObject({
+        threadId: "thread:laptop-plan",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

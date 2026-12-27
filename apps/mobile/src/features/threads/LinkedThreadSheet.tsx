@@ -40,6 +40,7 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { useConnectLinkedEnvironment, useLinkedThreadView } from "../../state/linkedThread";
 import { peerLinkEnvironment } from "../../state/peerLinks";
 import { useEnvironmentQuery } from "../../state/query";
@@ -49,6 +50,7 @@ import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar";
 import { ThreadInspectorHeader, type ThreadInspectorPresentation } from "./thread-inspector-header";
 import { CommandOutputNotice } from "./thread-command-output";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { WorkflowMessageSender } from "./WorkflowMessageSender";
 
 function ActivityRow(props: {
   readonly activity: ThreadFeedActivity;
@@ -178,11 +180,15 @@ function LinkedThreadEntry(props: {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  const { workflowRun } = resolveUserMessagePresentation(entry.message);
   return entry.message.role === "user" ? (
-    <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
-      <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
-      </Text>
+    <View className="max-w-[88%] items-end self-end">
+      {workflowRun ? <WorkflowMessageSender run={workflowRun} opensRun={false} /> : null}
+      <View className="rounded-2xl bg-user-bubble px-3.5 py-2.5">
+        <Text selectable className="text-sm text-user-bubble-foreground">
+          {entry.message.text}
+        </Text>
+      </View>
     </View>
   ) : (
     <SelectableMarkdownText markdown={entry.message.text} textStyle={styles.nativeTextStyle} />

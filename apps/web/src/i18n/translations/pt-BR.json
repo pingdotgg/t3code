@@ -7713,6 +7713,7 @@
   "6e494a3d9c29d14a": "Menores",
   "331f996f662b518c": "Aguardando revisão",
   "4fc09b0b8e318d50": ["Conflita com ", ["baseBranch"]],
+  "9aef31277bbaabd2": ["Enviado pelo workflow ", { "i": 1, "v": "v" }],
   "d967b0104ee266d8": "Tem conflitos",
   "00fa39796ba143d1": "Em execução",
   "9ebfbb25fac124f7": "Aguardando ação",

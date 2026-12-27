@@ -4880,8 +4880,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           },
         });
         yield* recovery.recover;
-        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const { runs, messages } = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(runs[0]?.status, "cancelled");
+        // The step's brief is the run's, as the thread is.
+        assert.equal(messages[0]?.workflowRun?.runId, kind === "workflow" ? "run" : undefined);
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

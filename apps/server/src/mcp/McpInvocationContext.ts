@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2LinkedSender,
   OrchestrationV2ThreadReference,
+  OrchestrationV2WorkflowOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -17,6 +18,7 @@ import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 const ALL_MCP_CAPABILITIES = [
@@ -56,6 +58,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** A linked environment's workflow run this message is sent for (`T3-Workflow-Run`). */
+  readonly workflowRun?: OrchestrationV2WorkflowOrigin | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -80,6 +84,30 @@ export const LINK_EXPIRES_AT_HEADER = "t3-link-expires-at";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Workflow-Run: <environmentId>/<runId>/<workflow>/<step>`, each URI-encoded: the run a linked
+ * environment sends a message for. A header, so an agent cannot claim a run as a tool argument,
+ * and because older peers reject unknown tool arguments.
+ */
+export const WORKFLOW_RUN_HEADER = "t3-workflow-run";
+
+const WORKFLOW_RUN_NAME_MAX_LENGTH = 100;
+
+/**
+ * Names can be any length, and a header cannot. Only the header's copy is cut: a launch carries the
+ * whole run as its argument.
+ */
+export const workflowRunHeader = (run: OrchestrationV2WorkflowOrigin): string =>
+  [
+    run.environmentId,
+    run.runId,
+    graphemePrefix(run.workflow, WORKFLOW_RUN_NAME_MAX_LENGTH),
+    graphemePrefix(run.step, WORKFLOW_RUN_NAME_MAX_LENGTH),
+  ]
+    // encodeURIComponent throws on an unpaired surrogate, which a name can hold.
+    .map((part) => encodeURIComponent(part.toWellFormed()))
+    .join("/");
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";

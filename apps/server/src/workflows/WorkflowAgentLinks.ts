@@ -75,6 +75,9 @@ export const make = Effect.gen(function* () {
   const refused = (environment: string, tool: string, error: OrchestratorMcpFailure) =>
     `Environment ${environment} refused ${tool}: ${error.message}`;
 
+  const failedCall = (environment: string, tool: string) => (error: OrchestratorMcpFailure) =>
+    new WorkflowAgentError({ reason: refused(environment, tool, error), final: isFinal(error) });
+
   const call = <S extends Schema.Decoder<unknown>>(
     environment: string,
     tool: string,
@@ -83,13 +86,7 @@ export const make = Effect.gen(function* () {
   ) =>
     callPeer(environment, tool, success, args).pipe(
       Effect.retry(retried),
-      Effect.mapError(
-        (error) =>
-          new WorkflowAgentError({
-            reason: refused(environment, tool, error),
-            final: isFinal(error),
-          }),
-      ),
+      Effect.mapError(failedCall(environment, tool)),
     );
 
   const listed = Effect.fn("WorkflowAgentLinks.listed")(function* (
@@ -204,13 +201,23 @@ export const make = Effect.gen(function* () {
       input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema };
     if (input.thread !== undefined) {
       if (input.launch !== undefined) return yield* launchOnContinue;
-      const sent = yield* call(environment, "t3_thread_send", OrchestratorMcpThreadSendResult, {
-        threadId: input.thread,
-        message: input.prompt,
-        mode: "queue",
-        ...outputSchema,
-        clientRequestId: requestId,
-      });
+      const sent = yield* peers
+        .call({
+          environmentId: environment as EnvironmentId,
+          tool: "t3_thread_send",
+          arguments: {
+            threadId: input.thread,
+            message: input.prompt,
+            mode: "queue",
+            ...outputSchema,
+            clientRequestId: requestId,
+          },
+          limits: LIMITS,
+          // The message there says which run sent it, as a launched thread says it of itself.
+          workflowRun: { environmentId: here, ...input.origin },
+          success: OrchestratorMcpThreadSendResult,
+        })
+        .pipe(Effect.retry(retried), Effect.mapError(failedCall(environment, "t3_thread_send")));
       return { threadId: sent.threadId, turnId: sent.runId, environment };
     }
     if (input.project === undefined) {

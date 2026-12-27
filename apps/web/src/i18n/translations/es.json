@@ -7752,6 +7752,7 @@
   "6e494a3d9c29d14a": "Más pequeñas",
   "331f996f662b518c": "Esperando revisión",
   "4fc09b0b8e318d50": ["Conflictos con ", ["baseBranch"]],
+  "9aef31277bbaabd2": ["Enviado por el flujo de trabajo ", { "i": 1, "v": "v" }],
   "d967b0104ee266d8": "Tiene conflictos",
   "00fa39796ba143d1": "En curso",
   "9ebfbb25fac124f7": "Esperando una acción",

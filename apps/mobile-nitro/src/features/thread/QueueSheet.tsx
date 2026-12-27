@@ -58,6 +58,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
+import { WorkflowMessageSender } from "./WorkflowMessageSender.tsx";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -296,6 +297,8 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T3 Code"))}
                     </Text>
+                  ) : presentation?.workflowRun ? (
+                    <WorkflowMessageSender run={presentation.workflowRun} opensRun={false} />
                   ) : null}
                   <Text
                     fontSize={14}

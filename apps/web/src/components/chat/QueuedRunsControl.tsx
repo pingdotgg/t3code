@@ -58,6 +58,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
+import { WorkflowMessageSender } from "./WorkflowMessageSender";
 import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
@@ -653,6 +654,7 @@ function QueuedMessage(props: {
           <T>Sent by T3 Code</T>
         </p>
       ) : null}
+      {presentation?.workflowRun ? <WorkflowMessageSender run={presentation.workflowRun} /> : null}
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />
       )}

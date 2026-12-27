@@ -94,7 +94,9 @@ function QueuedRunSender(props: {
   readonly message: QueuedRunMessage;
 }) {
   const gt = useGT();
-  const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
+  const { attribution, scheduledTaskId, workflowRun } = resolveUserMessagePresentation(
+    props.message,
+  );
   const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
   // A linked environment's agent sent it from a thread there.
   const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
@@ -120,7 +122,9 @@ function QueuedRunSender(props: {
           }
         : attribution === "t3code"
           ? { icon: null, label: gt`Sent by T3 Code` }
-          : null;
+          : workflowRun
+            ? { icon: null, label: gt`Sent by workflow ${{ name: workflowRun.workflow }}` }
+            : null;
   if (sender === null) return null;
   return (
     <View className="flex-row items-center gap-1">

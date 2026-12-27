@@ -1811,6 +1811,12 @@ const make = Effect.gen(function* () {
               threadId,
               modelSelection: input.modelSelection,
               dispatchMode: { type: "defer_start", workspaceStrategy },
+              // As `thread.create` stamps the first message it carries itself.
+              ...(input.workflowRun === undefined ||
+              initialMessage.senderThreadId !== undefined ||
+              initialMessage.linkedSender !== undefined
+                ? {}
+                : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
             })

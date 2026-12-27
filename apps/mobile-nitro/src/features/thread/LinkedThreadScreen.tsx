@@ -10,6 +10,7 @@ import {
   createThreadFeedCache,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
+import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
@@ -28,6 +29,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { WorkflowMessageSender } from "./WorkflowMessageSender.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
@@ -54,21 +56,18 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   }
   if (entry.type === "sent-message") return <Markdown text={entry.text} />;
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  const { workflowRun } = resolveUserMessagePresentation(entry.message);
   return entry.message.role === "user" ? (
-    <View
-      layout={{
-        alignSelf: "flex-end",
-        marginLeft: 40,
-        paddingLeft: 14,
-        paddingRight: 14,
-        paddingTop: 10,
-        paddingBottom: 10,
-      }}
-      style={{ background: theme.userBubble, cornerRadius: 18 }}
-    >
-      <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
-        {entry.message.text}
-      </Text>
+    <View layout={{ alignSelf: "flex-end", alignItems: "flex-end", marginLeft: 40, gap: 4 }}>
+      {workflowRun ? <WorkflowMessageSender run={workflowRun} opensRun={false} /> : null}
+      <View
+        layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
+        style={{ background: theme.userBubble, cornerRadius: 18 }}
+      >
+        <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
+          {entry.message.text}
+        </Text>
+      </View>
     </View>
   ) : (
     <Markdown text={entry.message.text} />

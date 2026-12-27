@@ -7804,6 +7804,7 @@
   "6e494a3d9c29d14a": "Plus petites affichées",
   "331f996f662b518c": "En attente de revue",
   "4fc09b0b8e318d50": ["En conflit avec ", ["baseBranch"]],
+  "9aef31277bbaabd2": ["Envoyé par le workflow ", { "i": 1, "v": "v" }],
   "d967b0104ee266d8": "A des conflits",
   "00fa39796ba143d1": "En cours",
   "9ebfbb25fac124f7": "En attente d’action",

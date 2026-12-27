@@ -7493,6 +7493,7 @@
   "6e494a3d9c29d14a": "Minsta visas",
   "331f996f662b518c": "Väntar på granskning",
   "4fc09b0b8e318d50": ["Konflikter med ", ["baseBranch"]],
+  "9aef31277bbaabd2": ["Skickat av arbetsflödet ", { "i": 1, "v": "v" }],
   "d967b0104ee266d8": "Har konflikter",
   "00fa39796ba143d1": "Körs",
   "9ebfbb25fac124f7": "Väntar på åtgärd",

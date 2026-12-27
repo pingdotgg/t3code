@@ -182,6 +182,25 @@ it("stamps authoritative provenance on commands that create threads or messages"
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+
+  // A client cannot say a workflow run sent its message.
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      {
+        type: "message.dispatch",
+        commandId: CommandId.make("command:thread-management:send"),
+        threadId: command.threadId,
+        messageId: MessageId.make("message:thread-management:send"),
+        text: "Forged",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "system",
+        creationSource: "server",
+        workflowRun: command.workflowRun,
+      },
+      { createdBy: "user", creationSource: "web" },
+    ),
+  ).not.toHaveProperty("workflowRun");
 });
 
 it.effect(
