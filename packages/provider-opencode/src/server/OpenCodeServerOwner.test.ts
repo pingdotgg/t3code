@@ -115,6 +115,33 @@ it.effect("closeIdle stops an idle server at once but leaves a borrowed one runn
   }),
 );
 
+it.effect("a retired server is not lent again and closes on its last release", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* OpenCodeServerOwner.make({
+          binaryPath: "opencode",
+          directory: "/project",
+        });
+        const borrowed = yield* owner
+          .withServer((server) => owner.retire(server).pipe(Effect.andThen(Effect.never)))
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(testRuntime.started);
+
+        expect(yield* owner.withServer((server) => Effect.succeed(server.url))).toBe(
+          "http://127.0.0.1:2",
+        );
+        expect(yield* Ref.get(testRuntime.closes)).toBe(0);
+
+        yield* Fiber.interrupt(borrowed);
+        expect(yield* owner.isRunning).toBe(true);
+        expect(yield* Ref.get(testRuntime.closes)).toBe(1);
+      }),
+    ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }),
+);
+
 it.effect("retries a failed start and closes on owner scope shutdown", () =>
   Effect.gen(function* () {
     const testRuntime = yield* makeRuntime;

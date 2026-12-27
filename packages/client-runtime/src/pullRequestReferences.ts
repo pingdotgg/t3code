@@ -41,15 +41,18 @@ function pageRepositoryUrl(page: {
  * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request or
  * issue body that always means the forge, never a path on the machine rendering it: the repository for
  * a host that says so, as GitLab's `/uploads/<secret>/<name>`, otherwise its origin.
+ * An absolute link loses the host's `referenceFormat`.
  */
 export function resolveChangeRequestMediaUrl(
   url: string,
   page: { readonly provider: string; readonly url: string },
 ): string {
-  if (!/^\/(?![/\\])/u.test(url)) return url;
-  const repositoryUrl = sourceControlClients.find(page.provider)?.isRepositoryRelativePath?.(url)
-    ? pageRepositoryUrl(page)
-    : null;
+  const host = sourceControlClients.find(page.provider);
+  const pageRelative = host?.pageRelativeLinks === true && url.startsWith("../");
+  if (!pageRelative && !/^\/(?![/\\])/u.test(url)) {
+    return host?.referenceFormat ? url.replace(host.referenceFormat, "$1") : url;
+  }
+  const repositoryUrl = host?.isRepositoryRelativePath?.(url) ? pageRepositoryUrl(page) : null;
   try {
     return repositoryUrl === null
       ? new URL(url, page.url).href

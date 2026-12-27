@@ -1,16 +1,16 @@
-import {
-  trimAsciiWhitespace,
-  type BranchNamingOptions,
-  type VcsRef,
-  type VcsStatusLocalResult,
-  type VcsStatusRemoteResult,
-  type VcsStatusResult,
-  type VcsStatusStreamEvent,
-} from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type {
+  VcsRef,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+  VcsStatusResult,
+  VcsStatusStreamEvent,
+} from "@t3tools/contracts/git";
+import type { BranchNamingOptions } from "@t3tools/contracts/settings";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { foldLatinDiacritics } from "./path.ts";
+import { foldLatinDiacritics, foldSearchText } from "./path.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
@@ -21,17 +21,14 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
 );
 
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = foldLatinDiacritics(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/['"`]/g, "")
-    .replace(/^[./\s_-]+|[./\s_-]+$/g, "");
+  const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
 
   const branchFragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
-    .replace(/^[./_-]+|[./_-]+$/g, "")
+    // Anchoring on the preceding character keeps long inner separator runs linear.
+    .replace(/^[/_-]+|([^/_-])[/_-]+$/g, "$1")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "");
 
@@ -45,7 +42,7 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
   const prefix = naming.prefix
     .split("/")
     .map((part) =>
-      part
+      foldLatinDiacritics(part)
         .replace(/[^a-zA-Z0-9_-]+/g, "-")
         .replace(/-+/g, "-")
         .replace(/^-+|-+$/g, ""),
@@ -179,8 +176,8 @@ export function canonicalRepositoryPath(path: string): string {
 /** Git's `<helper>::<address>` remote form, which names a transport helper rather than a host. */
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
-function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
-  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
+function lowerCaseRemote(value: string): string {
+  return value.trim().replace(/\/+$/g, "").toLowerCase();
 }
 
 /** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
@@ -205,7 +202,7 @@ export function parseGitRemoteRepository(
 ): { readonly host: string; readonly path: string } | null {
   if (GIT_REMOTE_HELPER.test(value)) return null;
   const dropSuffix = options?.keepGitSuffix ? (path: string) => path : stripGitSuffix;
-  const normalized = lowerCaseRemote(value, (remote) => remote);
+  const normalized = lowerCaseRemote(value);
 
   if (/^(?:ssh|https?|git):\/\//i.test(normalized)) {
     try {
@@ -261,11 +258,13 @@ export function normalizeGitRemoteUrl(value: string): string {
   // repository: no password, query or fragment, and a user only over SSH, where it is a login name.
   const remote = lowerCaseRemote(value);
   const url = /^([a-z][a-z0-9+.-]*):\/\/(?:([^/?#]*)@)?([^?#]*)/.exec(remote);
-  if (url === null) return remote;
+  if (url === null) return stripGitSuffix(remote);
   const [, scheme = "", userinfo = "", rest = ""] = url;
   const colonIndex = userinfo.indexOf(":");
   const user = colonIndex === -1 ? userinfo : userinfo.slice(0, colonIndex);
-  return lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`);
+  return stripGitSuffix(
+    lowerCaseRemote(`${scheme}://${scheme === "ssh" && user ? `${user}@` : ""}${rest}`),
+  ).replace(/\/+$/, "");
 }
 
 function* gitConfigLines(configText: string) {
@@ -414,21 +413,19 @@ export function refSearchMatches(name: string, query: string): boolean {
 const ASCII_TEXT = /^[\x00-\x7f]*$/;
 
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
-// literal match (`café` in `café` + U+0327), so both comparisons count.
+// literal match (`café` in `café` + U+0327), so both comparisons count. `foldSearchText` finds
+// names typed without accents, but alone it would lose partial letters (`하` in `한`, `и` in `й`).
 export function refSearchMatcher(query: string): (name: string) => boolean {
   const literal = foldRefSearchText(query);
   const decomposed = foldRefSearchText(query.normalize("NFD"));
-  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
-  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  const unaccented = foldSearchText(query);
   return (name) => {
-    if (ASCII_TEXT.test(name)) {
-      if (asciiFolds.length === 0) return false;
-      const lower = name.toLowerCase();
-      return asciiFolds.some((fold) => lower.includes(fold));
-    }
+    // `literal` and `decomposed` can match an ASCII name only when they equal `unaccented`.
+    if (ASCII_TEXT.test(name)) return name.toLowerCase().includes(unaccented);
     return (
       foldRefSearchText(name).includes(literal) ||
-      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed) ||
+      foldSearchText(name).includes(unaccented)
     );
   };
 }

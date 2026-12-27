@@ -1,19 +1,17 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type {
-  ThreadId,
-  WorktreeSetupSnapshot,
-  WorktreeSetupStage,
-  WorktreeSetupStageId,
-  WorktreeSetupStageStatus,
-  WorktreeSetupSubscribeInput,
-} from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
+  type WorktreeSetupSnapshot,
+  type WorktreeSetupStage,
+  type WorktreeSetupStageId,
+  type WorktreeSetupStageStatus,
+  type WorktreeSetupSubscribeInput,
   pendingWorktreeSetupStage,
   WORKTREE_SETUP_DETAIL_MAX_LENGTH,
   WORKTREE_SETUP_ERROR_MAX_LENGTH,
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/worktreeSetup";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -75,8 +73,9 @@ export class WorktreeSetupTracker extends Context.Service<
     readonly holdWorkspace: (threadId: ThreadId) => Effect.Effect<Effect.Effect<void>>;
     readonly workspaceIsHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
     readonly awaitWorkspaceRelease: (threadId: ThreadId) => Effect.Effect<void>;
-    /** Why a launch with no run could not make its worktree; a new hold clears it. */
+    /** A new hold or committed move clears the failure from a launch with no run. */
     readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
+    readonly clearWorkspaceFailure: (threadId: ThreadId) => Effect.Effect<void>;
     readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
@@ -363,6 +362,11 @@ export const make = Effect.gen(function* () {
       workspaceFailures.set(threadId, detail);
     });
 
+  const clearWorkspaceFailure = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      workspaceFailures.delete(threadId);
+    });
+
   const workspaceFailure = (threadId: ThreadId) =>
     Effect.sync(() => workspaceFailures.get(threadId) ?? null);
 
@@ -444,6 +448,7 @@ export const make = Effect.gen(function* () {
     workspaceIsHeld,
     awaitWorkspaceRelease,
     failWorkspace,
+    clearWorkspaceFailure,
     workspaceFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,

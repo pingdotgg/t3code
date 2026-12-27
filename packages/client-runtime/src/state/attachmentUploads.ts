@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -65,6 +65,9 @@ interface Owner {
   /** Where the transfer sends to. */
   address: string | undefined;
 }
+
+/** How many attachments the clients upload to one environment at once. */
+export const ATTACHMENT_UPLOADS_PER_ENVIRONMENT = 3;
 
 /**
  * Every upload of an attachment, shared by key. Holders keep an upload running, and anyone who

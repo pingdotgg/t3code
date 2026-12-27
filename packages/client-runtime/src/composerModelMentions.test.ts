@@ -32,7 +32,9 @@ const models = [
 ];
 
 function rank(query: string): string[] {
-  return rankComposerModelMentions(models, query, (model) => model).map((model) => model.id);
+  return rankComposerModelMentions(models, query, (model) => model).map(
+    ({ candidate }) => candidate.id,
+  );
 }
 
 describe("rankComposerModelMentions", () => {
@@ -51,21 +53,23 @@ describe("rankComposerModelMentions", () => {
       driverKind: "pi",
       providerDisplayName: "Pi",
     };
-    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toEqual([
-      candidate,
+    expect(rankComposerModelMentions([candidate], candidate.slug, (model) => model)).toMatchObject([
+      { candidate },
     ]);
   });
 
   it("matches accents by meaning, not encoding, and keeps marks inside words", () => {
     const accented = [
       { id: "cafe", name: "Caf\u00e9 Pro", driverKind: "pi", providerDisplayName: "Pi" },
-      // x + combining diaeresis has no precomposed form, so the mark stays inside the word.
-      { id: "xyz", name: "X\u0308yz", driverKind: "pi", providerDisplayName: "Pi" },
+      // Cyrillic х + combining diaeresis has no precomposed form and is not folded, so the mark stays inside the word.
+      { id: "cyrillic", name: "Х\u0308уз", driverKind: "pi", providerDisplayName: "Pi" },
     ];
     const rankAccented = (query: string) =>
-      rankComposerModelMentions(accented, query, (model) => model).map((model) => model.id);
+      rankComposerModelMentions(accented, query, (model) => model).map(
+        ({ candidate }) => candidate.id,
+      );
     expect(rankAccented("cafe\u0301")).toEqual(["cafe"]);
-    expect(rankAccented("yz")).toEqual([]);
+    expect(rankAccented("уз")).toEqual([]);
   });
 
   it("splits words a mention joins with :, / or -", () => {
