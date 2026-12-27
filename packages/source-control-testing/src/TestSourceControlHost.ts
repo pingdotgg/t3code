@@ -1,12 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { GitCommandError } from "@t3tools/contracts/git";
 import {
   DEFAULT_SERVER_SETTINGS,
-  GitCommandError,
   type ServerSettings,
   type ServerSettingsPatch,
-  VcsProcessExitError,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Context from "effect/Context";
@@ -55,8 +54,10 @@ export const layer = (
   Layer.effectContext(
     Effect.gen(function* () {
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
-      const update = (patch: ServerSettingsPatch) =>
-        Ref.updateAndGet(settings, (current) => applyServerSettingsPatch(current, patch));
+      const update = (patch: ServerSettingsPatch, guard?: (current: ServerSettings) => boolean) =>
+        Ref.updateAndGet(settings, (current) =>
+          guard && !guard(current) ? current : applyServerSettingsPatch(current, patch),
+        );
       const host = SourceControlHost.SourceControlHost.of({
         settings: { get: Ref.get(settings), getWithSecrets: () => Ref.get(settings), update },
         process: {

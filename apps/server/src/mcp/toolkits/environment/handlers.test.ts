@@ -1,17 +1,16 @@
 import { expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   SecretRef,
   ThreadId,
-  type OrchestrationV2DomainEvent,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,6 +22,7 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
+import * as NativeTelemetryClient from "../../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -156,13 +156,9 @@ const layerEnvironment = (
           capabilities: new Set(["orchestration" as const]),
           issuedAt: 0,
         }),
-        Layer.succeed(
-          HostResources.HostResources,
-          HostResources.HostResources.of({
-            read: Effect.die("unused"),
-            pressure: Stream.empty,
-            readPressure: Effect.die("unused"),
-          }),
+        HostResources.layer.pipe(
+          Layer.provide(NativeTelemetryClient.layerTest()),
+          Layer.provide(layerSignIn),
         ),
       ),
     ),
@@ -311,6 +307,34 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it.effect("t3_mcp_server_update sets how a command server starts, in its own scope", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const update = Effect.fnUntraced(function* (input: {
+      readonly projectId?: typeof projectId;
+      readonly server: { readonly command: string; readonly eager?: boolean };
+    }) {
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", { name: "watcher", ...input })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      return result.at(-1)?.result;
+    });
+    expect(yield* update({ server: { command: "watch", eager: true } })).toMatchObject({
+      servers: { watcher: { command: "watch", eager: true } },
+    });
+    yield* update({ projectId, server: { command: "own", eager: false } });
+    // Left out, the project's choice stays.
+    yield* update({ projectId, server: { command: "own-2" } });
+    const saved = yield* settings.getSettings;
+    expect(saved.eagerMcpServers).toEqual(["watcher"]);
+    expect(saved.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toMatchObject({
+      transport: { command: "own-2" },
+      eager: false,
+    });
+  }).pipe(Effect.provide(layerEnvironment())),
+);
 
 it("preferences cuts writing-style instructions at a whole grapheme", () => {
   const view = (customInstructions: string) =>

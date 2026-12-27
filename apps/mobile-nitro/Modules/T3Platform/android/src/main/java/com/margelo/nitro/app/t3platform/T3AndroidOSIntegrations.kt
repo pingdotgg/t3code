@@ -112,6 +112,7 @@ internal object T3AndroidWidgetStore {
     val className = when (kind) {
       "SubscriptionUsage" -> "${context.packageName}.SubscriptionUsageWidgetProvider"
       "AgentActivity" -> "${context.packageName}.AgentActivityWidgetProvider"
+      "HomeWidget" -> "${context.packageName}.HomeWidgetProvider"
       else -> return null
     }
     return ComponentName(context.packageName, className)
@@ -394,5 +395,53 @@ internal object T3AndroidAppShortcutsStore {
         ShortcutManagerCompat.setDynamicShortcuts(appContext, shortcuts)
       }
     }
+  }
+}
+
+/** Home Screen widget actions for JS, as `{ id, request }` envelopes like iOS App Intents. */
+internal object T3AndroidIntentStore {
+  private val lock = Any()
+  private var listener: Callback<(envelopeJson: String) -> Unit>? = null
+  private val pending = mutableListOf<String>()
+
+  fun emit(requestJson: String) {
+    val request = runCatching { JSONObject(requestJson) }.getOrNull() ?: return
+    val envelope = JSONObject().put("id", UUID.randomUUID().toString()).put("request", request).toString()
+    val target = synchronized(lock) {
+      listener ?: run {
+        pending.add(envelope)
+        null
+      }
+    }
+    target?.callAndForget(envelope)
+  }
+
+  fun setListener(next: Callback<(envelopeJson: String) -> Unit>?) {
+    val queued = synchronized(lock) {
+      listener = next
+      if (next == null || pending.isEmpty()) emptyList()
+      else pending.toList().also { pending.clear() }
+    }
+    if (next != null) for (envelope in queued) next.callAndForget(envelope)
+  }
+}
+
+/** Taps on interactive Home Screen widgets that JS has not synced yet; the widget provider writes them. */
+object T3AndroidHomeWidgetEdits {
+  private const val PREFS = "t3-widgets"
+  const val KEY = "HomeWidget.edits"
+  private val lock = Any()
+
+  fun read(context: Context): JSONObject = synchronized(lock) {
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+      ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+  }
+
+  fun update(context: Context, change: (JSONObject) -> Unit) = synchronized(lock) {
+    val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    val edits = prefs.getString(KEY, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+      ?: JSONObject()
+    change(edits)
+    prefs.edit().putString(KEY, edits.toString()).commit()
   }
 }

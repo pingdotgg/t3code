@@ -8,9 +8,13 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { Command } from "effect/cli";
-import { HttpClient, HttpClientError, HttpClientResponse, UrlParams } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as UrlParams from "effect/http/UrlParams";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   buildDiscordReleaseAnnouncement,
@@ -132,6 +136,19 @@ it("splits long notes at line boundaries without dropping changes or the compari
     if (index < payloads.length - 1) assert.ok(payload.embeds[0]?.description.endsWith("\n"));
     assert.equal(payload.embeds[0]?.url, nightlyAnnouncement.releaseUrl.href);
   }
+});
+
+it("links bare pull request numbers in generated summaries without rewriting existing links", () => {
+  const pull = "https://github.com/pingdotgg/t3code/pull";
+  const summary = `#1 first\n- Fix (#2) and #3, see [#4](${pull}/4) and [notes](https://example.com/#5); org/repo#6`;
+  const payloads = buildDiscordReleaseAnnouncement({
+    ...nightlyAnnouncement,
+    releaseNotes: `${summary}\n<details>\n* hidden\n</details>`,
+  });
+  assert.equal(
+    payloadDescription(payloads),
+    `${intro}\n\n[#1](${pull}/1) first\n- Fix ([#2](${pull}/2)) and [#3](${pull}/3), see [#4](${pull}/4) and [notes](https://example.com/#5); org/repo#6\n\n[Full changelog](${nightlyAnnouncement.releaseUrl.href})`,
+  );
 });
 
 it("suppresses everyone, here, user, and role mentions on every message", () => {

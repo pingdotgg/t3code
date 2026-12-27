@@ -1,11 +1,7 @@
-import type {
-  AssetCreateUrlResult,
-  AssetResource,
-  EnvironmentId,
-  PreviewOpenInput,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { PreviewOpenInput, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import {
   type AtomCommandResult,
@@ -13,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
@@ -27,6 +23,7 @@ import {
 import {
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
+  startPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
 
@@ -67,9 +64,12 @@ export async function openUrlInPreview<E>(input: {
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
+  /** From `startPanelOpen`, when the open began before this call. */
+  readonly openPanel?: ReturnType<typeof startPanelOpen>;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
+  const openPanel = input.openPanel ?? startPanelOpen();
   const defaults = await resolveBrowserDefaults().catch(
     (cause: unknown) => new BrowserSettingsReadError({ cause }),
   );
@@ -110,7 +110,7 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
-    useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
+    openPanel(() => useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId));
   });
 }
 
@@ -142,6 +142,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     );
   }
   const hostRef = rightPanelHostRef(input.threadRef);
+  const openPanel = startPanelOpen();
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -167,5 +168,6 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     threadRef: hostRef,
     url: assetUrl,
     openPreview: input.openPreview,
+    openPanel,
   });
 }

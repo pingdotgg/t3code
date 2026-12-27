@@ -163,6 +163,13 @@ describe("wire metrics report helpers", () => {
     };
     expect(normalizeWireSnapshot(tamperedServer)).toBeNull();
     expect(normalizeWireSnapshot({ schemaVersion: 1, server: tamperedServer, client })).toBeNull();
+
+    const duplicateClient: ClientWireBenchmark = {
+      ...client,
+      metrics: [client.metrics[0]!, { ...client.metrics[0]!, observed: 0 }],
+    };
+    expect(normalizeWireSnapshot(duplicateClient)).toBeNull();
+    expect(normalizeWireSnapshot({ schemaVersion: 1, server, client: duplicateClient })).toBeNull();
   });
 
   it("formats a readable summary for combined snapshots and surfaces per-scenario ceiling failures", () => {

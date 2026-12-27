@@ -1,7 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ManagedUpdatesPolicy } from "@t3tools/contracts";
+import type { ManagedUpdatesPolicy } from "@t3tools/contracts/managedPolicy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -11,7 +12,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as BootService from "../cloud/bootService.ts";
@@ -47,19 +49,44 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
     }),
 });
 
-const makeBootServiceLayer = (
-  status: Effect.Effect<BootService.BootServiceStatus> = Effect.die(
-    "unexpected boot service status",
-  ),
-) =>
-  Layer.succeed(
-    BootService.BootService,
-    BootService.BootService.of({
-      status,
-      withStopped: (operation) => operation,
-      restart: Effect.die("unexpected boot service restart"),
-      install: () => Effect.die("unexpected boot service install"),
-      uninstall: Effect.die("unexpected boot service uninstall"),
+const emptyBootServiceLayer = (input: { readonly baseDir: string; readonly logsDir: string }) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-service-home-" });
+      const runner = ProcessRunner.ProcessRunner.of({
+        run: (command) =>
+          command.command === "busctl"
+            ? Effect.succeed({
+                stdout: "",
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(1),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              })
+            : Effect.die(`unexpected boot service command: ${command.command}`),
+      });
+      return BootService.layer({
+        baseDir: input.baseDir,
+        logsDir: input.logsDir,
+        cliVersion: "0.0.0",
+      }).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ProcessRunner.ProcessRunner, runner),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unexpected boot service http request")),
+            ),
+            Layer.succeed(HostProcess.Platform, "linux"),
+            Layer.succeed(HostProcess.UserId, 1000),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { HOME: homeDir } })),
+          ),
+        ),
+      );
     }),
   );
 
@@ -171,7 +198,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
             limits: { updates },
           }),
           // Refusals happen before the update touches the network, the service, or a process.
-          makeBootServiceLayer(),
+          emptyBootServiceLayer({ baseDir: "/unused", logsDir: "/unused" }),
           unusedProcessRunnerLayer,
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
@@ -225,13 +252,14 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
 
 it.layer(NodeServices.layer)("t3 update launcher", (it) => {
   it.effect.each([
-    { home: "the physical T3 home", symlinked: false },
-    { home: "a symlink to the T3 home", symlinked: true },
-  ])("updates the version a legacy symlink runs using $home", ({ symlinked }) =>
+    { via: "the physical T3 home", symlinked: false },
+    { via: "a symlink to the T3 home", symlinked: true },
+    { via: "an alias to the launcher", symlinked: false, throughAlias: true },
+  ])("updates the version a legacy symlink runs using $via", ({ symlinked, throughAlias }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" }));
       const home = path.join(root, "home");
       const alias = path.join(root, "home-link");
       const baseDir = symlinked ? alias : home;
@@ -246,17 +274,20 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       }
       yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
       yield* fs.symlink(oldExe, launcher);
+      const command = throughAlias ? path.join(root, "t3") : launcher;
+      if (throughAlias) yield* fs.symlink("bin/t3", command);
       const script = path.join(root, "bin/t3-script");
       yield* fs.writeFileString(script, posixLauncherScript(oldExe), { mode: 0o755 });
       yield* fs.writeFileString(path.join(home, "runtime/launchers"), `${script}\n`);
 
       const repointed = yield* repointLauncher({
-        launchedAs: launcher,
+        launchedAs: command,
         baseDir,
         targetEntryPath: newExe,
       });
 
       assert.deepStrictEqual(Option.getOrUndefined(repointed), launcher);
+      if (throughAlias) assert.equal(yield* fs.readLink(command), "bin/t3");
       for (const file of [launcher, script]) {
         assert.equal(yield* fs.readFileString(file), posixLauncherScript(newExe));
       }
@@ -639,15 +670,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
-      const service = makeBootServiceLayer(
-        Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "t3code.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      );
+      const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
       const preflightArgs: Array<ReadonlyArray<string>> = [];
       const runner = ProcessRunner.ProcessRunner.of({
         run: (input) => {
@@ -710,15 +733,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-mirror-401-" });
-      const service = makeBootServiceLayer(
-        Effect.succeed<BootService.BootServiceStatus>({
-          supported: true,
-          installed: false,
-          current: false,
-          unitPath: path.join(baseDir, "t3code.service"),
-          logPath: path.join(baseDir, "boot-service.log"),
-        }),
-      );
+      const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
 
       const error = yield* runUpdate({
         baseDir,

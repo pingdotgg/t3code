@@ -1,11 +1,12 @@
 import { assert } from "@effect/vitest";
-import type { ProviderReplayTranscript } from "@t3tools/contracts";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertVisibleTurnItemsMirrorLocalTurnItems,
+  field,
   projectionFor,
 } from "../shared.ts";
 import { MUSE_PERMISSION_APPROVED_FILE, MUSE_PERMISSION_DECLINED_FILE } from "./input.ts";
@@ -60,13 +61,24 @@ export function assertMusePermissionOutput(
   assert.deepEqual(decisions, ["allow_once", "abort"]);
 
   const shells = projection.turnItems.filter((item) => item.type === "command_execution");
-  assert.isTrue(
-    shells.some(
-      (item) =>
-        item.type === "command_execution" &&
-        item.input.includes(MUSE_PERMISSION_APPROVED_FILE) &&
-        item.status === "completed",
-    ),
+  const approved = shells.find(
+    (item) => item.input.includes(MUSE_PERMISSION_APPROVED_FILE) && item.status === "completed",
+  );
+  assert.isDefined(approved);
+  const itemId = approved.nativeItemRef?.nativeId;
+  assert.isDefined(itemId);
+  let args: string | undefined;
+  for (const entry of transcript.entries) {
+    if (entry.type !== "emit_inbound") continue;
+    const item = field(field(entry.frame, "params"), "item");
+    if (field(item, "itemId") !== itemId) continue;
+    const value = field(item, "args");
+    if (typeof value === "string") args = value;
+  }
+  const description = args ? field(JSON.parse(args), "description") : undefined;
+  assert.equal(
+    approved.description,
+    typeof description === "string" && description.trim() ? description : undefined,
   );
   assert.isFalse(
     shells.some(

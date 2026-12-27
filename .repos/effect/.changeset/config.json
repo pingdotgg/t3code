@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/@changesets/config@4.0.0-next.8/schema.json",
-  "changelog": ["@changesets/changelog-github", { "repo": "Effect-TS/effect" }],
+  "changelog": ["@changesets/changelog-github", { "repo": "Effect-TS/effect", "disableThanks": true }],
   "commit": false,
   "format": false,
   "linked": [],
@@ -53,6 +53,9 @@
       "@effect/sql-sqlite-node",
       "@effect/sql-sqlite-react-native",
       "@effect/sql-sqlite-wasm",
+      "@effect/ui-devtools",
+      "@effect/ui-native",
+      "@effect/ui-opentui",
       "@effect/vitest"
     ]
   ],

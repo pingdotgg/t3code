@@ -2,6 +2,7 @@ import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
   selectWorkspaceDetail,
+  setNativelyPoppingWorkspaceRoute,
   workspaceDetailLinkAction,
   workspaceDetailRouter,
   type WorkspaceDetail,
@@ -105,6 +106,40 @@ describe("selectWorkspaceDetail", () => {
     expect(page(selected)).toEqual({
       names: ["Home", "PullRequest", "PullRequestReviewers"],
       index: 2,
+    });
+  });
+});
+
+describe("pushing a pull request", () => {
+  it("updates the one already on top instead of stacking a copy", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    const target = { ...pullRequest.params, navigationUrl: "u", navigationId: 1 };
+    const again = push(shown, pullRequest.name, target);
+    expect(page(again)).toEqual({ names: ["Home", "Thread", "PullRequest"], index: 2 });
+    expect(again.routes[2]?.key).toBe(shown.routes[2]?.key);
+    expect(again.routes[2]?.params).toEqual(target);
+  });
+
+  it("opens a new page over the one native Back is popping", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    setNativelyPoppingWorkspaceRoute(shown.routes[2]?.key ?? null);
+    try {
+      const opened = push(shown, pullRequest.name, pullRequest.params);
+      expect(page(opened)).toEqual({
+        names: ["Home", "Thread", "PullRequest", "PullRequest"],
+        index: 3,
+      });
+    } finally {
+      setNativelyPoppingWorkspaceRoute(null);
+    }
+  });
+
+  it("still opens over a sheet covering the same pull request", () => {
+    const shown = push(select(home(), pullRequest), "GitOverview");
+    const opened = push(shown, pullRequest.name, pullRequest.params);
+    expect(page(opened)).toEqual({
+      names: ["Home", "PullRequest", "GitOverview", "PullRequest"],
+      index: 3,
     });
   });
 });

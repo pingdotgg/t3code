@@ -432,3 +432,27 @@ The cluster modules let you model stateful services as entities and distribute
 them across multiple machines.
 
 - **[Defining cluster entities](./ai-docs/src/80_cluster/10_entities.ts)**: Define distributed entity RPCs and run them in a cluster.
+
+## Building user interfaces with `effect/ui`
+
+`effect/ui` is a frontend framework built on Effect. A component is Schemas
+for its props, Model, messages and events, plus pure `init`, `update` and
+`view` functions. Side effects are Commands, Subscriptions and mounts that
+the runtime runs, data comes from queries, and an app is wired together with
+Layers. Every `effect/ui` module is marked `@stability unstable`.
+
+Each topic below has its own guide, a markdown file that links to its
+examples. Read the basics guide first, then the guide for the task at hand.
+
+- **[Effect UI components: the basics](./ai-docs/src/90_ui/01_basics/LLMS.md)**: Imports and setup, the shape of a component, naming, Model updates, Commands and view functions.
+- **[Composing Effect UI components](./ai-docs/src/90_ui/02_composition/LLMS.md)**: Children and their events, providing Layers, slots, bound children, code splitting and project structure.
+- **[Headless Effect UI components](./ai-docs/src/90_ui/03_headless/LLMS.md)**: Components that own behaviour and ARIA but no markup, and how to draw and compose them.
+- **[Loading data in Effect UI components](./ai-docs/src/90_ui/04_data/LLMS.md)**: Queries, list-to-detail previews, stream queries and optimistic writes.
+- **[Owning and sharing state in Effect UI](./ai-docs/src/90_ui/05_state/LLMS.md)**: Props or the Model, state shared with descendants, Atoms, and what Back and forward restore.
+- **[Forms and files in Effect UI](./ai-docs/src/90_ui/06_forms/LLMS.md)**: Validation, server checks, secret fields, and reading and downloading files.
+- **[Browser APIs in Effect UI](./ai-docs/src/90_ui/07_browser/LLMS.md)**: Mounts for third-party widgets, page-wide keys, canvas, SVG and web components.
+- **[Routing in Effect UI apps](./ai-docs/src/90_ui/08_routing/LLMS.md)**: Typed routes, the document head, search state in the URL and view transitions.
+- **[Server rendering Effect UI apps](./ai-docs/src/90_ui/09_server/LLMS.md)**: Server rendering, hydration and Markdown pages with component islands.
+- **[Testing Effect UI components](./ai-docs/src/90_ui/10_testing/LLMS.md)**: Stories for `update`, Scenes for the view, Plays for the mounted tree, and whole-app tests.
+- **[Using the Effect UI kit](./ai-docs/src/90_ui/11_kit/LLMS.md)**: Unstyled, accessible components such as `Dialog`, `Select` and `Field`, and how to style them.
+- **[Other Effect UI hosts and devtools](./ai-docs/src/90_ui/12_hosts/LLMS.md)**: The terminal, native and devtools packages, and sharing one component's logic across hosts.

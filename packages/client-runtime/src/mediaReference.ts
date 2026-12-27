@@ -86,5 +86,5 @@ export function mediaReferenceFileName(reference: MediaReference): string | unde
   } catch {
     return undefined;
   }
-  return basename ? safeDecodeURIComponent(basename) : undefined;
+  return basename ? safeDecodeURIComponent(basename).split("/").at(-1) || undefined : undefined;
 }

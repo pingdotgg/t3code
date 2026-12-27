@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
+  UsageSummary,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
-  UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
@@ -82,6 +82,37 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("distinguishes missing rates from zero savings across servers", () => {
+    const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
+    const costs = (...buckets: UsageBucket[]) =>
+      mergeUsage(
+        buckets.map((b, index) => {
+          const hostId = String(index);
+          return environment(
+            hostId,
+            summary([b], [{ provider: "claude", hostId, homePath: "/a" }]),
+          );
+        }),
+        USAGE_CONTRACT_VERSION,
+      ).costQuality;
+
+    expect(costs(reported).cacheSavingsStatus).toBe("unavailable");
+    expect(costs({ ...reported, pricedCachedInputTokens: 1000 })).toMatchObject({
+      cacheSavingsUsd: 0,
+      cacheSavingsStatus: "complete",
+    });
+    expect(costs(bucket(), { ...reported, pricedCachedInputTokens: 0 })).toMatchObject({
+      cacheSavingsUsd: 2,
+      cacheSavingsStatus: "partial",
+    });
+
+    const split = { input: 4, cacheRead: 1, cacheWrite: 1, output: 4 };
+    expect(costs(bucket({ categoryCostUsd: split })).cacheSavingsStatus).toBe("complete");
+    // An older server's mixed bucket: model-priced records split by category beside an unsplit charge.
+    const mixed = bucket({ categoryCostUsd: { ...split, output: 1 } });
+    expect(costs(mixed).cacheSavingsStatus).toBe("partial");
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(

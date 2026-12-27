@@ -15,16 +15,23 @@ export function resolveProtocolRelativeMediaUrl(src: string): string {
 
 // Data URL escapes are raw bytes, not UTF-8, so `%89` must stay one byte.
 function decodePercentBytes(payload: string) {
-  const encoder = new TextEncoder();
-  return Uint8Array.from(
-    payload
-      .split(/(%[0-9a-f]{2})/i)
-      .flatMap((part) =>
-        /^%[0-9a-f]{2}$/i.test(part)
-          ? [Number.parseInt(part.slice(1), 16)]
-          : [...encoder.encode(part)],
-      ),
-  );
+  const bytes = new TextEncoder().encode(payload);
+  const percent = "%".charCodeAt(0);
+  let write = bytes.indexOf(percent);
+  if (write === -1) return bytes;
+  for (let read = write; read < bytes.length; read++) {
+    const byte = bytes[read]!;
+    if (byte === percent && read + 2 < bytes.length) {
+      const hex = String.fromCharCode(bytes[read + 1]!, bytes[read + 2]!);
+      if (/^[0-9a-f]{2}$/i.test(hex)) {
+        bytes[write++] = Number.parseInt(hex, 16);
+        read += 2;
+        continue;
+      }
+    }
+    bytes[write++] = byte;
+  }
+  return bytes.subarray(0, write);
 }
 
 /** Decodes inline media locally; desktop connect-src omits `data:`, so fetch() cannot read it. */

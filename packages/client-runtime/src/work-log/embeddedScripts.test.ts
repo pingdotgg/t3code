@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { embeddedScripts, withEmbeddedScripts } from "./embeddedScripts.ts";
+import { embeddedScripts, keyedLines, withEmbeddedScripts, wordsOf } from "./embeddedScripts.ts";
 
 function scriptsOf(command: string) {
   return embeddedScripts(command).map((script) => {
@@ -72,6 +72,15 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command).map(([lang]) => lang)).toEqual([language]);
   });
 
+  it("reads CRLF line endings as line breaks while preserving source spans", () => {
+    const command =
+      "cat <<'EOF' > x.ts\r\nconst a = 1;\r\nEOF\r\npython3 -c 'print(1)'\r\necho done";
+    expect(scriptsOf(command)).toEqual([
+      ["typescript", "const a = 1;\n", "const a = 1;\r\n"],
+      ["python", "print(1)", "print(1)"],
+    ]);
+  });
+
   it.each([
     ["a script file", `python3 build.py <<EOF\ndata\nEOF`],
     ["plain commands", `rg -n "foo" src && git status`],
@@ -122,5 +131,37 @@ describe("withEmbeddedScripts", () => {
     const characterColors = (scripts: ReturnType<typeof embeddedScripts>) =>
       colorsOf(code, scripts).flatMap(([content, color]) => [...content!].map(() => color));
     expect(characterColors([{ ...script!, language: "unknown" }])).toEqual(characterColors([]));
+  });
+});
+
+function tokensOf(...contents: string[]) {
+  let offset = 0;
+  return contents.map((content) => {
+    const token = { content, offset };
+    offset += content.length;
+    return token;
+  });
+}
+
+describe("wordsOf", () => {
+  it("keeps each piece's own token so colors survive regrouping", () => {
+    const [word] = wordsOf(tokensOf('"', "$HOME", '"'));
+    expect(
+      typeof word === "string" ? null : word?.pieces.map((piece) => piece.token.content),
+    ).toEqual(['"', "$HOME", '"']);
+  });
+});
+
+describe("keyedLines", () => {
+  it.each([
+    "git status\ngit diff",
+    "Get-ChildItem\r\nWrite-Output done\r\n",
+    "mixed\r\nendings\n\nlone \r stays",
+  ])("renders the same text as the source: %j", (code) => {
+    const lines = code.split(/\r?\n/u).map((line) => tokensOf(line));
+    const rendered = keyedLines(code, lines)
+      .map(({ tokens, ending }) => tokens.map((token) => token.content).join("") + ending)
+      .join("");
+    expect(rendered).toBe(code);
   });
 });
