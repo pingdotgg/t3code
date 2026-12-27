@@ -24,6 +24,7 @@ import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_Wo
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
+import WorkflowStepMessageMigration from "../persistence/Migrations/182_WorkflowStepMessage.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -54,6 +55,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
+        Effect.andThen(WorkflowStepMessageMigration),
       ),
     );
     return yield* Effect.provide(
@@ -782,6 +784,29 @@ it.effect("the cancel recovery sweep starts from running steps, not from every c
       )).flatMap((rows) => rows.map((row) => row.detail));
       assert.isFalse(
         plan.some((detail) => /^(SCAN|SEARCH) (workflow_runs|r)\b.*\(status=\?\)/.test(detail)),
+        JSON.stringify(plan),
+      );
+    }),
+  ),
+);
+
+it.effect("the orphan sweep starts from unfinished runs, not from every cancelled run", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      yield* store.orphans.pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+      const plan = (yield* Effect.forEach(statements, ([query, params]) =>
+        sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+      )).flatMap((rows) => rows.map((row) => row.detail));
+      assert.isFalse(
+        plan.some((detail) => /^(SCAN|SEARCH) (workflow_runs|p)\b.*\(status=\?\)/.test(detail)),
         JSON.stringify(plan),
       );
     }),

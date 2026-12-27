@@ -22,21 +22,24 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ClaudeSettings,
-  CodexSettings,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
   ServerProvider,
   type ServerProviderSlashCommand,
   type ServerProviderUpdateState,
+} from "@t3tools/contracts/server";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings,
   type ServerSettings as ContractServerSettings,
-} from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+} from "@t3tools/contracts/settings";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
@@ -85,6 +88,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ProviderHostPathWatcher from "./ProviderHostPathWatcher.ts";
+import { runUnlessUpdating } from "./providerMaintenanceCommandCoordinator.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { providerHostEnvironment } from "../policy/managedProviders.ts";
 
@@ -463,6 +467,7 @@ function makeMutableServerSettingsService(
           return next;
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+      updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);
@@ -771,6 +776,23 @@ it.layer(
           status.slashCommands.map((command) => command.name),
           ["compact", "goal", "feedback"],
         );
+      }),
+    );
+
+    it.effect("does not adopt a version from a non-Codex binary's --version output (#40696)", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const { binaryPath } = yield* writeFakeCodexCli(
+          [
+            `if [ "$1" = "--version" ]; then printf 'noop tool 4.0.0\\n1.2.3\\n'; exit 0; fi`,
+            `echo "noop: a wrapper, not Codex"; exit 1`,
+          ].join("\n"),
+        );
+
+        const status = yield* checkCodexProviderStatus(decodeCodexSettings({ binaryPath }));
+
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.version, null);
       }),
     );
 
@@ -2029,6 +2051,8 @@ it.layer(
         const updateEvents = yield* Ref.make<ReadonlyArray<string>>([]);
         const hookFails = yield* Ref.make(false);
         const installerRefreshes = yield* Ref.make(0);
+        // The lock is machine-wide, so another run of this test must not share it.
+        const installerLockKey = `shared-installer-${process.pid}`;
         const settings = yield* ServerSettingsModule.ServerSettingsService;
         const makeInstance = (name: string) =>
           Effect.gen(function* () {
@@ -2072,7 +2096,17 @@ it.layer(
                       // Both instances sit on one installation.
                       refreshLatestVersionSource: {
                         key: "shared-installer",
-                        run: Ref.update(installerRefreshes, (count) => count + 1),
+                        lockKey: installerLockKey,
+                        // Counts twice if the refresh does not hold the lock, so an updater could start.
+                        run: Ref.update(installerRefreshes, (count) => count + 1).pipe(
+                          Effect.andThen(
+                            runUnlessUpdating(
+                              installerLockKey,
+                              Ref.update(installerRefreshes, (count) => count + 1),
+                            ),
+                          ),
+                          Effect.asVoid,
+                        ),
                       },
                     }),
                   ),
@@ -2246,6 +2280,16 @@ it.layer(
             refreshed.map((provider) => provider.instanceId),
             first.instance.instanceId,
           );
+
+          // A check during an update leaves the installer alone; the next one refreshes it.
+          yield* ProviderLatestVersions.ProviderLatestVersions.use((versions) =>
+            versions.invalidate("shared-installer"),
+          );
+          const refreshesBefore = yield* Ref.get(installerRefreshes);
+          yield* runUnlessUpdating(installerLockKey, registry.invalidateModelCaches({}));
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore);
+          yield* registry.invalidateModelCaches({});
+          assert.strictEqual(yield* Ref.get(installerRefreshes), refreshesBefore + 1);
         }).pipe(
           Effect.provide(
             ProviderRegistry.layer.pipe(
@@ -2505,6 +2549,22 @@ it.layer(
           ["worktree"],
         );
       }),
+    );
+
+    it.effect(
+      "skips the scan of a provider without workspace models for a models-only lookup",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const instanceId = h.first.instance.instanceId;
+          yield* h.registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/workspace",
+            modelsOnly: true,
+          });
+          assert.equal(yield* Queue.size(h.scans), 0);
+          assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
     );
 
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
@@ -2782,6 +2842,167 @@ it.layer(
           assert.strictEqual(yield* Ref.get(refreshCalls), 4);
         }).pipe(Effect.provide(runtimeServices));
       }),
+    );
+
+    it.effect(
+      "keeps a post-update refresh snapshot when an older streamed snapshot is queued behind a slow cache write",
+      () =>
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("antigravity");
+          const instanceId = ProviderInstanceId.make("antigravity");
+          const make = (version: string, second: number): ServerProvider => ({
+            instanceId,
+            driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: `2026-06-10T00:00:0${second}.000Z`,
+            version,
+            models: [],
+            slashCommands: [],
+            skills: [],
+          });
+          const snapshotRef = yield* Ref.make<ServerProvider>(make("1.6.2", 0));
+          const changes = yield* PubSub.unbounded<ServerProvider>();
+          const publish = (provider: ServerProvider) =>
+            Ref.set(snapshotRef, provider).pipe(Effect.andThen(PubSub.publish(changes, provider)));
+          const instance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: { driverKind: driver, continuationKey: "antigravity" },
+            displayName: undefined,
+            enabled: true,
+            snapshot: {
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              getSnapshot: Ref.get(snapshotRef),
+              refresh: Effect.suspend(() => {
+                const fresh = make("1.6.3", 3);
+                return publish(fresh).pipe(Effect.as(fresh));
+              }),
+              streamChanges: Stream.fromPubSub(changes),
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          } satisfies ProviderInstance;
+
+          const gated = yield* Ref.make(false);
+          const writes = yield* Queue.unbounded<Deferred.Deferred<void>>();
+          const layerSlowDisk = Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (fs) => ({
+              ...fs,
+              makeTempDirectory: (
+                ...args: Parameters<FileSystem.FileSystem["makeTempDirectory"]>
+              ) =>
+                Effect.gen(function* () {
+                  if (yield* Ref.get(gated)) {
+                    const release = yield* Deferred.make<void>();
+                    yield* Queue.offer(writes, release);
+                    yield* Deferred.await(release);
+                  }
+                  return yield* fs.makeTempDirectory(...args);
+                }),
+            })),
+          ).pipe(Layer.provide(NodeServices.layer));
+
+          const lookupsUntilHold = yield* Ref.make(Infinity);
+          const staleDrained = yield* Deferred.make<void>();
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.2");
+            yield* Ref.set(gated, true);
+            yield* publish(make("1.6.2", 1));
+            const streamWrite = yield* Queue.take(writes);
+            yield* publish({
+              ...make("1.6.2", 2),
+              versionAdvisory: {
+                status: "current",
+                currentVersion: "1.6.2",
+                latestVersion: "1.6.2",
+                updateCommand: null,
+                canUpdate: true,
+                checkedAt: "2026-06-10T00:00:02.000Z",
+                message: null,
+              },
+            });
+
+            const update = yield* registry
+              .refreshAfterUpdate(driver, instanceId)
+              .pipe(Effect.forkChild);
+            const probeWrite = yield* Queue.take(writes);
+            assert.strictEqual((yield* registry.getProviders)[0]?.version, "1.6.3");
+            const failedUpdate = {
+              status: "failed",
+              startedAt: "2026-06-10T00:00:03.000Z",
+              finishedAt: "2026-06-10T00:00:04.000Z",
+              message: "update failed",
+              output: null,
+            } satisfies ServerProviderUpdateState;
+            yield* registry.setProviderMaintenanceActionState({
+              instanceIds: [instanceId],
+              action: "update",
+              state: failedUpdate,
+            });
+
+            // The older cache write finishes last, then the queued stale snapshot is handled.
+            yield* Ref.set(gated, false);
+            yield* Deferred.succeed(probeWrite, undefined);
+            assert.strictEqual((yield* Fiber.join(update))[0]?.version, "1.6.3");
+            // Only the stream looks the instance up from here: the stale entry, then the probe's.
+            yield* Ref.set(lookupsUntilHold, 2);
+            yield* Deferred.succeed(streamWrite, undefined);
+            yield* Deferred.await(staleDrained);
+            const finalProvider = (yield* registry.getProviders)[0];
+            assert.strictEqual(finalProvider?.version, "1.6.3");
+            // The dropped snapshot says "current", which would otherwise clear the failure.
+            assert.deepStrictEqual(finalProvider?.updateState, failedUpdate);
+            const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
+            const cached = yield* readProviderStatusCache(
+              yield* resolveProviderStatusCachePath({
+                cacheDir: providerStatusCacheDir,
+                instanceId,
+              }),
+            );
+            assert.strictEqual(cached?.version, "1.6.3");
+          }).pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provide(layerUnusedMutator),
+                Layer.provideMerge(
+                  Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+                    getInstance: (id) =>
+                      Effect.gen(function* () {
+                        if (id !== instanceId) return undefined;
+                        // Hold the streamed probe, or it would repair an overwritten version.
+                        if ((yield* Ref.updateAndGet(lookupsUntilHold, (n) => n - 1)) === 0) {
+                          yield* Deferred.succeed(staleDrained, undefined);
+                          return yield* Effect.never;
+                        }
+                        return instance;
+                      }),
+                    listInstances: Effect.succeed([instance]),
+                    listUnavailable: Effect.succeed([]),
+                    streamChanges: Stream.empty,
+                    subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+                  }),
+                ),
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3-stale-snapshot-" }),
+                ),
+                Layer.provideMerge(layerSlowDisk),
+                Layer.provideMerge(NodeServices.layer),
+              ),
+            ),
+          );
+        }),
     );
 
     it.effect("keeps an enriched snapshot that streams in before a manual refresh returns", () =>
@@ -3437,6 +3658,69 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("explains a missing Claude binary without exposing wrapper output", () =>
+      Effect.gen(function* () {
+        for (const [stderr, missing] of [
+          ["Error: claude native binary not installed.\nprivate-token", true],
+          ["private-token", false],
+        ] as const) {
+          const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+            Effect.provide(layerMockSpawner(() => ({ stdout: "", stderr, code: 1 }))),
+          );
+          assert.strictEqual(status.status, "error");
+          assert.strictEqual(
+            status.message?.startsWith("Error: claude native binary not installed."),
+            missing,
+          );
+          assert.ok(!status.message?.includes("private-token"));
+        }
+      }),
+    );
+
+    it.effect("reports an unexecutable Claude launcher without disclosing its path", () =>
+      Effect.gen(function* () {
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.die(Object.assign(new Error("spawn /private/path"), { code: "ENOEXEC" })),
+        );
+        const status = yield* checkClaudeProviderStatus(defaultClaudeSettings).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.installed, true);
+        assert.ok(status.message?.includes("ENOEXEC"));
+        assert.ok(!status.message?.includes("/private/path"));
+      }),
+    );
+
+    it.effect("runs the Claude version and capabilities checks concurrently (#40141)", () =>
+      Effect.gen(function* () {
+        const versionStarted = yield* Deferred.make<void>();
+        const probeStarted = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make(() =>
+          Deferred.succeed(versionStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(probeStarted)),
+            Effect.as(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 0 })),
+          ),
+        );
+        const check = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          () =>
+            Deferred.succeed(probeStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(versionStarted)),
+              Effect.andThen(claudeCapabilities({ subscriptionType: "max" })()),
+            ),
+          { ANTHROPIC_BASE_URL: "" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
+        const status = yield* Fiber.join(check);
+        assert.strictEqual(status.version, "2.1.0");
+        assert.strictEqual(status.status, "ready");
+      }),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
@@ -3605,7 +3889,7 @@ it.layer(
       ),
     );
 
-    it.effect("uses the settings endpoint before the process endpoint", () =>
+    it.effect.each(["firstParty", "gateway"])("uses the settings endpoint: %s", (apiProvider) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -3627,7 +3911,7 @@ it.layer(
           claudeCapabilities({
             tokenSource: "ANTHROPIC_AUTH_TOKEN",
             apiKeySource: "none",
-            apiProvider: "firstParty",
+            apiProvider,
           }),
           { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
           stateDir,

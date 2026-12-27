@@ -21,16 +21,54 @@ query ActorAvatars($ids: [ID!]!) {
   }
 }
 
-# A check context of the head commit. `isRequired` is asked for on github.com only (`$required`):
-# an older Enterprise server may not know it, and an unknown field fails the whole read.
+fragment DeploymentReviewers on DeploymentRequest {
+  reviewers {
+    totalCount
+  }
+}
+
+# A waiting workflow can have jobs missing from the PR rollup. Read them from its check suite.
+query WaitingWorkflowRuns($ids: [ID!]!) {
+  nodes(ids: $ids) {
+    ... on WorkflowRun {
+      id
+      checkSuite {
+        checkRuns(first: 100, filterBy: { status: WAITING }) {
+          totalCount
+          nodes {
+            name
+            detailsUrl
+            pendingDeploymentRequest {
+              ...DeploymentReviewers
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+# Cloud can report required checks. Legacy documents only reference CheckContextBase.
 fragment CheckContext on StatusCheckRollupContext {
+  ...CheckContextBase
+  ... on StatusContext {
+    isRequired(pullRequestNumber: $number) @include(if: $required)
+  }
+  ... on CheckRun {
+    pendingDeploymentRequest @include(if: $required) {
+      ...DeploymentReviewers
+    }
+    isRequired(pullRequestNumber: $number) @include(if: $required)
+  }
+}
+
+fragment CheckContextBase on StatusCheckRollupContext {
   ... on StatusContext {
     context
     state
     targetUrl
     createdAt
     description
-    isRequired(pullRequestNumber: $number) @include(if: $required)
   }
   ... on CheckRun {
     name
@@ -39,7 +77,6 @@ fragment CheckContext on StatusCheckRollupContext {
     startedAt
     completedAt
     detailsUrl
-    isRequired(pullRequestNumber: $number) @include(if: $required)
     checkSuite {
       workflowRun {
         event
@@ -65,7 +102,7 @@ fragment PullRequestLinearHistory on Ref {
   }
 }
 
-fragment PullRequestCoreFields on PullRequest {
+fragment PullRequestCoreFieldsBase on PullRequest {
   number
   title
   url
@@ -73,7 +110,6 @@ fragment PullRequestCoreFields on PullRequest {
   state
   isDraft
   mergeable
-  mergeStateStatus
   reviewDecision
   additions
   deletions
@@ -120,35 +156,14 @@ fragment PullRequestCoreFields on PullRequest {
   autoMergeRequest {
     mergeMethod
   }
-  # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
-  # can keep a green head. Only this event says it left without merging.
-  mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
-    @include(if: $mergeQueue) {
-    nodes {
-      ... on RemovedFromMergeQueueEvent {
-        id
-        createdAt
-        reason
-      }
-    }
-  }
-  isInMergeQueue
-  mergeQueueEntry {
-    state
-    position
-  }
   viewerCanUpdate
   viewerDidAuthor
-  viewerCanUpdateBranch
   reviewRequests(first: $requestedReviewers) {
     nodes {
       requestedReviewer {
         ... on User {
           login
           name
-        }
-        ... on Bot {
-          login
         }
         # A team's name and avatar are nullable differently from a person's, so they travel
         # under their own aliases. `combinedSlug` is the `org/slug` a reviewer row shows.
@@ -168,6 +183,42 @@ fragment PullRequestCoreFields on PullRequest {
       description
     }
   }
+}
+
+fragment PullRequestOverviewFields on PullRequest {
+  ...PullRequestCoreFieldsBase
+  # Merge queue checks run on a commit of the queue's own, so a pull request the queue drops
+  # can keep a green head. Only this event says it left without merging.
+  mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
+    @include(if: $mergeQueue) {
+    nodes {
+      ... on RemovedFromMergeQueueEvent {
+        id
+        createdAt
+        reason
+      }
+    }
+  }
+  isInMergeQueue
+  mergeQueueEntry {
+    state
+    position
+  }
+  reviewRequests(first: $requestedReviewers) {
+    nodes {
+      requestedReviewer {
+        ... on Bot {
+          login
+        }
+      }
+    }
+  }
+}
+
+fragment PullRequestCoreFields on PullRequest {
+  ...PullRequestOverviewFields
+  mergeStateStatus
+  viewerCanUpdateBranch
   commits(last: 1) {
     nodes {
       commit {
@@ -223,6 +274,56 @@ query PullRequestCore(
   }
 }
 
+# GitHub resolves a document's fields one after another. These two and PullRequestCheckContexts
+# split PullRequestCore so its slow groups, the merge state and the checks, load side by side.
+query PullRequestOverview(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $headRef: String!
+  $requestedReviewers: Int!
+  $mergeQueue: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    viewerPermission
+    # A stacked pull request lands on the stack's base, which is nearly always this branch.
+    defaultBranchRef {
+      name
+      rules(first: 100) {
+        ...PullRequestMergeRules
+      }
+      ...PullRequestLinearHistory
+    }
+    pullRequest(number: $number) {
+      ...PullRequestOverviewFields
+      stack {
+        baseRefName
+      }
+      baseRef {
+        compare(headRef: $headRef) {
+          behindBy
+        }
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+        ...PullRequestLinearHistory
+      }
+    }
+  }
+}
+
+query PullRequestMergeState($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      mergeStateStatus
+      viewerCanUpdateBranch
+    }
+  }
+}
+
 # GraphQL validates even skipped fields. GHES does not expose all of the cloud branch fields.
 query PullRequestCoreEnterprise(
   $owner: String!
@@ -243,6 +344,46 @@ query PullRequestCoreEnterprise(
       baseRef {
         compare(headRef: $headRef) {
           behindBy
+        }
+      }
+    }
+  }
+}
+
+query PullRequestCoreLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $requestedReviewers: Int!
+  $detailedChecks: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    viewerPermission
+    pullRequest(number: $number) {
+      ...PullRequestCoreFieldsBase
+      commits(last: 1) {
+        nodes {
+          commit {
+            statusCheckRollup {
+              state
+              contexts(first: 100) @include(if: $detailedChecks) {
+                nodes {
+                  ...CheckContextBase
+                }
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+              }
+            }
+          }
+        }
+      }
+      baseRef {
+        target {
+          oid
         }
       }
     }
@@ -283,6 +424,60 @@ query PullRequestCheckContexts(
   $number: Int!
   $required: Boolean!
   $after: String
+  $workflowRuns: Boolean!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      headRefOid
+      headRefName
+      headRepositoryOwner {
+        login
+      }
+      isCrossRepository
+      commits(last: 1) {
+        nodes {
+          commit {
+            # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
+            # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
+            checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
+              totalCount
+              nodes {
+                status
+                conclusion
+                workflowRun {
+                  id
+                  url
+                  workflow {
+                    name
+                  }
+                }
+              }
+            }
+            statusCheckRollup {
+              state
+              contexts(first: 100, after: $after) {
+                nodes {
+                  ...CheckContext
+                }
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+query PullRequestCheckContextsLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $after: String
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -293,7 +488,7 @@ query PullRequestCheckContexts(
             statusCheckRollup {
               contexts(first: 100, after: $after) {
                 nodes {
-                  ...CheckContext
+                  ...CheckContextBase
                 }
                 pageInfo {
                   hasNextPage
@@ -343,36 +538,8 @@ query PullRequestActivity(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      author @include(if: $head) {
-        login
-        avatarUrl
-        ... on User {
-          name
-        }
-      }
-      commits(last: 100) @include(if: $head) {
-        nodes {
-          commit {
-            id
-            oid
-            messageHeadline
-            committedDate
-            parents(first: 1) {
-              totalCount
-            }
-            authors(first: 10) {
-              nodes {
-                name
-                email
-                user {
-                  login
-                }
-              }
-            }
-          }
-        }
-      }
-      comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+      ...PullRequestActivityFields
+      reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
         pageInfo {
           hasNextPage
           endCursor
@@ -380,10 +547,11 @@ query PullRequestActivity(
         nodes {
           id
           body
-          createdAt
+          state
+          isMinimized
+          submittedAt
           lastEditedAt
           url
-          isMinimized
           author {
             login
             avatarUrl
@@ -393,6 +561,23 @@ query PullRequestActivity(
           }
         }
       }
+    }
+  }
+}
+
+query PullRequestActivityLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $head: Boolean!
+  $withComments: Boolean!
+  $commentsAfter: String
+  $withReviews: Boolean!
+  $reviewsAfter: String
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...PullRequestActivityFields
       reviews(first: 100, after: $reviewsAfter) @include(if: $withReviews) {
         pageInfo {
           hasNextPage
@@ -405,7 +590,6 @@ query PullRequestActivity(
           submittedAt
           lastEditedAt
           url
-          isMinimized
           author {
             login
             avatarUrl
@@ -413,6 +597,62 @@ query PullRequestActivity(
               name
             }
           }
+        }
+      }
+    }
+  }
+}
+
+fragment PullRequestActivityFields on PullRequest {
+  author @include(if: $head) {
+    login
+    avatarUrl
+    ... on User {
+      name
+    }
+  }
+  # `last` rather than `first`: a pull request with more than a hundred commits keeps the
+  # newest ones, which is what a reader scoping a diff wants.
+  commits(last: 100) @include(if: $head) {
+    nodes {
+      commit {
+        id
+        oid
+        messageHeadline
+        committedDate
+        # Without a page: GitHub charges one for each of the hundred commits.
+        parents {
+          totalCount
+        }
+        authors(first: 3) {
+          nodes {
+            name
+            avatarUrl
+            user {
+              login
+            }
+          }
+        }
+      }
+    }
+  }
+  comments(first: 100, after: $commentsAfter) @include(if: $withComments) {
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+    nodes {
+      id
+      body
+      createdAt
+      lastEditedAt
+      url
+      isMinimized
+      author {
+        login
+        avatarUrl
+        ... on User {
+          name
         }
       }
     }
@@ -473,42 +713,65 @@ query PullRequestSubject($owner: String!, $name: String!, $number: Int!, $subjec
     }
   }
   node(id: $subjectId) {
-    id
-    ... on IssueComment {
-      pullRequest {
-        id
-      }
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment PullRequestSubjectFields on Node {
+  id
+  ... on IssueComment {
+    pullRequest {
+      id
     }
-    # Aliased apart: an issue comment's pull request is nullable, the other three are not.
-    ... on PullRequestReviewComment {
-      reviewCommentPullRequest: pullRequest {
-        id
-      }
+  }
+  # Aliased apart: an issue comment's pull request is nullable, the other three are not.
+  ... on PullRequestReviewComment {
+    reviewCommentPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReview {
-      reviewPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReview {
+    reviewPullRequest: pullRequest {
+      id
     }
-    ... on PullRequestReviewThread {
-      threadPullRequest: pullRequest {
-        id
-      }
+  }
+  ... on PullRequestReviewThread {
+    threadPullRequest: pullRequest {
+      id
     }
   }
 }
 
-# The lightweight permission check does not resolve merge methods.
+# The lightweight permission check does not resolve merge methods. It carries the head, so a write
+# pinned to a commit needs no second read.
 query ViewerPermissions($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    autoMergeAllowed
-    viewerPermission
+    ...ViewerPermissionsFields
+  }
+}
+
+# `ViewerPermissions` and `PullRequestSubject` in one request, for a write to a review thread.
+query SubjectPermissions($owner: String!, $name: String!, $number: Int!, $subjectId: ID!) {
+  repository(owner: $owner, name: $name) {
+    ...ViewerPermissionsFields
     pullRequest(number: $number) {
-      viewerCanUpdate
-      viewerDidAuthor
-      headRepository {
-        viewerPermission
-      }
+      id
+    }
+  }
+  node(id: $subjectId) {
+    ...PullRequestSubjectFields
+  }
+}
+
+fragment ViewerPermissionsFields on Repository {
+  autoMergeAllowed
+  viewerPermission
+  pullRequest(number: $number) {
+    headRefOid
+    viewerCanUpdate
+    viewerDidAuthor
+    headRepository {
+      viewerPermission
     }
   }
 }
@@ -536,29 +799,57 @@ query ReviewerCandidates($owner: String!, $name: String!, $number: Int!, $query:
       }
     }
     pullRequest(number: $number) {
-      author {
-        login
-      }
+      ...ReviewerCandidatesFields
       reviewRequests(first: 100) {
         nodes {
           requestedReviewer {
-            ... on User {
-              login
-              name
-              avatarUrl
-            }
-            # Aliased apart from a person's: their nullability differs.
-            ... on Team {
-              slug
-              combinedSlug
-              teamName: name
-              teamAvatarUrl: avatarUrl
-            }
             ... on Bot {
               login
               avatarUrl
             }
           }
+        }
+      }
+    }
+  }
+}
+
+query ReviewerCandidatesLegacy($owner: String!, $name: String!, $number: Int!, $query: String) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: 100, query: $query) {
+      pageInfo {
+        hasNextPage
+      }
+      nodes {
+        login
+        name
+        avatarUrl
+      }
+    }
+    pullRequest(number: $number) {
+      ...ReviewerCandidatesFields
+    }
+  }
+}
+
+fragment ReviewerCandidatesFields on PullRequest {
+  author {
+    login
+  }
+  reviewRequests(first: 100) {
+    nodes {
+      requestedReviewer {
+        ... on User {
+          login
+          name
+          avatarUrl
+        }
+        # Aliased apart from a person's: their nullability differs.
+        ... on Team {
+          slug
+          combinedSlug
+          teamName: name
+          teamAvatarUrl: avatarUrl
         }
       }
     }
@@ -710,6 +1001,20 @@ query PullRequestMergeMessage(
   }
 }
 
+query PullRequestMergeMessageLegacy(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $method: PullRequestMergeMethod!
+) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      viewerMergeBodyText(mergeType: $method)
+    }
+  }
+}
+
 fragment PullRequestActionFields on PullRequest {
   id
   headRefOid
@@ -736,7 +1041,7 @@ query PullRequestActionState(
         baseRefName
       }
       baseRef {
-        compare(headRef: $headRef) {
+        compare(headRef: $headRef) @skip(if: $branchRules) {
           behindBy
         }
         rules(first: 100) @include(if: $branchRules) {
@@ -762,6 +1067,23 @@ query PullRequestActionStateEnterprise(
       baseRef {
         compare(headRef: $headRef) {
           behindBy
+        }
+      }
+    }
+  }
+}
+
+query PullRequestActionStateLegacy($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    ...RepositoryMergeMethods
+    autoMergeAllowed
+    pullRequest(number: $number) {
+      id
+      headRefOid
+      baseRefName
+      baseRef {
+        target {
+          oid
         }
       }
     }

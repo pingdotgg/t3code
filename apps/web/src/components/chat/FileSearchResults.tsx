@@ -1,4 +1,4 @@
-import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts";
+import type { OrchestrationV2FileSearchResult } from "@t3tools/contracts/orchestrationV2";
 import { groupFileSearchResults } from "@t3tools/client-runtime/work-log/item-detail";
 import { splitSearchText, type SearchRange } from "@t3tools/shared/paletteSearch";
 import { useGT, plural, part as gtPart } from "gt-react";
@@ -104,13 +104,22 @@ export function FileSearchResults(props: {
   readonly workspaceRoot: string | undefined;
 }) {
   const gt = useGT();
-  const groups = groupFileSearchResults(props.results);
+  // Formatting can give config.py and demo/config.py the same label in a workspace named demo.
+  // Show the original file names only for groups whose labels collide.
+  const labelCounts = new Map<string, number>();
+  const groups = groupFileSearchResults(props.results).map((group) => {
+    const label = formatWorkspaceRelativePath(group.fileName, props.workspaceRoot);
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    return { ...group, label };
+  });
+  const displayPath = (group: (typeof groups)[number]) =>
+    labelCounts.get(group.label) === 1 ? group.label : group.fileName;
   if (props.results.every((result) => result.line === undefined && !result.preview?.trim())) {
     return (
       <ul className={cn("list-none", resultsClassName)}>
-        {groups.map(({ fileName }) => (
-          <li key={fileName} className="wrap-anywhere">
-            <FileToolResultPath path={formatWorkspaceRelativePath(fileName, props.workspaceRoot)} />
+        {groups.map((group) => (
+          <li key={group.fileName} className="wrap-anywhere">
+            <FileToolResultPath path={displayPath(group)} />
           </li>
         ))}
       </ul>
@@ -139,10 +148,7 @@ export function FileSearchResults(props: {
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <FileToolResultPath
-                path={formatWorkspaceRelativePath(group.fileName, props.workspaceRoot)}
-                className="min-w-0 truncate"
-              />
+              <FileToolResultPath path={displayPath(group)} className="min-w-0 truncate" />
               {lines.length > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
                   {gt`${plural(
@@ -167,7 +173,10 @@ export function FileSearchResults(props: {
                     >
                       {result.line}
                     </span>
-                    <span className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground">
+                    <span
+                      dir="ltr"
+                      className="line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground"
+                    >
                       <MatchedLine text={result.preview ?? ""} matcher={matcher} />
                     </span>
                   </div>

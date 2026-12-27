@@ -110,6 +110,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private var buttons: [SwipeActionButton] = []
   private var buttonsNeedUpdating = false
   private var actionsStale = false
+  private var resolvedMinute: Int?
   private var accessibilityActionsDirty = false
   private var cachedAccessibilityActions: [UIAccessibilityCustomAction]?
   private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
@@ -193,9 +194,16 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     pan.isEnabled = actionProvider != nil ? hasActions : !actions.isEmpty
   }
 
-  private func resolveLazyActions() {
+  /// Time-based entries (snooze times) stay current: a closed row asks again on a new swipe
+  /// (`force`) or once the minute changes; an open or settling tray keeps the actions it shows.
+  private func resolveLazyActions(force: Bool = false) {
+    let minute = Int(Date().timeIntervalSince1970 / 60)
+    if reveal == 0, animator == nil, !dismissed, force || minute != resolvedMinute {
+      actionsStale = true
+    }
     guard let actionProvider, actionsStale else { return }
     actionsStale = false
+    resolvedMinute = minute
     let next = (try? actionProvider.callSync(())) ?? []
     if next != actions {
       actions = next
@@ -383,7 +391,7 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     let velocity = pan.velocity(in: self)
     guard abs(velocity.x) > abs(velocity.y) else { return false }
     guard reveal > 0 || velocity.x < 0 else { return false }
-    resolveLazyActions()
+    resolveLazyActions(force: true)
     return !actions.isEmpty
   }
 
