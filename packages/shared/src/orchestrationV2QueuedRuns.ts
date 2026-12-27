@@ -48,6 +48,48 @@ export function isAutomaticCompletionRun(
   );
 }
 
+// Positions are sort keys. A promoted run keeps its own in case its steer comes back, so nothing may
+// number the queue from 1 again while a steer is out. Each run ordinal has room for a million moves
+// and then for every steer of a turn, whose items are numbered from `run ordinal * 1_000_000`.
+const QUEUE_GAP = 2_000_000;
+
+/** The place behind everything sent so far. */
+export const lastQueuePosition = (runOrdinal: number): number => runOrdinal * QUEUE_GAP;
+
+/** The place of a steer that was never queued: behind the runs queued before it, in send order. */
+export const steerQueuePosition = (afterRunOrdinal: number, itemOrdinal: number): number =>
+  (afterRunOrdinal + 0.5) * QUEUE_GAP + (itemOrdinal % 1_000_000);
+
+const positionOf = (run: OrchestrationV2Run): number => run.queuePosition ?? run.ordinal;
+
+const byQueuePosition = (left: OrchestrationV2Run, right: OrchestrationV2Run): number =>
+  positionOf(left) - positionOf(right) || left.ordinal - right.ordinal;
+
+/** Moves a run in front of `next` (`"first"` for the front, `undefined` for the end). Returns changed runs. */
+export function moveQueuedRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  moving: OrchestrationV2Run,
+  next: OrchestrationV2Run | "first" | undefined,
+): ReadonlyArray<OrchestrationV2Run> {
+  const others = runs
+    .filter((run) => run.id !== moving.id && (run.status === "queued" || run.queuePosition != null))
+    .sort(byQueuePosition);
+  const index =
+    next === "first"
+      ? 0
+      : next === undefined
+        ? others.length
+        : others.findIndex((run) => run.id === next.id);
+  // Right before `next`, so a steer that is out between `next` and the run ahead of it stays ahead.
+  const target = next === "first" || next === undefined ? 0 : positionOf(next) - 1;
+  others.splice(index, 0, moving);
+  let previous = 0;
+  return others.flatMap((run) => {
+    previous = Math.max(run === moving ? target : positionOf(run), previous + 1);
+    return run.queuePosition === previous ? [] : [{ ...run, queuePosition: previous }];
+  });
+}
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {
@@ -59,11 +101,7 @@ export function queuedRunsInDeliveryOrder(
   for (const message of projection.messages) {
     if (queuedIds.has(message.id)) laneByMessageId.set(message.id, queueLane(message));
   }
-  queued.sort(
-    (left, right) =>
-      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-      left.ordinal - right.ordinal,
-  );
+  queued.sort(byQueuePosition);
   const laneOf = (run: OrchestrationV2Run) => laneByMessageId.get(run.userMessageId) ?? "message";
   if (queued.every((run) => laneOf(run) === "message")) return queued;
   const lanes = LANES.map((lane) => ({
@@ -137,9 +175,10 @@ export function queuedRunCancellationEvents(
 }
 
 /**
- * apps/server dispatchQueuedRunReorder: the queue renumbered around `runId` moved before
+ * apps/server dispatchQueuedRunReorder: the runs whose place changes when `runId` moves before
  * `beforeRunId` (last when null), or why it cannot move. Automatic deliveries keep their place
- * ahead of the user's messages.
+ * ahead of the user's messages. `runs` also holds promoted runs, which are cancelled but keep
+ * their place until their steer is answered.
  */
 export function queuedRunReorderEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -158,25 +197,17 @@ export function queuedRunReorderEvents(
       "Queued messages cannot be reordered ahead of automatic completion delivery.",
     );
   }
-  const withoutMoving = queuedRuns.filter(
-    (run) => !isAutomaticCompletionRun(projection, run) && run.id !== input.runId,
-  );
+  const reorderableRuns = queuedRuns.filter((run) => !isAutomaticCompletionRun(projection, run));
+  const withoutMoving = reorderableRuns.filter((run) => run.id !== input.runId);
   const beforeIndex =
     input.beforeRunId === null
       ? withoutMoving.length
       : withoutMoving.findIndex((run) => run.id === input.beforeRunId);
   if (beforeIndex === -1) return Result.fail(`Queue target ${input.beforeRunId} is not queued.`);
-  const reordered = [
-    ...automaticRuns,
-    ...withoutMoving.slice(0, beforeIndex),
-    moving,
-    ...withoutMoving.slice(beforeIndex),
-  ];
+  if (reorderableRuns.indexOf(moving) === beforeIndex) return Result.succeed([]);
   return Result.succeed(
-    reordered.flatMap((run, index) =>
-      run.queuePosition === index + 1
-        ? []
-        : [runUpdated(run, { ...run, queuePosition: index + 1 }, now)],
+    moveQueuedRun(projection.runs, moving, withoutMoving[beforeIndex]).map((run) =>
+      runUpdated(run, run, now),
     ),
   );
 }
@@ -259,43 +290,18 @@ export function queueReleaseEvents(input: {
     ];
   }
   // A turn-end capture can defer the start; the selected message stays next in line.
-  const messageOrder =
-    selectedRun === undefined
-      ? []
-      : [
-          selectedRun,
-          ...queuedRunsInDeliveryOrder(projection).filter(
-            (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
-          ),
-        ];
-  return queued.map((run) => {
-    const position = messageOrder.indexOf(run);
-    return {
-      type: "run.updated",
-      threadId: input.threadId,
-      runId: run.id,
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: {
-        ...run,
-        queueHeld: false,
-        ...(position === -1 ? {} : { queuePosition: position + 1 }),
-      },
-    };
-  });
+  const moved =
+    selectedRun === undefined ? [] : moveQueuedRun(projection.runs, selectedRun, "first");
+  return queued.map((run) => ({
+    type: "run.updated",
+    threadId: input.threadId,
+    runId: run.id,
+    providerInstanceId: run.providerInstanceId,
+    occurredAt: now,
+    payload: { ...(moved.find(({ id }) => id === run.id) ?? run), queueHeld: false },
+  }));
 }
 
 /** apps/server: a new run's ordinal. Ordinals can skip values, as a queued run moves past newer ones. */
 export const nextRunOrdinal = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "ordinal">>): number =>
   runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
-
-/** apps/server: the queue slot a message joins, after every queued run's slot (or ordinal). */
-export const nextQueuePosition = (
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "ordinal" | "queuePosition">>,
-): number =>
-  Math.max(
-    0,
-    ...runs
-      .filter((candidate) => candidate.status === "queued")
-      .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-  ) + 1;

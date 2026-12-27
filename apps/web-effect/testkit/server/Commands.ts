@@ -14,7 +14,7 @@ import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration"
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import { decideGuestMessageSend, decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import {
-  nextQueuePosition,
+  lastQueuePosition,
   nextRunOrdinal,
   queueReleaseEvents,
   queuedRunCancellationEvents,
@@ -275,7 +275,7 @@ export const install = (
       queued ? "queued" : "starting",
       command.messageId,
       {
-        queuePosition: queued ? nextQueuePosition(projection.runs) : null,
+        queuePosition: queued ? lastQueuePosition(ordinal) : null,
         requestedAt: now,
         startedAt: null,
         completedAt: null,
