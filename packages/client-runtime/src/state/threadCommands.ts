@@ -10,6 +10,7 @@ import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -163,27 +164,24 @@ export function createThreadEnvironmentAtoms<R, E>(
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
     const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
-    // The host can queue Auto and Steer too. The run can arrive before its message,
-    // so wait for both before the outbox drops its local text and attachments.
+    // The run can arrive before its message. The mobile outbox drops its copy of the text on
+    // release, so wait for both.
     const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
       Stream.filter(
         (state) =>
           state.status === "live" &&
           Option.exists(state.data, (thread) => {
-            // An explicit Queue send may already have started by the first live
-            // update. Auto and Steer need evidence of queueing to exclude restarts.
-            const owner = thread.runs.find(
+            // An explicit Queue send may have started already. Auto and Steer can restart a turn,
+            // so only a queued run confirms them.
+            const run = thread.runs.findLast(
               (run) =>
                 run.userMessageId === input.message.messageId &&
                 (input.dispatchMode === "queue" || run.status === "queued"),
             );
             return (
-              owner !== undefined &&
+              run !== undefined &&
               thread.messages.some(
-                (message) =>
-                  message.id === owner.userMessageId &&
-                  message.runId === owner.id &&
-                  message.role === "user",
+                (message) => message.id === run.userMessageId && message.runId === run.id,
               )
             );
           }),
@@ -196,16 +194,21 @@ export function createThreadEnvironmentAtoms<R, E>(
         }),
       ),
     );
-    // Let session setup and attachment uploads finish before observing acceptance.
+    // Session setup and attachment uploads finish before the thread can show the message.
     const sent = yield* Deferred.make<void>();
-    const dispatch = startThreadTurn({
+    // Detached: interrupting the request would cancel the host's work after the commit. Its own
+    // timeout, or the environment closing, ends it.
+    const dispatch = yield* startThreadTurn({
       ...input,
       onSent: () => {
         input.onSent?.();
         Deferred.doneUnsafe(sent, Effect.void);
       },
-    });
-    return yield* Effect.raceFirst(dispatch, Deferred.await(sent).pipe(Effect.andThen(accepted)));
+    }).pipe(Effect.forkDetach);
+    return yield* Effect.raceFirst(
+      Fiber.join(dispatch),
+      Deferred.await(sent).pipe(Effect.andThen(accepted)),
+    ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
   });
 
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (

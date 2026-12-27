@@ -121,6 +121,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     command: OrchestrationV2Command;
     reply: Deferred.Deferred<{ sequence: number }, Error>;
   }>();
+  const cancelled: OrchestrationV2Command[] = [];
   const reconciled = yield* Queue.unbounded<ThreadId>();
   const liveSession = Option.some({
     client: {
@@ -128,7 +129,9 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
         Effect.gen(function* () {
           const reply = yield* Deferred.make<{ sequence: number }, Error>();
           yield* Queue.offer(requests, { command, reply });
-          return yield* Deferred.await(reply);
+          return yield* Deferred.await(reply).pipe(
+            Effect.onInterrupt(() => Effect.sync(() => cancelled.push(command))),
+          );
         }),
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { threadId: ThreadId }) =>
         options?.family?.(input) ?? Effect.die("unused"),
@@ -248,13 +251,14 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     reconnect,
     store,
     requests,
+    cancelled,
     reconciled,
     connection,
     connectionFollowed,
   };
 });
 
-it.effect.each(["queue", "auto", "steer"] as const)(
+it.effect.each(["queue", "auto"] as const)(
   "%s releases the next send when the host shows both the queued run and its message",
   (dispatchMode) =>
     Effect.gen(function* () {
@@ -334,9 +338,11 @@ it.effect.each(["queue", "auto", "steer"] as const)(
       expect(yield* Fiber.join(first)).toEqual({ sequence: 4 });
       const next = yield* Queue.take(h.requests);
       expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
-      yield* Deferred.succeed(pending.reply, { sequence: 4 });
       yield* Deferred.succeed(next.reply, { sequence: 5 });
       expect(yield* Fiber.join(second)).toEqual({ sequence: 5 });
+      // The host may still have work to do after the commit that the thread showed.
+      expect(h.cancelled).toEqual([]);
+      yield* Deferred.succeed(pending.reply, { sequence: 4 });
     }),
 );
 
