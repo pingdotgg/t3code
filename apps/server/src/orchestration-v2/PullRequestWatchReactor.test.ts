@@ -1449,6 +1449,87 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
+  it.effect("reports an identical bot save when a retry finished during the read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, watch } = yield* createWatchedThread("bot-save-race");
+      const at = (seconds: number) =>
+        DateTime.formatIso(DateTime.makeUnsafe(Date.parse(watch.remarksThrough) + seconds * 1_000));
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const detail = watchedPullRequestDetail({
+        projectId,
+        number: key.number,
+        at: watch.startedAt,
+      });
+      let editedAt: string | null = null;
+      let attemptId = "first";
+      let retryFinishes = false;
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({
+              watchFingerprint: () =>
+                Effect.succeed({ status: detail.headSha, remarks: editedAt ?? "" }),
+              detail: (ref) =>
+                Effect.sync(() => {
+                  const read = {
+                    ...detail,
+                    reviewDecision: "approved" as const,
+                    checks: [
+                      {
+                        name: "lint",
+                        status: "success" as const,
+                        description: null,
+                        url: null,
+                        attemptId,
+                      },
+                    ],
+                  };
+                  if (retryFinishes && ref.projectId === projectId) attemptId = "retry";
+                  return read;
+                }),
+              activity: () =>
+                Effect.sync(() => ({
+                  comments: [
+                    {
+                      id: "status",
+                      kind: "issue-comment" as const,
+                      author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+                      body: "Review complete",
+                      createdAt: at(1),
+                      editedAt,
+                      url: null,
+                      path: null,
+                      reviewState: null,
+                    },
+                  ],
+                  commentCount: 1,
+                  commentsTruncated: false,
+                  reviewThreads: [],
+                  commits: [],
+                })),
+            }),
+          ),
+        ),
+      );
+      const savedWatch = Effect.map(
+        orchestrator.getThreadShell(threadId),
+        (thread) => thread?.pullRequests?.[0]?.watch,
+      );
+      yield* reactor.sweep;
+      assert.equal((yield* savedWatch)?.wakes, 1);
+      editedAt = at(2);
+      yield* reactor.sweep;
+      assert.include(yield* savedWatch, { remarksThrough: at(2), wakes: 1 });
+      editedAt = at(3);
+      retryFinishes = true;
+      yield* reactor.sweep;
+      assert.include(yield* savedWatch, { remarksThrough: at(3), wakes: 2 });
+    }),
+  );
+
   it.effect("combines new approvals behind a busy turn only for the same watched head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

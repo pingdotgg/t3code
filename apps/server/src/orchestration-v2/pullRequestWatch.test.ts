@@ -908,10 +908,15 @@ describe("evaluatePullRequestWatch", () => {
       { ...green, checks: [{ ...job, attemptId: undefined }, skipped] },
     ]) {
       assert.deepEqual(evaluatePullRequestWatch(repeat.next, variation, [again]).changes, told);
-      // Evidence that changed and came back still ends the comparison.
-      const between = evaluatePullRequestWatch(repeat.next, variation, []);
-      assert.deepEqual(evaluatePullRequestWatch(between.next, green, [again]).changes, told);
     }
+    // A failure the agent already knows about is as unchanged as a pass.
+    const failing = { ...green, checks: [job, { ...skipped, status: "failure" as const }] };
+    const reported = evaluatePullRequestWatch(watch(), failing, [status]);
+    assert.deepEqual(
+      reported.changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished", "remarks"],
+    );
+    assert.deepEqual(evaluatePullRequestWatch(reported.next, failing, [saved]).changes, []);
     const human = remark("reviewer", "2026-10-02T12:07:00Z");
     for (const remarks of [[again, human], [{ ...again, body: "New finding" }]]) {
       assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, remarks).changes, [
@@ -1283,6 +1288,7 @@ describe("pullRequestWatchMessage", () => {
         changes: [{ kind: "checks-passed", count: 8, required: true }],
         next: watch(),
         exhausted: false,
+        repeatedSave: false,
       },
     });
     const turn = {

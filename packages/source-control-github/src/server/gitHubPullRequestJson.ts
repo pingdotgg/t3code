@@ -189,6 +189,8 @@ interface CheckFields {
   readonly workflowRun?: WorkflowRunFields | null | undefined;
   readonly startedAt?: string | null | undefined;
   readonly completedAt?: string | null | undefined;
+  /** Commit statuses only. */
+  readonly createdAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
   readonly placeholder?: boolean;
@@ -780,15 +782,16 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
-    // Commit statuses can link to arbitrary jobs, so only a check with a workflow run counts.
     const started = realTimestamp(check.startedAt);
-    const job = check.detailsUrl?.match(/\/actions\/runs\/(\d+\/job\/\d+)$/)?.[1];
+    const completed = realTimestamp(check.completedAt);
+    // A rerun can keep its name and link, and a new commit status replaces the old one.
+    const attemptId = started && completed ? `${started}/${completed}` : trimmed(check.createdAt);
     return [
       {
         check: {
           name,
           status,
-          ...(run && started && job && { attemptId: `${job}:${started}` }),
+          ...(attemptId && { attemptId }),
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
@@ -800,7 +803,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
             ? STILL_RUNNING
             : check.status?.trim().toUpperCase() === "WAITING"
               ? STILL_HELD
-              : (realTimestamp(check.completedAt) ?? started),
+              : (completed ?? started),
       },
     ];
   });

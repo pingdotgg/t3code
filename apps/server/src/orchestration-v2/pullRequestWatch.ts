@@ -48,6 +48,8 @@ export interface PullRequestWatchReport {
   readonly changes: ReadonlyArray<PullRequestWatchChange>;
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
+  /** An identical bot save was skipped, which holds only if `detail` was read after the save. */
+  readonly repeatedSave: boolean;
 }
 
 const isFailedCheck = (check: PullRequestCheck) =>
@@ -420,36 +422,33 @@ export function evaluatePullRequestWatch(
     );
   });
   // A bot can save the same comment again after a new review, so an identical save is quiet only
-  // when every check is provably the same attempt as before.
+  // when every check is provably the same finished attempt as before, whatever its result.
   const bot = fresh.length === 1 ? fresh[0] : undefined;
-  let botUpdate: ThreadPullRequestWatch["botUpdate"];
+  let botUpdate = fresh.length === 0 ? watch.botUpdate : undefined;
   if (
-    (bot !== undefined || watch.botUpdate !== undefined) &&
-    remarks !== null &&
+    bot?.kind === "issue-comment" &&
+    bot.author?.isBot === true &&
+    bot.body.trim() !== "" &&
     detail.headSha !== undefined &&
     detail.reviewDecision !== undefined &&
     detail.mergeability === "mergeable" &&
     !detail.rebaseRequired &&
     !unread &&
-    checks.some((check) => check.status === "success") &&
-    checks.every(
-      (check) =>
-        (check.status === "success" || check.status === "skipped") && check.attemptId !== undefined,
-    )
+    checks.length > 0 &&
+    unfinished.length === 0 &&
+    checks.every((check) => check.attemptId !== undefined)
   ) {
-    const evidence = watchDigest([
-      detail.headSha,
-      detail.reviewDecision,
-      checks,
-      detail.mergeQueueRemoval,
-    ]);
-    if (bot?.kind === "issue-comment" && bot.author?.isBot === true && bot.body.trim() !== "") {
-      botUpdate = { evidence, comment: watchDigest({ ...bot, editedAt: null }) };
-    } else if (fresh.length === 0 && watch.botUpdate?.evidence === evidence) {
-      botUpdate = watch.botUpdate;
-    }
+    botUpdate = {
+      evidence: watchDigest([
+        detail.headSha,
+        detail.reviewDecision,
+        checks,
+        detail.mergeQueueRemoval,
+      ]),
+      comment: watchDigest({ ...bot, editedAt: null }),
+    };
   }
-  const repeated =
+  const repeatedSave =
     bot?.editedAt != null &&
     botUpdate !== undefined &&
     botUpdate.evidence === watch.botUpdate?.evidence &&
@@ -457,7 +456,7 @@ export function evaluatePullRequestWatch(
     !headMoved &&
     changes.length === 0;
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = repeated
+  const actionable = repeatedSave
     ? []
     : fresh.filter((remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures));
   for (const remark of actionable) {
@@ -538,6 +537,7 @@ export function evaluatePullRequestWatch(
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    repeatedSave,
   };
 }
 

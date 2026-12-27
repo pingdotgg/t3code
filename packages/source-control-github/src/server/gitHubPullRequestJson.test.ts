@@ -511,29 +511,19 @@ describe("pull request detail decoding", () => {
       commits: page.commits ?? [],
     }));
 
-  it("identifies workflow attempts without treating a status link as a job", () => {
-    const url = "https://github.com/o/r/actions/runs/12/job/34";
-    const attempt = (startedAt: string) =>
-      detailOf([
-        inWorkflow({
-          workflowName: "CI",
-          name: "tests",
-          conclusion: "SUCCESS",
-          detailsUrl: url,
-          startedAt,
-        }),
-      ]).checks[0]?.attemptId;
-    const first = attempt("2026-10-08T04:06:10Z");
+  it("tells attempts of an app check or commit status apart", () => {
+    const attempt = (fields: Parameters<typeof check>[0]) =>
+      detailOf([check(fields)]).checks[0]?.attemptId;
+    const app = { name: "Review", status: "COMPLETED", conclusion: "SUCCESS" };
+    const startedAt = "2026-10-08T04:06:10Z";
+    const first = attempt({ ...app, startedAt, completedAt: "2026-10-08T04:07:10Z" });
     expect(first).toBeDefined();
-    expect(attempt("2026-10-08T04:08:10Z")).not.toEqual(first);
-    expect(attempt("0001-01-01T00:00:00Z")).toBeUndefined();
-    const status = check({
-      __typename: "StatusContext",
-      context: "tests",
-      state: "SUCCESS",
-      targetUrl: url,
-    });
-    expect(detailOf([status]).checks[0]?.attemptId).toBeUndefined();
+    expect(attempt({ ...app, startedAt, completedAt: "2026-10-08T04:09:10Z" })).not.toBe(first);
+    expect(attempt({ ...app, startedAt, completedAt: "0001-01-01T00:00:00Z" })).toBeUndefined();
+    const status = { __typename: "StatusContext" as const, context: "deploy", state: "SUCCESS" };
+    const posted = attempt({ ...status, createdAt: "2026-10-08T04:06:10Z" });
+    expect(posted).toBeDefined();
+    expect(attempt({ ...status, createdAt: "2026-10-08T04:08:10Z" })).not.toBe(posted);
   });
 
   it("keeps a workflow waiting for approval out of the passing state", () => {

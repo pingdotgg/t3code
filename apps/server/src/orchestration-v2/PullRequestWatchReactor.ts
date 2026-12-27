@@ -278,8 +278,6 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
-    left.botUpdate?.evidence === right.botUpdate?.evidence &&
-    left.botUpdate?.comment === right.botUpdate?.comment &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -795,8 +793,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
       : undefined;
-    // A planned skip has no new remarks. Reserve null for failed or incomplete reads.
-    let remarks: ReadonlyArray<PullRequestComment> | null = plan.activity ? null : [];
+    let remarks: ReadonlyArray<PullRequestComment> | null = null;
     let reread = false;
     let deferredThrough = last?.deferredThrough;
     // Only top-level remarks have continuation cursors. Missing threads require a fresh read.
@@ -896,8 +893,27 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+    const detailAfterRemarks = yield* Effect.cached(
+      pullRequests
+        .invalidate({ reference })
+        .pipe(
+          Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
+          Effect.option,
+        ),
+    );
+    const evaluate = Effect.fnUntraced(function* ({ watch }: WatchTarget) {
+      const report = evaluatePullRequestWatch(watch, detail, remarks, now);
+      if (!report.repeatedSave) return report;
+      // The detail was read alongside the remarks, so a retry could have finished before the save
+      // without showing in it. Only this rare case pays for a second read.
+      const latest = yield* detailAfterRemarks;
+      return Option.isSome(latest) &&
+        evaluatePullRequestWatch(watch, latest.value, remarks, now).repeatedSave
+        ? report
+        : evaluatePullRequestWatch({ ...watch, botUpdate: undefined }, detail, remarks, now);
+    });
+    const apply = Effect.fnUntraced(function* (target: WatchTarget) {
+      const report = yield* evaluate(target);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -910,7 +926,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           includesRemarks: report.changes.some((change) => change.kind === "remarks"),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
-        return hold(
+        return yield* hold(
           report.exhausted
             ? {
                 groupKey: group.key,
@@ -923,8 +939,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             : { groupKey: group.key, target, next: report.next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      if (!watchesEqual(report.next, target.watch)) yield* record(target, report.next);
     });
+    yield* eachTarget({ ...group, targets }, apply);
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
