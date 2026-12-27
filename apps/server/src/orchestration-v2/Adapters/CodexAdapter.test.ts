@@ -1413,7 +1413,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     },
     {
       decision: "acceptAlways" as const,
-      field: { enum: ["allow_always", "deny"], default: "allow_always" },
+      field: { default: "allow_always" },
       expected: {
         action: "accept",
         content: { approval_choice: "allow_always" },

@@ -172,6 +172,15 @@ export function describeMcpElicitation(
     if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       addGrant("acceptAlways", field.title);
     }
+    if (field.type === "string" && !field.enum && !field.oneOf && persist == null) {
+      const grant = defaultGrant(key, field);
+      if (
+        grant?.offer &&
+        (grant.scope !== "acceptAlways" || metadata?.allowPersistentApproval !== false)
+      ) {
+        addGrant(grant.scope, undefined);
+      }
+    }
   }
 
   const options: ProviderApprovalOption[] = [
@@ -366,25 +375,35 @@ function choiceDecision(
   return once ? "accept" : undefined;
 }
 
-// Outside a persistence field, distinguish grant IDs and phrases from prose
-// like a commit message that happens to mention "allow" and "session".
-function isStandaloneGrant(value: string): boolean {
-  if (!/\s/.test(value.trim())) return true;
-  const words = choiceWords(value);
-  if (
-    /^(always )?(accept|allow|approve|grant|permit|trust) (this|these|the|all) /.test(
-      words.join(" "),
-    )
-  ) {
-    return true;
+function defaultGrant(key: string, field: typeof McpElicitationFormField.Type) {
+  const value = field.default;
+  if (typeof value !== "string") return null;
+  const scope = mcpElicitationPersistenceDecision(value);
+  if (!scope) return null;
+  if (choiceDecision(value) !== scope) {
+    return /^(persist|persistence|remember)$/i.test(key) ? { scope, offer: false } : null;
   }
-  return words.every(
+  const permission = choiceWords(`${key} ${field.title ?? ""}`).some((word) =>
+    /^(approval|approve|choice|consent|decision|grant|permission|persist|persistence|remember)$/.test(
+      word,
+    ),
+  );
+  if (permission) return { scope, offer: true };
+
+  // A grant ID or an explicitly scoped directive can block a narrower answer,
+  // but only a permission field can introduce a new button.
+  const words = choiceWords(value);
+  const standalone = words.every(
     (word) =>
       APPROVING_CHOICE_WORDS.has(word) ||
       SESSION_SCOPE_WORDS.has(word) ||
       mcpElicitationPersistenceDecision(word) !== null ||
-      /^(and|all|future|it|tool|do|dont|not|ask|again)$/.test(word),
+      /^(and|do|dont|not|ask|again)$/.test(word),
   );
+  const directive =
+    words.slice(0, 2).some((word) => APPROVING_CHOICE_WORDS.has(word)) &&
+    words.some((word) => /^(access|action|permission|tool)$/.test(word));
+  return /^[\w-]+$/.test(value.trim()) || standalone || directive ? { scope, offer: false } : null;
 }
 
 function isApprovingSessionChoice(value: string): boolean {
@@ -441,18 +460,8 @@ export function toMcpElicitationResponse(
       if (options.some((option) => option.value === field.default && option.decision)) {
         return { action: "cancel" };
       }
-      if (typeof field.default === "string") {
-        const scope = mcpElicitationPersistenceDecision(field.default);
-        if (
-          scope &&
-          scope !== decision &&
-          (/^(persist|persistence|remember)$/i.test(key) ||
-            (choiceDecision(field.default) === scope &&
-              (isMcpElicitationPersistenceField(key, field) || isStandaloneGrant(field.default))))
-        ) {
-          return { action: "cancel" };
-        }
-      }
+      const grant = defaultGrant(key, field);
+      if (grant && grant.scope !== decision) return { action: "cancel" };
       if (Array.isArray(field.default)) {
         for (const value of field.default) {
           const label = field.items?.anyOf?.find((item) => item.const === value)?.title;

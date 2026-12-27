@@ -164,13 +164,16 @@ describe("Codex MCP elicitation approvals", () => {
     });
     const freeText = (key: string, value: string) => ({
       ...request,
+      _meta: {},
       requestedSchema: {
         type: "object" as const,
         properties: { [key]: { type: "string" as const, default: value } },
         required: [key],
       },
     });
+    const access = freeText("approval", "Always allow access");
     for (const defaultForm of [
+      access,
       freeText("persist", "always"),
       freeText("approval", "allow_always"),
       freeText("decision", "Always allow, don't ask again"),
@@ -186,8 +189,24 @@ describe("Codex MCP elicitation approvals", () => {
         { decision: "acceptAlways", label: "Always allow" },
       ]);
     }
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(access, "acceptAlways"), {
+      action: "accept",
+      content: { approval: "Always allow access" },
+      _meta: { persist: "always" },
+    });
+    for (const _meta of [{ persist: ["session"] }, { allowPersistentApproval: false }]) {
+      NodeAssert.deepStrictEqual(describeMcpElicitation({ ...access, _meta }).options.slice(2), []);
+    }
+    for (const value of ["allow_always", "Always allow access"]) {
+      const unknown = freeText("result", value);
+      NodeAssert.deepStrictEqual(toMcpElicitationResponse(unknown, "accept"), { action: "cancel" });
+      NodeAssert.deepStrictEqual(describeMcpElicitation(unknown).options.slice(2), []);
+    }
     const session = freeText("approval", "allow_for_session");
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(session, "accept"), { action: "cancel" });
+    NodeAssert.deepStrictEqual(describeMcpElicitation(session).options.slice(2), [
+      { decision: "acceptForSession", label: "Always allow this session" },
+    ]);
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(session, "acceptForSession"), {
       action: "accept",
       content: { approval: "allow_for_session" },
@@ -292,7 +311,8 @@ describe("Codex MCP elicitation approvals", () => {
 
   it("keeps ordinary defaults without offering to remember them", () => {
     const properties = {
-      commit_message: { type: "string", default: "fix: allow session resume after restart" },
+      commit_message: { type: "string", default: "Allow this session to resume after restart" },
+      title: { type: "string", default: "fix: allow session resume after restart" },
       sessionNotes: { type: "string", default: "Planning session notes" },
       sessionCookies: { type: "string", enum: ["session_only", "none"], default: "session_only" },
       colors: { type: "array", items: { type: "string", enum: ["blue"] }, default: ["blue"] },
@@ -300,13 +320,14 @@ describe("Codex MCP elicitation approvals", () => {
     const form = {
       ...request,
       _meta: {},
-      requestedSchema: { type: "object", properties },
+      requestedSchema: { type: "object", properties, required: ["commit_message"] },
     } as const;
     NodeAssert.deepStrictEqual(describeMcpElicitation(form).options.slice(2), [
       { decision: "accept", label: "Approve" },
     ]);
     NodeAssert.deepStrictEqual(toMcpElicitationResponse(form, "accept").content, {
-      commit_message: "fix: allow session resume after restart",
+      commit_message: "Allow this session to resume after restart",
+      title: "fix: allow session resume after restart",
       sessionNotes: "Planning session notes",
       sessionCookies: "session_only",
       colors: ["blue"],
