@@ -16,10 +16,10 @@ import {
 } from "@t3tools/shared/wrappedEveryone";
 import {
   retiredVendorName,
-  WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedFamilyOf,
   wrappedModelName,
+  wrappedOpencodeGoModels,
 } from "@t3tools/shared/wrappedReport";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -84,11 +84,7 @@ export function makeWrappedThreadModels(providers: ServerConfig["providers"]) {
   const drivers = new Map<string, string>(
     providers.map((provider) => [provider.instanceId, provider.driver]),
   );
-  const names = new Map<string, string>(
-    WRAPPED_OPENCODE_GO_MODELS.flatMap(({ slug, name, aliases = [] }) =>
-      [slug, ...aliases].map((id) => [id, name] as const),
-    ),
-  );
+  const names = new Map<string, string>(wrappedOpencodeGoModels());
   for (const { driver, models } of providers) {
     for (const { slug, name, isCustom } of models) {
       if (isCustom) continue;

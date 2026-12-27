@@ -7,7 +7,14 @@ import { buildWrappedReport } from "./wrappedReport.ts";
 
 const SINCE = Date.parse("2026-12-01T00:00:00.000Z");
 
-const history = (models: WrappedHistory["models"]): WrappedHistory => ({
+const LUNA = { name: "GPT-6 Luna", family: "codex" } as const;
+const DEEPSEEK = { name: "DeepSeek V4 Pro", family: "opencode" } as const;
+
+/** One machine's copy of a thread moved between machines, with what it knows of its cost. */
+const copy = (
+  models: WrappedHistory["models"],
+  items: ReadonlyArray<{ readonly m?: number; readonly usd: number }>,
+): WrappedHistory => ({
   threads: ["moved"],
   models,
   // Enough prompts for a story, a minute apart.
@@ -21,30 +28,41 @@ const history = (models: WrappedHistory["models"]): WrappedHistory => ({
   tasks: [],
   spend: {
     since: SINCE,
-    items: [{ t: 0, ...(models.length > 0 ? { m: 0 } : {}), d: "opencode", usd: 30 }],
+    items: items.map((item) => ({ t: 0, d: "opencode", ...item })),
     byDay: [],
   },
 });
 
-it("counts a moved thread once when only one machine names its model", () => {
-  const named = history([{ name: "DeepSeek V4 Pro", family: "opencode" }]);
-  const unnamed = history([]);
+const t3Usd = (histories: ReadonlyArray<WrappedHistory>) =>
+  wrappedMachines(
+    histories.map((history, index) => ({
+      environmentId: EnvironmentId.make(`machine-${index}`),
+      label: `Machine ${index}`,
+      kind: "linux" as const,
+      history,
+      usage: null,
+      hasUnreadAgents: false,
+    })),
+  )?.t3Usd;
 
-  expect(buildWrappedReport([unnamed, named], "UTC").spend).toMatchObject({
+it("counts a moved thread once when only one machine names its model", () => {
+  const histories = [copy([], [{ usd: 30 }]), copy([DEEPSEEK], [{ m: 0, usd: 30 }])];
+
+  expect(buildWrappedReport(histories, "UTC").spend).toMatchObject({
     totalUsd: 30,
-    models: [{ model: { name: "DeepSeek V4 Pro" }, usd: 30 }],
+    models: [{ model: DEEPSEEK, usd: 30 }],
     restUsd: 0,
   });
-  expect(
-    wrappedMachines(
-      [named, unnamed].map((machine, index) => ({
-        environmentId: EnvironmentId.make(`machine-${index}`),
-        label: `Machine ${index}`,
-        kind: "linux" as const,
-        history: machine,
-        usage: null,
-        hasUnreadAgents: false,
-      })),
-    )?.t3Usd,
-  ).toBe(30);
+  expect(t3Usd(histories)).toBe(30);
+});
+
+it("counts what each machine alone could price in a moved thread", () => {
+  const histories = [
+    copy([LUNA], [{ m: 0, usd: 30 }]),
+    copy([DEEPSEEK], [{ m: 0, usd: 25 }, { usd: 32 }]),
+  ];
+
+  // The second machine's unnamed $32 holds the first one's $30 for Luna.
+  expect(buildWrappedReport(histories, "UTC").spend).toMatchObject({ totalUsd: 57, restUsd: 2 });
+  expect(t3Usd(histories)).toBe(57);
 });

@@ -2,9 +2,9 @@ import type { ServerProvider } from "@t3tools/contracts/server";
 import { EVERYONE } from "@t3tools/shared/wrappedEveryone";
 import {
   retiredVendorName,
-  WRAPPED_OPENCODE_GO_MODELS,
   WRAPPED_VENDOR_NAMES,
   wrappedModelName,
+  wrappedOpencodeGoModels,
 } from "@t3tools/shared/wrappedReport";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
@@ -28,10 +28,10 @@ const byId = (
     ),
   );
 
-const MANIFEST_MODELS = byId([
-  ...Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
-  ...WRAPPED_OPENCODE_GO_MODELS,
-]);
+const MANIFEST_MODELS = byId(
+  Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
+);
+const OPENCODE_GO_MODELS = byId(wrappedOpencodeGoModels().map(([slug, name]) => ({ slug, name })));
 
 /**
  * Names a stored model id from the user's own aliases or the manifest. A model only its vendor
@@ -64,6 +64,7 @@ export function makeModelResolver(
     const candidates = modelIdCandidates(aliases.get(id) ?? id);
     const found =
       candidates.map((candidate) => MANIFEST_MODELS.get(candidate)).find(Boolean) ??
+      candidates.map((candidate) => OPENCODE_GO_MODELS.get(candidate)).find(Boolean) ??
       candidates.map((candidate) => listed.get(candidate)).find(Boolean);
     const model = found ? { slug: found.slug, name: wrappedModelName(found.name) } : null;
     resolved.set(id, model);

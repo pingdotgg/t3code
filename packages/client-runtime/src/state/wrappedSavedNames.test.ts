@@ -85,6 +85,16 @@ describe("a saved Wrapped year", () => {
     });
   });
 
+  it("keeps unnamed spend that the new names do not add up to", () => {
+    // The server has no rate any more for another model the $3 paid for.
+    const cheaper = {
+      ...read,
+      spend: { ...read.spend!, items: [{ t: 0, m: 0, d: "opencode", usd: 1 }] },
+    };
+
+    expect(fillWrappedModelNames(saved, cheaper).spend).toEqual(saved.spend);
+  });
+
   it("waits for a read with costs before it counts as named", () => {
     const { spend: _, ...withoutRates } = read;
 
@@ -95,10 +105,14 @@ describe("a saved Wrapped year", () => {
   });
 });
 
-it("names DeepSeek on OpenCode Go for a server from before Wrapped", () => {
+it("names OpenCode Go models for a server from before Wrapped", () => {
   const { models, indexOf } = makeWrappedThreadModels([]);
 
   expect(indexOf("opencode", "opencode-go/deepseek-v4.1-flash-fast")).toBe(0);
+  expect(indexOf("opencode", "opencode-go/kimi-k3")).toBe(1);
   expect(indexOf("opencode", "opencode-go/acme-internal")).toBeUndefined();
-  expect(models).toEqual([{ name: "DeepSeek V4.1 Flash", family: "opencode" }]);
+  expect(models).toEqual([
+    { name: "DeepSeek V4.1 Flash", family: "opencode" },
+    { name: "Kimi K3", family: "opencode" },
+  ]);
 });

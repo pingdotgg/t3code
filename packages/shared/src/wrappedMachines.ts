@@ -9,6 +9,7 @@ import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import * as Schema from "effect/Schema";
 
 import { type ComputerUsage, usageByComputer } from "./usageMerge.ts";
+import { mergeSpendCopies, wrappedModelName } from "./wrappedReport.ts";
 
 export interface WrappedMachine {
   readonly id: string;
@@ -76,20 +77,18 @@ export function wrappedMachines(
   sources: ReadonlyArray<WrappedMachineSource>,
 ): WrappedMachines | undefined {
   // A thread moved between machines is on both. It counts where it cost more, as in the report.
-  const claims = new Map<string, { source: WrappedMachineSource; driver: string; usd: number }>();
-  for (const source of sources) {
-    const { threads, spend } = source.history;
-    // Per provider and not per model: machines on different versions do not name the same models.
-    const own = new Map<string, { driver: string; usd: number }>();
-    for (const { t, d = "", usd } of spend?.items ?? []) {
-      const key = `${threads[t]}\n${d}`;
-      own.set(key, { driver: d, usd: (own.get(key)?.usd ?? 0) + usd });
-    }
-    for (const [key, { driver, usd }] of own) {
-      const claim = claims.get(key);
-      if (!claim || usd > claim.usd) claims.set(key, { source, driver, usd });
-    }
-  }
+  const claims = mergeSpendCopies(
+    sources.map((source) => {
+      const { threads, models, spend } = source.history;
+      return (spend?.items ?? []).map(({ t, m, d = "", usd }) => ({
+        threadId: threads[t] ?? "",
+        name: m === undefined ? undefined : wrappedModelName(models[m]?.name ?? ""),
+        provider: d,
+        usd,
+        of: source,
+      }));
+    }),
+  );
   const computers = usageByComputer(
     sources.flatMap(({ environmentId, label, usage }) =>
       usage === null ? [] : [{ environmentId, label, summary: usage }],
@@ -108,7 +107,7 @@ export function wrappedMachines(
     .map(({ environmentIds, spend }): WrappedMachine => {
       const inT3 = new Map<UsageProviderKind | null, number>();
       const byEnvironment = new Map(environmentIds.map((id) => [id, 0]));
-      for (const { source, driver, usd } of claims.values()) {
+      for (const { of: source, provider: driver, usd } of claims) {
         const known = byEnvironment.get(source.environmentId);
         if (known === undefined) continue;
         byEnvironment.set(source.environmentId, known + usd);

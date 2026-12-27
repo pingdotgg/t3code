@@ -77,7 +77,7 @@ export function fillWrappedModelNames(saved: WrappedHistory, read: WrappedHistor
   });
 
   // Unnamed spend is one sum per thread and provider. It is what the models named since cost,
-  // but only when the new read names everything that provider ran in the thread.
+  // but only when they add up to it: a read can lack turns it has no rate for any more.
   const provider = (history: WrappedHistory, item: SpendItem) =>
     `${history.threads[item.t]}\n${item.d ?? ""}`;
   const readSpend = groupBy(read.spend?.items ?? [], (item) => provider(read, item));
@@ -89,7 +89,9 @@ export function fillWrappedModelNames(saved: WrappedHistory, read: WrappedHistor
     }
     const known = new Set(group.map(({ m }) => nameOf(saved, m)));
     const added = named.filter(({ m }) => !known.has(nameOf(read, m)));
-    if (added.length === 0) return group;
+    const unnamedUsd = group.reduce((sum, { m, usd }) => (m === undefined ? sum + usd : sum), 0);
+    const addedUsd = added.reduce((sum, { usd }) => sum + usd, 0);
+    if (Math.round(addedUsd * 100) !== Math.round(unnamedUsd * 100)) return group;
     return [
       ...group.filter(({ m }) => m !== undefined),
       ...added.map(({ m, usd }) => ({ ...group[0]!, m: take(m)!, usd })),

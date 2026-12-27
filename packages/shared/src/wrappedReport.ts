@@ -43,22 +43,75 @@ export const retiredVendorName = (driver: string | null) =>
   driver === "grok" ? WRAPPED_VENDOR_NAMES[driver] : undefined;
 
 /**
- * DeepSeek on OpenCode Go, by the ids OpenCode publishes. No bundled catalog has them, and
- * OpenCode's own list holds whatever the user configured, so it is not read for names.
+ * The models OpenCode publishes for Go, by the id after `opencode-go/`. OpenCode's own list holds
+ * whatever the user configured, so it is not read for names. A faster, free or contributor
+ * variant goes by its model's name.
  */
-export const WRAPPED_OPENCODE_GO_MODELS: ReadonlyArray<{
-  readonly slug: string;
-  readonly name: string;
-  readonly aliases?: ReadonlyArray<string>;
-}> = [
-  { slug: "opencode-go/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
-  { slug: "opencode-go/deepseek-v4-flash", name: "DeepSeek V4 Flash" },
-  {
-    slug: "opencode-go/deepseek-v4.1-flash",
-    name: "DeepSeek V4.1 Flash",
-    aliases: ["opencode-go/deepseek-v4.1-flash-fast"],
-  },
-];
+export const WRAPPED_OPENCODE_GO_NAMES: Readonly<Record<string, string>> = {
+  "beam-contributor": "Beam Contributor",
+  "beam-free": "Beam Free",
+  "cat-jam-free": "Cat Jam Free",
+  "claude-haiku-5-5": "Haiku 5.5",
+  "crouton-alpha-free": "Crouton Alpha Free",
+  "deepseek-v4-flash": "DeepSeek V4 Flash",
+  "deepseek-v4-pro": "DeepSeek V4 Pro",
+  "deepseek-v4.1-flash": "DeepSeek V4.1 Flash",
+  "deepseek-v4.1-flash-fast": "DeepSeek V4.1 Flash",
+  "gemini-4-argon": "Gemini 4 Argon",
+  "gemini-4-argon-contributor": "Gemini 4 Argon",
+  "glm-5.2": "GLM-5.2",
+  "glm-5.3": "GLM-5.3",
+  "glm-5.3-fast": "GLM-5.3",
+  "glm-5.3-flash": "GLM-5.3-Flash",
+  "glm-5.4": "GLM-5.4",
+  "gpt-5.6-luna": "GPT-5.6 Luna",
+  "gpt-6-luna": "GPT-6 Luna",
+  "grok-4.7": "Grok 4.7",
+  "hungerg-free": "HungerG Free",
+  hy3: "Hy3",
+  hy4: "Hy4",
+  "hy4-flash": "Hy4.1 flash",
+  "hy4-preview": "Hy4 preview",
+  "iceman-contributor-free": "Iceman Contributor Free",
+  "kimi-k3": "Kimi K3",
+  "kimi-k3.1-pro": "Kimi K3.1 Pro",
+  "kimi-k3.1-pro-fast": "Kimi K3.1 Pro",
+  "kimi-k3.2-flash": "Kimi K3.2 Flash",
+  "longcat-2.0": "LongCat-2.0",
+  "longcat-2.5": "LongCat-2.5",
+  "longcat-2.5-free": "LongCat-2.5",
+  "longcat-2.5-preview-free": "LongCat 2.5 Preview Free",
+  "mimo-v2.5": "MiMo V2.5",
+  "mimo-v2.5-pro": "MiMo V2.5 Pro",
+  "mimo-v2.6-flash": "MiMo-V2.6-Flash",
+  "mimo-v2.6-pro": "MiMo-V2.6-Pro",
+  "minimax-m2.7": "MiniMax-M2.7",
+  "minimax-m3": "MiniMax-M3",
+  "minimax-m3.1-flash": "MiniMax M3.1 Flash",
+  "minimax-m3.1-flash-free": "MiniMax M3.1 Flash",
+  "minimax-m4": "MiniMax M4",
+  "muse-ember-1.1": "Muse Ember 1.1",
+  "muse-ember-1.1-free": "Muse Ember 1.1",
+  "muse-spark-1.2-contributor": "Muse Spark 1.2 Contributor",
+  "muse-spark-1.3-contributor": "Muse Spark 1.3 Contributor",
+  "qwen3.7-plus": "Qwen3.7 Plus",
+  "qwen3.8-flash": "Qwen3.8 Flash",
+  "qwen3.8-max": "Qwen3.8 Max",
+  "qwen4-max": "Qwen4 Max",
+  "space-bunny": "Space Bunny",
+  "step-5": "Step 5",
+  "step-5-preview": "Step 5 Preview",
+  "step-5-preview-free": "Step 5 Preview",
+  "subq-savant-1.4": "SubQ Savant 1.4",
+  "subq-savant-1.4-free": "SubQ Savant 1.4",
+  "subq-savant-1.5": "SubQ Savant 1.5",
+};
+
+/** Every id of an OpenCode Go model with its name. */
+export const wrappedOpencodeGoModels = () =>
+  Object.entries(WRAPPED_OPENCODE_GO_NAMES).map(
+    ([id, name]) => [`opencode-go/${id}`, name] as const,
+  );
 
 export function wrappedFamilyOf(driver: string | null, model: string): WrappedFamily {
   if (/claude/i.test(model)) return "claude";
@@ -662,11 +715,58 @@ function hoursOfDay(prompts: ReadonlyArray<Prompt>): WrappedReport["hours"] {
   };
 }
 
+export interface SpendCopy<T> {
+  readonly threadId: string;
+  /** Undefined for models the machine could not name. */
+  readonly name: string | undefined;
+  readonly provider: string;
+  readonly usd: number;
+  readonly of: T;
+}
+
 const cents = (usd: number) => Math.round(usd * 100);
-const spendTotal = (items: ReadonlyArray<SpendItem>) =>
-  cents(items.reduce((total, { usd }) => total + usd, 0));
-const unnamedTotal = (items: ReadonlyArray<SpendItem>) =>
-  spendTotal(items.filter(({ model }) => model === undefined));
+
+/**
+ * What threads cost, from every machine's copy. A thread moved between machines is on both, and
+ * each model counts where it cost more. Machines on different versions do not name the same
+ * models, so one machine's unnamed sum only counts beyond what the others name and it does not.
+ */
+export function mergeSpendCopies<T>(
+  machines: ReadonlyArray<ReadonlyArray<SpendCopy<T>>>,
+): ReadonlyArray<SpendCopy<T>> {
+  const named = new Map<string, Map<string, SpendCopy<T>>>();
+  const unnamed: Array<{ key: string; copy: SpendCopy<T>; own: ReadonlySet<string> }> = [];
+  for (const copies of machines) {
+    const groups = Map.groupBy(copies, ({ threadId, provider }) => `${threadId}\n${provider}`);
+    for (const [key, group] of groups) {
+      const known = named.get(key) ?? new Map<string, SpendCopy<T>>();
+      named.set(key, known);
+      const own = new Set<string>();
+      let rest: SpendCopy<T> | undefined;
+      for (const copy of group) {
+        if (copy.name === undefined) {
+          rest = rest ? { ...rest, usd: rest.usd + copy.usd } : copy;
+          continue;
+        }
+        own.add(copy.name);
+        const other = known.get(copy.name);
+        if (!other || copy.usd > other.usd) known.set(copy.name, copy);
+      }
+      if (rest) unnamed.push({ key, copy: rest, own });
+    }
+  }
+  const rest = new Map<string, SpendCopy<T>>();
+  for (const { key, copy, own } of unnamed) {
+    let elsewhere = 0;
+    for (const [name, { usd }] of named.get(key) ?? []) if (!own.has(name)) elsewhere += usd;
+    const usd = cents(copy.usd - elsewhere) / 100;
+    if (usd > (rest.get(key)?.usd ?? 0)) rest.set(key, { ...copy, usd });
+  }
+  return [
+    ...Array.from(named.values()).flatMap((group) => Array.from(group.values())),
+    ...rest.values(),
+  ];
+}
 
 /** Every machine's events in one list. A thread moved between machines can be on both. */
 function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
@@ -674,9 +774,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
   const settled = new Map<string, number>();
   const turns: Turn[] = [];
   const tasks: Task[] = [];
-  // A thread moved between machines counts where it cost more, per provider and not per model:
-  // machines on different versions do not name the same models.
-  const spendByProvider = new Map<string, ReadonlyArray<SpendItem>>();
+  const spendCopies: Array<ReadonlyArray<SpendCopy<SpendItem>>> = [];
   const spendByThreadDay = new Map<string, { readonly dayMs: number; readonly usd: number }>();
   let spendSince = Infinity;
   const dedupe = histories.length > 1;
@@ -725,20 +823,18 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
       if (history.spend.since > 0 && history.spend.since < spendSince) {
         spendSince = history.spend.since;
       }
-      const own = Map.groupBy(history.spend.items, (item) => `${thread(item.t)}\n${item.d ?? ""}`);
-      for (const [key, group] of own) {
-        const items = group.map((item) => ({
-          threadId: thread(item.t),
-          model: model(item.m),
-          usd: item.usd,
-        }));
-        const known = spendByProvider.get(key);
-        const [usd, knownUsd] = [spendTotal(items), known ? spendTotal(known) : -1];
-        // Of two copies that cost the same, the one with more of it named says more.
-        if (usd > knownUsd || (usd === knownUsd && unnamedTotal(items) < unnamedTotal(known!))) {
-          spendByProvider.set(key, items);
-        }
-      }
+      spendCopies.push(
+        history.spend.items.map((item) => {
+          const [threadId, named] = [thread(item.t), model(item.m)];
+          return {
+            threadId,
+            name: named?.name,
+            provider: item.d ?? "",
+            usd: item.usd,
+            of: { threadId, model: named, usd: item.usd },
+          };
+        }),
+      );
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
         const key = `${thread(t)}\n${dayMs}`;
         const existing = spendByThreadDay.get(key);
@@ -756,7 +852,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
     settled: Array.from(settled, ([threadId, settledAt]) => ({ threadId, settledAt })),
     turns,
     tasks,
-    spend: Array.from(spendByProvider.values()).flat(),
+    spend: mergeSpendCopies(spendCopies).map(({ of, usd }) => ({ ...of, usd })),
     spendByDay: Array.from(spendByThreadDay.values()),
     spendSince: Number.isFinite(spendSince) ? spendSince : null,
   };
