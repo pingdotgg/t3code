@@ -215,7 +215,9 @@ function stopAndQuit(runEffect: RunEffect, quit: QuitState): void {
       const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
       if (!wasQuitting) yield* Ref.set(state.quitClosedWindows, true);
       yield* logLifecycleInfo("before-quit received");
+      // The icon can do nothing anymore, and stopping the backends takes seconds.
       yield* tray.setWorkingAgents(null);
+      yield* tray.configure(false);
       yield* requestDesktopShutdownAndWait(
         electronWindow.destroyAll.pipe(
           Effect.catchCause((cause) =>
@@ -351,9 +353,10 @@ const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
         quit.phase = "asking";
         return true;
       };
-      const answer = DesktopState.agentsMayWork(work)
-        ? yield* quitUi.ask(work.unknown ? 0 : work.working, onOpen)
-        : "stop";
+      const answer =
+        !(yield* Ref.get(state.quitting)) && DesktopState.agentsMayWork(work)
+          ? yield* quitUi.ask(work.unknown ? 0 : work.working, onOpen)
+          : "stop";
       // Another quit request, a signal or an update took over meanwhile.
       if (quit.phase !== "counting" && quit.phase !== "asking") return;
       if (answer === "stop") {

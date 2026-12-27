@@ -221,14 +221,17 @@ export const make = Effect.gen(function* () {
               )}`,
             );
       const body = m(msg("T3 Code has quit."));
-      if (platform === "darwin") {
-        return yield* Effect.promise(() => postMacNotification(title, body)).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("could not post the finished notification", cause),
-          ),
-        );
-      }
-      if (Electron.Notification.isSupported()) new Electron.Notification({ title, body }).show();
+      // The app quits next, whether or not this shows.
+      yield* Effect.promise(async () => {
+        if (platform === "darwin") await postMacNotification(title, body);
+        else if (Electron.Notification.isSupported()) {
+          new Electron.Notification({ title, body }).show();
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not post the finished notification", cause),
+        ),
+      );
     }),
   });
 });

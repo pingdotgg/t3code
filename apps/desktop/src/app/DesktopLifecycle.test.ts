@@ -116,6 +116,7 @@ function layerQuitServices(
   quitUi: Partial<DesktopQuitUi.DesktopQuitUi["Service"]> = {},
   tray: Partial<DesktopTray.DesktopTray["Service"]> = {
     setWorkingAgents: () => Effect.succeed(false),
+    configure: () => Effect.void,
   },
 ) {
   return Layer.mergeAll(
@@ -397,6 +398,7 @@ describe("DesktopLifecycle", () => {
             },
             {
               setWorkingAgents: (agents) => record(`tray ${agents}`).pipe(Effect.as(true)),
+              configure: () => Effect.void,
             },
           ),
         ),
