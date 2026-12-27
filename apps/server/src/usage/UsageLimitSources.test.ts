@@ -476,6 +476,100 @@ it.each([
   ).toBe(expected);
 });
 
+const spend = (usedPercent: number): ServerProviderUsageWindow => ({
+  id: "monthly_spend",
+  kind: "monthly",
+  label: "Monthly spend",
+  usedPercent,
+});
+
+it.each([
+  {
+    name: "spent when every account serving the model is spent",
+    accounts: [{ windows: [spent("primary", 1)] }, { windows: [spent("secondary", 3)] }],
+    expected: true,
+  },
+  {
+    name: "usable while an account has room",
+    accounts: [{ windows: [spent("primary", 1)] }, { windows: [] }],
+    expected: false,
+  },
+  {
+    name: "usable while credits pay past a full allowance",
+    accounts: [{ windows: [{ ...spent("primary", 1), overageAllowed: true }] }],
+    expected: false,
+  },
+  {
+    name: "usable while enabled extra usage has spend left",
+    driver: "claudeAgent",
+    accounts: [{ windows: [spent("five_hour", 4), spend(10)] }],
+    expected: false,
+  },
+  {
+    name: "spent when extra usage is used up too",
+    driver: "claudeAgent",
+    accounts: [{ windows: [spent("five_hour", 4), spend(100)] }],
+    expected: true,
+  },
+  {
+    name: "usable once the reading is too old to trust",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    afterMinutes: 21,
+    expected: false,
+  },
+  {
+    name: "usable when the hub has accounts that cannot be read",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    unreadProviders: ["gemini"],
+    expected: false,
+  },
+  {
+    name: "left to the provider when it reports its own usage",
+    accounts: [{ windows: [spent("primary", 1)] }],
+    nativeUsage: true,
+    expected: false,
+  },
+])(
+  "hub pool preflight: $name",
+  ({ accounts, driver = "codex", afterMinutes = 0, unreadProviders, nativeUsage, expected }) => {
+    const origin = "http://hub.test";
+    const provider: ServerProvider = {
+      instanceId: ProviderInstanceId.make("hub_work"),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated", endpoint: origin },
+      version: null,
+      checkedAt: at(0),
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt: at(0),
+        windows: [],
+        ...(nativeUsage ? {} : { unavailable: { reason: "unsupported" as const } }),
+      },
+    };
+    const sources = [
+      {
+        ...hub(accounts.map((account) => ({ ...account, driver, models: ["chat-model"] }))),
+        origin,
+        ...(unreadProviders ? { unreadProviders } : {}),
+      },
+    ];
+    expect(
+      // A hub lists the base model of a thinking suffix.
+      UsageLimitSources.hubPoolExhausted(
+        provider,
+        sources,
+        "chat-model(high)",
+        NOW + afterMinutes * 60_000,
+      ),
+    ).toBe(expected);
+  },
+);
+
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);

@@ -191,6 +191,27 @@ describe("CLIProxyAPI built-in management API", () => {
       }),
   );
 
+  it.effect("keeps a full Codex window usable only while its credits can be spent", () =>
+    Effect.gen(function* () {
+      const api = yield* fixture({
+        upstream: (request) => ({
+          status: 200,
+          body: request.url?.endsWith("/rate-limit-reset-credits")
+            ? { credits: [credit("reset")] }
+            : {
+                rate_limit: { primary_window: { used_percent: 100 } },
+                credits: { has_credits: true, unlimited: false, balance: "2.00" },
+                spend_control: { reached: request.auth_index === "b" },
+              },
+        }),
+      }).api;
+      const result = yield* api.readAccounts(config);
+      expect(
+        result.accounts.map((a) => a.usageLimits.windows.map((window) => window.overageAllowed)),
+      ).toEqual([[true], [undefined]]);
+    }),
+  );
+
   it.effect("names the models the hub routes to each account, when the hub lists them", () =>
     Effect.gen(function* () {
       const test = fixture({
