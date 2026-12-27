@@ -255,6 +255,9 @@ describe("tailscale", () => {
         "box.tailnet.ts.net:10000": { Handlers: { "/": { Proxy: "http://127.0.0.1:4001" } } },
         "box.tailnet.ts.net:10001": { Handlers: { "/": { Proxy: "http://10.0.0.5:4002" } } },
         "box.tailnet.ts.net:10002": { Handlers: { "/": { Text: "hi" } } },
+        "box.tailnet.ts.net:10003": { Handlers: { "/": { Proxy: "http://nas.example:3773" } } },
+        "box.tailnet.ts.net:10004": { Handlers: { "/": { Proxy: "http://LOCALHOST:3773" } } },
+        "box.tailnet.ts.net:10005": { Handlers: { "/": { Proxy: "http://[::1]:3773" } } },
       },
       Services: {
         "svc:t3": {
@@ -272,6 +275,22 @@ describe("tailscale", () => {
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10001, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 10002, target), [{ ours: false }]);
     assert.deepEqual(parseTailscaleServeRootHolders(status, 8443, target), [{ ours: false }]);
+    // regression: #66883 - a name on this server's port may be another machine or another app.
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10003, target), [
+      { ours: false, ambiguous: "http://nas.example:3773" },
+    ]);
+    assert.deepEqual(parseTailscaleServeRootHolders(status, 10004, target), [
+      { ours: false, ambiguous: "http://LOCALHOST:3773" },
+    ]);
+    // The name or address the server is bound to, however it is spelled, is the route it sets.
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10004, { host: "localhost", port: 3773 }),
+      [{ ours: true }],
+    );
+    assert.deepEqual(
+      parseTailscaleServeRootHolders(status, 10005, { host: "0:0:0:0:0:0:0:1", port: 3773 }),
+      [{ ours: true }],
+    );
     assert.deepEqual(parseTailscaleServeRootHolders("null", 443, target), []);
     assert.isUndefined(parseTailscaleServeRootHolders("not json", 443, target));
   });
@@ -401,6 +420,45 @@ describe("tailscale", () => {
 
         yield* Scope.close(scope, Exit.void);
         assert.isNull(currentRoot);
+      }),
+  );
+
+  // regression: #66883 - a name on this server's port may be another machine, so its route stays
+  // as it is; the tailnet URL answering as this server, not a guess here, says whose it is.
+  it.effect.each(["http://nas.example:3773", "http://localhost:3773"])(
+    "manageTailscaleServe leaves a root route to %s as it is",
+    (root) =>
+      Effect.gen(function* () {
+        const changes: Array<ReadonlyArray<string>> = [];
+        const layer = Layer.mergeAll(
+          layerMockSpawner((_command, args) => {
+            if (args[0] === "status") return { stdout: tailscaleStatusJson };
+            if (args[1] === "status") {
+              return {
+                stdout: JSON.stringify({
+                  TCP: { "8443": { HTTPS: true } },
+                  Web: { "desktop.tail.ts.net:8443": { Handlers: { "/": { Proxy: root } } } },
+                }),
+              };
+            }
+            changes.push(args);
+            return { stdout: "" };
+          }),
+          Layer.mock(NetService.NetService, {
+            hasListenerOnHost: () => Effect.die("an ambiguous root is not probed"),
+          }),
+        );
+
+        const scope = yield* Scope.make("sequential");
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provide(layer),
+        );
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* Scope.close(scope, Exit.void);
+
+        assert.isTrue(published);
+        assert.deepEqual(changes, []);
       }),
   );
 

@@ -570,12 +570,8 @@ const decodeTailscaleServeStatusJson = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.NullOr(TailscaleServeStatusJson)),
 );
 
-/**
- * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
- * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
- * `localhost` may resolve to whatever the server binds.
- */
-const reaches = (hostname: string, bindHost: string): "exact" | "either" | undefined => {
+/** The IP address `hostname` spells, by value, or undefined for a name the resolver gets. */
+const literalAddress = (hostname: string) => {
   let address = normalizeHostname(hostname);
   // Compare IPv6 by value: 0:0:0:0:0:ffff:7f00:1 is ::ffff:7f00:1.
   if (address.includes(":") && URL.canParse(`http://[${address}]`)) {
@@ -591,13 +587,23 @@ const reaches = (hostname: string, bindHost: string): "exact" | "either" | undef
     address = address.slice("::ffff:".length);
   }
   // Strict, as Go's ParseIP is; anything else, such as `127.1` or `box.1`, goes to the resolver.
-  const literal =
-    address.includes(":") ||
-    /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/u.test(address);
-  if (!literal) return "either";
-  if (address === "::")
-    return bindHost === "127.0.0.1" || bindHost === "::1" ? "either" : undefined;
-  return (address === "0.0.0.0" ? "127.0.0.1" : address) === bindHost ? "exact" : undefined;
+  return address.includes(":") ||
+    /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/u.test(address)
+    ? address
+    : undefined;
+};
+
+/**
+ * Whether a proxy to `hostname` dials `bindHost`. `0.0.0.0` reaches 127.0.0.1. `[::]` may reach
+ * either loopback, since Go dials `::` and then 0.0.0.0 (golang/go#18806), and a name such as
+ * `localhost` may resolve to whatever the server binds.
+ */
+const reaches = (hostname: string, bindHost: string): "exact" | "either" | undefined => {
+  const address = literalAddress(hostname);
+  if (address === undefined) return "either";
+  const bound = literalAddress(bindHost);
+  if (address === "::") return bound === "127.0.0.1" || bound === "::1" ? "either" : undefined;
+  return (address === "0.0.0.0" ? "127.0.0.1" : address) === bound ? "exact" : undefined;
 };
 
 /** The URL Tailscale's proxy dials for a handler's `Proxy`, expanded as its `expandProxyArg` does. */
@@ -695,10 +701,17 @@ export const readTailscaleServeRoutesTo = (target: {
     }),
   );
 
-/** A handler at the root of a Serve port: this server's, or another with the loopback port it dials. */
+/**
+ * A handler at the root of a Serve port: this server's, or another with the loopback port it dials
+ * or the `ambiguous` URL, such as one by name, that may dial this server or another app on its port.
+ */
 export type TailscaleServeRootHolder =
   | { readonly ours: true }
-  | { readonly ours: false; readonly loopback?: { readonly host: string; readonly port: number } };
+  | {
+      readonly ours: false;
+      readonly loopback?: { readonly host: string; readonly port: number };
+      readonly ambiguous?: string;
+    };
 
 /**
  * What answers at the root of `servePort` outside any Tailscale Service, where
@@ -721,7 +734,14 @@ export const parseTailscaleServeRootHolders = (
         return [];
       if (root.Proxy === undefined) return [{ ours: false }];
       const url = expandProxy(root.Proxy);
-      if (reachesTarget(url, target) !== undefined) return [{ ours: true }];
+      const found = reachesTarget(url, target);
+      if (found !== undefined) {
+        // Publishing over the name this server is bound to sets the same route again.
+        return found.reach === "exact" ||
+          normalizeHostname(found.hostname) === normalizeHostname(target.host)
+          ? [{ ours: true }]
+          : [{ ours: false, ambiguous: url }];
+      }
       const dialed = dialedHostPort(url);
       return [
         dialed !== undefined && isLocalLoopbackHost(dialed.host)
@@ -751,14 +771,28 @@ const readTailscaleServeRootHolders = (
 
 /**
  * Who holds the root of `servePort`: nobody, the server at `target`, only dead loopback ports (an
- * unclean exit leaves one), or another live server or app, whose route must be left alone.
+ * unclean exit leaves one), another live server or app, whose route must be left alone, or a
+ * target that is `unknown` because it may dial either. Only an answer as this server tells those
+ * apart: `answersAsTarget` asks the URL such a route dials, and without it the root stays unknown.
  */
 export const readTailscaleServeRootHolder = Effect.fn("tailscale.readTailscaleServeRootHolder")(
-  function* (servePort: number, target: { readonly host: string; readonly port: number }) {
+  function* <R = never>(
+    servePort: number,
+    target: { readonly host: string; readonly port: number },
+    answersAsTarget?: (url: string) => Effect.Effect<boolean, never, R>,
+  ) {
     const net = yield* NetService.NetService;
     const holders = yield* readTailscaleServeRootHolders(servePort, target);
     if (holders.length === 0) return "none" as const;
     if (holders.some((holder) => holder.ours)) return "ours" as const;
+    const ambiguous = holders.flatMap((holder) =>
+      holder.ours || holder.ambiguous === undefined ? [] : [holder.ambiguous],
+    );
+    if (ambiguous.length > 0) {
+      if (answersAsTarget === undefined) return "unknown" as const;
+      const answers = yield* Effect.forEach(ambiguous, answersAsTarget);
+      return answers.includes(false) ? ("other" as const) : ("ours" as const);
+    }
     const live = yield* Effect.forEach(holders, (holder) =>
       holder.ours || holder.loopback === undefined
         ? Effect.succeed(true)
@@ -796,7 +830,7 @@ const TAILSCALE_SERVE_REPAIR_INTERVAL = Duration.seconds(30);
  * Publishes `localHost:localPort` on Tailscale Serve's HTTPS `servePort` for the lifetime of the
  * scope, leaving another live server's route alone, claiming the port once it is empty or left on
  * a dead port, and turning off only the root route we still own on release. Returns whether
- * startup published the route.
+ * startup left a route that can reach this server; one by name is kept as it is and may not.
  */
 export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(function* (input: {
   readonly localPort: number;
@@ -823,7 +857,7 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
   const readHolder = readTailscaleServeRootHolder(route.servePort, target).pipe(
     Effect.tap((holder) =>
       Effect.sync(() => {
-        if (holder !== "other") mayOwnRoute = true;
+        if (holder !== "other" && holder !== "unknown") mayOwnRoute = true;
       }),
     ),
   );
@@ -838,6 +872,13 @@ export const manageTailscaleServe = Effect.fn("tailscale.manageTailscaleServe")(
           { localPort: route.localPort, servePort: route.servePort },
         );
         return { route, published: false };
+      }
+      if (holder === "unknown") {
+        yield* Effect.logInfo(
+          "Tailscale Serve left as it is; its root route may go to another server or app",
+          { localPort: route.localPort, servePort: route.servePort },
+        );
+        return { route, published: true };
       }
       return yield* ensureTailscaleServe({
         localPort: route.localPort,
