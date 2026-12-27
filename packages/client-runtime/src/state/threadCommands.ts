@@ -8,7 +8,10 @@ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -30,6 +33,7 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
   closeGuestShare,
@@ -152,6 +156,41 @@ export function createThreadEnvironmentAtoms<R, E>(
       threadOf,
     );
   }
+  const startTurn = Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+    if (input.bootstrap) return yield* startThreadTurn(input);
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    const ref = { environmentId: supervisor.target.environmentId, threadId: input.threadId };
+    // A queued run already proves the host accepted this message. Waiting for it to finish
+    // would block the next send behind a delayed dispatch reply, possibly for a whole turn.
+    const accepted = threads.changes(ref, { onlyIfOpen: true }).pipe(
+      Stream.filter(
+        (state) =>
+          state.status === "live" &&
+          Option.exists(state.data, (thread) =>
+            thread.runs.some((run) => run.userMessageId === input.message.messageId),
+          ),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    // Let session setup and attachment uploads finish before observing acceptance.
+    const sent = yield* Deferred.make<void>();
+    const dispatch = startThreadTurn({
+      ...input,
+      onSent: () => {
+        input.onSent?.();
+        Deferred.doneUnsafe(sent, Effect.void);
+      },
+    });
+    return yield* Effect.raceFirst(dispatch, Deferred.await(sent).pipe(Effect.andThen(accepted)));
+  });
+
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -297,7 +336,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
     confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
-    startTurn: threadCommand("start-turn", startThreadTurn),
+    startTurn: threadCommand("start-turn", startTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
     respondToUserInput: threadCommand("respond-to-user-input", respondToThreadUserInput),

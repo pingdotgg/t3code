@@ -49,6 +49,8 @@ import {
   getShellArrayReplacementIndex,
   type ShellStreamEvent,
 } from "./shellReducer.ts";
+import { v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
 import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
@@ -103,6 +105,7 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
 let randomCalls = 0;
 
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
+  readonly threadChanges?: Stream.Stream<EnvironmentThreadState>;
   readonly loadEarlier?: () => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly connected?: boolean;
@@ -213,7 +216,7 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
           Layer.succeed(
             EnvironmentThreads.EnvironmentThreads,
             EnvironmentThreads.EnvironmentThreads.of({
-              changes: () => Stream.die("unused"),
+              changes: () => options?.threadChanges ?? Stream.empty,
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               saveLatestPage: () => Effect.void,
               forget: () => Effect.void,
@@ -250,6 +253,62 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     connectionFollowed,
   };
 });
+
+it.effect("a queued run frees the next send before its dispatch reply arrives", () =>
+  Effect.gen(function* () {
+    const updates = yield* Queue.unbounded<EnvironmentThreadState>();
+    const h = yield* makeHarness({ threadChanges: Stream.fromQueue(updates) });
+    const threadId = v2Projection.thread.id;
+    const send = (messageId: MessageId) =>
+      h.commands.startTurn.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: {
+          threadId,
+          message: { messageId, role: "user", text: "Check the tests", attachments: [] },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "queue",
+        },
+      });
+    const messageId = MessageId.make("first");
+    const first = yield* Effect.forkChild(send(messageId));
+    const pending = yield* Queue.take(h.requests);
+    const second = yield* Effect.forkChild(send(MessageId.make("second")));
+    const queued = {
+      id: RunId.make("queued"),
+      threadId,
+      ordinal: 2,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      modelSelection: v2Projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: messageId,
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "queued" as const,
+      requestedAt: NOW,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const update = (sequence: number, status: "live" | "cached", userMessageId: MessageId) =>
+      Queue.offer(updates, {
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        sequence,
+        status,
+        data: Option.some({ ...v2Projection, runs: [{ ...queued, userMessageId }] }),
+      });
+    yield* update(1, "cached", messageId);
+    yield* update(2, "live", MessageId.make("unrelated"));
+    yield* update(3, "live", messageId);
+    expect(yield* Fiber.join(first)).toEqual({ sequence: 3 });
+    const next = yield* Queue.take(h.requests);
+    expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
+    yield* Deferred.succeed(pending.reply, { sequence: 3 });
+    yield* Deferred.succeed(next.reply, { sequence: 4 });
+    expect(yield* Fiber.join(second)).toEqual({ sequence: 4 });
+  }),
+);
 
 describe("history loading", () => {
   it.effect("sends a message on the thread while earlier history is loading", () =>
