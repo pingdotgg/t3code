@@ -2682,6 +2682,7 @@ export default function ChatView(props: ChatViewProps) {
             refocusOnRelease = true;
             return;
           }
+          if (doc.fullscreenElement) return;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
           // Tab in from the browser toolbar focuses a new control; switching windows back
           // restores the old one, which still yields to the composer.

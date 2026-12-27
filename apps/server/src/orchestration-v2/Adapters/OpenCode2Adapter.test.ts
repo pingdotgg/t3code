@@ -1615,6 +1615,129 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #66825
+  it.effect.each([
+    {
+      work: "subagent",
+      called: [],
+      launch: [
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+        returnedRunning(),
+        execStart(CHILD),
+      ],
+      stop: interruptSeq(CHILD),
+      after: [execInt(CHILD), ...stoppedWake],
+    },
+    {
+      work: "subagent, called before Stop,",
+      called: subagentStart(SESSION, "call-background", CHILD, "Sleep").slice(0, 2),
+      launch: [
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep").slice(2),
+        returnedRunning(),
+        execStart(CHILD),
+      ],
+      stop: interruptSeq(CHILD),
+      after: [execInt(CHILD), ...stoppedWake],
+    },
+    {
+      work: "subagent that already reported",
+      called: [],
+      launch: [
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+        returnedRunning(),
+        execStart(CHILD),
+        execOk(CHILD),
+        subagentReport("msg_report", "CHILD_OK"),
+      ],
+      stop: [],
+      after: [execStart(), ...interruptSeq(), execInt()],
+    },
+    {
+      work: "pair of shells",
+      called: [],
+      launch: ["sh_one", "sh_two"].flatMap((id) => [
+        ...toolOk(
+          `call-${id}`,
+          "shell",
+          { command: "sleep 600", background: true },
+          [{ type: "text", text: "Launched" }],
+          { shellID: id },
+        ),
+        ...shellOut("", 0),
+      ]),
+      // Both removals go out before either is answered.
+      stop: [
+        out("shell.output", "<any>"),
+        out("shell.output", "<any>"),
+        reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+        reply("shell.output", dirResp({ output: "", cursor: 0, size: 0, truncated: false })),
+        out("shell.remove", { id: "sh_one", "location[directory]": WORK }),
+        out("shell.remove", { id: "sh_two", "location[directory]": WORK }),
+        reply("shell.remove", null),
+        reply("shell.remove", null),
+      ],
+      after: [],
+    },
+  ])(
+    "stops a background $work launched while Stop is in flight",
+    ({ called, launch, stop, after }) =>
+      Effect.gen(function* () {
+        const offered: Array<string | null> = [];
+        const gate = makeProviderReplayGate(["settled"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...called,
+            out("session.interrupt", { sessionID: SESSION }),
+            ...launch,
+            reply("session.interrupt", { interrupted: true }),
+            execInt(),
+            ...stop,
+            ...after,
+            ev("session.usage.updated", { sessionID: SESSION }, "settled"),
+            ...promptSeq(),
+            execStart(),
+            execOk(),
+          ],
+          { replayGate: gate },
+        ).pipe(offerLayer((request) => Effect.sync(() => void offered.push(request.detail))));
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.awaitStarted();
+        if (called.length > 0)
+          yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.title === "Sleep");
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "interrupted");
+        assert.isUndefined(terminal.childTurnsContinue);
+        const events = harness.events();
+        const recordedEnd = events.findIndex(
+          (e) =>
+            e.type === "provider_turn.updated" &&
+            e.providerTurn.runAttemptId !== null &&
+            e.providerTurn.status === "interrupted",
+        );
+        assert.isAtLeast(recordedEnd, 0);
+        // Slow cleanup must not extend the recorded turn.
+        assert.isFalse(
+          events
+            .slice(0, recordedEnd)
+            .some(
+              (e) =>
+                (e.type === "subagent.updated" && e.subagent.status === "interrupted") ||
+                (e.type === "turn_item.updated" &&
+                  e.turnItem.type === "command_execution" &&
+                  e.turnItem.status === "interrupted"),
+            ),
+        );
+        assert.isTrue(yield* Effect.promise(() => gate.waitForReached("settled")));
+        assert.isFalse(yield* session.hasPendingBackgroundWork!);
+        gate.release("settled");
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.deepEqual(offered, []);
+      }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
