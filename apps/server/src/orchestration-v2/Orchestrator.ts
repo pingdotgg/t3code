@@ -9024,7 +9024,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.usageLimitContinuationOfRunId,
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
-      options?.answeredRunId,
       ...(command.dispatchMode.type === "steer_active" ||
       command.dispatchMode.type === "restart_active"
         ? [command.dispatchMode.targetRunId]
@@ -9609,10 +9608,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options?.answeredRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === options.answeredRunId);
+    // A restart continuation that already runs owes the result itself, so the answer joins it. One
+    // that is only pending never starts: the answer's run supersedes it.
     const answersCutRun =
       answeredRun !== undefined &&
       wasCutOwingOutput(answeredRun) &&
-      !(yield* stopReachedRun(command, command.threadId, answeredRun.id));
+      !(yield* stopReachedRun(command, command.threadId, answeredRun.id)) &&
+      !(yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [answeredRun.id],
+          includeRestartContinuations: true,
+        })
+        .pipe(mapDispatchError(command))).runs.some(
+        (run) => run.restartContinuationOfRunId === answeredRun.id,
+      );
     const continuedRunId =
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId ??

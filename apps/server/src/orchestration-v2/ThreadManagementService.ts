@@ -1468,7 +1468,8 @@ const make = Effect.gen(function* () {
     // so a cut run is not the answer while its continuation is pending.
     // Runs per matching event and is already covered by the waitForThread span.
     let targetRunId = selectedRun.id;
-    const answerRunIds = new Set<RunId>();
+    // Set once the wait depends on the answer to a cut run's question.
+    let followsAnswers = false;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
@@ -1492,7 +1493,7 @@ const make = Effect.gen(function* () {
       if (runIds.length === 0) return undefined;
       const runs = yield* readRunsWith(runIds);
       const answers = runs.filter(
-        (run) => runIds.includes(run.id) && run.outputSchema !== undefined,
+        (run) => messageIds.includes(run.userMessageId) && run.outputSchema !== undefined,
       );
       const answer = answers.find((run) => run.output !== undefined) ?? answers.at(-1);
       return answer === undefined ? undefined : { runs, answer };
@@ -1541,6 +1542,7 @@ const make = Effect.gen(function* () {
         if (!wasCutOwingOutput(latest)) break;
         // The answer to its open question starts the run that gives the result. Checked before
         // looking for that run, so an answer committed in between is still found.
+        followsAnswers = true;
         questionPending = yield* orchestrator
           .recoveredQuestionPending(input.threadId, latest)
           .pipe(Effect.mapError(loadError));
@@ -1550,7 +1552,6 @@ const make = Effect.gen(function* () {
         chain = answered.runs;
         latest = answered.answer;
         followed.add(latest.id);
-        answerRunIds.add(latest.id);
       }
       if (questionPending) watchRunInterrupt(latest);
       const terminal = isTerminalRunStatus(latest.status);
@@ -1894,9 +1895,7 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
-            ...(input.questionCursor === undefined &&
-            !untilDelegatedWorkSettled &&
-            selectedRun.outputSchema === undefined
+            ...(input.questionCursor === undefined && !untilDelegatedWorkSettled && !followsAnswers
               ? []
               : (["runtime-request.updated"] as const)),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
@@ -1921,7 +1920,7 @@ const make = Effect.gen(function* () {
             untilDelegatedWorkSettled ||
             stored.event.type !== "run.updated" ||
             stored.event.payload.id === targetRunId ||
-            answerRunIds.has(stored.event.payload.id) ||
+            (followsAnswers && stored.event.payload.userMessageId.startsWith("async-answer:")) ||
             (input.runId !== undefined &&
               stored.event.payload.userMessageId === selectedRun.userMessageId) ||
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||

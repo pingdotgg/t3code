@@ -977,6 +977,58 @@ it.effect("waitForThread returns the result of the turn that answered a cut run'
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread leaves a cut run when its answer was steered into another run", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:steered-answer"), now);
+    const outputSchema = { type: "object" };
+    const cut = makeRun(thread.id, RunId.make("cut"), now, {
+      status: "cancelled",
+      completedAt: now,
+      outputSchema,
+    });
+    const other = makeRun(thread.id, RunId.make("other"), now, {
+      ordinal: 2,
+      completedAt: now,
+      outputSchema,
+      output: { value: { count: 3 }, submittedAt: DateTime.formatIso(now) },
+    });
+    const requestId = RuntimeRequestId.make("request:color");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("thread", thread),
+        runEvent("cut", "run.created", cut),
+        runEvent("other", "run.created", other),
+        turnItemUpdatedEvent(
+          "question",
+          makeTurnItem(thread.id, TurnItemId.make("question"), now, {
+            type: "user_input_request",
+            runId: cut.id,
+            requestId,
+            questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
+          }),
+        ),
+        messageUpdatedEvent(
+          "answer",
+          makeMessage(thread.id, MessageId.make(`async-answer:${requestId}`), now, {
+            role: "user",
+            runId: other.id,
+          }),
+        ),
+      ],
+    });
+    const waited = yield* threads.waitForThread({
+      threadId: thread.id,
+      projectId: thread.projectId,
+      runId: cut.id,
+      timeoutMs: 15_000,
+    });
+    expect(waited).toMatchObject({ timedOut: false, run: { id: cut.id, status: "cancelled" } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 // The first run awaits a command that a later message's run leaves open.
 const awaitedCommandBeforeLaterRun = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
