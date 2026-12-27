@@ -412,7 +412,7 @@ export function SubagentNotificationLink(props: {
   const m = useMessages();
   // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
       thread?.projection.subagents.find((agent) =>
         props.taskIds === undefined
@@ -526,7 +526,7 @@ function SubagentTimelineLink(props: {
   };
 }) {
   const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
+    environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
   );
   const remote = props.remote ?? agent?.remoteChild;

@@ -1777,9 +1777,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           }),
       );
       client.stdin.write("\n");
-      assert.equal(yield* Queue.take(pongs), "plain");
-      const compressed = yield* Queue.take(pongs).pipe(Effect.timeoutOption("2 seconds"));
-      assert.equal(Option.getOrUndefined(compressed), "permessage-deflate");
+      const blocked = yield* takePongs.pipe(Effect.timeoutOption("2 seconds"));
+      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain"]);
     }).pipe(Effect.scoped),
 );
 

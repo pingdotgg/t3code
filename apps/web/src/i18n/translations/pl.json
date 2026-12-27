@@ -14081,5 +14081,36 @@
   "a9d328cedab978fc": "Jasna",
   "29d6df5bced2c82b": ["Karta do udostępnienia T3 Code Wrapped ", ["year"]],
   "d24ed5637f46e40e": "Nie udało się wylogować",
-  "b40217dc5989ea0e": "Zarządzaj kontem"
+  "b40217dc5989ea0e": "Zarządzaj kontem",
+  "f8f6f073d678ce29": "Pominięto checkpoint: ponad 256 MB nowych danych w folderze projektu. Jego zmian z tej tury nie można wyświetlić jako diff, a cofnięcie może go nie przywrócić. Aby znów zapisywać checkpointy, dodaj duże foldery kompilacji lub pamięci podręcznej do .gitignore.",
+  "89070b90c828c15d": [["changeRequest"], " #", ["number"], " – już scalono"],
+  "2241e48a05295b69": [["changeRequest"], " #", ["number"], " – już zamknięto"],
+  "c0d96bfefa386713": [
+    [
+      "watching",
+      "plural",
+      {
+        "one": ["Obserwowano ", ["watching"], " pull request, nie obserwowano ", ["unwatched"]],
+        "few": ["Obserwowano ", ["watching"], " pull requesty, nie obserwowano ", ["unwatched"]],
+        "many": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]],
+        "other": ["Obserwowano ", ["watching"], " pull requestów, nie obserwowano ", ["unwatched"]]
+      }
+    ]
+  ],
+  "47941cb21442b684": [["count", "plural", { "one": ["Nie obserwowano ", ["count"], " pull requesta"], "few": ["Nie obserwowano ", ["count"], " pull requestów"], "many": ["Nie obserwowano ", ["count"], " pull requestów"], "other": ["Nie obserwowano ", ["count"], " pull requestów"] }]],
+  "850ba6fd38377f70": "Nie udało się przestać udostępniać",
+  "5c77c39ac18de9b7": [["count", "plural", { "few": ["Próbowano zmienić ", ["count"], " pliki"], "many": ["Próbowano zmienić ", ["count"], " plików"], "one": ["Próbowano zmienić ", ["count"], " plik"], "other": ["Próbowano zmienić ", ["count"], " plików"] }]],
+  "8d57cc63381c466a": [["count", "plural", { "few": ["Próbowano wykonać ", ["count"], " polecenia"], "many": ["Próbowano wykonać ", ["count"], " poleceń"], "one": ["Próbowano wykonać ", ["count"], " polecenie"], "other": ["Próbowano wykonać ", ["count"], " poleceń"] }]],
+  "5a7a9cc6bf56f8b1": "Agenci tutaj będą wtedy mogli uruchamiać wątki na każdym wybranym komputerze, wysyłać wiadomości i czekać na nie. Każdy pojawi się w sekcji Klienci w Udostępnianiu i dostępie tamtego komputera, gdzie można to unieważnić.",
+  "f9f76d8292350d09": "Agenci tutaj będą wtedy mogli uruchamiać wątki tam, wysyłać wiadomości i czekać na nie. Pojawi się w sekcji Klienci w Udostępnianiu i dostępie tamtego środowiska, gdzie można to unieważnić.",
+  "0408f69f10dfe816": "Ta maszyna nie mogła sprawdzić najnowszej wersji. Może być dostępna nowsza.",
+  "7e11663d5385e332": "Udostępnione wątki",
+  "7281db75fc850ed0": "link gościa przestań udostępniać cofnij zakończ dostęp",
+  "4e571ddcd370f1fc": "Zwolnij teraz",
+  "8d657deca274c0d6": "Zwija krótkie aktualizacje subagentów i pull requestów, gdy zastąpi je nowsza odpowiedź. Rozwiń czas pracy, aby zobaczyć je ponownie.",
+  "344b046f45cf423f": "Zwijaj aktualizacje w tle",
+  "d5bb83c5a9dc2b6a": "beta zwiń ukryj subagent recenzja pull request obserwowanie status odpowiedzi czat",
+  "0f50fb9f56cfb67d": "Utwórz link parowania na komputerze: Ustawienia → Udostępnianie i dostęp → Klienci → Utwórz link parowania, a potem wklej tutaj jego kod.",
+  "2dda864ac26b7a41": ["Utwórz link parowania na ", { "i": 1, "v": "v" }, ": Ustawienia → Udostępnianie i dostęp → Klienci → Utwórz link parowania, a potem wklej tutaj jego kod."],
+  "b69a52f49e86a2bd": ["Nie udało się sprawdzić aktualizacji dostawców: ", ["machines"]]
 }
