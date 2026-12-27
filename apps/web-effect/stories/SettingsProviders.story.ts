@@ -901,3 +901,47 @@ it.effect(
     });
   },
 );
+
+it.effect(
+  "a provider whose latest version could not be looked up says so, and the page names its machine, as apps/web (#64432)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.text("Could not check for provider updates:", { exact: false }))
+        .toExist();
+      yield* play.expect(Locator.text("(Codex)", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Could not check for updates")).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "This machine could not look up the latest version. A newer one may be out.",
+          ),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        providersApp("/settings/providers", {
+          serverConfig: {
+            providers: [
+              provider({
+                ...CODEX_ENCODED,
+                version: "0.50.0",
+                versionAdvisory: {
+                  status: "unknown",
+                  currentVersion: "0.50.0",
+                  latestVersion: null,
+                  updateCommand: "npm install -g @openai/codex@latest",
+                  canUpdate: true,
+                  checkFailed: true,
+                  checkedAt: null,
+                  message: null,
+                },
+              }),
+              claude,
+            ],
+          },
+        }),
+      ),
+    ),
+);

@@ -119,7 +119,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
           hasBody &&
             Dialog.Panel(h).children(
               notes.map((note) =>
-                h.p.key(note).class("text-muted-foreground text-sm").children(note),
+                h.p.key(note).class("text-muted-foreground text-sm wrap-anywhere").children(note),
               ),
               updating.length > 0 &&
                 h.div

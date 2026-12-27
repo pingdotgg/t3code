@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { uncheckedProviderNames } from "@t3tools/client-runtime/provider-update-all";
 import {
   describeOutdatedHost,
   EnvironmentRegistry,
@@ -49,6 +50,8 @@ import {
 export interface FleetMachine extends UpdateEverythingMachine {
   /** One-click provider updates, empty unless connected and allowed to manage providers. */
   readonly providerUpdates: ReadonlyArray<ProviderUpdateCandidate>;
+  /** Providers it could update whose latest version it could not look up, as one list; "" if none. */
+  readonly uncheckedProviders: string;
 }
 
 const IDLE: ServerUpdateState = { status: "idle" };
@@ -132,7 +135,8 @@ function machineEquals(a: FleetMachine, b: FleetMachine) {
     a.hostedByThisApp === b.hostedByThisApp &&
     a.canMaintain === b.canMaintain &&
     a.updateState === b.updateState &&
-    JSON.stringify(a.providerUpdates) === JSON.stringify(b.providerUpdates)
+    JSON.stringify(a.providerUpdates) === JSON.stringify(b.providerUpdates) &&
+    a.uncheckedProviders === b.uncheckedProviders
   );
 }
 
@@ -210,6 +214,10 @@ const make = Effect.gen(function* () {
           connected && grants.providers && config !== null
             ? oneClickProviderUpdates(config.providers)
             : [],
+        uncheckedProviders:
+          connected && grants.providers && config !== null
+            ? uncheckedProviderNames(config.providers)
+            : "",
       })),
     );
   };

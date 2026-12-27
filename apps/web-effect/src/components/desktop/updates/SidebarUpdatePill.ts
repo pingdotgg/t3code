@@ -629,6 +629,10 @@ export const SidebarUpdatePill = Html.component({
             : null,
         providerCount: everything.plan.providerCount,
         rows: everything.plan.rows,
+        notes:
+          everything.plan.uncheckedProvidersNote === null
+            ? []
+            : [everything.plan.uncheckedProvidersNote],
         running: model.running,
         checking: model.checkingProviders,
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { uncheckedProvidersNote } from "@t3tools/client-runtime/provider-update-all";
 import type { M } from "gt-i18n";
 
 import type { ChannelSwitchRelease } from "../../../domain/updates/trackSwitch.ts";
@@ -74,6 +75,13 @@ export function planUpdateEverything(input: {
     ...view,
     hasUpdates: servers.length > 0 || providerMachines.length > 0,
     hasRefusedServer: hasRefusal,
+    // A track switch moves app and servers only, so what providers could not check is moot.
+    uncheckedProvidersNote: channelSwitch
+      ? null
+      : uncheckedProvidersNote(
+          machines.map((machine) => ({ label: machine.label, names: machine.uncheckedProviders })),
+          m,
+        ),
     servers,
     restarts,
     providerMachines,

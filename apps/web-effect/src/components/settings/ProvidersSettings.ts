@@ -17,6 +17,7 @@ import {
   providerVersionState,
 } from "@t3tools/client-runtime/provider-update";
 import { providerSignOutNote } from "@t3tools/client-runtime/provider-sign-in";
+import { uncheckedProvidersNote } from "@t3tools/client-runtime/provider-update-all";
 import { msUntilRelativeTimeChange } from "@t3tools/client-runtime/relative-time";
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
@@ -131,6 +132,7 @@ import { CodexManagedRuntime, CodexSetup, codexProviderFacts } from "./AgentsCod
 import { factsOfProjection, type ProviderVersionFacts } from "./AgentsProviderVersion.ts";
 import {
   LiveProviderUpdateMachines,
+  LiveUncheckedProviders,
   UpdateAllProviders,
   updatableMachineLine,
   type ProviderUpdateMachine,
@@ -1078,7 +1080,15 @@ const ListRow = (
                       ? "text-warning"
                       : "text-muted-foreground",
                   )
-                  .children(LucideIcon(h, CircleArrowUp, { size: 14 })),
+                  .children(
+                    LucideIcon(
+                      h,
+                      version.problem === null && version.advisory?.checkFailed
+                        ? Info
+                        : CircleArrowUp,
+                      { size: 14 },
+                    ),
+                  ),
                 h.span.class("sr-only").children(versionNotice),
               ]
             : null,
@@ -1616,7 +1626,10 @@ const DetailAlerts = (
           .attr("role", "status")
           .children(
             AlertLayout(h, {
-              icon: LucideIcon(h, strongAdvisory ? TriangleAlert : CircleArrowUp),
+              icon: LucideIcon(
+                h,
+                strongAdvisory ? TriangleAlert : advisory.checkFailed ? Info : CircleArrowUp,
+              ),
               content: [
                 AlertTitle(h).children(advisory.title),
                 AlertDescription(h).children(
@@ -1987,6 +2000,7 @@ const ProvidersSettingsDefinition = Html.component({
       restore: false,
     },
     updateMachines: { query: LiveProviderUpdateMachines, args: () => ({}), restore: false },
+    uncheckedProviders: { query: LiveUncheckedProviders, args: () => ({}), restore: false },
     acpResults: {
       query: SearchAcpRegistry,
       debounce: "300 millis",
@@ -2064,6 +2078,7 @@ export const ProvidersSettingsLayers = [
   UninstallAcpManagedBinary.layer,
   GetTextGeneratorModels.layer,
   LiveProviderUpdateMachines.layer,
+  LiveUncheckedProviders.layer,
   UpdateAllProviders.layer,
 ] as const;
 
@@ -3293,9 +3308,16 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               rows.find((row) => row.instanceId === model.selectedInstanceId) ??
               (model.selectedInstanceId === null ? rows[0] : undefined);
             const canAdd = policy?.limits?.providers?.allowedDrivers?.length !== 0;
+            const uncheckedNote = AsyncResult.isSuccess(h.queries.uncheckedProviders)
+              ? uncheckedProvidersNote(h.queries.uncheckedProviders.value, m)
+              : null;
             return Settings.Section(h, {
               id: "providers",
               title: m(msg("Providers")),
+              description:
+                uncheckedNote === null
+                  ? undefined
+                  : h.span.class("wrap-anywhere").children(uncheckedNote),
               headerAction: h.div.class("flex min-w-0 items-center gap-2").children(
                 LastChecked(
                   h,
