@@ -5767,6 +5767,8 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
                 ),
               );
             }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
           // Codex lists each terminal's session id with the item that started it.
           onRequest: (method, _params, _ctrl, fallback) =>
             method === "thread/backgroundTerminals/list"
@@ -5866,6 +5868,29 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       const cleared = yield* nextRosterEvent();
       assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
       assert.isUndefined(cleared.sessionScoped);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("stores the roster clear itself once Stop ends the run that read it", () =>
+    Effect.gen(function* () {
+      const { thread, harness, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
+        "codex-bg-awaited-stopped",
+        "4242",
+        yield* Deferred.make<void>(),
+      );
+      const turn = yield* thread.startTurn("Start bg.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "running",
+      );
+      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
+      assert.isUndefined((yield* nextRosterEvent()).sessionScoped);
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      // An interrupted run stops reading whatever work it saw pending.
+      const cleared = yield* nextRosterEvent();
+      assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
+      assert.isTrue(cleared.sessionScoped);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

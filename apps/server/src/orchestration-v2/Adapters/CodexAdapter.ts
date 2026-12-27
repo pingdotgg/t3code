@@ -3214,6 +3214,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         >();
         // A run that read a non-empty roster stays open for it until it reads the clear.
         const runReadRosters = new Set<string>();
+        // An interrupted or closed run stops reading whatever work it saw pending.
+        const forgetRunReaders = (contexts: ReadonlyArray<ActiveCodexTurnContext>) => {
+          for (const context of contexts) {
+            const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+            if (context.subagent === null && nativeThreadId != null)
+              runReadRosters.delete(nativeThreadId);
+          }
+        };
         const setRootProviderThread = (
           nativeThreadId: string,
           providerThread: OrchestrationV2ProviderThread,
@@ -7073,6 +7081,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     updated.delete(context.nativeTurnId);
                     return updated;
                   });
+                  runReadRosters.delete(payload.threadId);
                   yield* publishAwaitedCommandRosters();
                   yield* releaseSettledTurnIfIdle(context.nativeTurnId);
                 }
@@ -11137,6 +11146,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   }
                   return updated;
                 });
+                forgetRunReaders(interruptTargets.map((target) => target.context));
                 yield* publishAwaitedCommandRosters();
               });
 
@@ -11326,6 +11336,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                         updated.delete(context.nativeTurnId);
                         return updated;
                       });
+                      forgetRunReaders([context]);
                       yield* publishAwaitedCommandRosters();
                       yield* clearImageWork(context);
                       yield* releaseSettledTurnIfIdle(context.nativeTurnId);
