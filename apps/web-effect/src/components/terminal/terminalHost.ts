@@ -1,4 +1,4 @@
-import type { GhosttyHost } from "@t3tools/terminal-ghostty/host";
+import { browserZoomFactor, type GhosttyHost } from "@t3tools/terminal-ghostty/host";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
@@ -22,6 +22,8 @@ export const makeTerminalHost = (initialLocale: string | undefined) => {
       return () => listeners.delete(listener);
     },
     primaryPasteEnabled: () => desktopBridge?.getPrimaryPasteEnabled?.() !== false,
+    // Chromium scales a wheel notch's legacy delta by page zoom, which mouse reports count by.
+    windowZoomFactor: () => desktopBridge?.getWindowZoomFactor?.() ?? browserZoomFactor(),
     isPressMove,
   };
   const setLocale = (next: string) => {
