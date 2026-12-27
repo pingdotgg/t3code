@@ -1,5 +1,6 @@
 import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -311,6 +312,99 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
     }
   }
 });
+
+const FORWARD_DIRECTIVES = new Set([
+  "localforward",
+  "remoteforward",
+  "dynamicforward",
+  "clearallforwardings",
+]);
+// readconf.c READCONF_MAX_DEPTH
+const MAX_INCLUDE_DEPTH = 16;
+
+function quoteSshConfigArg(value: string): string {
+  return `"${value.replace(/[\\"]/gu, "\\$&")}"`;
+}
+
+/**
+ * Copies the user's and the system's SSH config into `directory` without port forwards and returns
+ * the file to pass to `ssh -F`. OpenSSH has no option that drops configured forwards but keeps a
+ * command-line `-L`, and Windows has no ControlMaster to add one through.
+ */
+export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfigWithoutForwards")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homeDir = yield* HostProcess.HomeDirectory;
+    const windows = (yield* HostProcess.Platform) === "win32";
+    let copies = 0;
+
+    const writeCopy = Effect.fnUntraced(function* (name: string, lines: ReadonlyArray<string>) {
+      const copy = path.join(directory, name);
+      // ssh refuses a config that its group or others can write.
+      yield* fs.writeFileString(copy, lines.join("\n"), { mode: 0o600 });
+      // Include globs its argument, where a backslash escapes.
+      return windows ? copy.replaceAll("\\", "/") : copy;
+    });
+
+    // Returns the lines that stand in for an Include of `source`. The enclosing operation's
+    // span covers every copied file.
+    const copyFile: (
+      source: string,
+      baseDir: string,
+      depth: number,
+    ) => Effect.Effect<
+      ReadonlyArray<string>,
+      PlatformError.PlatformError,
+      FileSystem.FileSystem | Path.Path
+    > = Effect.fnUntraced(function* (source, baseDir, depth) {
+      // A missing file, or a directory a glob matched, configures nothing.
+      const raw = yield* fs.readFileString(source).pipe(Effect.orElseSucceed(() => undefined));
+      if (raw === undefined) return [];
+      const lines: string[] = [];
+      for (const line of raw.split(/\r?\n/u)) {
+        const parsed = parseSshConfigLine(line);
+        if (parsed !== null && FORWARD_DIRECTIVES.has(parsed.directive)) continue;
+        if (parsed?.directive !== "include" || parsed.args === null || depth >= MAX_INCLUDE_DEPTH) {
+          lines.push(line);
+          continue;
+        }
+        for (const pattern of parsed.args) {
+          // Left to ssh, which expands what expandGlob cannot. Forwards in such a file still apply.
+          if (
+            /%|\$\{|\[/u.test(pattern) ||
+            /^~[^/\\]/u.test(pattern) ||
+            (!windows && pattern.includes("\\"))
+          ) {
+            // -F resolves every relative Include against ~/.ssh, the system config's too.
+            const absolute = /^[~%$]/u.test(pattern) || path.isAbsolute(pattern);
+            lines.push(
+              `Include ${quoteSshConfigArg(absolute ? pattern : path.join(baseDir, pattern))}`,
+            );
+            continue;
+          }
+          const included = yield* expandGlob(
+            path.resolve(baseDir, expandHomePath(pattern, homeDir)),
+          );
+          for (const file of included) {
+            lines.push(...(yield* copyFile(file.path, baseDir, depth + 1)));
+          }
+        }
+      }
+      return [`Include ${quoteSshConfigArg(yield* writeCopy(`${copies++}.conf`, lines))}`];
+    });
+
+    const userDir = path.join(homeDir, ".ssh");
+    const systemDir = windows
+      ? path.join((yield* HostProcess.Environment).PROGRAMDATA ?? "C:\\ProgramData", "ssh")
+      : "/etc/ssh";
+    // -F replaces both default files, which ssh reads in this order.
+    return yield* writeCopy("config", [
+      ...(yield* copyFile(path.join(userDir, "config"), userDir, 0)),
+      ...(yield* copyFile(path.join(systemDir, "ssh_config"), systemDir, 0)),
+    ]);
+  },
+);
 
 interface KnownHost {
   readonly hostname: string;
