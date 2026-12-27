@@ -33,8 +33,12 @@ const McpElicitationMetadata = Schema.Struct({
     ),
   ),
 });
-const CodexMcpToolApprovalMetadata = Schema.Struct({
+const CodexMcpToolApproval = Schema.Struct({
   codex_approval_kind: Schema.Literal("mcp_tool_call"),
+});
+const isCodexMcpToolApproval = Schema.is(CodexMcpToolApproval);
+const CodexMcpToolApprovalMetadata = Schema.Struct({
+  ...CodexMcpToolApproval.fields,
   tool_name: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,128}$/)),
   persist: Schema.Array(Schema.String),
 });
@@ -95,6 +99,7 @@ function mcpElicitationPersistenceDecision(
 type McpElicitationResponseInput = {
   readonly mode: string;
   readonly requestedSchema?: unknown;
+  readonly _meta?: unknown;
 };
 
 function mcpElicitationFormFields(payload: McpElicitationResponseInput) {
@@ -366,6 +371,10 @@ export function toMcpElicitationResponse(
     } else if (field.type === "boolean" && isMcpElicitationPersistenceField(key, field)) {
       content[key] = decision === "acceptAlways";
     } else if (field.default !== undefined && field.default !== null) {
+      // A persistent choice must match the button above, even when the server preselects it.
+      if (typeof field.default === "string" && mcpElicitationPersistenceDecision(field.default)) {
+        return { action: "cancel" };
+      }
       content[key] = field.default;
     }
   }
@@ -381,20 +390,21 @@ export function toMcpElicitationResponse(
   };
 }
 
-// A field that lists a refusal beside the grant T3 would send is the server asking a person
-// to decide, even when Codex can run the tool without asking for local permission.
 export function mcpElicitationRequiresConfirmation(payload: McpElicitationResponseInput): boolean {
   const { content } = toMcpElicitationResponse(payload, "accept");
   if (typeof content !== "object" || content === null) return false;
+  const properties = mcpElicitationFormFields(payload)?.properties;
+  if (!properties) return false;
+  // On an empty form the answer is the action itself. Codex marks its own tool approvals.
+  const fields = Object.entries(properties);
+  if (fields.length === 0) return !isCodexMcpToolApproval(payload._meta);
   const answers = new Map(Object.entries(content));
-  return Object.entries(mcpElicitationFormFields(payload)?.properties ?? {}).some(
-    ([key, field]) => {
-      const answer = answers.get(key);
-      return (
-        typeof answer === "string" &&
-        !isRefusingChoice(answer) &&
-        mcpElicitationFieldOptions(field).some((option) => isRefusingChoice(option.value))
-      );
-    },
-  );
+  return fields.some(([key, field]) => {
+    const answer = answers.get(key);
+    return (
+      typeof answer === "string" &&
+      !isRefusingChoice(answer) &&
+      mcpElicitationFieldOptions(field).some((option) => isRefusingChoice(option.value))
+    );
+  });
 }

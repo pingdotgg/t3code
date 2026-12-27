@@ -138,6 +138,32 @@ describe("Codex MCP elicitation approvals", () => {
     });
   });
 
+  it("never borrows a persistent default for a narrower approval", () => {
+    const form = (value: string) => ({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          approval: { type: "string", enum: [value, "deny"], default: value },
+        },
+        required: ["approval"],
+      },
+    });
+    for (const value of ["allow_for_session", "allow_always"]) {
+      NodeAssert.deepStrictEqual(toMcpElicitationResponse(form(value), "accept"), {
+        action: "cancel",
+      });
+    }
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(form("allow_always"), "acceptForSession"), {
+      action: "cancel",
+    });
+    NodeAssert.deepStrictEqual(toMcpElicitationResponse(form("allow_always"), "acceptAlways"), {
+      action: "accept",
+      content: { approval: "allow_always" },
+      _meta: { persist: "always" },
+    });
+  });
+
   it("offers a session grant only for an approving session choice", () => {
     const form = (values: ReadonlyArray<string>) => ({
       mode: "form",
@@ -189,6 +215,18 @@ describe("Codex MCP elicitation approvals", () => {
       NodeAssert.equal(mcpElicitationRequiresConfirmation(form(values)), true, values.join());
     }
     NodeAssert.equal(mcpElicitationRequiresConfirmation(form(["once", "always"])), false);
+  });
+
+  it("distinguishes empty server confirmations from Codex tool approvals", () => {
+    const empty = { mode: "form", requestedSchema: { type: "object", properties: {} } };
+    NodeAssert.equal(mcpElicitationRequiresConfirmation(empty), true);
+    NodeAssert.equal(
+      mcpElicitationRequiresConfirmation({
+        ...empty,
+        _meta: { codex_approval_kind: "mcp_tool_call" },
+      }),
+      false,
+    );
   });
 
   it("does not approve URL elicitations without opening their requested URL", () => {
