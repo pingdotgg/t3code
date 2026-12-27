@@ -326,6 +326,8 @@ interface ThreadState {
   unsettled: boolean;
   /** The latest turn, if the user stopped it. A steering interrupt leaves background subagents running. */
   stoppedTurn: ActiveTurn | undefined;
+  /** A subagent launch showed up after the user's Stop, so the turn's end has to look for it. */
+  launchedAfterStop: boolean;
   /** A late first start belongs to the failed prompt; only a subsequent start proves a lost end. */
   unsettledStarted: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
@@ -1146,6 +1148,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       model: undefined,
       unsettled: false,
       stoppedTurn: undefined,
+      launchedAfterStop: false,
       unsettledStarted: false,
       starts: 0,
       directory,
@@ -2711,7 +2714,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       child.agent = info?.agent ?? call.agent ?? child.agent;
       child.rules = info?.permissions ?? child.rules;
       threads.set(childId, child);
-      childOwners.set(childId, rootOf(call.state));
+      const root = rootOf(call.state);
+      childOwners.set(childId, root);
+      if (root.stoppedTurn !== undefined) root.launchedAfterStop = true;
       call.child = child;
       yield* emit({ type: "app_thread.created", driver, appThread });
       yield* emitProviderThread(child);
@@ -2968,8 +2973,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           terminal.status === "completed" ? "completed" : "interrupted",
         );
       }
-      if (state.stoppedTurn === turn) yield* stopLateLaunches(state);
-      else state.stoppedTurn = undefined;
+      if (state.stoppedTurn !== turn) state.stoppedTurn = undefined;
+      else if (state.launchedAfterStop || state.unsettled || announced.size > 0) {
+        yield* stopLateLaunches(state);
+      }
+      state.launchedAfterStop = false;
       for (const call of endsBackground ? runningCalls(state) : Array.from(state.calls.values())) {
         if (!endsBackground && (call.turn !== turn || call.background)) continue;
         yield* settleCall(call, terminal.status === "completed" ? "completed" : terminal.status);
@@ -3642,6 +3650,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             if (event.data.metadata?.["status"] === "running") {
               if (call.background) return;
               call.background = true;
+              const root = rootOf(state);
+              if (root.stoppedTurn !== undefined) root.launchedAfterStop = true;
               return yield* emitSubagent(call);
             }
             return yield* settleCall(call, "completed", subagentOutput(textOf(event.data.content)));
@@ -6069,8 +6079,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (call.child !== undefined) late.set(call.child.sessionId, call.state);
         yield* settleCall(call, "interrupted");
       }
+      const callers = new Map(sessionsOf(state).map((session) => [session.sessionId, session]));
       for (const [childId, info] of announced) {
-        const caller = sessionsOf(state).find((session) => session.sessionId === info.parentID);
+        const caller = callers.get(info.parentID ?? "");
         if (caller === undefined || caller.stoppedChildren.has(childId)) continue;
         announced.delete(childId);
         childOwners.delete(childId);
@@ -6178,7 +6189,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const call of calls) {
-            if (childrenOf(call).some((childId) => unreached.has(childId))) continue;
+            const current = childrenOf(call);
+            // A child that appeared during the interrupts above was not among them.
+            for (const childId of current) {
+              if (children.has(childId)) continue;
+              call.state.stoppedChildren.add(childId);
+              strays.set(childId, call.state);
+            }
+            if (current.some((childId) => unreached.has(childId))) continue;
             yield* settleCall(call, "interrupted");
           }
           for (const caller of callers) {
