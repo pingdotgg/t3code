@@ -798,13 +798,17 @@ process.exit(0);
         },
       );
       const running = launcher.run();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          await launcher.stop("SIGTERM");
+          await running;
+        }),
+      );
       yield* Effect.promise(() => refused.promise);
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
       sshOwner.kill("SIGKILL");
       yield* Effect.promise(() => owned.promise);
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
     }),
   );
 

@@ -2287,9 +2287,6 @@ export class Launcher {
       }
     }
     this.#releaseServing();
-    this.#log(
-      "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
-    );
     this.#stateDirFreeProbes = 0;
     // The interval also keeps Node alive: signal listeners alone do not.
     this.#timer = setInterval(
@@ -2297,6 +2294,9 @@ export class Launcher {
       this.#stateDirOwnerPollMs,
     );
     await this.#watchSshOwner();
+    this.#log(
+      "[service-launcher] Another T3 Code server owns this T3 home. This service starts again once it stops.\n",
+    );
   }
 
   // The desktop that launched the owner over SSH starts another within seconds of its exit, so the
