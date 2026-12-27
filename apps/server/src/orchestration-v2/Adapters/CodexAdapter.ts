@@ -837,6 +837,14 @@ function compactStrings(values: ReadonlyArray<string | null | undefined>): Reado
   ];
 }
 
+const isWebSearchHit = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("text_result"),
+    url: Schema.String,
+    title: Schema.optional(Schema.String),
+  }),
+);
+
 function webSearchPatterns(item: CodexWebSearchItem): ReadonlyArray<string> {
   if (item.action === null || item.action === undefined) {
     return compactStrings([item.query]);
@@ -1819,6 +1827,7 @@ type CodexWebSearchItem = {
   readonly type: "webSearch";
   readonly query?: string | null;
   readonly action?: CodexSchema.V2WebSearchAction | null;
+  readonly results?: ReadonlyArray<Schema.Json> | null;
 };
 
 export type CodexDynamicToolItem = Extract<
@@ -5710,6 +5719,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             });
             const { ordinal, startedAt } = yield* resolveItemPosition(input.context, input.item.id);
             const patterns = webSearchPatterns(input.item);
+            const results = input.item.results?.flatMap((hit) =>
+              isWebSearchHit(hit) && hit.url.trim()
+                ? [{ url: hit.url.trim(), ...(hit.title ? { title: hit.title } : {}) }]
+                : [],
+            );
             const { status } = input;
             const node: OrchestrationV2ExecutionNode = {
               id: nodeId,
@@ -5745,6 +5759,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updatedAt,
               type: "web_search",
               ...(patterns.length === 0 ? {} : { patterns: [...patterns] }),
+              ...(results?.length ? { results } : {}),
             };
             return { node, turnItem };
           },
