@@ -2571,7 +2571,10 @@ it.layer(
       }),
   );
 
-  it.effect("saves only unsaved terminal output when the manager shuts down", () =>
+  it.effect.each([
+    { failure: "the disk hangs", locked: false },
+    { failure: "Windows locks a log", locked: true },
+  ])("saves only unsaved terminal output when the manager shuts down and $failure", ({ locked }) =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
       const fs = yield* FileSystem.FileSystem;
@@ -2589,8 +2592,29 @@ it.layer(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           makeTempDirectoryScoped: () => Effect.succeed(baseDir),
+          rename: (from, to) =>
+            locked && from.endsWith(".tmp")
+              ? fs.readFileString(from).pipe(
+                  Effect.flatMap((data) =>
+                    data.endsWith("cut off\n")
+                      ? Deferred.succeed(diskStuck, undefined).pipe(
+                          Effect.andThen(
+                            Effect.fail(
+                              PlatformError.systemError({
+                                _tag: "Busy",
+                                module: "FileSystem",
+                                method: "rename",
+                                cause: Object.assign(new Error("locked"), { code: "EBUSY" }),
+                              }),
+                            ),
+                          ),
+                        )
+                      : fs.rename(from, to),
+                  ),
+                )
+              : fs.rename(from, to),
           writeFileString: (filePath, data, options) =>
-            data.endsWith("cut off\n")
+            data.endsWith("cut off\n") && !(locked && filePath.endsWith(".tmp"))
               ? fs.writeFileString(filePath, "old", options).pipe(
                   Effect.tap(() => Deferred.succeed(diskStuck, undefined)),
                   Effect.andThen(Effect.never),
@@ -2633,13 +2657,18 @@ it.layer(
         "w:old history\n",
         "a:unsaved 1\n",
         "w:unsaved 2\n",
+        ...(locked ? ["w:old history\ncut off\n"] : []),
       ]);
       const threadLog = yield* historyLogPath(logsDir);
       const runningLog = threadLog.replace(/\.log$/, `_${Base64Url.encode("running")}.log`);
       expect(yield* fs.readFileString(runningLog)).toBe("unsaved 2\n");
       const migratedLog = yield* historyLogPath(logsDir, migratedThread);
       expect(yield* fs.readFileString(migratedLog)).toBe("old history\n");
-    }).pipe(Effect.provide(TestClock.layer())),
+    }).pipe(
+      Effect.provide(
+        Layer.merge(TestClock.layer(), layerWithHostPlatform(locked ? "win32" : "linux")),
+      ),
+    ),
   );
 
   it.effect("force-kills a closed terminal that ignores SIGTERM when the manager shuts down", () =>

@@ -72,6 +72,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -3088,11 +3089,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const copyPath = historyCopyPath(filePath);
     yield* fileSystem.writeFileString(copyPath, contents);
     yield* fileSystem.rename(copyPath, filePath).pipe(
-      // Windows refuses the rename while a scanner or backup holds the log open.
-      Effect.catchIf(
-        (error) => platform === "win32" && isWindowsRenameLock(error),
-        () => fileSystem.writeFileString(filePath, contents),
-      ),
+      // Windows refuses the rename while a scanner or backup holds the log open. Writing in place
+      // instead would empty the old log first. One writer saves all terminals, so give up early.
+      Effect.retry({
+        while: (error) => platform === "win32" && isWindowsRenameLock(error),
+        times: 5,
+        schedule: Schedule.spaced("100 millis"),
+      }),
     );
   });
 
@@ -3322,7 +3325,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     terminalId: string,
   ) {
     yield* Effect.forEach(
-      [...historyPaths(threadId, terminalId), historyCopyPath(historyPath(threadId, terminalId))],
+      historyPaths(threadId, terminalId),
       (filePath) =>
         Effect.gen(function* () {
           if (yield* historyExists(filePath)) {
@@ -3339,6 +3342,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         ),
       { discard: true },
     );
+    // Only an unfinished shutdown leaves a copy, so closing does not wait for its removal.
+    yield* fileSystem
+      .remove(historyCopyPath(historyPath(threadId, terminalId)), { force: true })
+      .pipe(Effect.ignore({ log: true }), Effect.forkIn(workerScope));
   });
 
   const deleteAllHistoryForThread = Effect.fn("terminal.deleteAllHistoryForThread")(function* (
