@@ -19,6 +19,8 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   type SecretRequestItem,
   type SecretRequestReply,
   type SecretRequestSource,
@@ -64,6 +66,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, promptSecrets } from "../../ui/uikit.ts";
 import { HandoffRequestCard } from "./HandoffRequestCard.tsx";
 import { LinkRequestCard } from "./LinkRequestCard.tsx";
+import { BwsKeyPicker } from "./BwsKeyPicker.tsx";
 import {
   Card,
   RequestError,
@@ -221,15 +224,20 @@ function PendingSecretRequest(props: {
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A tap can land while the alert or an answer is still open; this guard is synchronous.
   const inFlight = useRef(false);
   const privacyLabel = secretRequestPrivacyLabel(item, m);
-  const privacyNote = secretRequestPrivacyNote(item, m);
+  const privacyNote =
+    source?.kind === "bws" ? bwsReferencePrivacyNote(m) : secretRequestPrivacyNote(item, m);
   const link = secretRequestLink(item);
   const alertTitle = withTextDirectionMark(item.label);
 
@@ -351,6 +359,7 @@ function PendingSecretRequest(props: {
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
+              setReference("");
               setError(null);
             }}
           />
@@ -362,13 +371,27 @@ function PendingSecretRequest(props: {
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
+                setReference("");
                 setError(null);
               }}
             />
           ))}
         </View>
       ) : null}
-      {source === null ? null : (
+      {source === null ? null : source.kind === "bws" ? (
+        <BwsKeyPicker
+          key={source.id}
+          environmentId={props.environmentId}
+          provider={source.id}
+          reference={reference}
+          suggestion={item.label}
+          disabled={submitting}
+          onSelect={(next) => {
+            setReference(next);
+            setError(null);
+          }}
+        />
+      ) : (
         <RequestField
           key={source.id}
           placeholder={source.referencePlaceholder}

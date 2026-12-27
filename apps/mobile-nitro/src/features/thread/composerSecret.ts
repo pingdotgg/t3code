@@ -1,6 +1,6 @@
 import {
   pastedSecretReference,
-  pastedSecretReferenceFiles,
+  pastedSecretReferences,
   type pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
@@ -44,7 +44,7 @@ export async function storePastedKeys(input: {
   /** The draft once the keys came out, whose reference names must not repeat. */
   readonly draft: string;
 }): Promise<ReadonlyArray<string>> {
-  const taken = new Set(pastedSecretReferenceFiles(input.draft).map((ref) => ref.name));
+  const taken = new Set(pastedSecretReferences(input.draft).map((ref) => ref.name));
   const references: string[] = [];
   let failed = false;
   for (const secret of input.paste.secrets) {
@@ -64,7 +64,7 @@ export async function storePastedKeys(input: {
     }
     const name = uniquePastedSecretName(secret.name, taken);
     taken.add(name);
-    references.push(pastedSecretReference(name, result.value.file));
+    references.push(pastedSecretReference(name, result.value));
   }
   if (failed) {
     void showAlert(

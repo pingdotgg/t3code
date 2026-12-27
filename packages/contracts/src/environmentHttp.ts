@@ -11,6 +11,7 @@ import {
   SpeechSynthesisTimings,
   SpeechSynthesisTimingsRequest,
 } from "./readAloud.ts";
+import { BwsKeysQuery, BwsKeysResult, BwsVerifyInput, BwsVerifyResult } from "./bws.ts";
 import { BrowserLinkTarget } from "./settings.ts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -808,6 +809,27 @@ class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+const bwsScopeErrors = [
+  EnvironmentAuthInvalidError,
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
+
+class EnvironmentBwsHttpApi extends HttpApiGroup.make("bws").add(
+  HttpApiEndpoint.get("keys", "/api/pipeline/bws/keys", {
+    headers: OptionalBearerHeaders,
+    query: BwsKeysQuery,
+    success: BwsKeysResult,
+    error: bwsScopeErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("verify", "/api/pipeline/bws/verify", {
+    headers: OptionalBearerHeaders,
+    payload: BwsVerifyInput,
+    success: BwsVerifyResult,
+    error: bwsScopeErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
     headers: OptionalBearerHeaders,
@@ -1217,6 +1239,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMcpOAuthHttpApi)
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
+  .add(EnvironmentBwsHttpApi)
   .add(EnvironmentPreviewHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)

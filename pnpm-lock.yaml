@@ -6,6 +6,9 @@ importers:
   .:
     configDependencies: {}
     packageManagerDependencies:
+      '@pnpm/exe':
+        specifier: 12.26.0
+        version: 12.26.0
       pnpm:
         specifier: 12.26.0
         version: 12.26.0
@@ -100,6 +103,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pnpm/exe@12.26.0':
+    resolution: {integrity: sha512-sDQpHj6oNTPfNOpGiYXmNSrHR8cTxgbe/erQW3DvUkuI0ewEJ6rcV/NHo8npMM6WM00aZl3svSlpSgWRFZGtNw==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   pnpm@12.26.0:
     resolution: {integrity: sha512-W05eCOcD3LyL/gkedH0c9ws0Sdlto5E3sFDLSQTz6qTOPPnkX7CaMpCmTwPY6LNw+VuQ75qTf9APs5+DNINFqQ==}
     engines: {node: '>=18'}
@@ -154,6 +162,25 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.26.0':
     optional: true
+
+  '@pnpm/exe@12.26.0':
+    optionalDependencies:
+      '@pnpm/exe.android-arm64': 12.26.0
+      '@pnpm/exe.android-x64': 12.26.0
+      '@pnpm/exe.darwin-arm64': 12.26.0
+      '@pnpm/exe.darwin-x64': 12.26.0
+      '@pnpm/exe.freebsd-x64': 12.26.0
+      '@pnpm/exe.linux-arm64': 12.26.0
+      '@pnpm/exe.linux-arm64-musl': 12.26.0
+      '@pnpm/exe.linux-loong64': 12.26.0
+      '@pnpm/exe.linux-ppc64': 12.26.0
+      '@pnpm/exe.linux-riscv64': 12.26.0
+      '@pnpm/exe.linux-s390x': 12.26.0
+      '@pnpm/exe.linux-x64': 12.26.0
+      '@pnpm/exe.linux-x64-musl': 12.26.0
+      '@pnpm/exe.netbsd-x64': 12.26.0
+      '@pnpm/exe.win32-arm64': 12.26.0
+      '@pnpm/exe.win32-x64': 12.26.0
 
   pnpm@12.26.0:
     optionalDependencies:
@@ -1337,6 +1364,9 @@ importers:
       '@t3tools/provider-testing':
         specifier: workspace:*
         version: link:../../packages/provider-testing
+      '@t3tools/secret-provider-bws':
+        specifier: workspace:*
+        version: link:../../packages/secret-provider-bws
       '@t3tools/secret-provider-core':
         specifier: workspace:*
         version: link:../../packages/secret-provider-core
@@ -2483,6 +2513,31 @@ importers:
         specifier: 1.9.0
         version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
 
+  packages/secret-provider-bws:
+    dependencies:
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@t3tools/provider-core':
+        specifier: workspace:*
+        version: link:../provider-core
+      '@t3tools/secret-provider-core':
+        specifier: workspace:*
+        version: link:../secret-provider-core
+      effect:
+        specifier: 4.2.2
+        version: 4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453)
+    devDependencies:
+      '@effect/vitest':
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      vite-plus:
+        specifier: 1.9.0
+        version: 1.9.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
   packages/secret-provider-core:
     dependencies:
       '@t3tools/contracts':
@@ -2507,6 +2562,9 @@ importers:
 
   packages/secret-provider-definitions:
     dependencies:
+      '@t3tools/secret-provider-bws':
+        specifier: workspace:*
+        version: link:../secret-provider-bws
       '@t3tools/secret-provider-core':
         specifier: workspace:*
         version: link:../secret-provider-core

@@ -154,19 +154,22 @@ jobs:
 
       # Pull requests build cold: their code must not write Gradle or ccache state that
       # the runs holding the cache login restore.
-      - name: Mount build cache
+      - name: Cache Android build files
         if: github.event_name != 'pull_request'
-        uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+        uses: actions/cache@v4
         with:
-          key: ${{ github.repository }}-android-dev-client-${{ matrix.app == 'nitro' && 'nitro-' || '' }}${{ matrix.abi }}
+          key: ${{ runner.os }}-${{ runner.arch }}-android-dev-client-${{ matrix.app == 'nitro' && 'nitro-' || '' }}${{ matrix.abi }}-${{ hashFiles('pnpm-lock.yaml') }}
           path: ~/.cache/t3-android-dev-client
 
       - name: Configure Gradle and ccache
         run: |
           mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
-          # No daemon: nothing should hold the sticky disk open when it is committed.
           printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
-          sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+          for sources in /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources; do
+            if [ -f "$sources" ]; then
+              sudo sed -i 's|http://|https://|g' "$sources"
+            fi
+          done
           sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
           ccache --zero-stats
 

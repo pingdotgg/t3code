@@ -1,17 +1,20 @@
-import { T3_WORDMARK_PATH, WRAPPED_START as START } from "@t3tools/client-runtime/state/wrapped";
+import { PIPELINE_WORDMARK_BOX, PIPELINE_WORDMARK_PATH } from "@t3tools/shared/pipelineBrand";
+import { WRAPPED_START as START } from "@t3tools/client-runtime/state/wrapped";
 import { View } from "react-native";
 import Svg, { Defs, G, LinearGradient, Mask, Path, Rect, Stop } from "react-native-svg";
 
 /** The T3 on its own reflection. */
 export function T3Reflection({ width }: { readonly width: number }) {
   const mark = Math.min(300, Math.round(width * 0.74));
-  const height = Math.round((mark * 56.96) / 94.3941);
+  const { x, y, width: markWidth, height: markHeight } = PIPELINE_WORDMARK_BOX;
+  const height = Math.round((mark * markHeight) / markWidth);
+  const viewBox = `${x} ${y} ${markWidth} ${markHeight}`;
   const depth = Math.round(height * 0.86);
   return (
     <View>
       <View style={{ paddingHorizontal: 24 }}>
-        <Svg width={mark} height={height} viewBox="15.5309 37 94.3941 56.96">
-          <Path d={T3_WORDMARK_PATH} fill={START.accent} />
+        <Svg width={mark} height={height} viewBox={viewBox}>
+          <Path d={PIPELINE_WORDMARK_PATH} fill={START.accent} fillRule="evenodd" />
         </Svg>
       </View>
       <View
@@ -24,7 +27,7 @@ export function T3Reflection({ width }: { readonly width: number }) {
           overflow: "hidden",
         }}
       >
-        <Svg width={mark} height={height} viewBox="15.5309 37 94.3941 56.96">
+        <Svg width={mark} height={height} viewBox={viewBox}>
           <Defs>
             <LinearGradient id="depth" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0" stopColor="#fff" stopOpacity="0.42" />
@@ -36,9 +39,10 @@ export function T3Reflection({ width }: { readonly width: number }) {
           </Defs>
           <G mask="url(#fade)">
             <Path
-              d={T3_WORDMARK_PATH}
+              d={PIPELINE_WORDMARK_PATH}
               fill={START.accent}
-              transform="translate(0, 130.96) scale(1, -1)"
+              fillRule="evenodd"
+              transform={`translate(0, ${markHeight}) scale(1, -1)`}
             />
           </G>
         </Svg>

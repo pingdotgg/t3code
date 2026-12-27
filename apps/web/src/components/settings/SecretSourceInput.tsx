@@ -3,6 +3,7 @@ import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secre
 import type { SecretProviderConfig, SecretProviderKind } from "@t3tools/contracts/settings";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
+  defaultSecretSource,
   invalidSecretReferenceText,
   supportsSecretReferences,
 } from "@t3tools/client-runtime/secret-request";
@@ -21,6 +22,7 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
+import { BwsKeyPicker } from "./BwsKeyPicker";
 import { SecretInput } from "./SecretInput";
 import { classifySecretProvider } from "./SecretProviderDialog.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -67,7 +69,7 @@ function SourceLabel(props: {
 /** Picks Value (`null`) or one of `sources`; a `value` no longer among them stays listed. */
 export function SecretSourceSelect(props: {
   readonly value: SecretProviderId | null;
-  readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label">>;
+  readonly sources: ReadonlyArray<Pick<SecretSource, "id" | "label"> & { readonly kind?: string }>;
   readonly label: string;
   readonly disabled?: boolean;
   readonly onValueChange: (provider: SecretProviderId | null) => void;
@@ -75,7 +77,8 @@ export function SecretSourceSelect(props: {
   const gt = useGT();
   const { value, sources } = props;
   const known = value === null || sources.some((source) => source.id === value);
-  const title = sources.find((source) => source.id === value)?.label ?? value;
+  const selected = sources.find((source) => source.id === value);
+  const title = selected?.label ?? value;
   return (
     <Select
       value={value ?? STORED_VALUE}
@@ -95,7 +98,13 @@ export function SecretSourceSelect(props: {
           >
             <SelectValue>
               <SourceIcon
-                icon={value === null ? TypeIcon : known ? OnePasswordIcon : KeyRoundIcon}
+                icon={
+                  value === null
+                    ? TypeIcon
+                    : selected?.kind === "one_password"
+                      ? OnePasswordIcon
+                      : KeyRoundIcon
+                }
               />
             </SelectValue>
           </SelectTrigger>
@@ -115,7 +124,10 @@ export function SecretSourceSelect(props: {
         </SelectItem>
         {sources.map((source) => (
           <SelectItem key={source.id} value={source.id}>
-            <SourceLabel icon={OnePasswordIcon} label={source.label} />
+            <SourceLabel
+              icon={source.kind === "bws" ? KeyRoundIcon : OnePasswordIcon}
+              label={source.label}
+            />
           </SelectItem>
         ))}
         {known ? null : (
@@ -241,12 +253,17 @@ export function SecretSourceInput({
   // A provider picked here applies once a reference for it is committed.
   const gt = useGT();
   const messages = useMessages();
-  const [pendingProvider, setPendingProvider] = useState<SecretProviderId | null>(null);
+  const [pendingProvider, setPendingProvider] = useState<SecretProviderId | null>();
   const [rejectedReference, setRejectedReference] = useState<string | null>(null);
   const rejectedReferenceErrorId = useId();
   const secret = typeof value === "string" ? undefined : value;
   const input = { ...rest, value: typeof value === "string" ? value : "" };
-  const provider = pendingProvider ?? secret?.provider ?? null;
+  const provider =
+    pendingProvider !== undefined
+      ? pendingProvider
+      : (secret?.provider ??
+        (environmentId !== undefined && value === "" ? defaultSecretSource(sources) : null));
+  const committed = pendingProvider === undefined;
   const reference = secret !== undefined && secret.provider === provider ? secret.reference : "";
   const providerSource = sources.find((source) => source.id === provider);
   const definition = providerSource && builtInSecretProviderDefinitions.find(providerSource.kind);
@@ -266,7 +283,7 @@ export function SecretSourceInput({
             return;
           }
           onValidityChange?.(next === secret?.provider);
-          setPendingProvider(next === secret?.provider ? null : next);
+          setPendingProvider(next === secret?.provider ? undefined : next);
         }}
       />
     );
@@ -274,6 +291,21 @@ export function SecretSourceInput({
   const valueField =
     provider === null ? (
       <SecretInput {...input} />
+    ) : providerSource?.kind === "bws" && environmentId !== undefined ? (
+      <BwsKeyPicker
+        key={provider}
+        {...(input.id === undefined ? {} : { id: input.id })}
+        label={label}
+        environmentId={environmentId}
+        provider={provider}
+        reference={reference}
+        disabled={input.disabled}
+        onSelect={(reference) => {
+          setPendingProvider(undefined);
+          onValidityChange?.(true);
+          onSecretChange({ provider, reference });
+        }}
+      />
     ) : (
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -286,8 +318,8 @@ export function SecretSourceInput({
             onCommit={(next) => {
               if (next.trim().length === 0) {
                 setRejectedReference(null);
-                onValidityChange?.(pendingProvider === null && secret !== undefined);
-                if (pendingProvider === null && secret !== undefined) onSecretChange(undefined);
+                onValidityChange?.(committed && secret !== undefined);
+                if (committed && secret !== undefined) onSecretChange(undefined);
                 return;
               }
               const decoded = decodeSecretReference({ provider, reference: next });
@@ -300,7 +332,7 @@ export function SecretSourceInput({
                 return;
               }
               setRejectedReference(null);
-              setPendingProvider(null);
+              setPendingProvider(undefined);
               onValidityChange?.(true);
               onSecretChange(decoded.value);
             }}
@@ -320,7 +352,7 @@ export function SecretSourceInput({
           />
           {environmentId !== undefined &&
           secret !== undefined &&
-          pendingProvider === null &&
+          committed &&
           rejectedReference === null ? (
             <SecretCheckButton
               environmentId={environmentId}

@@ -431,7 +431,7 @@ jobs:
   version:
     name: Commit version override
     needs: production
-    if: ${{ !cancelled() && needs.production.result == 'success' && needs.production.outputs.version_override == 'true' }}
+    if: ${{ github.repository == 'pingdotgg/t3code' && (!cancelled() && needs.production.result == 'success' && needs.production.outputs.version_override == 'true') }}
     runs-on: blacksmith-2vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
@@ -481,7 +481,7 @@ jobs:
     needs: [production, version]
     # Skipped when the production job failed: no store build after a failed OTA.
     # The version job is skipped unless there is an override.
-    if: ${{ !cancelled() && needs.production.result == 'success' && needs.version.result != 'failure' && needs.production.outputs.android_build == 'true' }}
+    if: ${{ github.repository == 'pingdotgg/t3code' && (!cancelled() && needs.production.result == 'success' && needs.version.result != 'failure' && needs.production.outputs.android_build == 'true') }}
     concurrency:
       group: mobile-android-store-build
       cancel-in-progress: false
@@ -502,7 +502,7 @@ jobs:
     needs: [production, version]
     # Skipped when the production job failed: no store build after a failed OTA.
     # The version job is skipped unless there is an override.
-    if: ${{ !cancelled() && needs.production.result == 'success' && needs.version.result != 'failure' && needs.production.outputs.ios_build == 'true' }}
+    if: ${{ github.repository == 'pingdotgg/t3code' && (!cancelled() && needs.production.result == 'success' && needs.version.result != 'failure' && needs.production.outputs.ios_build == 'true') }}
     concurrency:
       group: mobile-ios-store-build
       cancel-in-progress: false

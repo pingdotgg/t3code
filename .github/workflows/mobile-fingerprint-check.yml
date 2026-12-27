@@ -30,7 +30,7 @@ concurrency:
 jobs:
   detect:
     name: Detect native fingerprint inputs
-    if: github.event.action != 'edited' || github.event.changes.base
+    if: github.repository == 'pingdotgg/t3code' && (github.event.action != 'edited' || github.event.changes.base)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -94,7 +94,7 @@ jobs:
   fingerprint:
     name: Native fingerprint diff
     needs: detect
-    if: needs.detect.outputs.relevant == 'true'
+    if: github.repository == 'pingdotgg/t3code' && (needs.detect.outputs.relevant == 'true')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:

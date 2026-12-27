@@ -62,10 +62,10 @@ runs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
         } >> "$GITHUB_ENV"
 
-    - name: Mount Android build cache
-      uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+    - name: Cache Android build files
+      uses: actions/cache@v4
       with:
-        key: ${{ github.repository }}-nitro-android-apk
+        key: ${{ runner.os }}-${{ runner.arch }}-nitro-android-apk-${{ hashFiles('pnpm-lock.yaml') }}
         path: ~/.cache/t3-nitro-android-apk
 
     - name: Configure Gradle and ccache
@@ -73,7 +73,11 @@ runs:
       run: |
         mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
         printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
-        sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+        for sources in /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources; do
+          if [ -f "$sources" ]; then
+            sudo sed -i 's|http://|https://|g' "$sources"
+          fi
+        done
         sudo apt-get update -qq && sudo apt-get install -y -qq ccache ninja-build
         ccache --zero-stats
 

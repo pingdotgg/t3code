@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   detectPastedSecret,
   pastedSecretNameProblem,
   pastedSecretReference,
@@ -29,6 +31,7 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { BwsKeyPicker } from "./BwsKeyPicker";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
@@ -67,8 +70,12 @@ export function ComposerAddSecretSheet(props: {
     canUseReferences && supportsReferences
       ? configuredSecretSources(secretProviders, m)
       : NO_SOURCES;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [reference, setReference] = useState("");
   const [value, setValue] = useState("");
   const [name, setName] = useState("");
@@ -108,7 +115,7 @@ export function ComposerAddSecretSheet(props: {
       setSaving(false);
     });
     if (result._tag === "Success") {
-      props.onAdded(pastedSecretReference(trimmedName, result.value.file));
+      props.onAdded(pastedSecretReference(trimmedName, result.value));
       props.onClose();
       return;
     }
@@ -130,7 +137,9 @@ export function ComposerAddSecretSheet(props: {
         contentContainerClassName="gap-4 px-5 pt-2 pb-8"
       >
         <Text className="font-sans text-sm leading-5 text-foreground-muted">
-          {secretRequestPrivacyNote({ delivery: "file" }, m)}
+          {source?.kind === "bws"
+            ? bwsReferencePrivacyNote(m)
+            : secretRequestPrivacyNote({ delivery: "file" }, m)}
         </Text>
         <View className="gap-1.5">
           <Text className="font-t3-medium text-sm text-foreground-muted">
@@ -145,6 +154,7 @@ export function ComposerAddSecretSheet(props: {
                 disabled={saving}
                 onPress={() => {
                   setSourceId(null);
+                  setReference("");
                   setError(null);
                 }}
               />
@@ -157,6 +167,7 @@ export function ComposerAddSecretSheet(props: {
                   disabled={saving}
                   onPress={() => {
                     setSourceId(candidate.id);
+                    setReference("");
                     setError(null);
                   }}
                 />
@@ -169,6 +180,7 @@ export function ComposerAddSecretSheet(props: {
               placeholder={gt`Paste the secret`}
               value={value}
               onChangeText={(next) => {
+                setSourceId(null);
                 setValue(next);
                 setError(null);
                 if (!nameEdited) setName(detectPastedSecret(next)?.name ?? "");
@@ -176,6 +188,20 @@ export function ComposerAddSecretSheet(props: {
               editable={!saving}
               returnKeyType="done"
               onSubmitEditing={(typed) => void save(typed)}
+            />
+          ) : source.kind === "bws" ? (
+            <BwsKeyPicker
+              key={source.id}
+              environmentId={props.environmentId}
+              provider={source.id}
+              reference={reference}
+              suggestion={name}
+              disabled={saving}
+              onSelect={(next, key) => {
+                setReference(next);
+                setError(null);
+                if (!nameEdited) setName(key);
+              }}
             />
           ) : (
             <TextInput

@@ -1,5 +1,5 @@
 import { useMessages, msg, useGT } from "gt-react";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
@@ -530,7 +530,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       const currentDraft = getDraftSession(draftId);
       if (
         environmentChangeRef.current !== request ||
-        pastedSecretReferenceFiles(getComposerDraft(draftId)?.prompt ?? "").length > 0 ||
+        pastedSecretReferences(getComposerDraft(draftId)?.prompt ?? "").length > 0 ||
         environmentChangeScopeRef.current !== request.scope ||
         sendInFlightRef.current ||
         !currentDraft ||

@@ -8,6 +8,8 @@ import {
   secretRequestPrivacyNote,
   secretRequestReference,
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   secretRequestValue,
   type SecretRequestItem,
   type SecretRequestReply,
@@ -44,6 +46,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
+import { BwsKeyPicker } from "./BwsKeyPicker";
 import { Chip } from "../../components/ui/Chip";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
@@ -131,8 +134,12 @@ function PendingSecretRequestForm(props: {
     multiple || !canUseReferences || !supportsReferences
       ? NO_SOURCES
       : configuredSecretSources(secretProviders, m);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -245,6 +252,7 @@ function PendingSecretRequestForm(props: {
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
+              setReference("");
               setError(null);
             }}
           />
@@ -257,6 +265,7 @@ function PendingSecretRequestForm(props: {
               disabled={submitting}
               onPress={() => {
                 setSourceId(candidate.id);
+                setReference("");
                 setError(null);
               }}
             />
@@ -301,6 +310,19 @@ function PendingSecretRequestForm(props: {
             field
           );
         })
+      ) : source.kind === "bws" ? (
+        <BwsKeyPicker
+          key={source.id}
+          environmentId={props.environmentId}
+          provider={source.id}
+          reference={reference}
+          suggestion={item.label}
+          disabled={submitting}
+          onSelect={(next) => {
+            setReference(next);
+            setError(null);
+          }}
+        />
       ) : (
         <TextInput
           key={source.id}
@@ -343,7 +365,12 @@ function PendingSecretRequestForm(props: {
           accessibilityRole="button"
           className="min-h-11 flex-1 flex-row items-center gap-1.5"
           onPress={() =>
-            Dialog.alert(withTextDirectionMark(item.label), secretRequestPrivacyNote(item, m))
+            Dialog.alert(
+              withTextDirectionMark(item.label),
+              source?.kind === "bws"
+                ? bwsReferencePrivacyNote(m)
+                : secretRequestPrivacyNote(item, m),
+            )
           }
         >
           <SymbolView

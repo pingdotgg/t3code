@@ -8,6 +8,7 @@ export interface SecretProviderDefinition<Config = unknown> {
   readonly configSchema: Schema.Codec<Config, unknown>;
   /** Whether `reference` is syntax this kind can read. */
   readonly isReference: (reference: string) => boolean;
+  readonly normalizeReference?: (input: string) => string | undefined;
   readonly referencePlaceholder: string;
   readonly invalidReferenceMessage: string;
 }

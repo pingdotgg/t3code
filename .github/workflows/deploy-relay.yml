@@ -113,7 +113,7 @@ jobs:
   verify_staging:
     name: Verify staging relay (live E2E)
     needs: plan_prod
-    if: needs.plan_prod.outputs.has_changes == 'true'
+    if: github.repository == 'pingdotgg/t3code' && (needs.plan_prod.outputs.has_changes == 'true')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 15
     permissions:

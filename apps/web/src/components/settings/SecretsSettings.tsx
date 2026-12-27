@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SecretProviderId } from "@t3tools/contracts/secretReference";
 import type { SecretProviderConfig } from "@t3tools/contracts/settings";
+import { KeyRoundIcon } from "lucide-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -39,6 +40,7 @@ import {
 const SECRET_PROVIDER_KINDS: Readonly<
   Record<string, { readonly name: string; readonly icon: Icon }>
 > = {
+  bws: { name: "Bitwarden Secrets Manager (BWS)", icon: KeyRoundIcon },
   one_password: { name: "1Password", icon: OnePasswordIcon },
 };
 
@@ -138,7 +140,7 @@ function EnvironmentSecretProviders({
         {entries.length === 0 ? (
           <SettingsRow
             title={gt`No secret providers configured.`}
-            description={gt`Add a 1Password account, then pick it as the source of a provider variable.`}
+            description={gt`Add Bitwarden Secrets Manager or a 1Password account as a source for provider variables.`}
           />
         ) : (
           entries.map(([id, config]) => {
@@ -170,6 +172,12 @@ function EnvironmentSecretProviders({
                         className="max-w-full truncate"
                       />
                     </span>
+                  ) : classified.kind === "bws" ? (
+                    classified.config.projectId ? (
+                      gt`Bitwarden project ${{ projectId: classified.config.projectId }}`
+                    ) : (
+                      gt`Uses the server’s Bitwarden CLI and machine account.`
+                    )
                   ) : (
                     gt`Unsupported provider (${{ kind: config.kind }})`
                   )

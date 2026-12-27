@@ -28,11 +28,13 @@ jobs:
   unblock_pr:
     name: Cancel waiting preview deploy
     if: >-
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'pull_request_target' &&
-      (
-        (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
-        (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+      github.repository == 'pingdotgg/t3code' && (
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'pull_request_target' &&
+        (
+          (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
+          (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+        )
       )
     permissions:
       actions: write
@@ -65,13 +67,15 @@ jobs:
     name: Tear down relay preview
     needs: unblock_pr
     if: >-
-      always() &&
-      github.ref == 'refs/heads/main' &&
-      github.event_name == 'pull_request_target' &&
-      needs.unblock_pr.result != 'skipped' &&
-      (
-        (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
-        (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+      github.repository == 'pingdotgg/t3code' && (
+        always() &&
+        github.ref == 'refs/heads/main' &&
+        github.event_name == 'pull_request_target' &&
+        needs.unblock_pr.result != 'skipped' &&
+        (
+          (github.event.action == 'unlabeled' && github.event.label.name == 'relay:preview') ||
+          (github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'relay:preview'))
+        )
       )
     # Job-level so that events which skip this job, such as a closed PR without
     # the label, never take the group's pending slot. GitHub replaces a pending
@@ -151,7 +155,7 @@ jobs:
 
   list_closed_previews:
     name: List closed relay previews
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target'
+    if: github.repository == 'pingdotgg/t3code' && (github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target')
     permissions:
       actions: write
       issues: read
@@ -211,7 +215,7 @@ jobs:
   sweep_pr:
     name: Retry teardown for PR ${{ matrix.number }}
     needs: list_closed_previews
-    if: github.ref == 'refs/heads/main' && needs.list_closed_previews.outputs.numbers != '[]'
+    if: github.repository == 'pingdotgg/t3code' && (github.ref == 'refs/heads/main' && needs.list_closed_previews.outputs.numbers != '[]')
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     strategy:

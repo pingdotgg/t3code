@@ -1,4 +1,4 @@
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
@@ -40,7 +40,7 @@ export function inlineReferencedAttachmentIds(message: {
 
 /** A saved key reads as its name, as the bubble shows other context chips by their labels. */
 export function withSecretNames(text: string): string {
-  const secrets = pastedSecretReferenceFiles(text);
+  const secrets = pastedSecretReferences(text);
   let named = text;
   for (let index = secrets.length - 1; index >= 0; index--) {
     const { name, start, end } = secrets[index]!;

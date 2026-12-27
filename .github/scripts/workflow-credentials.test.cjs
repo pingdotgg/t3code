@@ -306,3 +306,19 @@ test("a release version bump rewrites only the version of each release manifest"
   );
   assert.throws(() => setReleaseVersion('{\n  "name": "x"\n}\n', "1.2.3"), /exactly one/);
 });
+
+test("public CI uses only standard GitHub-hosted runner labels", () => {
+  for (const [name, block] of Object.entries(jobs("workflows/ci.yml"))) {
+    assert.match(block, /^ {4}runs-on: (?:ubuntu-24\.04|macos-15)$/m, name);
+  }
+  assert.match(jobs("workflows/ci.yml").test_server, /^ {4}timeout-minutes: 30$/m);
+});
+
+test("the upstream fork preview request gates all downstream build credentials", () => {
+  const fork = jobs("workflows/mobile-eas-preview-fork.yml");
+  assert.match(
+    fork.request.split(/^ {4}steps:\n/m)[0],
+    /github\.repository == 'pingdotgg\/t3code'/,
+  );
+  assert.match(fork.preview, /^ {4}needs: request$/m);
+});

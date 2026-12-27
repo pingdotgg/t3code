@@ -254,7 +254,9 @@ function withoutUnknownSecretProviderConfigs(
 ): ServerSettings["secretProviders"] {
   return Object.fromEntries(
     Object.entries(settings.secretProviders).map(([id, entry]) => {
-      if (secretProviderConfigGuards.has(entry.kind)) return [id, entry];
+      const isConfig = secretProviderConfigGuards.get(entry.kind);
+      if (isConfig !== undefined && (entry.kind !== "bws" || isConfig(entry.config)))
+        return [id, entry];
       const { config: _config, ...envelope } = entry;
       return [id, envelope];
     }),

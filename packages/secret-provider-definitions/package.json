@@ -6,6 +6,7 @@
     "./registry": "./src/registry.ts"
   },
   "dependencies": {
+    "@t3tools/secret-provider-bws": "workspace:*",
     "@t3tools/secret-provider-core": "workspace:*",
     "@t3tools/secret-provider-onepassword": "workspace:*"
   }

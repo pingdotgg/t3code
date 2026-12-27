@@ -8,6 +8,7 @@
     "./formatBytes": "./src/formatBytes.ts",
     "./messageTimestamp": "./src/messageTimestamp.ts",
     "./markdownFileIcon": "./src/markdownFileIcon.ts",
+    "./pipelineBrand": "./src/pipelineBrand.ts",
     "./png": "./src/png.ts",
     "./pullRequestAnchor": "./src/pullRequestAnchor.ts",
     "./pullRequestArtifact": "./src/pullRequestArtifact.ts",

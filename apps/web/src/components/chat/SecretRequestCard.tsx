@@ -9,6 +9,8 @@ import {
   secretRequestReasonParts,
   secretRequestReference,
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   secretRequestValue,
   type SecretRequestInput,
   type SecretRequestItem,
@@ -48,6 +50,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BwsKeyPicker } from "../settings/BwsKeyPicker";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
@@ -162,8 +165,12 @@ function PendingSecretRequestForm(props: {
   // A reference answers one value, so a card with fields is always typed.
   const configuredSources = useSecretRequestSources(props.environmentId);
   const sources = multiple ? NO_SOURCES : configuredSources;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -246,7 +253,10 @@ function PendingSecretRequestForm(props: {
 
   const reason = secretRequestReasonParts(item);
   const labelDirection = textDirection(item.label);
-  const privacyNote = secretRequestPrivacyNote(item, messages);
+  const privacyNote =
+    source?.kind === "bws"
+      ? bwsReferencePrivacyNote(messages)
+      : secretRequestPrivacyNote(item, messages);
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -260,7 +270,10 @@ function PendingSecretRequestForm(props: {
       disabled={submitting}
       invalid={error !== null}
       describedBy={describedBy}
-      onChange={(value) => setValues((current) => ({ ...current, [input.key]: value }))}
+      onChange={(value) => {
+        setSourceId(null);
+        setValues((current) => ({ ...current, [input.key]: value }));
+      }}
     />
   );
 
@@ -352,6 +365,7 @@ function PendingSecretRequestForm(props: {
               disabled={submitting}
               onValueChange={(next) => {
                 setSourceId(next);
+                setReference("");
                 setError(null);
               }}
             />
@@ -360,6 +374,21 @@ function PendingSecretRequestForm(props: {
             <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
               {source === null ? (
                 inputs.map(field)
+              ) : source.kind === "bws" ? (
+                <BwsKeyPicker
+                  key={source.id}
+                  id={inputId(0)}
+                  label={item.label}
+                  environmentId={props.environmentId}
+                  provider={source.id}
+                  reference={reference}
+                  suggestion={item.label}
+                  disabled={submitting}
+                  onSelect={(next) => {
+                    setReference(next);
+                    setError(null);
+                  }}
+                />
               ) : (
                 <InputGroup>
                   {prefix !== null ? <SecretVariablePrefix prefix={prefix} /> : null}

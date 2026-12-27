@@ -1,7 +1,7 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   pastedSecretReference,
-  pastedSecretReferenceFiles,
+  pastedSecretReferences,
   pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
@@ -55,7 +55,7 @@ export function useSecurePastedKeys(input: {
     });
     const caret = paste.start + paste.text.length;
     const removed = getComposerDraftSnapshot(draftKey).text;
-    const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
+    const taken = new Set(pastedSecretReferences(removed).map((ref) => ref.name));
     const references: string[] = [];
     let failed = false;
     // Holds sends and edits until the references are in, as a context import does; leaving or
@@ -74,7 +74,7 @@ export function useSecurePastedKeys(input: {
         }
         const name = uniquePastedSecretName(secret.name, taken);
         taken.add(name);
-        references.push(pastedSecretReference(name, result.value.file));
+        references.push(pastedSecretReference(name, result.value));
       }
     };
     await storeAll().finally(() => {

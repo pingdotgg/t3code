@@ -276,6 +276,7 @@ import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { effectiveSecretProviders } from "./secrets/secretProviderDefinitions.ts";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -2356,6 +2357,24 @@ export const layerServerConfigWsRpc = (options: {
                 : { ...provider, mcpStartupFailures };
             });
 
+      const redactSettings = (
+        settings: Parameters<typeof ServerSettings.redactServerSettingsForClient>[0],
+        client: Parameters<typeof ServerSettings.redactServerSettingsForClient>[1],
+      ) =>
+        ServerSettings.redactServerSettingsForClient(
+          {
+            ...settings,
+            secretProviders: client.secretReferences
+              ? effectiveSecretProviders(
+                  settings.secretProviders,
+                  featureFlags.secretProviders,
+                  serverSettings.managedPolicy,
+                )
+              : settings.secretProviders,
+          },
+          client,
+        );
+
       const loadServerConfig = Effect.fn("ws.loadServerConfig")(function* (loadOptions: {
         readonly usageLimitsCommand: boolean;
         readonly workspaceSnapshotsOnDemand: boolean;
@@ -2405,10 +2424,7 @@ export const layerServerConfigWsRpc = (options: {
               loadOptions.catalogDigests,
             )
           : commandProviders;
-        const settings = ServerSettings.redactServerSettingsForClient(
-          currentSettings,
-          settingsClient,
-        );
+        const settings = redactSettings(currentSettings, settingsClient);
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: loadOptions.deferOpenDiscovery
             ? Effect.succeed([])
@@ -2494,9 +2510,10 @@ export const layerServerConfigWsRpc = (options: {
           threadFindServerSkills: true,
           secretProviderSettings: true,
           secretReferences: true,
-          secretRequestReferences: true,
+          secretRequestReferences: featureFlags.secretProviders,
           pastedSecretFiles: true,
-          pastedSecretReferences: true,
+          pastedSecretReferences:
+            featureFlags.secretProviders && featureFlags.pastedSecretReferences,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
           },
@@ -2519,7 +2536,7 @@ export const layerServerConfigWsRpc = (options: {
           }),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+            redactSettings(settings, settingsClient),
           ),
         [WS_METHODS.serverSetTelemetryTier]: (input) => analytics.setTier(input),
         [WS_METHODS.serverUpdateSettings]:
@@ -2539,7 +2556,7 @@ export const layerServerConfigWsRpc = (options: {
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+            const redacted = redactSettings(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -2852,10 +2869,7 @@ export const layerServerConfigWsRpc = (options: {
                   version: 1 as const,
                   type: "settingsUpdated" as const,
                   payload: {
-                    settings: ServerSettings.redactServerSettingsForClient(
-                      settings,
-                      settingsClient,
-                    ),
+                    settings: redactSettings(settings, settingsClient),
                     ...extra,
                   },
                 })),
@@ -4128,7 +4142,7 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
               Effect.flatMap((requestKey) =>
-                secretRequests.savePasted({
+                secretRequests.attachPasted({
                   threadId: input.threadId,
                   requestNamespace: "composer",
                   requestKey,
@@ -4137,7 +4151,6 @@ const layerWsRpc = (
                     : { value: input.value }),
                 }),
               ),
-              Effect.map((file) => ({ file })),
             ),
           [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
           [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>

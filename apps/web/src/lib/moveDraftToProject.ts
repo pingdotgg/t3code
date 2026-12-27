@@ -1,4 +1,4 @@
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -34,7 +34,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     session === null ||
     session.promotedTo != null ||
     (session.environmentId !== project.environmentId &&
-      pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
+      pastedSecretReferences(draft?.prompt ?? "").length > 0) ||
     (!composerDraftHasUserContent(draft) &&
       countPreparingComposerImages(composerTargetKey(draftId)) === 0 &&
       !hasPendingKeys(composerTargetKey(draftId)) &&

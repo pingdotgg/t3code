@@ -1,3 +1,4 @@
+import { createBwsClient } from "@t3tools/client-runtime/state/bws";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import {
   createOutdatedServerDescriptionCommand,
@@ -8,6 +9,8 @@ import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/stat
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSession } from "./session";
+
+export const bwsClient = createBwsClient(connectionAtomRuntime);
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,

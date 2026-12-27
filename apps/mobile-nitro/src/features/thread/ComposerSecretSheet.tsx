@@ -1,6 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   detectPastedSecret,
   pastedSecretNameProblem,
   pastedSecretReference,
@@ -34,6 +36,7 @@ import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Chip } from "./AgentRequestCards.tsx";
+import { BwsKeyPicker } from "./BwsKeyPicker.tsx";
 import { RequestField } from "./RequestCards.tsx";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
@@ -116,8 +119,12 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     canUseReferences && supportsReferences
       ? configuredSecretSources(secretProviders, m)
       : NO_SOURCES;
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [reference, setReference] = useState("");
   const filled = source === null ? hasValue : reference.trim() !== "";
   // Both fields are uncontrolled and remount on a switch, so what they held is dropped with them.
@@ -131,6 +138,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   };
 
   const changeValue = (text: string) => {
+    setSourceId(null);
     value.current = text.trim();
     setHasValue(value.current !== "");
     setError(null);
@@ -171,7 +179,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
       field.current?.clear();
       // A sheet dismissed while saving leaves the draft alone.
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
-        target.onAdded(pastedSecretReference(name, result.value.file));
+        target.onAdded(pastedSecretReference(name, result.value));
         appAtomRegistry.set(sheetTargetAtom, null);
         uikit().dismissSheet();
       }
@@ -194,7 +202,9 @@ function SheetContent(props: { readonly target: SheetTarget }) {
       background={theme.sheet}
     >
       <Text fontSize={14} lineHeight={20} color={theme.muted}>
-        {secretRequestPrivacyNote({ delivery: "file" }, m)}
+        {source?.kind === "bws"
+          ? bwsReferencePrivacyNote(m)
+          : secretRequestPrivacyNote({ delivery: "file" }, m)}
       </Text>
       <GroupedSection title={m(msg({ context: "noun, the secret's value" })`Value`)}>
         <View layout={{ paddingHorizontal: 12, gap: 12 }}>
@@ -226,6 +236,19 @@ function SheetContent(props: { readonly target: SheetTarget }) {
               onMount={(view) => {
                 field.current = view;
                 view?.focusField();
+              }}
+            />
+          ) : source.kind === "bws" ? (
+            <BwsKeyPicker
+              key={source.id}
+              environmentId={target.environmentId}
+              provider={source.id}
+              reference={reference}
+              suggestion={name}
+              disabled={saving}
+              onSelect={(next) => {
+                setReference(next);
+                setError(null);
               }}
             />
           ) : (

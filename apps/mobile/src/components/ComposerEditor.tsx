@@ -1,7 +1,8 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
 import {
-  pastedSecretReferenceFiles,
+  pastedSecretReferences,
+  bwsReferencePrivacyNote,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
@@ -306,9 +307,14 @@ export function ComposerEditor({
             onOpenMention(path);
             return;
           }
-          const [secret] = pastedSecretReferenceFiles(selection.source);
+          const [secret] = pastedSecretReferences(selection.source);
           if (secret) {
-            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+            Dialog.alert(
+              secret.name,
+              secret.bwsReference
+                ? bwsReferencePrivacyNote(m)
+                : secretRequestPrivacyNote({ delivery: "file" }, m),
+            );
             return;
           }
           const model = enrichedModelReference(selection.source, models);

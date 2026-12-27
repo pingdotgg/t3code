@@ -13,7 +13,8 @@ import * as HostProcess from "./HostProcess.ts";
 const VARIABLE = "T3CODE_FEATURE_FLAGS";
 
 const config = Config.all({
-  secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(false)),
+  secretProviders: Config.Boolean("secret_providers").pipe(Config.withDefault(true)),
+  pastedSecretReferences: Config.Boolean("pasted_secret_references").pipe(Config.withDefault(true)),
   /** Agent-made phone Home Screen widgets, which only the unreleased Nitro app can place yet. */
   homeWidgets: Config.Boolean("home_widgets").pipe(Config.withDefault(false)),
   /** The public client ID of the T3 Code for GitHub app; unset turns its sign-in off. */
@@ -44,7 +45,7 @@ export const resolve = Effect.fn("FeatureFlags.resolve")(function* (list: string
   return yield* parse(parseList(list)).pipe(
     Effect.catch((error) =>
       Effect.logWarning(`Ignoring invalid ${VARIABLE}; every flag is off.`, error).pipe(
-        Effect.andThen(parse({})),
+        Effect.andThen(parse({ secret_providers: "false", pasted_secret_references: "false" })),
       ),
     ),
   );

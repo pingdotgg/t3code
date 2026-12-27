@@ -177,8 +177,9 @@ import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
-  pastedSecretReferenceFiles,
+  pastedSecretReferences,
   pastedSecretsInEdit,
+  bwsReferencePrivacyNote,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -930,7 +931,7 @@ export const Composer = memo(function Composer(props: {
       openComposerSecretSheet({
         environmentId,
         threadId: props.threadRef.threadId,
-        takenNames: pastedSecretReferenceFiles(captured).map((ref) => ref.name),
+        takenNames: pastedSecretReferences(captured).map((ref) => ref.name),
         onAdded: (reference) => {
           if (latestDraftKey.current !== key) return;
           const current = draftRef.current;
@@ -1704,9 +1705,14 @@ export const Composer = memo(function Composer(props: {
 
   // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
   const openChip = (source: string, start: number, end: number) => {
-    const [secret] = pastedSecretReferenceFiles(source);
+    const [secret] = pastedSecretReferences(source);
     if (secret !== undefined) {
-      void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+      void showAlert(
+        secret.name,
+        secret.bwsReference
+          ? bwsReferencePrivacyNote(m)
+          : secretRequestPrivacyNote({ delivery: "file" }, m),
+      );
       return;
     }
     const cited = collectAssistantCitations(source)[0];

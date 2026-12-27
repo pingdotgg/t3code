@@ -9,12 +9,14 @@ import {
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import type { SecretReference } from "@t3tools/contracts/secretReference";
+import { SecretReference } from "@t3tools/contracts/secretReference";
 import {
   SecretRequestError,
   type SecretRequestAnswerInput,
+  type SecretStorePastedResult,
 } from "@t3tools/contracts/secretRequest";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as BwsDefinition from "@t3tools/secret-provider-bws/shared/definition";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -30,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as Bws from "./BwsBlindProxy.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -40,9 +43,14 @@ const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
+const storedFields = { projectId: Schema.String, savedAt: Schema.Number };
 const StoredSecret = Schema.fromJsonString(
-  Schema.Struct({ projectId: Schema.String, value: Schema.String, savedAt: Schema.Number }),
+  Schema.Union([
+    Schema.Struct({ ...storedFields, value: Schema.String }),
+    Schema.Struct({ ...storedFields, bwsReference: SecretReference }),
+  ]),
 );
+type StoredValue = { readonly value: string } | { readonly bwsReference: SecretReference };
 const encodeStored = Schema.encodeEffect(StoredSecret);
 const decodeStored = Schema.decodeUnknownOption(StoredSecret);
 
@@ -73,10 +81,22 @@ function answerValues(
   return entries.length > 0 && entries.length === Object.keys(values).length ? entries : undefined;
 }
 
+type PastedInput = {
+  readonly threadId: ThreadId;
+  readonly requestNamespace: string;
+  readonly requestKey: string;
+} & ({ readonly value: string } | { readonly reference: SecretReference });
+
+const isBwsReference = (reference: SecretReference) => reference.reference.startsWith("bws://");
+
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
     readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly takeBwsReference: (input: {
+      readonly threadId: ThreadId;
+      readonly turnItemId: string;
+    }) => Effect.Effect<SecretReference | undefined, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -93,15 +113,11 @@ export class SecretRequests extends Context.Service<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
     >;
-    /** Writes a secret the user pasted in chat, or one read through `reference`, to an owner-only file and returns its path. */
-    readonly savePasted: (
-      input: {
-        readonly threadId: ThreadId;
-        /** The provider session's namespace, so two sessions' keys never share a file. */
-        readonly requestNamespace: string;
-        readonly requestKey: string;
-      } & ({ readonly value: string } | { readonly reference: SecretReference }),
-    ) => Effect.Effect<string, SecretRequestError>;
+    /** Writes a file for a legacy secret or returns the Bitwarden reference for the composer. */
+    readonly attachPasted: (
+      input: PastedInput,
+    ) => Effect.Effect<SecretStorePastedResult, SecretRequestError>;
+    readonly savePasted: (input: PastedInput) => Effect.Effect<string, SecretRequestError>;
   }
 >()("t3/secrets/SecretRequests") {}
 
@@ -111,6 +127,22 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const bws = yield* Effect.serviceOption(Bws.BwsBlindProxy);
+  const validateBwsReference = Effect.fn("SecretRequests.validateBwsReference")(function* (
+    reference: SecretReference,
+  ) {
+    if (Option.isSome(bws) && BwsDefinition.definition.isReference(reference.reference)) {
+      const verified = yield* bws.value.verify({
+        key: reference.reference.slice("bws://".length),
+        provider: reference.provider,
+      });
+      if (verified.exists) return { bwsReference: reference } as const;
+    }
+    return yield* new SecretRequestError({
+      reason: "reference_unreadable",
+      provider: yield* resolver.label(reference.provider),
+    });
+  });
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -144,6 +176,9 @@ const make = Effect.gen(function* () {
   const readReference = Effect.fn("SecretRequests.readReference")(function* (
     reference: SecretReference,
   ) {
+    if (isBwsReference(reference)) {
+      return yield* new SecretRequestError({ reason: "not_a_file_request" });
+    }
     // The resolver keeps failed reads for the server's life; a retry after unlocking must re-read.
     yield* resolver.invalidate([reference]);
     const [value] = yield* resolver.read([reference]);
@@ -184,13 +219,22 @@ const make = Effect.gen(function* () {
       return yield* new SecretRequestError({ reason: "agent_stopped" });
     }
     // Overwrite before recording under answerLock so retries replace stale values from failed attempts.
-    const values =
+    const values: ReadonlyArray<readonly [FieldName, StoredValue]> | undefined =
       input.answer.type === "decline"
         ? undefined
         : input.answer.type === "reference" && item.fields === undefined
-          ? [[undefined, yield* readReference(input.answer.reference)] as const]
-          : (answerValues(item, input.answer) ??
-            (yield* new SecretRequestError({ reason: "fields_mismatch" })));
+          ? [
+              [
+                undefined,
+                isBwsReference(input.answer.reference)
+                  ? yield* validateBwsReference(input.answer.reference)
+                  : { value: yield* readReference(input.answer.reference) },
+              ],
+            ]
+          : (
+              answerValues(item, input.answer) ??
+              (yield* new SecretRequestError({ reason: "fields_mismatch" }))
+            ).map(([field, value]) => [field, { value }]);
     const removeField = (field: FieldName) =>
       refFor(input.threadId, item.id, field).pipe(
         Effect.flatMap((ref) => store.remove(storeName(ref))),
@@ -210,7 +254,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const encoded = yield* encodeStored({
               projectId: records.thread.projectId,
-              value,
+              ...value,
               savedAt,
             }).pipe(Effect.orDie);
             yield* store
@@ -297,7 +341,7 @@ const make = Effect.gen(function* () {
       Effect.withSpan("SecretRequests.consume"),
     );
 
-  /** A live ref's value, left in the store. */
+  /** A live ref's payload, left in the store. */
   const readRef = Effect.fn("SecretRequests.readRef")(function* (input: {
     readonly ref: SecretRef;
     readonly projectId: ProjectId;
@@ -317,20 +361,23 @@ const make = Effect.gen(function* () {
       yield* removeLogged(storeName(input.ref));
       return yield* new SecretRequestError({ reason: "ref_expired" });
     }
-    return decoded.value.value;
+    return decoded.value;
   });
 
   const consumeRef = Effect.fn("SecretRequests.consumeRef")(function* (input: {
     readonly ref: SecretRef;
     readonly projectId: ProjectId;
   }) {
-    const value = yield* readRef(input);
+    const stored = yield* readRef(input);
+    if (!("value" in stored)) {
+      return yield* new SecretRequestError({ reason: "ref_unavailable" });
+    }
     // One use: the value moves into whatever consumed it. If it cannot be
     // deleted, it is not handed out, so a ref is never used twice.
     if (!(yield* removeLogged(storeName(input.ref)))) {
       return yield* new SecretRequestError({ reason: "consume_failed" });
     }
-    return value;
+    return stored.value;
   });
 
   const writeSecretFile = (dir: string, file: string, value: string) => {
@@ -384,8 +431,10 @@ const make = Effect.gen(function* () {
         return yield* removeStored;
       }
       // The stored value goes only after the file is complete, so a failed write can retry.
-      const value = yield* readRef({ ref, projectId });
-      yield* writeSecretFile(filesDir, file, value);
+      const stored = yield* readRef({ ref, projectId });
+      if (!("value" in stored))
+        return yield* new SecretRequestError({ reason: "not_a_file_request" });
+      yield* writeSecretFile(filesDir, file, stored.value);
       return yield* removeStored;
     });
     const { fields } = item;
@@ -425,6 +474,35 @@ const make = Effect.gen(function* () {
       return file;
     }).pipe(consumeLock.withPermits(1));
   });
+
+  const attachPasted: SecretRequests["Service"]["attachPasted"] = Effect.fn(
+    "SecretRequests.attachPasted",
+  )(function* (input) {
+    return "reference" in input && isBwsReference(input.reference)
+      ? yield* validateBwsReference(input.reference)
+      : { file: yield* savePasted(input) };
+  });
+
+  const takeBwsReference: SecretRequests["Service"]["takeBwsReference"] = Effect.fn(
+    "SecretRequests.takeBwsReference",
+  )(function* ({ threadId, turnItemId }) {
+    const ref = yield* refFor(threadId, turnItemId);
+    const name = storeName(ref);
+    const stored = yield* store
+      .get(name)
+      .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "read_failed", cause })));
+    const decoded = Option.flatMap(stored, (bytes) =>
+      decodeStored(new TextDecoder().decode(bytes)),
+    );
+    if (Option.isNone(decoded) || !("bwsReference" in decoded.value)) return undefined;
+    if ((yield* Clock.currentTimeMillis) - decoded.value.savedAt > SECRET_REF_TTL_MS) {
+      yield* removeLogged(name);
+      return yield* new SecretRequestError({ reason: "ref_expired" });
+    }
+    if (!(yield* removeLogged(name)))
+      return yield* new SecretRequestError({ reason: "consume_failed" });
+    return decoded.value.bwsReference;
+  }, consumeLock.withPermits(1));
 
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
@@ -472,7 +550,15 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    takeBwsReference,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+    attachPasted,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);

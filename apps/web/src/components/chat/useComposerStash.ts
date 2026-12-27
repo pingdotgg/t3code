@@ -1,6 +1,6 @@
 import { useMessages, msg, plural, part } from "gt-react";
 
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import type { ChatComposerProps } from "./ChatComposer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
@@ -768,9 +768,7 @@ export function useComposerStash(input: {
         id: entryId,
         createdAt: new Date().toISOString(),
         prompt,
-        ...(pastedSecretReferenceFiles(prompt).length
-          ? { secretEnvironmentId: environmentId }
-          : {}),
+        ...(pastedSecretReferences(prompt).length ? { secretEnvironmentId: environmentId } : {}),
         attachments: [],
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],

@@ -1,5 +1,5 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import {
@@ -117,7 +117,7 @@ function collectModelTokens(
 }
 
 function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlineToken>) {
-  const files = pastedSecretReferenceFiles(text);
+  const files = pastedSecretReferences(text);
   if (files.length === 0) return tokens;
   return [
     ...excludeOverlappingRanges(tokens, files),

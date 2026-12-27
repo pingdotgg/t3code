@@ -1,5 +1,7 @@
 import {
   configuredSecretSources,
+  defaultSecretSource,
+  bwsReferencePrivacyNote,
   detectPastedSecret,
   pastedSecretNameProblem,
   secretRequestPrivacyNote,
@@ -30,6 +32,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SecretInput } from "../settings/SecretInput";
+import { BwsKeyPicker } from "../settings/BwsKeyPicker";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
@@ -66,8 +69,12 @@ export function AddSecretDialog(props: {
   const messages = useMessages();
   const formId = useId();
   const sources = usePastedSecretSources(props.environmentId);
-  const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
-  const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
+  const [sourceId, setSourceId] = useState<SecretProviderId | null>();
+  const source =
+    sources.find(
+      (candidate) =>
+        candidate.id === (sourceId === undefined ? defaultSecretSource(sources) : sourceId),
+    ) ?? null;
   const [value, setValue] = useState("");
   const [reference, setReference] = useState("");
   const [referenceError, setReferenceError] = useState<string | null>(null);
@@ -104,7 +111,9 @@ export function AddSecretDialog(props: {
             <T>Add a secret</T>
           </DialogTitle>
           <DialogDescription>
-            {secretRequestPrivacyNote({ delivery: "file" }, messages)}
+            {source?.kind === "bws"
+              ? bwsReferencePrivacyNote(messages)
+              : secretRequestPrivacyNote({ delivery: "file" }, messages)}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -128,6 +137,7 @@ export function AddSecretDialog(props: {
                     label={gt({ context: "noun, the secret's value" })`Value`}
                     onValueChange={(next) => {
                       setSourceId(next);
+                      setReference("");
                       setReferenceError(null);
                     }}
                   />
@@ -142,8 +152,24 @@ export function AddSecretDialog(props: {
                       value={value}
                       onChange={(event) => {
                         const next = event.currentTarget.value;
+                        setSourceId(null);
                         setValue(next);
                         if (!nameEdited) setName(detectPastedSecret(next)?.name ?? "");
+                      }}
+                    />
+                  ) : source.kind === "bws" ? (
+                    <BwsKeyPicker
+                      key={source.id}
+                      id={`${formId}-value`}
+                      label={gt`Bitwarden key`}
+                      environmentId={props.environmentId}
+                      provider={source.id}
+                      reference={reference}
+                      suggestion={name}
+                      onSelect={(next, key) => {
+                        setReference(next);
+                        setReferenceError(null);
+                        if (!nameEdited) setName(key);
                       }}
                     />
                   ) : (

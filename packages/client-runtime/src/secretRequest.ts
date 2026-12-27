@@ -1,3 +1,4 @@
+import type { SecretStorePastedResult } from "@t3tools/contracts/secretRequest";
 import { errorDisplayMessage } from "./errors/translatable.ts";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
@@ -234,11 +235,17 @@ export interface SecretRequestSource {
   readonly label: string;
   readonly isReference: (reference: string) => boolean;
   readonly referencePlaceholder: string;
+  readonly normalizeReference?: (input: string) => string | undefined;
+  readonly kind?: string;
   readonly invalidReferenceMessage: string;
 }
 
 // Secret provider packages author this text in English; the same English, translatable here.
 const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
+  [
+    "Use a Bitwarden key name like bws://KEY_NAME.",
+    msg`Use a Bitwarden key name like ${{ example: "bws://KEY_NAME" }}.`,
+  ],
   [
     "Use a 1Password reference like op://vault/item/field.",
     msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
@@ -277,7 +284,11 @@ export function configuredSecretSources(
       {
         id,
         label: provider.label,
+        kind: definition.kind,
         isReference: definition.isReference,
+        ...(definition.normalizeReference === undefined
+          ? {}
+          : { normalizeReference: definition.normalizeReference }),
         referencePlaceholder: definition.referencePlaceholder,
         invalidReferenceMessage: invalidSecretReferenceText(
           definition.invalidReferenceMessage,
@@ -288,6 +299,12 @@ export function configuredSecretSources(
   });
 }
 
+export function defaultSecretSource(
+  sources: ReadonlyArray<Pick<SecretRequestSource, "id" | "kind">>,
+): SecretProviderId | null {
+  return sources.find((source) => source.kind === "bws")?.id ?? null;
+}
+
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
 /** The reference `text` names, or undefined when it is not `source`'s syntax. */
@@ -295,7 +312,9 @@ export function secretRequestReference(
   source: SecretRequestSource,
   text: string,
 ): SecretReference | undefined {
-  const decoded = decodeSecretReference({ provider: source.id, reference: text.trim() });
+  const reference =
+    source.normalizeReference === undefined ? text.trim() : source.normalizeReference(text);
+  const decoded = decodeSecretReference({ provider: source.id, reference });
   return Option.isSome(decoded) && source.isReference(decoded.value.reference)
     ? decoded.value
     : undefined;
@@ -634,29 +653,43 @@ export type PastedSecretSource =
   | { readonly value: string }
   | { readonly reference: SecretReference };
 
-/** What the message carries in place of a stored key; the file path is all the agent needs. */
-export const pastedSecretReference = (name: string, file: string) =>
-  `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
+/** The agent receives a file location or an opaque Bitwarden reference. */
+export function pastedSecretReference(name: string, delivery: string | SecretStorePastedResult) {
+  if (typeof delivery !== "string" && "bwsReference" in delivery) {
+    const { provider, reference } = delivery.bwsReference;
+    return `${name} (use \`${reference}\` with provider \`${provider}\` in bws_http_request)`;
+  }
+  const file = typeof delivery === "string" ? delivery : delivery.file;
+  return `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
+}
 
-const PASTED_SECRET_REFERENCE_FILE =
-  /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32})`; read it inside commands and never print it\)/g;
+const PASTED_SECRET_REFERENCE =
+  /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `[^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32}`; read it inside commands and never print it\)|\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(use `(bws:\/\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})` with provider `[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}` in bws_http_request\)/g;
 
-export function pastedSecretReferenceFiles(text: string) {
-  if (!text.includes("never print it)")) return [];
-  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => ({
-    name: match[1]!,
-    file: match[2]!,
+export function pastedSecretReferences(text: string) {
+  if (!text.includes("never print it)") && !text.includes(" in bws_http_request)")) return [];
+  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE), (match) => ({
+    name: match[1] ?? match[2]!,
+    bwsReference: match[3],
     start: match.index,
     end: match.index + match[0].length,
   }));
 }
 
+export function bwsReferencePrivacyNote(resolve: M = mSource): string {
+  return resolve(
+    msg(
+      "The agent receives a Bitwarden reference. Pipeline reads the value when it sends the approved request.",
+    ),
+  );
+}
+
 /**
  * A sent message's display copy: each saved-key reference becomes a `secret` context link named
- * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the path.
+ * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the reference.
  */
 export function linkPastedSecretReferences(text: string) {
-  const secrets = pastedSecretReferenceFiles(text);
+  const secrets = pastedSecretReferences(text);
   if (secrets.length === 0) return { text, secrets };
   const excluded = markdownLinkExclusionRanges(text);
   let linked = text;

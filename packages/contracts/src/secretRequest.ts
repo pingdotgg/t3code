@@ -43,7 +43,10 @@ export const SecretStorePastedInput = Schema.Union([
 ]);
 export type SecretStorePastedInput = typeof SecretStorePastedInput.Type;
 
-export const SecretStorePastedResult = Schema.Struct({ file: Schema.String });
+export const SecretStorePastedResult = Schema.Union([
+  Schema.Struct({ file: Schema.String }),
+  Schema.Struct({ bwsReference: SecretReference }),
+]);
 export type SecretStorePastedResult = typeof SecretStorePastedResult.Type;
 
 /** What the agent reads when its card ends without a secret. */

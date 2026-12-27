@@ -47,6 +47,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as Bws from "./BwsBlindProxy.ts";
 import * as SecretRequests from "./SecretRequests.ts";
 
 const now = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -132,6 +133,7 @@ const withService = <A, E>(
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
+    readonly bws?: Layer.Layer<Bws.BwsBlindProxy>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -200,6 +202,7 @@ const withService = <A, E>(
       NodeCrypto.layer,
       NodeServices.layer,
       options.resolver ?? fakeVault().layer,
+      options.bws ?? Layer.empty,
       layerSecretStore,
       layerCore,
       layerProjection,
@@ -447,6 +450,44 @@ it.effect("a saved answer becomes a one-use ref, and the thread only learns it w
     }),
   ),
 );
+
+it.effect("keeps a Bitwarden selection as metadata for both cards and composer attachments", () => {
+  const bwsReference = { provider: SecretProviderId.make("bws"), reference: "bws://API_KEY" };
+  const bws = Layer.succeed(Bws.BwsBlindProxy, {
+    list: () => Effect.succeed({ configured: true, keys: [] }),
+    verify: ({ key }) => Effect.succeed({ exists: true, key, reference: bwsReference.reference }),
+    request: () => Effect.die("saving a reference cannot make an HTTP request"),
+  });
+  return withService(
+    ({ service, storedValues }) =>
+      Effect.gen(function* () {
+        yield* service.answer({
+          threadId,
+          turnItemId,
+          answer: { type: "reference", reference: bwsReference },
+        });
+        const stored = yield* storedValues;
+        assert.equal(stored.length, 1);
+        assert.include(stored[0], "bws://API_KEY");
+        assert.notInclude(stored[0], '"value":');
+        assert.deepStrictEqual(
+          yield* service.takeBwsReference({ threadId, turnItemId }),
+          bwsReference,
+        );
+        assert.deepStrictEqual(
+          yield* service.attachPasted({
+            threadId,
+            requestNamespace: "composer",
+            requestKey: "key",
+            reference: bwsReference,
+          }),
+          { bwsReference },
+        );
+        assert.deepStrictEqual(yield* storedValues, []);
+      }),
+    { bws, delivery: "file" },
+  );
+});
 
 it.effect("a secret provider reference is read once and saved like a typed value", () =>
   withService(({ service, dispatched }) =>

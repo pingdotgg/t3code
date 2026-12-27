@@ -50,12 +50,17 @@ runs:
           echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
         } >> "$GITHUB_ENV"
 
-    - name: Mount Android build cache
+    - name: Cache Android build files
       if: inputs.platform == 'android' && inputs.cache == 'true'
-      uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
+      uses: actions/cache@v4
       with:
-        key: ${{ github.repository }}-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}-build
-        path: ~/.cache/t3-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}
+        key: ${{ runner.os }}-${{ runner.arch }}-android-${{ inputs.environment == 'production' && 'store' || 'preview' }}-build-${{ hashFiles('pnpm-lock.yaml') }}
+        # The EAS working directory can contain signing material and stays on the runner.
+        path: |
+          ${{ env.GRADLE_USER_HOME }}/caches/modules-2
+          ${{ env.GRADLE_USER_HOME }}/wrapper
+          ${{ env.CCACHE_DIR }}
+          ${{ env.pnpm_config_store_dir }}
 
     - name: Configure Gradle and ccache
       if: inputs.platform == 'android' && inputs.cache == 'true'
@@ -63,9 +68,12 @@ runs:
       run: |
         mkdir -p "$GRADLE_USER_HOME" "$CCACHE_DIR"
         rm -rf "$EAS_LOCAL_BUILD_WORKINGDIR"
-        # No daemon: nothing should hold the sticky disk open when it is committed.
         printf 'org.gradle.caching=true\norg.gradle.daemon=false\n' > "$GRADLE_USER_HOME/gradle.properties"
-        sudo sed -i 's|http://|https://|g' /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources
+        for sources in /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/sources.list.d/ubuntu.sources; do
+          if [ -f "$sources" ]; then
+            sudo sed -i 's|http://|https://|g' "$sources"
+          fi
+        done
         sudo apt-get update -qq && sudo apt-get install -y -qq ccache
         ccache --zero-stats
 

@@ -91,7 +91,7 @@ import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import {
   detectPastedSecrets,
   pastedSecretReference,
-  pastedSecretReferenceFiles,
+  pastedSecretReferences,
   secretRequestFailureMessage,
   type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
@@ -1139,15 +1139,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setAddingSecret({
       targetKey: attachmentTargetKey,
       takenNames: [
-        ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
+        ...pastedSecretReferences(promptRef.current).map((ref) => ref.name),
         ...keys.map((key) => key.name),
       ],
       insertAt: { prompt: promptRef.current, at },
     });
   const savedNames = keys.length
-    ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
-        (ref) => ref.name,
-      )
+    ? pastedSecretReferences(activePendingProgress?.customAnswer ?? prompt).map((ref) => ref.name)
     : [];
   const names = new Set(savedNames);
   const duplicateNames = keys.some((key) => {
@@ -4152,9 +4150,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const replaceKey = useStableCallback((id: number) => {
     const item = keys.find((key) => key.id === id);
     if (!item) return;
-    const saved = pastedSecretReferenceFiles(promptRef.current).find(
-      (ref) => ref.name === item.name,
-    );
+    const saved = pastedSecretReferences(promptRef.current).find((ref) => ref.name === item.name);
     if (saved) applyPromptReplacement(saved.start, saved.end, "");
     else {
       const original = keys.find((key) => key.name === item.name);
@@ -4197,13 +4193,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
           break;
         }
-        saved.push({ key, file: result.value.file });
+        saved.push({ key, delivery: result.value });
       }
-      const liveNames = new Set(
-        pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
-      );
+      const liveNames = new Set(pastedSecretReferences(promptRef.current).map((ref) => ref.name));
       const ready = saved.filter(({ key }) => !liveNames.has(key.name));
-      const references = ready.map(({ key, file }) => pastedSecretReference(key.name, file));
+      const references = ready.map(({ key, delivery }) =>
+        pastedSecretReference(key.name, delivery),
+      );
       const insertOptions = { ensureLeadingBoundary: true, reservedDraftKey: attachmentTargetKey };
       const text = references.join(" ") + " ";
       if (

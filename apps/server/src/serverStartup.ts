@@ -1,3 +1,5 @@
+import { BwsAccessToken } from "@t3tools/secret-provider-bws/server/driver";
+import * as Redacted from "effect/Redacted";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -20,6 +22,11 @@ const layerServer = Layer.unwrap(
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
     yield* ServerOwnership.claimServerOwnerMachine(config.serverRuntimeStatePath);
 
+    const environment = yield* HostProcess.Environment;
+    const bwsToken = environment.BWS_ACCESS_TOKEN;
+    // Only the BWS child needs the machine account token. Agent and terminal children inherit the host environment.
+    delete environment.BWS_ACCESS_TOKEN;
+
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
     // Before fixPath: its login shell probe inherits PATH.
@@ -39,6 +46,9 @@ const layerServer = Layer.unwrap(
       { concurrency: 2 },
     );
     return layerApplication.pipe(
+      Layer.provide(
+        Layer.succeed(BwsAccessToken, bwsToken === undefined ? undefined : Redacted.make(bwsToken)),
+      ),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
       Layer.provide(Layer.succeed(ServerOwnership.ServerOwnership, ownership)),
     );

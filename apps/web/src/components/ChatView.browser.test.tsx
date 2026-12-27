@@ -1955,3 +1955,58 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
 
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Revenue");
 });
+
+it("attaches a newly verified Bitwarden key without sending its value or a file path", async () => {
+  const thread = threadWithHistory("bitwarden", 1);
+  const verifiedKeys: unknown[] = [];
+  const attachedReferences: unknown[] = [];
+  const bwsReference = { provider: "bws", reference: "bws://NEW_KEY" };
+  using _environment = installFakeEnvironment([thread], {
+    secretReferences: true,
+    settings: {
+      secretProviders: {
+        bws: { kind: "bws", label: "Bitwarden Secrets Manager (BWS)", config: {} },
+      },
+    },
+    httpResponse(request) {
+      const { pathname, searchParams } = new URL(request.url);
+      if (pathname === "/api/pipeline/bws/keys") {
+        const q = searchParams.get("q")?.toLowerCase() ?? "";
+        return Response.json({
+          configured: true,
+          keys: "billing".includes(q)
+            ? [{ key: "BILLING_KEY", note: "Billing integration", reference: "bws://BILLING_KEY" }]
+            : [],
+        });
+      }
+      if (pathname === "/api/pipeline/bws/verify") {
+        return request.json().then((body: unknown) => {
+          verifiedKeys.push(body);
+          return Response.json({ exists: true, key: "NEW_KEY", reference: bwsReference.reference });
+        });
+      }
+    },
+  });
+  using _attach = answerRpc(WS_METHODS.secretsStorePasted, (input) => {
+    attachedReferences.push(input);
+    return Effect.succeed({ bwsReference });
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await page.getByRole("button", { name: /^(Attach|Attach files or a secret)$/ }).click();
+  await page.getByRole("menuitem", { name: "Secret…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a secret" });
+  const search = dialog.getByRole("textbox", { name: "Bitwarden key" });
+  await userEvent.fill(search, "Billing");
+  await expect.element(dialog.getByText("Billing integration")).toBeVisible();
+  await userEvent.fill(search, "NEW_KEY");
+  await expect.element(dialog.getByText(/Create NEW_KEY in Bitwarden/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Verify in BWS" }).click();
+  await expect.element(dialog.getByText("bws://NEW_KEY")).toBeVisible();
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await expect.element(name).toHaveValue("NEW_KEY");
+  (name.element() as HTMLInputElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("NEW_KEY");
+  expect(verifiedKeys).toEqual([{ key: "NEW_KEY", provider: "bws" }]);
+  expect(attachedReferences).toEqual([{ threadId: thread.id, reference: bwsReference }]);
+});

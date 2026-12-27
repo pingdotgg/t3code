@@ -1985,9 +1985,13 @@ it.effect.each([
         key: "mod+alt+z",
         command: "terminal.split",
       });
-      const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
-        ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
-      );
+      const expectedRedactedSettings = (value: typeof latestSettings) => ({
+        ...ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
+        secretProviders: {
+          bws: { kind: "bws", label: "Bitwarden Secrets Manager (BWS)", config: {} },
+        },
+      });
+      const expectedSettings = [duringDiscovery, latestSettings].map(expectedRedactedSettings);
       const expectedKeybindings = omitKeybindings
         ? []
         : [duringAck.keybindings, latestKeybindings.keybindings];
@@ -2015,10 +2019,7 @@ it.effect.each([
         assert.equal(resolved.type, "snapshot");
         if (resolved.type !== "snapshot") return yield* Effect.die("Missing remote targets");
         assert.deepEqual(resolved.config.remoteOpenTargets, targets);
-        assert.deepEqual(
-          resolved.config.settings,
-          ServerSettings.redactServerSettingsForClient(latestSettings, { secretReferences: true }),
-        );
+        assert.deepEqual(resolved.config.settings, expectedRedactedSettings(latestSettings));
         assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
         yield* acknowledge;
       }
@@ -2030,12 +2031,7 @@ it.effect.each([
           assert.equal(resolved.type, "snapshot");
           if (resolved.type !== "snapshot") return yield* Effect.die("Missing direct endpoints");
           assert.deepEqual(resolved.config.directEndpoints, endpoints);
-          assert.deepEqual(
-            resolved.config.settings,
-            ServerSettings.redactServerSettingsForClient(latestSettings, {
-              secretReferences: true,
-            }),
-          );
+          assert.deepEqual(resolved.config.settings, expectedRedactedSettings(latestSettings));
           assert.deepEqual(resolved.config.keybindings, latestKeybindings.keybindings);
           yield* acknowledge;
         } else if (discovery === "direct-failed") {

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { SecretReference } from "./secretReference.ts";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Struct from "effect/Struct";
 
@@ -1207,6 +1208,12 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
 export type OrchestratorMcpRequestSecretInput = typeof OrchestratorMcpRequestSecretInput.Type;
 
 export const OrchestratorMcpRequestSecretResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("saved"),
+    bwsReference: SecretReference.annotate({
+      description: "Use its key in {{SECRET:KEY_NAME}} and pass its provider to bws_http_request.",
+    }),
+  }),
   Schema.Struct({
     status: Schema.Literal("saved"),
     secretRef: SecretRef.annotate({

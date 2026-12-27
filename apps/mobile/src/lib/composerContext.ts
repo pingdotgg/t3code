@@ -3,7 +3,7 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { pastedSecretReferences } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { type M, mSource, msg } from "gt-react-native";
@@ -173,7 +173,7 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
-  const secrets = pastedSecretReferenceFiles(text);
+  const secrets = pastedSecretReferences(text);
   const links = [...references, ...citations, ...secrets];
   const inlineTokens = excludeOverlappingRanges(
     // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.

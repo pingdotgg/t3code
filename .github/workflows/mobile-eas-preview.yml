@@ -11,9 +11,11 @@ jobs:
   ios:
     name: EAS Preview (iOS)
     if: |
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, '🚀 Mobile Continuous Deployment') &&
-      (github.event.action != 'labeled' || github.event.label.name == '🚀 Mobile Continuous Deployment')
+      github.repository == 'pingdotgg/t3code' && (
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, '🚀 Mobile Continuous Deployment') &&
+        (github.event.action != 'labeled' || github.event.label.name == '🚀 Mobile Continuous Deployment')
+      )
     runs-on: blacksmith-8vcpu-ubuntu-2404
     concurrency:
       group: mobile-eas-preview-ios-${{ github.event.pull_request.number }}
@@ -133,9 +135,11 @@ jobs:
   android:
     name: EAS Preview (Android)
     if: |
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(github.event.pull_request.labels.*.name, '🚀 Mobile Continuous Deployment') &&
-      (github.event.action != 'labeled' || github.event.label.name == '🚀 Mobile Continuous Deployment')
+      github.repository == 'pingdotgg/t3code' && (
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        contains(github.event.pull_request.labels.*.name, '🚀 Mobile Continuous Deployment') &&
+        (github.event.action != 'labeled' || github.event.label.name == '🚀 Mobile Continuous Deployment')
+      )
     runs-on: blacksmith-8vcpu-ubuntu-2404
     concurrency:
       group: mobile-eas-preview-android-${{ github.event.pull_request.number }}
@@ -254,7 +258,7 @@ jobs:
   android-build:
     name: Android preview client
     needs: android
-    if: needs.android.outputs.build == 'true'
+    if: github.repository == 'pingdotgg/t3code' && (needs.android.outputs.build == 'true')
     concurrency:
       # One build per fingerprint; a second PR with the same one finds the tag.
       group: mobile-android-preview-build-${{ needs.android.outputs.fingerprint }}
@@ -272,7 +276,7 @@ jobs:
   ios-build:
     name: iOS preview client
     needs: ios
-    if: needs.ios.outputs.build == 'true'
+    if: github.repository == 'pingdotgg/t3code' && (needs.ios.outputs.build == 'true')
     concurrency:
       # One build per fingerprint; a second PR with the same one finds the tag.
       group: mobile-ios-preview-build-${{ needs.ios.outputs.fingerprint }}
@@ -290,7 +294,7 @@ jobs:
   comment:
     name: Mobile preview comment
     needs: [android, ios, android-build, ios-build]
-    if: always() && !cancelled() && (needs.android.result == 'success' || needs.ios.result == 'success')
+    if: github.repository == 'pingdotgg/t3code' && (always() && !cancelled() && (needs.android.result == 'success' || needs.ios.result == 'success'))
     runs-on: blacksmith-2vcpu-ubuntu-2404
     concurrency:
       group: mobile-preview-comment-${{ github.event.pull_request.number }}

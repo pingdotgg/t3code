@@ -626,6 +626,8 @@ export function installFakeEnvironment(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
+    readonly secretReferences?: boolean;
+    readonly httpResponse?: (request: Request) => Response | Promise<Response> | undefined;
     readonly scratchWorkspaceRoot?: string;
     /** Groups the project with its copy on another machine. */
     readonly repositoryIdentity?: OrchestrationProjectShell["repositoryIdentity"];
@@ -640,6 +642,16 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.secretReferences
+      ? {
+          featureFlags: { secretProviders: true },
+          secretProviderSettings: true,
+          secretReferences: true,
+          secretRequestReferences: true,
+          pastedSecretFiles: true,
+          pastedSecretReferences: true,
+        }
+      : {}),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
@@ -665,6 +677,10 @@ export function installFakeEnvironment(
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
+    }
+    if (options?.httpResponse !== undefined) {
+      const response = options.httpResponse(new Request(input, init));
+      if (response !== undefined) return response;
     }
     // Snapshot endpoints fall back to the socket, which serves the same fixtures.
     if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);

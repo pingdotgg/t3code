@@ -1,3 +1,4 @@
+import { BwsSecretProviderConfig } from "@t3tools/secret-provider-definitions/registry";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   SecretProviderKind,
@@ -16,14 +17,21 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 const decodeSecretProviderId = Schema.decodeOption(SecretProviderId);
+const decodeBwsConfig = Schema.decodeUnknownOption(BwsSecretProviderConfig);
+const validateBwsConfig = Schema.decodeOption(BwsSecretProviderConfig);
 const decodeOnePasswordConfig = Schema.decodeUnknownOption(OnePasswordSecretProviderConfig);
 
 export type ClassifiedSecretProvider =
+  | { readonly kind: "bws"; readonly config: BwsSecretProviderConfig }
   | { readonly kind: "one_password"; readonly account: OnePasswordAccount }
   | { readonly kind: "unsupported" };
 
 /** Unknown kinds and configs that no longer decode are shown read-only; removal stays available. */
 export function classifySecretProvider(provider: SecretProviderConfig): ClassifiedSecretProvider {
+  if (provider.kind === "bws") {
+    const config = decodeBwsConfig(provider.config);
+    return Option.isSome(config) ? { kind: "bws", config: config.value } : { kind: "unsupported" };
+  }
   if (provider.kind !== "one_password") return { kind: "unsupported" };
   const decoded = decodeOnePasswordConfig(provider.config);
   return decoded._tag === "Some"
@@ -43,9 +51,12 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
 }
 
 /** Names with no Latin letter or digit (Cyrillic, CJK) have no slug, so they take the first free generic id. */
-function fallbackSecretProviderId(existingIds: ReadonlySet<string>): SecretProviderId {
+function fallbackSecretProviderId(
+  existingIds: ReadonlySet<string>,
+  name: string,
+): SecretProviderId {
   for (let n = 1; ; n += 1) {
-    const id = SecretProviderId.make(n === 1 ? "one-password" : `one-password-${n}`);
+    const id = SecretProviderId.make(n === 1 ? name : `${name}-${n}`);
     if (!existingIds.has(id)) return id;
   }
 }
@@ -53,6 +64,9 @@ function fallbackSecretProviderId(existingIds: ReadonlySet<string>): SecretProvi
 export interface SecretProviderDraft {
   readonly name: string;
   readonly account: string;
+  readonly kind?: "bws" | "one_password";
+  readonly projectId?: string;
+  readonly binaryPath?: string;
 }
 
 export function draftFromSecretProvider(provider: SecretProviderConfig): SecretProviderDraft {
@@ -60,6 +74,7 @@ export function draftFromSecretProvider(provider: SecretProviderConfig): SecretP
   return {
     name: provider.label,
     account: classified.kind === "one_password" ? classified.account : "",
+    ...(classified.kind === "bws" ? ({ kind: "bws", ...classified.config } as const) : {}),
   };
 }
 
@@ -92,6 +107,7 @@ export function secretProviderFromDraft(
   SecretProviderDraftIssues
 > {
   const label = decodeField(SecretProviderLabel, draft.name, resolve(msg("Enter a name.")));
+  const kind = draft.kind ?? "one_password";
   const account = decodeField(
     OnePasswordSecretProviderConfig.fields.account,
     draft.account,
@@ -105,8 +121,37 @@ export function secretProviderFromDraft(
   } else if (target.mode === "edit") {
     id = target.id;
   } else {
-    id = secretProviderIdFromName(label.success) ?? fallbackSecretProviderId(existingIds);
+    id =
+      secretProviderIdFromName(label.success) ??
+      fallbackSecretProviderId(existingIds, kind === "bws" ? "bitwarden" : "one-password");
     if (existingIds.has(id)) nameIssue = resolve(msg("A secret provider with this name exists."));
+  }
+
+  if (kind === "bws") {
+    const projectId = draft.projectId?.trim();
+    const binaryPath = draft.binaryPath?.trim();
+    const config = {
+      ...(projectId ? { projectId } : {}),
+      ...(binaryPath ? { binaryPath } : {}),
+    };
+    const decoded = validateBwsConfig(config);
+    if (
+      id === null ||
+      nameIssue !== undefined ||
+      Result.isFailure(label) ||
+      Option.isNone(decoded)
+    ) {
+      return Result.fail({
+        ...(nameIssue === undefined ? {} : { name: nameIssue }),
+        ...(Option.isSome(decoded)
+          ? {}
+          : { projectId: resolve(msg("Enter a valid project UUID and CLI path.")) }),
+      });
+    }
+    return Result.succeed({
+      id,
+      config: { kind: SecretProviderKind.make("bws"), label: label.success, config: decoded.value },
+    });
   }
 
   if (

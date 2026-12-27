@@ -1,3 +1,4 @@
+import { createBwsClient } from "@t3tools/client-runtime/state/bws";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   EnvironmentTheme,
@@ -33,6 +34,8 @@ import {
   uncheckedProviderNames,
 } from "@t3tools/client-runtime/provider-update-all";
 import { reuseProviderUpdateCandidates } from "../components/ProviderUpdateLaunchNotification.logic";
+
+export const bwsClient = createBwsClient(connectionAtomRuntime);
 
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,

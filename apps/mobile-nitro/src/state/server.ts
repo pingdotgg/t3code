@@ -1,3 +1,4 @@
+import { createBwsClient } from "@t3tools/client-runtime/state/bws";
 import { useAtomValue } from "@effect/atom-react";
 import {
   createOutdatedServerDescriptionCommand,
@@ -27,6 +28,8 @@ export const environmentSession = createEnvironmentSessionAtoms(connectionAtomRu
  * Each environment's live server config: providers with their model catalogs (on demand covers
  * only slash commands and skills), usage limits and the shared settings such as model favorites.
  */
+export const bwsClient = createBwsClient(connectionAtomRuntime);
+
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
   omitRefreshedProviders: true,

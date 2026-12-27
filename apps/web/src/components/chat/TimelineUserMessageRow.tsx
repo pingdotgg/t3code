@@ -1623,6 +1623,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
         return (
           <SavedSecretChip
             name={secret.name}
+            bws={secret.bwsReference !== undefined}
             copyMarkdown={props.text.slice(secret.start, secret.end)}
           />
         );

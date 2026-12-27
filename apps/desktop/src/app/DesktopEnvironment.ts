@@ -1,3 +1,4 @@
+import { PIPELINE_NAME } from "@t3tools/shared/pipelineBrand";
 import type {
   DesktopAppBranding,
   DesktopAppStageLabel,
@@ -89,8 +90,6 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "T3 Code";
-
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
@@ -108,9 +107,9 @@ export function resolveDesktopAppBranding(input: {
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {
-    baseName: APP_BASE_NAME,
+    baseName: PIPELINE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: `${PIPELINE_NAME} (${stageLabel})`,
   };
 }
 

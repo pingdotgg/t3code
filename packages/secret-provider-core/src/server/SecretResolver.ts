@@ -135,14 +135,15 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
             const value = values[index];
             const readable = value !== undefined && value.trim() !== "";
             answered.set(cacheKey(reference), value);
-            if (!fresh || readable || !isCached(reference, plan)) {
+            if (plan.driver.cache !== false && (!fresh || readable || !isCached(reference, plan))) {
               cache.set(cacheKey(reference), { config: plan.configKey, value });
             }
           });
         }
-        return fresh
-          ? references.map((reference) => answered.get(cacheKey(reference)))
-          : answer(references, plans);
+        const cached = fresh ? [] : answer(references, plans);
+        return references.map((reference, index) =>
+          answered.has(cacheKey(reference)) ? answered.get(cacheKey(reference)) : cached[index],
+        );
       }),
     );
   }, Effect.provideContext(context));
