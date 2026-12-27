@@ -739,6 +739,59 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "opens only its own forward for an alias with configured forwards",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const requests: ReadonlyArray<string>[] = [];
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const args = commandArgs(command);
+            if (args.includes("-G")) {
+              return makeSuccessfulProcess(
+                "hostname devbox\nuser developer\nport 22\nlocalforward 8080 [127.0.0.1]:8080\n",
+              );
+            }
+            if (args.includes("-N")) {
+              requests.push(args);
+              const socket = args.find((arg) => arg.startsWith("ControlPath="))!.slice(12);
+              yield* fs.writeFileString(socket, "").pipe(Effect.orDie);
+              return makeRunningProcess(() => undefined);
+            }
+            if (args.includes("-O")) requests.push(args);
+            return makeSuccessfulProcess('{"remotePort":3773}\n');
+          }),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          SshAuth.SshPasswordPrompt.disabledLayer,
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          yield* manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: "developer",
+            port: null,
+          });
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        const [login, forward] = requests;
+        assert(login !== undefined && forward !== undefined);
+        // ClearAllForwardings would clear a -L given to the login too.
+        assert.include(login, "ClearAllForwardings=yes");
+        assert.notInclude(login, "-L");
+        assert.equal(forward[forward.indexOf("-O") + 1], "forward");
+        assert.equal(forward[forward.indexOf("-L") + 1], "127.0.0.1:41773:127.0.0.1:3773");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails with a readiness error when ssh never connects", () =>
     Effect.gen(function* () {
       const tunnelSpawned = yield* Deferred.make<void>();
