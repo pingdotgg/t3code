@@ -187,11 +187,16 @@ describe("iOS key protocol", () => {
       close() {}
     }
     vi.stubGlobal("WebSocket", Socket);
-    vi.stubGlobal("fetch", async (url: string) =>
-      url.startsWith("https://device.test/keyboard-layout?device=keypad-device")
-        ? Response.json(keys)
-        : new Response("frame"),
-    );
+    let answerLayout!: () => void;
+    const layoutAsked = new Promise<void>((resolve) => {
+      answerLayout = resolve;
+    });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!url.startsWith("https://device.test/keyboard-layout?device=keypad-device"))
+        return new Response("frame");
+      await layoutAsked;
+      return Response.json(keys);
+    });
     const client = createDeviceStreamClient(
       {
         platform: "ios",
@@ -257,6 +262,11 @@ describe("iOS key protocol", () => {
       ...key("down", code, character, held),
       ...key("up", code, character, held),
     ];
+    expect(tap("Enter", "Enter")).toEqual([]);
+    client.sendTouch("begin", 0, 0);
+    expect(packets).toHaveLength(1);
+    answerLayout();
+    await vi.waitFor(() => expect(tap("Enter", "Enter")).toEqual(["+28", "-28"]));
     const setKeys = (changed: DeviceKeyboardKeys) => {
       keys = changed;
     };
@@ -312,8 +322,8 @@ describe("iOS key protocol", () => {
       expect(key("up", "KeyE", "e")).toEqual([]);
 
       expect(key("down", "KeyE", "e")).toEqual(["+8"]);
-      expect(tap("Digit2", "\u00ea")).toEqual(["+e2", "+c", "-c", "-8", "-e2", "+8", "-8"]);
-      expect(key("up", "KeyE", "e")).toEqual([]);
+      expect(tap("Digit2", "\u00ea")).toEqual(["+e2", "+c", "-c", "-8", "-e2", "+8"]);
+      expect(key("up", "KeyE", "e")).toEqual(["-8"]);
 
       key("down", "ShiftLeft", "Shift", ["Shift"]);
       expect(key("down", "Comma", ".", ["Shift"])).toEqual(["-e1", "+37"]);

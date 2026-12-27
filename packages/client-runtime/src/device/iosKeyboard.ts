@@ -130,6 +130,7 @@ export function createIosKeyboard(
             : [{ usage, modifiers: held }];
       // macOS browsers fire no keyup for a key pressed while Cmd is held.
       const isHeldDown = strokes.length === 1 && !event.metaKey;
+      if (!isHeldDown) pressed.delete(event.code);
       for (const stroke of strokes) {
         const isRepeat = isHeldDown && pressed.get(event.code) === stroke.usage;
         // A key that another browser key already holds down types nothing until it goes up.
@@ -138,7 +139,7 @@ export function createIosKeyboard(
         releaseUnpressed();
         setModifiers(stroke.modifiers);
         press(stroke.usage);
-        if (!isHeldDown) release(stroke.usage);
+        if (!isHeldDown) releaseUnpressed();
       }
       if (!isHeldDown) setModifiers(held);
     },

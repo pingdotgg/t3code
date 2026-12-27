@@ -450,8 +450,9 @@ export function createDeviceStreamClient(
   let decodedVideoGeneration: number | null = null;
   let iosInputAdmitted = false;
   let iosInputUnavailable = false;
-  // Null when the simulator's layout is not known, so keys go by position.
-  let iosKeyboardLayout: KeyboardLayout | null = null;
+  // Undefined until the simulator answers. Keys are dropped then, because they could type other
+  // characters. Null when it does not know its layout, so keys go by position.
+  let iosKeyboardLayout: KeyboardLayout | null | undefined;
   let iosLayoutRequest: AbortController | null = null;
   let iosLayoutMayHaveChanged = false;
   let deadKey: KeyboardEvent | null = null;
@@ -1207,12 +1208,13 @@ export function createDeviceStreamClient(
     const request = new AbortController();
     iosLayoutRequest = request;
     iosLayoutMayHaveChanged = false;
+    const isFirstRead = iosKeyboardLayout === undefined;
     try {
       const response = await fetch(
         withDeviceHubQuery(`${access.httpBase}/keyboard-layout?device=${device}`, access),
         {
           credentials: access.credentials ? "include" : "same-origin",
-          // Touches wait for this too, so a stuck host must not hold them back for long.
+          // The first keys wait for this, so a stuck host must not hold them back for long.
           signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]),
         },
       );
@@ -1221,19 +1223,24 @@ export function createDeviceStreamClient(
       iosKeyboardLayout = read.value && createKeyboardLayout(read.value);
     } catch {
     } finally {
-      if (iosLayoutRequest === request) iosLayoutRequest = null;
+      if (iosLayoutRequest === request) {
+        iosLayoutRequest = null;
+        if (isFirstRead) {
+          iosKeyboardLayout ??= null;
+          if (inputOpen()) iosKeyboard.reopen();
+        }
+      }
     }
   };
 
   const connectIosInput = async () => {
     if (stopped) return;
     const session = generation;
-    iosKeyboardLayout = null;
-    // Keys typed before the layout is known could come out as other characters.
-    await Promise.all([
-      platform === "ios" ? readIosKeyboardLayout() : undefined,
-      serveSimOnly ? undefined : primeIosHelper(session),
-    ]);
+    if (platform === "ios") {
+      iosKeyboardLayout = undefined;
+      void readIosKeyboardLayout();
+    }
+    if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
     const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
     let opened = false;
@@ -1488,7 +1495,7 @@ export function createDeviceStreamClient(
 
   const iosKeyboard = createIosKeyboard(
     (type, usage) => send(taggedJson(IOS_MSG_KEY, { type, usage })),
-    inputOpen,
+    () => inputOpen() && (platform !== "ios" || iosKeyboardLayout !== undefined),
   );
 
   // After a dead key, `keydown` can still name the bare letter. Only the typed text has the accent.
@@ -1526,7 +1533,7 @@ export function createDeviceStreamClient(
       return;
     }
     const usage = hidUsageForCode(event.code);
-    iosKeyboard.keyDown(event, usage, character, platform === "ios" ? iosKeyboardLayout : null);
+    iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
   };
 
   const sendAndroidKey = (event: KeyboardEvent, character: string) => {
@@ -1612,7 +1619,7 @@ export function createDeviceStreamClient(
         if (iosLayoutMayHaveChanged && iosLayoutRequest === null) void readIosKeyboardLayout();
         if (event.code === "Space" && event.ctrlKey) iosLayoutMayHaveChanged = true;
       }
-      const sendsCharacters = !avcc || (platform === "ios" && iosKeyboardLayout !== null);
+      const sendsCharacters = !avcc || !!iosKeyboardLayout;
       if (phase === "down" && sendsCharacters && waitsForAccent(event, usage)) return false;
       if (phase === "press") {
         if (event.code !== accentedKey?.code) return false;
