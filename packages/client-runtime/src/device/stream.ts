@@ -1298,7 +1298,7 @@ export function createDeviceStreamClient(
   // setting read before an app's first key can be old, and is right after its first character.
   const confirmIosKeyboardLayout = async () => {
     const app = unconfirmedIosApp;
-    if (app === null || !iosAppLayouts.has(app)) return;
+    if (app === null || !iosAppLayouts.has(app) || !inputOpen()) return;
     unconfirmedIosApp = null;
     const confirmation = new AbortController();
     iosConfirmation = confirmation;
@@ -1598,6 +1598,7 @@ export function createDeviceStreamClient(
       // A key's release does not count, so the pause runs from when the key went down.
       if (next.kind !== "other") lastInput = { kind: next.kind, at: next.at, ranAt: now };
       next.run();
+      now = performance.now();
     }
   };
   const runInOrder = (run: () => void, kind: Input["kind"] = "other") => {

@@ -398,6 +398,30 @@ describe("iOS key protocol", () => {
     }
   });
 
+  it("counts slow sends in the pause before a touch", async () => {
+    const { client, tap, readPackets, expectPackets, openApp } = await connectKeyboard(US_KEYS);
+    try {
+      const getTime = performance.now.bind(performance);
+      const { send } = WebSocket.prototype;
+      let delay = 0;
+      vi.spyOn(performance, "now").mockImplementation(() => getTime() + delay);
+      vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (this: WebSocket, packet) {
+        delay += 20;
+        send.call(this, packet);
+      });
+      openApp((lastPid += 1));
+      tap("KeyA", "a");
+      vi.advanceTimersByTime(50);
+      client.sendTouch("end", 0, 0);
+      await expectPackets(["+4", "-4"]);
+      vi.advanceTimersByTime(10);
+      expect(readPackets()).toEqual(["+4", "-4", "touch"]);
+    } finally {
+      client.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
   it("types another layout's characters on US keys", async () => {
     const { client, key, tap, readPackets, expectPackets, setInputAvailable } =
       await connectKeyboard(US_KEYS);
@@ -511,8 +535,18 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the layout each app got its first key with", async () => {
-    const { client, key, tap, readPackets, expectPackets, bringToFront, openApp, setKeys, pid } =
-      await connectKeyboard(FRENCH_KEYS);
+    const {
+      client,
+      key,
+      tap,
+      readPackets,
+      expectPackets,
+      setInputAvailable,
+      bringToFront,
+      openApp,
+      setKeys,
+      pid,
+    } = await connectKeyboard(FRENCH_KEYS);
     const newApp = (lastPid += 1);
     const newerApp = (lastPid += 1);
     const expectTyped = async (packets: ReadonlyArray<string>) => {
@@ -558,6 +592,11 @@ describe("iOS key protocol", () => {
       openApp(newerApp);
       key("down", "ShiftLeft", "Shift", ["Shift"]);
       await expectTyped(["+e1"]);
+      // iOS does not get this character, so its setting is still the old one.
+      setInputAvailable(false);
+      expect(tap("KeyA", "A", ["Shift"])).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
+      setInputAvailable(true);
       setKeys(FRENCH_KEYS);
       expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
       key("up", "ShiftLeft", "Shift");
@@ -596,9 +635,17 @@ describe("iOS key protocol", () => {
     }
   });
 
-  it("gives up on a slow access renewal, and the next lookup uses it when it arrives", async () => {
-    const { client, tap, expectPackets, openApp, createAccess, expireTicket, renewAccess } =
-      await connectKeyboard(US_KEYS);
+  it("types without a slow access renewal, and the next app uses it once it arrived", async () => {
+    const {
+      client,
+      tap,
+      expectPackets,
+      openApp,
+      setKeys,
+      createAccess,
+      expireTicket,
+      renewAccess,
+    } = await connectKeyboard(US_KEYS);
     const timeouts: AbortController[] = [];
     let timerStarted = () => {};
     vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
@@ -627,8 +674,15 @@ describe("iOS key protocol", () => {
       });
       timeouts[0]!.abort();
       await layoutLookup;
-      renew(createAccess());
+      timeouts[1]!.abort();
       await expectPackets(["+14", "-14"]);
+
+      renew(createAccess());
+      await vi.advanceTimersByTimeAsync(0);
+      setKeys(FRENCH_KEYS);
+      openApp((lastPid += 1));
+      tap("KeyA", "q");
+      await expectPackets(["+4", "-4"]);
       expect(renewAccess).toHaveBeenCalledOnce();
     } finally {
       client.stop();
