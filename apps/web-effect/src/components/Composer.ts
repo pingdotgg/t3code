@@ -439,6 +439,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import {
   leadingBoundary,
+  removeInlineContextReference,
   withReplyReference,
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
@@ -7862,14 +7863,14 @@ const noteSetAsideUpload = (
 
 /**
  * Question files into the thread's draft with `text`, as apps/web's moveDraftAttachments: a copy
- * of an image the draft holds, or one past `room`, is released.
+ * of an image the draft holds is released, and so is one past the draft's room, named in a toast.
  */
 const questionFilesIntoDraft = (
   $: ComposerStep,
   files: ReadonlyArray<QuestionAttachment>,
   text: string,
-  room = files.length,
 ) => {
+  const room = Math.max(0, composerRoom($.model));
   const keys = new Set(Object.values($.model.imageKeys));
   const copies = files.filter((entry, index) => {
     if (index >= room) return true;
@@ -7932,7 +7933,14 @@ const questionFilesIntoDraft = (
         }),
       ),
     );
-  return { step, moved };
+  const dropped = files.slice(room).map((entry) => entry.file.name);
+  return {
+    step:
+      dropped.length === 0
+        ? step
+        : step.send(Toast.Owner, notRestoredToast(messagesFor($.reads.i18n.locale), dropped)),
+    moved,
+  };
 };
 
 /**
@@ -7948,9 +7956,7 @@ const takeReturnedQuestions = ($: ComposerStep, returned: ReadonlyArray<Returned
   const text =
     answers.length === 0 || saved ? $.model.draft : appendUnsentAnswers($.model.draft, answers);
   if (files.length === 0 && text === $.model.draft) return $;
-  const room =
-    PROVIDER_SEND_TURN_MAX_ATTACHMENTS - $.model.attachments.length - $.model.pending.length;
-  return questionFilesIntoDraft($, files, text, Math.max(0, room)).step;
+  return questionFilesIntoDraft($, files, text).step;
 };
 
 /**
@@ -8262,17 +8268,54 @@ const restoreFailedSend = (
   },
 ) => {
   const current = $.model.draft;
-  const next = current.trim().length > 0 ? `${current}\n\n${failure.text}` : failure.text;
-  const kept = new Set($.model.attachments.map((attachment) => attachment.id));
-  const merged = [
-    ...$.model.attachments,
-    ...failure.attachments.filter((attachment) => !kept.has(attachment.id)),
-  ];
+  const joined = current.trim().length > 0 ? `${current}\n\n${failure.text}` : failure.text;
+  const { returned, dropped, text: next } = fitReturnedAttachments($, failure.attachments, joined);
+  const merged = [...$.model.attachments, ...returned];
   const previews = { ...failure.previews, ...$.model.previews };
-  return writeDraft($, next, next.length, {
+  const step = writeDraft($, next, next.length, {
     stored: { attachments: merged, previews },
   }).evolve({ attachments: merged, previews, uploadError: failure.message });
+  return dropped.length === 0
+    ? step
+    : step.send(Toast.Owner, notRestoredToast(messagesFor($.reads.i18n.locale), dropped));
 };
+
+/**
+ * apps/web's restoreDraftAttachments: attachments coming back join the draft as far as its
+ * per-message limit allows; the rest lose their chips in `text`.
+ */
+const fitReturnedAttachments = (
+  $: ComposerStep,
+  attachments: ReadonlyArray<UploadedAttachment>,
+  text: string,
+) => {
+  const held = new Set($.model.attachments.map((attachment) => attachment.id));
+  const fresh = attachments.filter((attachment) => !held.has(attachment.id));
+  const room = Math.max(0, composerRoom($.model));
+  const dropped = fresh.slice(room);
+  return {
+    returned: fresh.slice(0, room),
+    dropped: dropped.map((attachment) => attachment.name),
+    text:
+      dropped.length === 0
+        ? text
+        : removeInlineContextReference(text, new Set(dropped.map(attachmentContextId))).prompt,
+  };
+};
+
+const composerRoom = (model: Pick<ComposerModel, "attachments" | "pending">) =>
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS - model.attachments.length - model.pending.length;
+
+/** apps/web's restoreDraftAttachments toast: names what came back to a full draft and was let go. */
+const notRestoredToast = (m: Messages, names: ReadonlyArray<string>) =>
+  Toast.add({
+    id: "composer-attachments-not-restored",
+    variant: "warning",
+    title: m(msg("Some attachments were not restored")),
+    description: m(
+      msg`${{ names: names.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
+    ),
+  });
 
 /**
  * Held sends that failed, maybe while this draft was away: they come back as one failed send,
@@ -9537,24 +9580,31 @@ export const ComposerNoDeps = ComposerDef.make({
             : thread === undefined
               ? `${current.trimEnd()}\n\n${inserted}`
               : `${current.trimEnd()} ${inserted}`;
-      const step = writeDraft($, next, next.length)
+      const fitted =
+        attachments === undefined ? null : fitReturnedAttachments($, attachments, next);
+      const draftText = fitted?.text ?? next;
+      const inserting = writeDraft($, draftText, draftText.length)
         .evolve({
           panel: "none",
           ...(replyTo === undefined || $.model.replyTo !== null ? {} : { replyTo }),
-          ...(attachments === undefined
+          ...(fitted === null
             ? {}
-            : {
-                attachments: (current) => [
-                  ...current,
-                  ...attachments.filter((a) => !current.some((c) => c.id === a.id)),
-                ],
-              }),
+            : { attachments: (current) => [...current, ...fitted.returned] }),
         })
         .emit(ComposerEvents.HandledRequest({ seq }));
+      const step =
+        fitted === null || fitted.dropped.length === 0
+          ? inserting
+          : inserting.send(
+              Toast.Owner,
+              notRestoredToast(messagesFor($.reads.i18n.locale), fitted.dropped),
+            );
       if (thread !== undefined) return step.evolve({ threadMentions: withMention(thread) });
       // apps/web's rewind: terminal excerpts and diff comments go back under their chips; one
       // the draft already holds keeps it.
-      const cited = new Set(collectComposerContextReferences(next).map((ref) => ref.contextId));
+      const cited = new Set(
+        collectComposerContextReferences(draftText).map((ref) => ref.contextId),
+      );
       const restoredContext = (context ?? []).filter(
         (record) =>
           cited.has(record.contextId) &&
@@ -9571,7 +9621,7 @@ export const ComposerNoDeps = ComposerDef.make({
         messagesFor($.reads.i18n.locale),
         restore.map((entry) => entry.file),
         {
-          draft: next,
+          draft: draftText,
           replaces: restore.map((entry) => entry.replaces),
           annotations: restore.map((entry) => entry.annotation),
         },
