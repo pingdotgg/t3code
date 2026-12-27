@@ -266,6 +266,7 @@ describe("composer rich text document model", () => {
     "para\n- [ ] task\n\npara",
     '@"docs/My File.md" and $my-skill please',
     "snake_case stays literal",
+    "@@ -20,3 +20,3 @@\n function cn() {\n-  return a;\n+  return b;\n }",
     "**bold** then @README.md then *italic*",
   ])("round-trips %s through a real ProseMirror document", (value) => {
     expect(roundTrip(value).value).toBe(value);
@@ -400,10 +401,16 @@ describe("composer rich text document model", () => {
     });
   });
 
+  it("resumes Markdown list separation immediately after a unified diff hunk", () => {
+    const hunk = "@@ -1 +1 @@\n-  before\n+  after";
+    expect(roundTrip(hunk + "\n- item\nprose").value).toBe(hunk + "\n- item\n\nprose");
+  });
+
   describe("a paragraph after a list", () => {
     const skillLabelFor = (name: string) => ({ label: name, description: null });
     it.each([
       ["a numbered list", "1. a\n2. b\n3. c", 0],
+      ["a bullet list", "- a", 0],
       ["a task list", "- [ ] a", 0],
     ])(
       "is written after a blank line after %s, or Markdown folds it into the last item",

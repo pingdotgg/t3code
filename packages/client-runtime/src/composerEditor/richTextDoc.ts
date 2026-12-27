@@ -633,6 +633,20 @@ type ListLinePrefix =
   | ({ kind: "task" } & TaskLinePrefix)
   | { kind: "bullet" | "ordered"; indent: string; marker: string; space: string };
 
+function trackDiffHunk() {
+  // Context consumes a line from both ranges. Additions and deletions consume one.
+  let remaining = 0;
+  return (line: string) => {
+    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@(?: |$)/.exec(line);
+    if (header) remaining = Number(header[1] ?? 1) + Number(header[2] ?? 1);
+    else if (remaining <= 0) return false;
+    else if (line.startsWith(" ")) remaining -= 2;
+    else if (/^[+-]/.test(line)) remaining -= 1;
+    else if (!line.startsWith("\\ ")) remaining = -1;
+    return remaining >= 0;
+  };
+}
+
 function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: number } | null {
   const task = parseTaskPrefix(line);
   if (task) return { prefix: { kind: "task", ...task.prefix }, markerLength: task.markerLength };
@@ -710,6 +724,11 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       if (isComposing() || transactions.some((tr) => tr.getMeta("composition") != null))
         return null;
 
+      if (!pending.size) return null;
+      const inHunk = trackDiffHunk();
+      state.doc.forEach((node, pos) => {
+        if (inHunk(node.type.name === "paragraph" ? paragraphText(node) : "")) pending.delete(pos);
+      });
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
@@ -1028,12 +1047,17 @@ export function buildTiptapContent(
       return joined + atomSources[atomIndex - 1]! + piece;
     }, "");
 
+  const inHunk = trackDiffHunk();
   for (let index = 0; index < sourceLines.length; index += 1) {
     const line = sourceLines[index]!;
     if (index === 0 && literal) {
       entries.push({
         line: { list: null, inline: [textJsonForSpan(literal, []), ...buildInline(line)] },
       });
+      continue;
+    }
+    if (blockSyntax && inHunk(line)) {
+      entries.push({ line: { list: null, inline: buildInline(line) } });
       continue;
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
