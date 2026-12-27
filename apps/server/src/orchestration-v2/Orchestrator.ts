@@ -14641,6 +14641,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // A later run can finish while an older worktree setup still blocks the queue.
+  const ensureWorktreeSetupResolved = Effect.fnUntraced(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "queue.resume" | "queued-run.start" | "queued-message.promote-to-steer" }
+    >,
+    thread: Pick<OrchestrationV2AppThread, "worktreePath">,
+  ) {
+    if (thread.worktreePath !== null) return;
+    const records = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["failed", "interrupted"],
+    });
+    if (!worktreeSetupPending(records)) return;
+    return yield* new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "Retry worktree setup or choose a workspace before resuming the queue.",
+    });
+  });
+
   const dispatchQueuedMessagePromoteToSteer = Effect.fn(
     "Orchestrator.dispatchQueuedMessagePromoteToSteer",
   )(function* (
@@ -14759,6 +14779,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const releaseHold = Effect.gen(function* () {
       if (queuedRun.queueHeld !== true) return queuedRun;
+      yield* ensureWorktreeSetupResolved(command, projection.thread);
       const released = { ...queuedRun, queueHeld: false };
       yield* emitEvent({
         type: "run.updated",
@@ -20111,21 +20132,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Provider instance ${nextInstanceId} is disabled for this project. Choose another provider or enable it before sending this message.`,
           });
         }
-        // A later run can finish while an older worktree setup still blocks the queue.
-        if (
-          thread.worktreePath === null &&
-          worktreeSetupPending(
-            yield* loadProjectionForCommand(command, ["runs"], {
-              runStatuses: ["failed", "interrupted"],
-            }),
-          )
-        ) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "Retry worktree setup or choose a workspace before resuming the queue.",
-          });
-        }
+        yield* ensureWorktreeSetupResolved(command, thread);
         const now = yield* DateTime.now;
         // A turn-end capture can defer the start; the selected message stays next in line.
         const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
@@ -20649,13 +20656,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     // A target that ended before the promotion already skipped the held message in its run-end reaction.
+    // One this promotion stopped has that reaction still to come.
     if (
       command.type === "queued-message.promote-to-steer" &&
       committed.storedEvents.some(
         ({ event }) =>
           event.type === "run.updated" &&
           event.payload.id === command.queuedRunId &&
-          event.payload.status === "queued",
+          event.payload.status === "queued" &&
+          event.payload.queueHeld === false,
+      ) &&
+      !committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request",
       )
     ) {
       yield* mapDispatchError(command)(
