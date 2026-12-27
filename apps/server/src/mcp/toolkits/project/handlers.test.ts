@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as LaunchCompletionWatchService from "../../../orchestration-v2/LaunchCompletionWatchService.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -251,6 +252,9 @@ const clientLaunchHarness = (input: {
     layerSupport,
     ProviderRegistryMock.layer(input.providers ?? []),
     layerWrappedThreads,
+    LaunchCompletionWatchService.layer.pipe(
+      Layer.provide(Layer.merge(layerSupport, layerWrappedThreads)),
+    ),
     layerWrappedLaunch,
     layerWrappedProjects,
     layerWrappedManagedFolders,
