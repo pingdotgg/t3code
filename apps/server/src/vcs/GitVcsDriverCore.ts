@@ -6751,8 +6751,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       return true;
     },
-    // Cancellation between the two writes would pair the new merge ref with the old remote.
-    Effect.uninterruptible,
     Effect.catch((cause) =>
       Effect.logWarning("pushed, but could not record the branch upstream", { cause }).pipe(
         Effect.as(false),
@@ -6966,21 +6964,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // The branch read above is compared and pushed by its own ref, so a checkout that changes
     // meanwhile cannot send, or vouch for, another branch's commits.
     const source = details.branch ? `refs/heads/${details.branch}` : "HEAD";
+    const publish = (operation: string, remoteName: string, publishBranch: string) => {
+      const push = executeGitWithStableDiagnostics(
+        operation,
+        cwd,
+        ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
+        { timeoutMs: null, pushes: true },
+      );
+      // Keep the network push cancellable. Once Git reports success, finish recording the upstream.
+      return Effect.uninterruptibleMask((restore) =>
+        restore(push).pipe(
+          Effect.andThen(recordPushedUpstream(cwd, branch, remoteName, publishBranch)),
+        ),
+      );
+    };
+
     // Callers pass exact Git remote names; trim() would strip Unicode whitespace Git allows.
     const requestedRemoteName = options?.remoteName || null;
     if (requestedRemoteName) {
       const publishBranch = resolvePublishBranchName(branch, requestedRemoteName);
-      yield* executeGitWithStableDiagnostics(
+      const setUpstream = yield* publish(
         "GitVcsDriver.pushCurrentBranch.pushWithRequestedRemote",
-        cwd,
-        ["push", "--", requestedRemoteName, `${source}:refs/heads/${publishBranch}`],
-        { timeoutMs: null, pushes: true },
+        requestedRemoteName,
+        publishBranch,
       );
       return {
         status: "pushed" as const,
         branch,
         upstreamBranch: `${requestedRemoteName}/${publishBranch}`,
-        setUpstream: yield* recordPushedUpstream(cwd, branch, requestedRemoteName, publishBranch),
+        setUpstream,
       };
     }
 
@@ -7094,15 +7106,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }
       }
-      yield* executeGitWithStableDiagnostics(
+      const setUpstream = yield* publish(
         upstream
           ? "GitVcsDriver.pushCurrentBranch.pushOwnBranch"
           : "GitVcsDriver.pushCurrentBranch.pushWithUpstream",
-        cwd,
-        ["push", "--", remoteName, `${source}:refs/heads/${publishBranch}`],
-        { timeoutMs: null, pushes: true },
+        remoteName,
+        publishBranch,
       );
-      const setUpstream = yield* recordPushedUpstream(cwd, branch, remoteName, publishBranch);
       return {
         status: "pushed" as const,
         branch,
