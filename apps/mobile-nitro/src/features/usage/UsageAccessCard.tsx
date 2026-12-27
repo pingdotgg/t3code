@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-access";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -26,11 +26,19 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ProblemRow } from "../settings/ProblemRow.tsx";
 
 /** Asks before T3 reads an agent's usage files or sign-in. It stays until every agent is answered. */
-export function UsageAccessCard({ prompts }: { readonly prompts: readonly UsageAccessPrompt[] }) {
+export function UsageAccessCard({
+  prompts,
+  declined,
+  setDeclined,
+}: {
+  readonly prompts: readonly UsageAccessPrompt[];
+  /** The agents switched off, held by the screen so they outlive a question that a disconnect hides. */
+  readonly declined: ReadonlySet<string>;
+  readonly setDeclined: Dispatch<SetStateAction<ReadonlySet<string>>>;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
-  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const agents = usageAccessAgents(prompts, providersByEnvironment);

@@ -238,6 +238,7 @@ export function WrappedRouteScreen() {
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   // The story keeps the report it started with, whatever connects while it plays.
   const [playing, setPlaying] = useState<WrappedReport | null>(null);
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [statusBarDark, setStatusBarDark] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a deep link or /wrapped opens this screen without the Usage card
@@ -305,7 +306,11 @@ export function WrappedRouteScreen() {
           paddingBottom: insets.bottom + 24,
         }}
       >
-        <UsageAccessCard prompts={live.accessPrompts} />
+        <UsageAccessCard
+          prompts={live.accessPrompts}
+          declined={declined}
+          setDeclined={setDeclined}
+        />
         <View className="mt-6">
           <Button label={gt`Back`} fullWidth onPress={handleClose} />
         </View>

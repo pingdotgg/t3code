@@ -128,6 +128,7 @@ export function UsageScreen() {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -350,7 +351,11 @@ export function UsageScreen() {
   add("view", viewBlock);
 
   if (accessPrompts.length > 0) {
-    add("access", <UsageAccessCard prompts={accessPrompts} />, JSON.stringify(accessPrompts));
+    add(
+      "access",
+      <UsageAccessCard prompts={accessPrompts} declined={declined} setDeclined={setDeclined} />,
+      JSON.stringify([accessPrompts, [...declined]]),
+    );
   } else if (showingLimits) {
     for (const block of limitBlocks) blocks.push(block);
   } else if (window !== null) {

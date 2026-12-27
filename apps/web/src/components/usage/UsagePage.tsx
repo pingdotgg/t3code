@@ -221,6 +221,7 @@ export function UsagePage() {
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
@@ -549,7 +550,11 @@ export function UsagePage() {
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
-              <UsageAccessQuestion prompts={accessPrompts} />
+              <UsageAccessQuestion
+                prompts={accessPrompts}
+                declined={declined}
+                setDeclined={setDeclined}
+              />
             ) : selectedEnvironments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {environments.length === 0
