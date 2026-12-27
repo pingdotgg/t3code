@@ -152,8 +152,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { Button } from "../../components/ui/Button";
-import { useBarInset, useBarOverlap } from "../../components/ui/useBarInset";
+import { useBarOverlap } from "../../components/ui/useBarInset";
 import {
   useWorkspaceContentWidth,
   WorkspaceSettledContentWidthContext,
@@ -401,10 +400,7 @@ const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animate
 
 // A child, so focus and app state changes do not re-render the thread body.
 // The native stack keeps covered screens mounted, so gate on focus too.
-function ThreadViewEffects(props: {
-  readonly threadRef: ScopedThreadRef | null;
-  readonly canOperate: boolean;
-}) {
+function ThreadViewEffects(props: { readonly threadRef: ScopedThreadRef | null }) {
   const screenIsFocused = useIsFocused();
   const appIsActive = useAppActive();
   const threadRef = screenIsFocused && appIsActive ? props.threadRef : null;
@@ -417,28 +413,7 @@ function ThreadViewEffects(props: {
       theme,
     ),
   );
-  const gt = useGT();
-  const top = useBarInset() + 8;
-  const retry = useAtomValue(threadEnvironment.titleRetryAtom(props.canOperate ? threadRef : null));
-  if (!retry) return null;
-  const onPress = async () => {
-    if (!(await retry()))
-      Dialog.alert(
-        gt`Could not regenerate title`,
-        gt`Check the text generation model in Settings → Threads on web or desktop.`,
-      );
-  };
-  return (
-    <View className="absolute inset-x-3 z-[100]" style={{ top }}>
-      <Button
-        fullWidth
-        icon="arrow.clockwise"
-        tone="danger"
-        label={gt`Title generation failed. Retry`}
-        onPress={onPress}
-      />
-    </View>
-  );
+  return null;
 }
 
 /**
@@ -1941,10 +1916,7 @@ function ThreadDetailBody(
 
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
-      <ThreadViewEffects
-        threadRef={props.selectedThreadDetailRef}
-        canOperate={props.canOperateThread}
-      />
+      <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (
         props.draftMode.content(

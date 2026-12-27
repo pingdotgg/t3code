@@ -99,6 +99,7 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { regenerateThreadTitle } from "../home/threadListActions.ts";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
@@ -142,7 +143,6 @@ import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../p
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
-import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -152,6 +152,7 @@ import {
   copyText,
   isListScrolling,
   showAlert,
+  showToast,
   waitForScrollIdle,
 } from "../../ui/uikit.ts";
 import { BrowserPreviewScreen, useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
@@ -572,11 +573,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const focused = useIsFocused();
   const foreground = useAppForeground();
-  const retryTitle = useAtomValue(
-    threadEnvironment.titleRetryAtom(
+  const failed = useAtomValue(
+    threadEnvironment.titleFailureAtom(
       focused && foreground && canOperate && !inspectorPreview ? threadRef : null,
     ),
   );
+  useEffect(() => {
+    if (!failed) return;
+    return showToast({
+      message: m(msg("Title generation failed.")),
+      actionTitle: m(msg("Regenerate title")),
+      onAction: () => void regenerateThreadTitle(failed),
+      onDismiss: () => {},
+    });
+  }, [failed, m]);
   const shellRun = shell?.latestRun ?? null;
   useEffect(() => {
     if (focused && inspectorPreview === undefined) reviewPrompt.threadShown(shellRun);
@@ -1310,23 +1320,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const composerAccessory = useMemo(
     () => (
       <>
-        {retryTitle && (
-          <Button
-            fullWidth
-            tone="danger"
-            icon="arrow.clockwise"
-            label={m(msg("Title generation failed. Retry"))}
-            onPress={async () => {
-              if (!(await retryTitle()))
-                void showAlert(
-                  m(msg("Could not regenerate title")),
-                  m(
-                    msg("Check the text generation model in Settings → Threads on web or desktop."),
-                  ),
-                );
-            }}
-          />
-        )}
         {shell && missingWorkspace ? (
           <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
         ) : null}
@@ -1376,8 +1369,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ),
     [
       accessory,
-      retryTitle,
-      m,
       approval,
       backgroundTasks.length,
       canOperate,

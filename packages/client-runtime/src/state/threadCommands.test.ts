@@ -251,59 +251,6 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   };
 });
 
-it.effect("offers one retry for this client's failed initial title and drops it on rename", () =>
-  Effect.gen(function* () {
-    const h = yield* makeHarness();
-    const ref = { environmentId: ENVIRONMENT_ID, threadId: THREAD_ID };
-    const thread = SNAPSHOT.threads[0]!;
-    const send = yield* Effect.forkChild(
-      h.commands.startTurn.run(h.registry, {
-        environmentId: ENVIRONMENT_ID,
-        input: {
-          threadId: THREAD_ID,
-          message: {
-            messageId: MessageId.make("first"),
-            role: "user",
-            text: thread.title,
-            attachments: [],
-          },
-          titleSeed: thread.title,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        },
-      }),
-    );
-    const { command, reply } = yield* Queue.take(h.requests);
-    yield* Deferred.succeed(reply, { sequence: 2 });
-    yield* Fiber.join(send);
-
-    const snapshot = h.snapshotAtom(ENVIRONMENT_ID);
-    const failed = {
-      ...thread,
-      latestUserMessageAt: NOW,
-      lastTitleRegeneration: {
-        requestId: command.commandId,
-        status: "failed" as const,
-        completedAt: NOW,
-      },
-    };
-    h.registry.set(snapshot, { ...SNAPSHOT, snapshotSequence: 3, threads: [failed] });
-    const notice = h.commands.titleRetryAtom(ref);
-    const stop = h.registry.mount(notice);
-    const retry = h.registry.get(notice);
-    expect(typeof retry).toBe("function");
-    h.registry.set(snapshot, {
-      ...SNAPSHOT,
-      snapshotSequence: 4,
-      threads: [{ ...failed, title: "Chosen" }],
-    });
-    expect(h.registry.get(notice)).toBe(null);
-    yield* Effect.promise(retry!);
-    expect(yield* Queue.size(h.requests)).toBe(0);
-    stop();
-  }),
-);
-
 describe("history loading", () => {
   it.effect("sends a message on the thread while earlier history is loading", () =>
     Effect.gen(function* () {

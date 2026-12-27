@@ -44,9 +44,7 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { canMarkLatestRunUnread } from "../threadActionMenu.logic";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type SetStateAction, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { isWindowInView, subscribeWindowInView } from "../../lib/documentActivity";
-import { HiddenThreadContext } from "./backgroundThread";
+import { type SetStateAction, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -135,7 +133,6 @@ interface ThreadLifecycleInput {
   readonly limitRecoveryHoldsSnooze: boolean;
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
   readonly activeProjectCwd: string | null;
-  readonly titleSettings?: { project: string; checkout: string } | undefined;
   readonly serverConfig: EnvironmentServerConfig | null;
   readonly runtimeMode: RuntimeMode;
   readonly isWorking: boolean;
@@ -236,47 +233,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   });
 
   const serverConfigLoaded = serverConfig !== null;
-  const hidden = use(HiddenThreadContext);
-  const visible = useSyncExternalStore(
-    (notify) => subscribeWindowInView(notify, view),
-    () => isWindowInView(view),
-  );
-  const retryTitle = useAtomValue(
-    threadEnvironment.titleRetryAtom(
-      visible && !hidden && canOperateThread ? activeThreadRef : null,
-    ),
-  );
-  const showTitleFailure = useStableCallback(() => {
-    if (!retryTitle || !activeThreadRef) return;
-    const data = { threadRef: activeThreadRef };
-    const regenerate = async () => {
-      if (await retryTitle()) return;
-      toastManager.add({
-        type: "error",
-        data,
-        title: gt`Failed to regenerate thread title`,
-        actionProps: {
-          children: gt`Text generation model`,
-          onClick: () =>
-            void navigate({
-              to: "/settings/threads",
-              search: { machine: environmentId, ...input.titleSettings },
-              hash: "text-generation-model",
-            }),
-        },
-      });
-    };
-    const id = toastManager.add({
-      type: "warning",
-      data,
-      title: gt`Title generation failed.`,
-      timeout: 10_000,
-      actionProps: { children: gt`Regenerate title`, onClick: () => void regenerate() },
-    });
-    return () => toastManager.close(id);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close the toast when this thread's retry expires
-  useEffect(() => (retryTitle ? showTitleFailure() : undefined), [retryTitle, showTitleFailure]);
   const activeThreadPinned = serverConfigLoaded && activeThreadShell?.pinnedAt != null;
   // A clock read in render would stay frozen in the compiler's cache, so the
   // snooze checks read a snapshot that moves when the wake time changes or passes.
