@@ -5774,7 +5774,7 @@
   "b069ded57ef01684": "Relire les textes d'accueil",
   "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
   "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "En cours",
   "654df89ca5d0cb31": "Les agents de T3 Code ne chargeront plus ce serveur. La configuration d’origine est conservée. Vous pouvez le réactiver dans « Trouvés dans vos agents ».",
   "b29ec552c308203a": "T3 Code vous déconnecte sauf si une autre configuration utilise cette connexion.",
   "2cc08647bf57a097": [
@@ -10753,8 +10753,8 @@
   "06b52c7c27f85367": "Modèle Slack",
   "d129dfc48b8d5045": "Les paquets manquants seront téléchargés à nouveau lors de la prochaine installation.",
   "163d778831999bac": "Xcode restaure les symboles de débogage lorsque vous reconnectez un appareil compatible.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "Le contexte Docker a changé depuis la dernière analyse. Relancez l’analyse avant le nettoyage.",
+  "87209632267ceeb2": "Le répertoire a changé depuis la dernière analyse. Relancez l’analyse avant le nettoyage.",
   "e59457b01db9a4eb": "Dossier DerivedData de Xcode",
   "2e37b5c637d1802e": "Fermez d’abord Xcode. Il recréera les index des projets et les produits de compilation à la demande.",
   "8f2133b6403b34d6": "Caches de Xcode",
@@ -10793,7 +10793,7 @@
   "b69500d68fb98426": "Espace de stockage de pnpm",
   "6ddb137f6b974348": "Les projets partagent cet espace de stockage. Les installations hors ligne peuvent échouer et les fichiers liés peuvent continuer à occuper de l’espace.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Cache de compilation C et C++ utilisé notamment pour les ROM et les noyaux Android. La prochaine compilation peut prendre plus de temps.",
   "8c5e1bca48d918bf": "Cache du registre de Cargo",
   "6fb3dd776bdf0c15": "Cache de compilation Go",
   "e70d5f24aa833b2b": "Go recompilera les paquets mis en cache lors de la prochaine compilation.",
@@ -20065,13 +20065,13 @@
   "1d697363bcb20fdf": "Progression en cours",
   "23199986c111d044": "Builds et voies actifs",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "Replier les voies de ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "Développer les voies de ",
     [
       "build"
     ]
@@ -27729,7 +27729,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "ROM Android · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Caches de compilation et de dépendances (npkill · flutterkill)",
   "f77ac1fe59643605": "Les en-têtes doivent être un JSON valide.",

@@ -353,7 +353,7 @@
     "에 연결할 수 없습니다"
   ],
   "46031a631d8ffd36": "에이전트 불러오는 중…",
-  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
+  "518ebf2dc02ae36b": "AK Code에서 에이전트에게 위젯을 만들어 달라고 요청하세요",
   "715f10c75e69c6df": "계정",
   "018f9e5edf0f7b0a": [
     "새로 고치려면 ",
@@ -757,7 +757,7 @@
   ],
   "adf5b34fa8c2558e": "동영상을 저장할 수 없습니다",
   "5d9ec13a4496fad2": "이미지를 저장할 수 없습니다",
-  "060315481699f838": "Allow AK Code to add photos in Settings.",
+  "060315481699f838": "설정에서 AK Code가 사진을 추가하도록 허용하세요.",
   "02a856cd05be1a3a": "공유",
   "a2abf7c762846f68": "이미지",
   "0b303b3ba7026e1f": "파일",
@@ -3726,7 +3726,7 @@
   "8a8ff278f0e01f14": "클라우드 환경 새로 고침",
   "27c4ea0622dd8d08": "아직 연결된 환경이 없습니다.",
   "20fb17df3ae85930": "+를 탭하여 추가하세요.",
-  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
+  "7702e43cf8f6d5d5": "“내 열린 PR을 보여 주는 위젯”처럼 에이전트에게 위젯을 요청하세요. 그런 다음 AK Code 위젯을 홈 화면에 추가하고 선택하세요.",
   "30744965b7824336": "끔",
   "a0027242afc82925": "에이전트가 T3 팀에 피드백을 보내지 않습니다.",
   "67b629d0f2dcabdb": "내가 요청할 때",
@@ -6571,7 +6571,7 @@
   "6522a7e905640488": "에이전트가 하고 있는 작업 중단",
   "80169c716c793021": "이 메시지로 턴을 처음부터 다시 시작",
   "1c536540feb64924": "대기열 메시지 업데이트",
-  "e5a415ec6e6134ad": "Queued",
+  "e5a415ec6e6134ad": "대기열에 있음",
   "9ee59ea32d0005e8": "작업 중",
   "f138564b2bda6c10": "대기 중",
   "63cba75f47f3e20a": "유휴",
@@ -7392,7 +7392,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "Android용 ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "빌드 및 종속 항목 캐시(npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -12156,12 +12156,12 @@
   "b069ded57ef01684": "온보딩 문구 검토하기",
   "01f591cca48d38b4": "편집기를 새 API로 업그레이드하기",
   "10205cfa484b5416": "분할 보기에서 창 크기를 바꿀 때 사이드바가 튀는 이유 찾기",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "진행 중",
   "eea200a1bede92b3": [
     [
       "count"
     ],
-    " waiting"
+    "개 대기 중"
   ],
   "654df89ca5d0cb31": "T3 Code의 에이전트가 이 서버를 더 이상 불러오지 않습니다. 원래 설정은 유지됩니다. ‘에이전트에서 찾은 서버’에서 다시 켤 수 있습니다.",
   "cbf47c59b0ae22c4": "로그인됨",
@@ -17208,8 +17208,8 @@
   "06b52c7c27f85367": "Slack 템플릿",
   "d129dfc48b8d5045": "누락된 패키지는 다음 설치 시 다시 다운로드됩니다.",
   "163d778831999bac": "해당 기기를 다시 연결하면 Xcode가 디버그 심볼을 복원합니다.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "마지막 스캔 이후 Docker 컨텍스트가 변경되었습니다. 정리하기 전에 다시 스캔하세요.",
+  "87209632267ceeb2": "마지막 스캔 이후 디렉터리가 변경되었습니다. 정리하기 전에 다시 스캔하세요.",
   "e59457b01db9a4eb": "Xcode의 DerivedData",
   "2e37b5c637d1802e": "먼저 Xcode를 종료하세요. 필요할 때 프로젝트 인덱스와 빌드 결과물이 다시 생성됩니다.",
   "8f2133b6403b34d6": "Xcode 캐시",
@@ -17248,7 +17248,7 @@
   "b69500d68fb98426": "pnpm 저장소",
   "6ddb137f6b974348": "여러 프로젝트가 이 저장소를 공유합니다. 오프라인 설치가 실패하거나 연결된 파일이 계속 공간을 차지할 수 있습니다.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Android ROM과 커널 등의 프로젝트에서 사용하는 C 및 C++ 컴파일러 캐시입니다. 다음 빌드에 시간이 더 걸릴 수 있습니다.",
   "8c5e1bca48d918bf": "Cargo 레지스트리 캐시",
   "6fb3dd776bdf0c15": "Go 빌드 캐시",
   "e70d5f24aa833b2b": "다음 빌드 시 Go가 캐시된 패키지를 다시 컴파일합니다.",
@@ -21894,13 +21894,13 @@
   ],
   "1b6e1300ac4d6db6": "진행 상황 숨기기",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "레인 접기: ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "레인 펼치기: ",
     [
       "build"
     ]
@@ -24765,18 +24765,18 @@
   "2c8c9a369371dbc7": "이 앱에서는 홈 화면 위젯을 지원하지 않습니다.",
   "6759f4c70136add9": "홈 화면에 추가",
   "83138a74f5125654": [
-    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    "홈 화면의 빈 곳을 길게 누르고 위젯을 탭한 다음 AK Code의 Custom Widget을 추가하세요. 그런 다음 “",
     [
       "title"
     ],
-    "”."
+    "”을(를) 선택하세요."
   ],
   "5b8523d117c4f03b": [
-    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    "홈 화면의 빈 곳을 길게 누르고 편집을 탭한 다음 위젯 추가를 탭하세요. AK Code를 검색해 Custom Widget을 추가하세요. 그런 다음 위젯을 길게 누르고 위젯 편집을 탭해 “",
     [
       "title"
     ],
-    "”."
+    "”을(를) 선택하세요."
   ],
   "4db0f99622091c2c": "이 위젯을 불러오지 못했습니다. 환경이 연결되어 있는지 확인하세요.",
   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",

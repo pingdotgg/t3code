@@ -4241,7 +4241,7 @@
   "b069ded57ef01684": "온보딩 문구 검토하기",
   "01f591cca48d38b4": "편집기를 새 API로 업그레이드하기",
   "10205cfa484b5416": "분할 보기에서 창 크기를 바꿀 때 사이드바가 튀는 이유 찾기",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "진행 중",
   "654df89ca5d0cb31": "T3 Code의 에이전트가 이 서버를 더 이상 불러오지 않습니다. 원래 설정은 유지됩니다. ‘에이전트에서 찾은 서버’에서 다시 켤 수 있습니다.",
   "b29ec552c308203a": "다른 설정에서 이 로그인을 사용하지 않으면 T3 Code에서 로그아웃합니다.",
   "2cc08647bf57a097": [
@@ -8989,8 +8989,8 @@
   "06b52c7c27f85367": "Slack 템플릿",
   "d129dfc48b8d5045": "누락된 패키지는 다음 설치 시 다시 다운로드됩니다.",
   "163d778831999bac": "해당 기기를 다시 연결하면 Xcode가 디버그 심볼을 복원합니다.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "마지막 스캔 이후 Docker 컨텍스트가 변경되었습니다. 정리하기 전에 다시 스캔하세요.",
+  "87209632267ceeb2": "마지막 스캔 이후 디렉터리가 변경되었습니다. 정리하기 전에 다시 스캔하세요.",
   "e59457b01db9a4eb": "Xcode의 DerivedData",
   "2e37b5c637d1802e": "먼저 Xcode를 종료하세요. 필요할 때 프로젝트 인덱스와 빌드 결과물이 다시 생성됩니다.",
   "8f2133b6403b34d6": "Xcode 캐시",
@@ -9029,7 +9029,7 @@
   "b69500d68fb98426": "pnpm 저장소",
   "6ddb137f6b974348": "여러 프로젝트가 이 저장소를 공유합니다. 오프라인 설치가 실패하거나 연결된 파일이 계속 공간을 차지할 수 있습니다.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Android ROM과 커널 등의 프로젝트에서 사용하는 C 및 C++ 컴파일러 캐시입니다. 다음 빌드에 시간이 더 걸릴 수 있습니다.",
   "8c5e1bca48d918bf": "Cargo 레지스트리 캐시",
   "6fb3dd776bdf0c15": "Go 빌드 캐시",
   "e70d5f24aa833b2b": "다음 빌드 시 Go가 캐시된 패키지를 다시 컴파일합니다.",
@@ -17727,13 +17727,13 @@
   "1d697363bcb20fdf": "진행 중인 작업",
   "23199986c111d044": "활성 빌드 및 레인",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "레인 접기: ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "레인 펼치기: ",
     [
       "build"
     ]
@@ -24826,7 +24826,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "Android용 ROM · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "빌드 및 종속 항목 캐시(npkill · flutterkill)",
   "f77ac1fe59643605": "헤더는 유효한 JSON이어야 합니다.",

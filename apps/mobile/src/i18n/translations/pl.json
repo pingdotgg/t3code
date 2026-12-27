@@ -427,7 +427,7 @@
     ]
   ],
   "46031a631d8ffd36": "Ładowanie agentów…",
-  "518ebf2dc02ae36b": "Ask an agent in AK Code to make a widget",
+  "518ebf2dc02ae36b": "Poproś agenta w AK Code o utworzenie widżetu",
   "715f10c75e69c6df": "Konto",
   "018f9e5edf0f7b0a": [
     "Otwórz ",
@@ -899,7 +899,7 @@
   ],
   "adf5b34fa8c2558e": "Nie udało się zapisać filmu",
   "5d9ec13a4496fad2": "Nie udało się zapisać obrazu",
-  "060315481699f838": "Allow AK Code to add photos in Settings.",
+  "060315481699f838": "Zezwól aplikacji AK Code na dodawanie zdjęć w Ustawieniach.",
   "02a856cd05be1a3a": "Udostępnij",
   "a2abf7c762846f68": "Obraz",
   "0b303b3ba7026e1f": "Pliki",
@@ -4519,7 +4519,7 @@
   "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Dotknij +, aby dodać jedno.",
-  "7702e43cf8f6d5d5": "Ask an agent for a widget, such as “a widget with my open PRs”. Then add the AK Code widget to your Home Screen and pick it.",
+  "7702e43cf8f6d5d5": "Poproś agenta o widżet, np. „widżet z moimi otwartymi PR-ami”. Następnie dodaj widżet AK Code do ekranu początkowego i wybierz go.",
   "30744965b7824336": "Wyłączone",
   "a0027242afc82925": "Agenci nie wysyłają feedbacku zespołowi T3.",
   "67b629d0f2dcabdb": "Gdy zapytam",
@@ -7643,7 +7643,7 @@
   "6522a7e905640488": "Przerwij to, co robi agent",
   "80169c716c793021": "Rozpocznij wymianę od nowa tą wiadomością",
   "1c536540feb64924": "Zaktualizuj wiadomość w kolejce",
-  "e5a415ec6e6134ad": "Queued",
+  "e5a415ec6e6134ad": "W kolejce",
   "9ee59ea32d0005e8": "Działa",
   "f138564b2bda6c10": "Czeka",
   "63cba75f47f3e20a": "Bezczynny",
@@ -8614,7 +8614,7 @@
   "7bdd467325d6e2d7": "Flutter",
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
-  "c82124b602d11b8f": "Android ROM · AOSP",
+  "c82124b602d11b8f": "ROM dla Androida · AOSP",
   "74407e829d39b869": "Python",
   "d48ea33b0bcabaf8": "Pamięć podręczna kompilacji i zależności (npkill · flutterkill)",
   "9775810a912ece0a": [
@@ -18358,12 +18358,12 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
-  "9f6c523d5c8281ea": "In progress",
+  "9f6c523d5c8281ea": "W toku",
   "eea200a1bede92b3": [
     [
       "count"
     ],
-    " waiting"
+    " oczekuje"
   ],
   "654df89ca5d0cb31": "Agenci w T3 Code przestaną wczytywać ten serwer. Oryginalna konfiguracja pozostanie bez zmian. Możesz go ponownie włączyć w sekcji „Znalezione u Twoich agentów”.",
   "cbf47c59b0ae22c4": "Zalogowano",
@@ -24141,8 +24141,8 @@
   "06b52c7c27f85367": "Szablon Slacka",
   "d129dfc48b8d5045": "Brakujące pakiety zostaną ponownie pobrane przy następnej instalacji.",
   "163d778831999bac": "Xcode przywróci symbole debugowania, gdy ponownie podłączysz odpowiednie urządzenie.",
-  "d12ef3907b9194d1": "Docker context changed since scan; rescan before cleaning.",
-  "87209632267ceeb2": "Directory changed since scan; rescan before cleaning.",
+  "d12ef3907b9194d1": "Kontekst Dockera zmienił się od ostatniego skanowania. Przed czyszczeniem ponów skanowanie.",
+  "87209632267ceeb2": "Katalog zmienił się od ostatniego skanowania. Przed czyszczeniem ponów skanowanie.",
   "e59457b01db9a4eb": "Folder DerivedData w Xcode",
   "2e37b5c637d1802e": "Najpierw zamknij Xcode. W razie potrzeby program odtworzy indeksy projektów i wyniki kompilacji.",
   "8f2133b6403b34d6": "Pamięć podręczna Xcode",
@@ -24181,7 +24181,7 @@
   "b69500d68fb98426": "Magazyn pakietów pnpm",
   "6ddb137f6b974348": "Projekty korzystają ze wspólnego magazynu. Instalacje offline mogą się nie powieść, a pliki z dowiązaniami mogą nadal zajmować miejsce.",
   "225084e6b99d922a": "ccache",
-  "c122d97bd575fcc7": "C and C++ compiler cache for projects including Android ROMs and kernels. The next build may take longer.",
+  "c122d97bd575fcc7": "Pamięć podręczna kompilatorów C i C++ używana m.in. przy kompilacji ROM-ów i jąder Androida. Następna kompilacja może potrwać dłużej.",
   "8c5e1bca48d918bf": "Pamięć podręczna rejestru Cargo",
   "6fb3dd776bdf0c15": "Pamięć podręczna kompilacji Go",
   "e70d5f24aa833b2b": "Przy następnej kompilacji Go ponownie skompiluje pakiety z pamięci podręcznej.",
@@ -29705,13 +29705,13 @@
   ],
   "1b6e1300ac4d6db6": "Ukryj postęp",
   "6f194e985c93827a": [
-    "Collapse lanes for ",
+    "Zwiń ścieżki kompilacji ",
     [
       "build"
     ]
   ],
   "2cb8386cd7118dd4": [
-    "Expand lanes for ",
+    "Rozwiń ścieżki kompilacji ",
     [
       "build"
     ]
@@ -33536,14 +33536,14 @@
   "2c8c9a369371dbc7": "Widżety ekranu głównego nie są obsługiwane w tej aplikacji.",
   "6759f4c70136add9": "Dodaj do ekranu głównego",
   "83138a74f5125654": [
-    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from AK Code. Then choose “",
+    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z AK Code. Następnie wybierz „",
     [
       "title"
     ],
     "”."
   ],
   "5b8523d117c4f03b": [
-    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for AK Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj AK Code i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
     [
       "title"
     ],
