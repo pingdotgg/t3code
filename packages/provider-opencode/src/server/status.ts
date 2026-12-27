@@ -567,7 +567,7 @@ const catalogFingerprint = (models: ReadonlyArray<OpenCode2Model>) =>
 // A cold OpenCode 2.2.5 503s model reads for about a minute while its location plugins activate.
 const PLUGIN_ACTIVATION_DEADLINE = "2 minutes";
 
-const isActivatingPlugins = (error: unknown): boolean =>
+export const isActivatingPlugins = (error: unknown): boolean =>
   OpenCodeRuntime.isOpenCodeRuntimeError(error)
     ? isActivatingPlugins(error.cause)
     : Predicate.isObject(error) &&
@@ -648,6 +648,7 @@ export const readSettledOpenCode2Catalog = <E>(
   environment?: NodeJS.ProcessEnv,
 ) =>
   settleOpenCode2Catalog(list).pipe(
+    Effect.retry({ while: isActivatingPlugins, schedule: Schedule.spaced("250 millis") }),
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs("opencode", OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS, environment),
     ),
@@ -658,8 +659,8 @@ export const readSettledOpenCode2Catalog = <E>(
 const WATCHED_DIRECTORIES = 16;
 
 interface WatchedCatalog {
-  read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>;
-  listed: ReadonlyArray<OpenCode2Model> | undefined;
+  readonly read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>;
+  previous: string | undefined;
 }
 
 /**
@@ -693,13 +694,8 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     read.pipe(
       Effect.flatMap((catalog) => {
         const fingerprint = catalog.length > 0 ? catalogFingerprint(catalog) : undefined;
-        if (
-          fingerprint === undefined ||
-          (watched.listed && fingerprint === catalogFingerprint(watched.listed))
-        ) {
-          return Effect.void;
-        }
-        watched.listed = catalog;
+        if (fingerprint === undefined || fingerprint === watched.previous) return Effect.void;
+        watched.previous = fingerprint;
         return changed(catalog);
       }),
       // A stopped server fails every read; that must not discard the catalog it had listed.
@@ -716,7 +712,6 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     /**
      * Call beside each catalog read. `read` must not borrow the server. A `directory` read
      * reports the catalog its scan settled on, if any, and is rescanned once that changes.
-     * It returns that catalog, or else the last one listed for the directory on this server.
      */
     follow: <E, SE>(
       server: string,
@@ -730,24 +725,21 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
           ? { server, machine: undefined, directories: new Map<string, WatchedCatalog>() }
           : following!;
         following = watching;
-        let known: ReadonlyArray<OpenCode2Model> | undefined;
         if (directory === undefined) {
-          watching.machine = { read, listed: watching.machine?.listed };
+          watching.machine = { read, previous: watching.machine?.previous };
         } else {
           const { cwd, settled } = directory;
-          // Updated in place, so a reread already running still records what it lists.
-          const watched = watching.directories.get(cwd) ?? { read, listed: undefined };
-          watched.read = read;
-          if (settled?.length) watched.listed = settled;
-          known = watched.listed;
+          const previous = settled?.length
+            ? catalogFingerprint(settled)
+            : watching.directories.get(cwd)?.previous;
           watching.directories.delete(cwd);
-          watching.directories.set(cwd, watched);
+          watching.directories.set(cwd, { read, previous });
           for (const oldest of watching.directories.keys()) {
             if (watching.directories.size <= WATCHED_DIRECTORIES) break;
             watching.directories.delete(oldest);
           }
         }
-        const requested = Queue.offer(reads, undefined).pipe(Effect.as(known));
+        const requested = Queue.offer(reads, undefined).pipe(Effect.asVoid);
         if (!started) return requested;
         const rereadAll = Effect.suspend(() =>
           Effect.forEach(
@@ -797,7 +789,7 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
             }),
           ),
         );
-        return requested.pipe(Effect.tap(() => Effect.forkIn(watch, scope)));
+        return requested.pipe(Effect.andThen(Effect.forkIn(watch, scope)), Effect.asVoid);
       }),
   };
 });

@@ -919,8 +919,7 @@ export const OpenCodeDriver: ProviderDriver<
                         .withConnection(({ client, events, url }) => {
                           const read = loadOpenCode2DirectoryCatalog(client, cwd);
                           return readSettledOpenCode2Catalog(read, processEnv).pipe(
-                            // A hung plugin outlasts this read, but not the watch's.
-                            Effect.flatMap((settled) =>
+                            Effect.tap((settled) =>
                               catalogWatch.follow(url, events, read, {
                                 cwd,
                                 ...Option.match(settled, {
@@ -929,7 +928,6 @@ export const OpenCodeDriver: ProviderDriver<
                                 }),
                               }),
                             ),
-                            Effect.map(Option.fromNullishOr),
                           );
                         })
                         .pipe(

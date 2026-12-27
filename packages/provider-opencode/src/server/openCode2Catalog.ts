@@ -1,16 +1,14 @@
 import type { OpenCodeClient } from "@opencode/client/effect";
+import { ServiceUnavailableError } from "@opencode/protocol/errors";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { openCodePrice, type OpenCode2Model } from "./status.ts";
+import { isActivatingPlugins, openCodePrice, type OpenCode2Model } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
 // A settled catalog needs two reads inside the probe's 5 second budget, so this must stay short.
 const DEFAULT_MODEL_TIMEOUT = "1 second";
-// A plugin that never finishes loading keeps the plugin list empty, so the wait must end.
-const PLUGIN_ACTIVATION_WAIT = "20 seconds";
 
 const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
@@ -27,18 +25,26 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
   );
 
 /**
- * Until its plugins activate, a location can list models the user's config removes, long enough to
- * pass for settled. It lists no plugins until then, and always some built-ins after. A server that
- * cannot answer is read without waiting.
+ * Until its plugins activate, a location can list models the user's config removes. Some OpenCode 2
+ * versions refuse model reads until then; the others only show it by listing no plugins, not even
+ * built-ins. Both fail alike here. A server that cannot answer is trusted.
  */
-const awaitPlugins = (client: OpenCodeClient, directory: string | undefined) =>
+const requireActivePlugins = (client: OpenCodeClient, directory: string | undefined) =>
   client.plugin.list(locationOf(directory)).pipe(
-    Effect.repeat({
-      until: (plugins) => plugins.data.length > 0,
-      schedule: Schedule.spaced("250 millis"),
-    }),
-    Effect.timeout(PLUGIN_ACTIVATION_WAIT),
-    Effect.ignore,
+    Effect.catchIf(
+      (error) => !isActivatingPlugins(error),
+      () => Effect.undefined,
+    ),
+    Effect.flatMap((plugins) =>
+      plugins?.data.length === 0
+        ? Effect.fail(
+            new ServiceUnavailableError({
+              message: "Location plugins are still activating",
+              service: "plugin",
+            }),
+          )
+        : Effect.void,
+    ),
   );
 
 const readCatalog = <E>(
@@ -46,18 +52,16 @@ const readCatalog = <E>(
   directory: string | undefined,
   providers: Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string }>, E>,
 ): Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError> =>
-  awaitPlugins(client, directory).pipe(
-    Effect.andThen(
-      Effect.all(
-        {
-          // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
-          models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
-          providers,
-          defaultModel: readDefaultModel(client, directory),
-        },
-        { concurrency: "unbounded" },
-      ),
-    ),
+  Effect.all(
+    {
+      // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
+      models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
+      providers,
+      defaultModel: readDefaultModel(client, directory),
+      active: requireActivePlugins(client, directory),
+    },
+    { concurrency: "unbounded" },
+  ).pipe(
     Effect.map(({ models, providers, defaultModel }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
       return models.map((model) => {

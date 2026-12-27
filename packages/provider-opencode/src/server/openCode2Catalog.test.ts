@@ -163,30 +163,29 @@ describe("loadOpenCode2DirectoryCatalog", () => {
   );
 
   // regression: #66526 a cold location's startup catalog lists models the user's config removes
-  it.effect("settles a cold location on the catalog its plugins leave", () =>
+  it.effect("never lists a cold location's startup models, however slow its plugins", () =>
     Effect.gen(function* () {
-      const activatedAt = (yield* Clock.currentTimeMillis) + 2_000;
+      const activatedAt = (yield* Clock.currentTimeMillis) + 35_000;
       const activated = Effect.map(Clock.currentTimeMillis, (now) => now >= activatedAt);
       const startup = JSON.parse(MODELS_BODY);
-      const read = readCatalog(
-        {
-          "/api/plugin": Effect.map(activated, (done) =>
-            done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/plugin"].body : NO_PLUGINS_BODY,
-          ),
-          "/api/model": Effect.map(activated, (done) =>
-            done ? JSON.stringify({ ...startup, data: startup.data.slice(1) }) : MODELS_BODY,
-          ),
-          "/api/provider": PROVIDERS_BODY,
-        },
-        [],
-        loadOpenCode2DirectoryCatalog,
+      const server = {
+        "/api/plugin": Effect.map(activated, (done) =>
+          done ? OPENCODE_2_WORKSPACE_RESPONSES["/api/plugin"].body : NO_PLUGINS_BODY,
+        ),
+        "/api/model": Effect.map(activated, (done) =>
+          done ? JSON.stringify({ ...startup, data: startup.data.slice(1) }) : MODELS_BODY,
+        ),
+        "/api/provider": PROVIDERS_BODY,
+      };
+      const machine = yield* Effect.forkChild(yield* makeOpenCode2ModelLoader(readCatalog(server)));
+      const project = yield* Effect.forkChild(
+        readSettledOpenCode2Catalog(readCatalog(server, [], loadOpenCode2DirectoryCatalog)),
       );
-      const fiber = yield* Effect.forkChild(readSettledOpenCode2Catalog(read));
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("40 seconds");
 
-      const settled = Option.getOrThrow(yield* Fiber.join(fiber));
+      assert.isTrue(Option.isNone(yield* Fiber.join(project)));
       assert.deepStrictEqual(
-        settled.map((model) => model.providerID),
+        (yield* Fiber.join(machine)).map((model) => model.providerID),
         ["opencode"],
       );
     }),
