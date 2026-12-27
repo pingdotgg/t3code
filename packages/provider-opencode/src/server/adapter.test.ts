@@ -3308,9 +3308,9 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
-  it.effect.each([false, true])(
-    "rewinds by forking history and validating the retained boundary (invalid=%s)",
-    (invalid) =>
+  it.effect.each(["valid", "source history", "another client's prompt"] as const)(
+    "rewinds by forking history and validating the retained boundary (fork holds %s)",
+    (retained) =>
       Effect.gen(function* () {
         const [sid, forkId] = ["rewind-source", "rewind-fork"];
         const calls: Array<string> = [];
@@ -3323,7 +3323,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           sid,
           session: {
             messages: async ({ sessionID }: { sessionID: string }) =>
-              ok(sessionID === sid || invalid ? [removed] : []),
+              ok(
+                sessionID === sid || retained === "source history"
+                  ? [removed]
+                  : retained === "valid"
+                    ? []
+                    : [nUser("other-client", "keep this")],
+              ),
             fork: async ({ sessionID, messageID }: { sessionID: string; messageID: string }) => {
               assert.equal(sessionID, sid);
               assert.equal(messageID, "first-user");
@@ -3348,12 +3354,16 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           },
           [],
         );
-        if (invalid) {
+        if (retained !== "valid") {
           assert.equal(
             (yield* effect.pipe(Effect.flip))._tag,
             "ProviderAdapterRollbackThreadError",
           );
-          assert.deepEqual(calls, ["fork", `delete ${forkId}`]);
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(
+            calls,
+            retained === "source history" ? ["fork", `delete ${forkId}`] : ["fork"],
+          );
         } else {
           const result = yield* effect;
           assert.equal(result.providerThread.nativeThreadRef?.nativeId, forkId);

@@ -4290,6 +4290,37 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           return undefined;
         });
 
+        // Another client can prompt a fork as soon as it exists, which also fails the boundary
+        // check. Delete only what still holds nothing but the source's own history.
+        const discardRejectedFork = Effect.fn("OpencodeAdapter.discardRejectedFork")(
+          function* (sourceId: string, forkId: string) {
+            if (forkId === sourceId) return;
+            const params = { sessionID: forkId };
+            const [source, session, messages, children] = yield* Effect.all(
+              [
+                readMessages(sourceId),
+                readSession(forkId),
+                readMessages(forkId),
+                sdkCall("session.children", params, (signal) =>
+                  client.session.children(params, { signal }),
+                ),
+              ],
+              { concurrency: "unbounded" },
+            );
+            if (
+              session.revert !== undefined ||
+              children.data?.length !== 0 ||
+              openCodeForkContent(messages) !==
+                openCodeForkContent(source.slice(0, messages.length))
+            )
+              return;
+            yield* sdkCall("session.delete", params, (signal) =>
+              client.session.delete(params, { signal }),
+            );
+          },
+          (effect) => effect.pipe(Effect.timeout("10 seconds"), Effect.ignore),
+        );
+
         const forkAtBoundary = Effect.fnUntraced(function* (
           sessionId: string,
           messageID: string | undefined,
@@ -4326,11 +4357,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 openCodeForkContent(retained) !==
                   openCodeForkContent(boundary.messages.slice(0, boundary.index)))
             ) {
-              // Nothing uses this fork, and other OpenCode clients would list it.
-              const rejected = { sessionID: fork.id };
-              yield* sdkCall("session.delete", rejected, (signal) =>
-                client.session.delete(rejected, { signal }),
-              ).pipe(Effect.timeout("10 seconds"), Effect.ignore);
+              yield* discardRejectedFork(params.sessionID, fork.id).pipe(Effect.forkIn(scope));
               return yield* protocolError(
                 "OpenCode did not preserve the requested fork or rewind boundary.",
               );
