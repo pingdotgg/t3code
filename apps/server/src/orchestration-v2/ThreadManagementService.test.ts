@@ -1513,7 +1513,7 @@ const delegatedTaskEvent = (
   },
 });
 
-it.effect("stopDelegatedTasks stops a running child before finished remote tasks", () =>
+it.effect("stopDelegatedTasks stops running work before finished remote tasks at any depth", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1521,6 +1521,11 @@ it.effect("stopDelegatedTasks stops a running child before finished remote tasks
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const childId = ThreadId.make(`${stopHistoryId}:child`);
+    const nestedId = ThreadId.make(`${stopHistoryId}:nested`);
+    const nestedTask = delegatedTaskEvent("nested-remote", now, {
+      threadId: nestedId,
+      remoteChild: finishedRemoteChild,
+    });
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
@@ -1531,11 +1536,28 @@ it.effect("stopDelegatedTasks stops a running child before finished remote tasks
           remoteChild: finishedRemoteChild,
           startedAt: DateTime.add(now, { seconds: 1 }),
         }),
+        // Walked before the running tasks, with a finished remote task of its own.
+        threadCreatedEvent("nested", makeThread(nestedId, now)),
+        { ...nestedTask, threadId: nestedId },
+        delegatedTaskEvent("nested", now, {
+          childThreadId: nestedId,
+          status: "running",
+          result: null,
+          startedAt: DateTime.add(now, { seconds: 1 }),
+          completedAt: null,
+        }),
         delegatedTaskEvent("running", now, {
           childThreadId: childId,
           status: "running",
           result: null,
           startedAt: DateTime.add(now, { seconds: 2 }),
+          completedAt: null,
+        }),
+        delegatedTaskEvent("remote-running", now, {
+          remoteChild: { ...finishedRemoteChild, stoppedThere: undefined },
+          status: "running",
+          result: null,
+          startedAt: DateTime.add(now, { seconds: 3 }),
           completedAt: null,
         }),
       ],
@@ -1547,22 +1569,30 @@ it.effect("stopDelegatedTasks stops a running child before finished remote tasks
       remoteDispatch: (command) =>
         Effect.gen(function* () {
           const childStop = yield* receipts.getByCommandId(CommandId.make(`stop:stop:${childId}`));
-          sent.push({ command, childStopped: Option.isSome(childStop) });
+          const nestedStop = yield* receipts.getByCommandId(
+            CommandId.make(`stop:stop-finished:${nestedId}:0`),
+          );
+          sent.push({
+            command,
+            childStopped: Option.isSome(childStop),
+            nestedRemoteStopped: Option.isSome(nestedStop),
+          });
           return yield* orchestrator.dispatch(command);
         }).pipe(Effect.orDie),
     });
     expect(sent).toMatchObject([
       {
+        command: { type: "delegated_task.remote.complete", taskId: "remote-running" },
+        childStopped: true,
+        nestedRemoteStopped: false,
+      },
+      {
         command: { type: "delegated_task.remote.stop", taskIds: ["remote-new", "remote-old"] },
         childStopped: true,
       },
     ]);
-    const { subagents } = yield* threads.getThreadRecords(stopHistoryId, ["subagents"]);
-    expect(subagents.map((task) => task.remoteChild?.stoppedThere)).toEqual([
-      false,
-      false,
-      undefined,
-    ]);
+    const nested = yield* threads.getThreadRecords(nestedId, ["subagents"]);
+    expect(nested.subagents[0]?.remoteChild?.stoppedThere).toBe(false);
   }).pipe(Effect.provide(makeLayer())),
 );
 
