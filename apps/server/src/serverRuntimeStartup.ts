@@ -264,7 +264,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const canonicalPath = (cwd: string) =>
     fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
   const rootKey = (cwd: string) =>
-    canonicalPath(cwd).pipe(Effect.map((real) => resolvedFolderKey(real ?? cwd)));
+    canonicalPath(cwd).pipe(Effect.map((real) => (real === null ? null : resolvedFolderKey(real))));
 
   // A tracked folder that is itself a project follows that project's setting, even via a symlink.
   const roots = yield* Effect.forEach(
@@ -275,7 +275,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const projectKeys = new Set(roots.map(([, key]) => key));
   const candidates = new Map<string, string>();
   for (const [project, key] of roots) {
-    if (enabled.has(project)) candidates.set(key, project.workspaceRoot);
+    if (key !== null && enabled.has(project)) candidates.set(key, project.workspaceRoot);
   }
 
   // Refresh discovery on each pass so changes to ignoreRepositories take effect immediately.
