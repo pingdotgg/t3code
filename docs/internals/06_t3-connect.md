@@ -84,10 +84,18 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   An environment stays exposed to a broken Ed25519 key until a manifest retires that key, not
   from when the ML-DSA one is published. Never serve a manifest with only an ML-DSA key to builds
   that cannot verify it: they follow it and can then verify nothing.
-- **Connect sessions never renew on the host.** They last an hour and every new one is minted
-  through the relay, so unlinking or account changes cut a device off without the host learning
-  about them. A device that wants a route independent of the relay pairs directly instead: over its
-  Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
+- **Only a relay outage lets the host renew a Connect session, for up to 24 hours.** Sessions last an
+  hour and the client asks the relay for every new one, so a sign-out elsewhere or an account change
+  cuts a device off without the host learning about it. When the relay gives no answer (a timeout,
+  network failure or 5xx), the client renews its last token at the host instead. A refusal never
+  leads there. The host cannot check whether the relay is out, so its own limit is the real bound:
+  `CONNECT_RENEWAL_LIMIT` in [`EnvironmentAuth.ts`](../../apps/server/src/auth/EnvironmentAuth.ts)
+  counts from the session's issue, which a renewal never moves. It is also the longest a modified
+  client can keep access after the account signs it out. The session's own expiry stays an hour, so a
+  socket without a renewal still closes on time. The host renews only while its link stands, and
+  unlinking or linking to another account ends every Connect session.
+- **Pairing directly removes the limit.** Over its Connect session, a device that wants a route
+  independent of the relay asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.

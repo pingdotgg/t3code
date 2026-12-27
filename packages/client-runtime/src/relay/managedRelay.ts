@@ -370,7 +370,7 @@ export class ManagedRelayDpopSigner extends Context.Service<
   }
 >()("@t3tools/client-runtime/relay/managedRelay/ManagedRelayDpopSigner") {}
 
-const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
+export const MANAGED_RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ManagedRelayAccessTokenCacheEntry {
   readonly accountId: string;
@@ -511,6 +511,24 @@ function proofCreationErrorFields(error: ManagedRelayDpopProofCreationError) {
     url: error.url,
     cause: error,
   };
+}
+
+const RELAY_FAULT_ERRORS: ReadonlySet<string> = new Set<RelayProtectedErrorType["_tag"]>([
+  "RelayInternalError",
+  "RelayEnvironmentEndpointUnavailableError",
+  "RelayEnvironmentEndpointTimedOutError",
+  "RelayEnvironmentLinkUnavailableError",
+]);
+
+/**
+ * The relay gave no decision: it did not answer, could not be reached, or failed (5xx).
+ * False for every refusal, and for any answer this client does not recognize.
+ */
+export function isRelayOutage(error: ManagedRelayClientError): boolean {
+  if (error._tag === "ManagedRelayRequestTimeoutError") return true;
+  if (error._tag !== "ManagedRelayRequestFailedError") return false;
+  if (error.relayError !== undefined) return RELAY_FAULT_ERRORS.has(error.relayError._tag);
+  return error.status === undefined ? error.transportFailed === true : error.status >= 500;
 }
 
 function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {

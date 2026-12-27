@@ -146,7 +146,10 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
 )(function* (input: {
   readonly httpBaseUrl: string;
   readonly credential: string;
-  /** An access token renews its own session on hosts that advertise `accessTokenRenewal`. */
+  /**
+   * An access token renews its own session on hosts that advertise `accessTokenRenewal`, or
+   * `connectSessionRenewal` for a session T3 Connect issued.
+   */
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;

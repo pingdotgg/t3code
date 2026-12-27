@@ -87,6 +87,7 @@ export interface LinkedRelayEnvironment {
     | null
     | { readonly kind: "tunnel_not_enabled"; readonly traceId?: string }
     | { readonly kind: "unavailable"; readonly status?: number }
+    | { readonly kind: "network_error" }
     | { readonly kind: "silent" }
     | { readonly kind: "delay"; readonly delay: Duration.Input }
     | { readonly kind: "gate"; readonly gate: Deferred.Deferred<void> };
@@ -96,6 +97,8 @@ export interface FakeRelay {
   readonly relayUrl: string;
   readonly origin: string;
   readonly environments: Map<EnvironmentId, LinkedRelayEnvironment>;
+  /** Leaves `/v1/client/dpop-token` unanswered. */
+  tokenExchangeHangs: boolean;
   readonly bootstrapCredentials: Array<string>;
   readonly connectCalls: Array<{ readonly environmentId: EnvironmentId; readonly count: number }>;
   readonly listCalls: Array<{ readonly atMillis: number }>;
@@ -201,6 +204,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
       const now = yield* Clock.currentTimeMillis;
 
       if (url.pathname === "/v1/client/dpop-token") {
+        if (relay.tokenExchangeHangs) return yield* Effect.never;
         let requestedScope = "environment:connect";
         const bodyText = readFetchBody(init.body);
         if (bodyText !== null) {
@@ -221,7 +225,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           access_token: `relay-dpop-access-${++tokenSeq}`,
           issued_token_type: RelayAccessTokenType,
           token_type: "DPoP",
-          expires_in: 3_600,
+          expires_in: 1_800,
           scope: requestedScope,
         });
       }
@@ -289,6 +293,9 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
           if (fault.kind === "silent") {
             return yield* Effect.never;
           }
+          if (fault.kind === "network_error") {
+            return yield* Effect.die(new TypeError("Failed to fetch"));
+          }
           if (fault.kind === "delay") {
             yield* Effect.sleep(fault.delay);
           } else if (fault.kind === "gate") {
@@ -334,6 +341,7 @@ export const makeFakeRelay = Effect.fn("ClientTestkit.makeFakeRelay")(function* 
     relayUrl,
     origin,
     environments,
+    tokenExchangeHangs: false,
     connectCalls,
     bootstrapCredentials,
     listCalls,

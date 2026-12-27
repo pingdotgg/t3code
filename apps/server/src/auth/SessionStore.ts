@@ -379,6 +379,18 @@ export class ProofKeySessionsError extends Schema.TaggedError<ProofKeySessionsEr
   }
 }
 
+export class SubjectSessionsRevocationError extends Schema.TaggedError<SubjectSessionsRevocationError>()(
+  "SubjectSessionsRevocationError",
+  {
+    subject: Schema.String,
+    ...sessionCredentialInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return `Failed to revoke '${this.subject}' sessions.`;
+  }
+}
+
 export const SessionCredentialInternalError = Schema.Union([
   SessionClaimsEncodingError,
   SessionCredentialIssueError,
@@ -389,6 +401,7 @@ export const SessionCredentialInternalError = Schema.Union([
   SessionRevocationError,
   OtherSessionsRevocationError,
   ProofKeySessionsError,
+  SubjectSessionsRevocationError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
 
@@ -424,6 +437,15 @@ export class SessionStore extends Context.Service<
         readonly proofKeyThumbprint: string;
         readonly ttl: Duration.Duration;
         readonly renewalWindow: Duration.Duration;
+        /**
+         * DPoP sessions of `subject` renew too, but only until `limit` after they were issued.
+         * A token that expired before then still renews, so the session row's expiry stays the token's.
+         */
+        readonly bounded?: {
+          readonly subject: string;
+          readonly limit: Duration.Duration;
+          readonly allowed: Effect.Effect<boolean, ServerAuthInternalError>;
+        };
         readonly consumeProof: Effect.Effect<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
@@ -486,6 +508,10 @@ export class SessionStore extends Context.Service<
     /** Revokes every session bound to this DPoP key, so a device it belongs to is cut off now. */
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
+    ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** Revokes every session of this subject, including expired ones that could still renew. */
+    readonly revokeBySubject: (
+      subject: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
@@ -1009,8 +1035,12 @@ const make = Effect.gen(function* () {
       const claims = yield* decodeSessionClaims(base64UrlDecodeUtf8(encodedPayload)).pipe(
         Effect.mapError((cause) => new InvalidSessionTokenPayloadError({ cause })),
       );
-      // The token's own expiry is ignored here: the session row's expiry is the renewal window.
-      if (claims.rnw !== 1 || claims.jkt !== input.proofKeyThumbprint) {
+      const bounded = claims.sub === input.bounded?.subject ? input.bounded : undefined;
+      if (
+        (claims.rnw !== 1 && !bounded) ||
+        claims.jkt !== input.proofKeyThumbprint ||
+        (bounded && !(yield* bounded.allowed))
+      ) {
         return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
       }
       const row = yield* authSessions
@@ -1030,20 +1060,27 @@ const make = Effect.gen(function* () {
         });
       }
       const now = yield* DateTime.now;
-      if (row.value.expiresAt.epochMilliseconds <= now.epochMilliseconds) {
+      // The token's own expiry is ignored here. A pairing's row holds its renewal window; a bounded
+      // session counts from its issue, which renewing never moves.
+      const renewableUntil = bounded
+        ? DateTime.addDuration(row.value.issuedAt, bounded.limit)
+        : row.value.expiresAt;
+      if (renewableUntil.epochMilliseconds <= now.epochMilliseconds) {
         return yield* new SessionTokenExpiredError({
           sessionId: claims.sid,
-          expiresAt: row.value.expiresAt,
+          expiresAt: renewableUntil,
           observedAt: now,
         });
       }
       yield* input.consumeProof;
-      const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
+      const fullTerm = DateTime.addDuration(now, input.ttl);
+      const expiresAt = bounded ? DateTime.min(fullTerm, renewableUntil) : fullTerm;
       const extended = yield* authSessions
         .extend({
           sessionId: claims.sid,
-          expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
-          now,
+          ...(bounded
+            ? { expiresAt }
+            : { expiresAt: DateTime.addDuration(now, input.renewalWindow), now }),
         })
         .pipe(
           Effect.mapError(
@@ -1240,6 +1277,17 @@ const make = Effect.gen(function* () {
       .getProofKeyThumbprint({ sessionId })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "lookup", cause })));
 
+  // Untraced: the revoke that calls it has the span.
+  const publishRevoked = Effect.fnUntraced(function* (sessionIds: ReadonlyArray<AuthSessionId>) {
+    yield* Ref.update(connectedSessionsRef, (current) => {
+      const next = new Map(current);
+      for (const sessionId of sessionIds) next.delete(sessionId);
+      return next;
+    });
+    yield* Effect.forEach(sessionIds, emitRemoved, { discard: true });
+    return sessionIds.length;
+  });
+
   const revokeByProofKey: SessionStore["Service"]["revokeByProofKey"] = Effect.fn(
     "SessionStore.revokeByProofKey",
   )(function* (proofKeyThumbprint) {
@@ -1247,13 +1295,17 @@ const make = Effect.gen(function* () {
     const revokedSessionIds = yield* authSessions
       .revokeByProofKey({ proofKeyThumbprint, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
-    yield* Ref.update(connectedSessionsRef, (current) => {
-      const next = new Map(current);
-      for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
-      return next;
-    });
-    yield* Effect.forEach(revokedSessionIds, emitRemoved, { discard: true });
-    return revokedSessionIds.length;
+    return yield* publishRevoked(revokedSessionIds);
+  });
+
+  const revokeBySubject: SessionStore["Service"]["revokeBySubject"] = Effect.fn(
+    "SessionStore.revokeBySubject",
+  )(function* (subject) {
+    const revokedAt = yield* DateTime.now;
+    const revokedSessionIds = yield* authSessions
+      .revokeBySubject({ subject, revokedAt })
+      .pipe(Effect.mapError((cause) => new SubjectSessionsRevocationError({ subject, cause })));
+    return yield* publishRevoked(revokedSessionIds);
   });
 
   const revokeAllExcept: SessionStore["Service"]["revokeAllExcept"] = Effect.fn(
@@ -1390,6 +1442,7 @@ const make = Effect.gen(function* () {
     revokeAllExcept,
     proofKeyThumbprintOf,
     revokeByProofKey,
+    revokeBySubject,
     markConnected,
     markDisconnected,
   });
