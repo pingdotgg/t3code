@@ -24,18 +24,14 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
     Effect.orElseSucceed(() => undefined),
   );
 
-// Leaves a settle's 5 second budget room for the read that follows a plugin list nothing answers.
-const PLUGIN_LIST_TIMEOUT = "3 seconds";
-
 /**
  * A cold location lists no plugins while it serves its unfiltered startup catalog, and at least
  * its built-in ones afterwards. OpenCode unloads idle locations, so each settle asks again. A
- * server that cannot list them, or does not answer, is not held back.
+ * server that cannot list them is not held back, and the settle bounds one that does not answer.
  */
 export const awaitOpenCode2Plugins = (client: OpenCodeClient, directory: string | undefined) =>
   client.plugin.list(locationOf(directory)).pipe(
     Effect.map((list) => list.data.length > 0),
-    Effect.timeout(PLUGIN_LIST_TIMEOUT),
     Effect.orElseSucceed(() => true),
     Effect.repeat({ until: (active) => active, schedule: Schedule.spaced("250 millis") }),
     Effect.asVoid,

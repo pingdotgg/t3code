@@ -12,6 +12,8 @@ import type { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -574,33 +576,61 @@ const isActivatingPlugins = (error: unknown): boolean =>
       error._tag === "ServiceUnavailableError" &&
       error.service === "plugin";
 
+const CATALOG_READ_SPACING_MS = 250;
+
 /**
  * A cold server can list a partial catalog; two agreeing reads reduce that startup race. A cold
  * location also repeats one unfiltered startup catalog until its plugins activate, so the reads
- * compared last start after `activated`, which runs beside the first read and its spacing.
+ * compared last start after `activated`, which runs beside the first read and its spacing. That
+ * wait ends while a read as slow as the first still fits `budgetMs`, so it never costs a catalog.
  */
 const settleOpenCode2Catalog = <E>(
   list: Effect.Effect<ReadonlyArray<OpenCode2Model>, E>,
   activated: Effect.Effect<void>,
-  first?: ReadonlyArray<OpenCode2Model>,
+  budgetMs: number,
+  first?: { readonly models: ReadonlyArray<OpenCode2Model>; readonly readMs: number },
 ) =>
-  Effect.suspend(() => {
-    let previous: string | undefined;
-    const settled = (models: ReadonlyArray<OpenCode2Model>) => {
-      const fingerprint = models.length > 0 ? catalogFingerprint(models) : undefined;
-      const agreed = fingerprint !== undefined && fingerprint === previous;
-      previous = fingerprint;
-      return agreed;
-    };
-    return (first ? Effect.succeed(first) : list).pipe(
-      Effect.tap((models) => Effect.sync(() => settled(models))),
-      Effect.andThen(Effect.sleep("250 millis")),
-      (spaced) => Effect.all([spaced, activated], { concurrency: "unbounded", discard: true }),
-      Effect.andThen(
-        list.pipe(Effect.repeat({ until: settled, schedule: Schedule.spaced("250 millis") })),
-      ),
-    );
-  });
+  Deferred.make<number>().pipe(
+    Effect.flatMap((firstRead) => {
+      let previous: string | undefined;
+      const settled = (models: ReadonlyArray<OpenCode2Model>) => {
+        const fingerprint = models.length > 0 ? catalogFingerprint(models) : undefined;
+        const agreed = fingerprint !== undefined && fingerprint === previous;
+        previous = fingerprint;
+        return agreed;
+      };
+      const spaced = (
+        first
+          ? Effect.succeed(first)
+          : Effect.map(Effect.timed(list), ([duration, models]) => ({
+              models,
+              readMs: Duration.toMillis(duration),
+            }))
+      ).pipe(
+        Effect.tap(({ models, readMs }) => {
+          settled(models);
+          return Deferred.succeed(firstRead, readMs);
+        }),
+        Effect.andThen(Effect.sleep(CATALOG_READ_SPACING_MS)),
+      );
+      const noLongerFits = Deferred.await(firstRead).pipe(
+        Effect.flatMap((readMs) =>
+          Effect.sleep(Math.max(0, budgetMs - CATALOG_READ_SPACING_MS - 2 * readMs)),
+        ),
+      );
+      return Effect.all([spaced, Effect.raceFirst(activated, noLongerFits)], {
+        concurrency: "unbounded",
+        discard: true,
+      }).pipe(
+        Effect.andThen(
+          list.pipe(
+            Effect.repeat({ until: settled, schedule: Schedule.spaced(CATALOG_READ_SPACING_MS) }),
+          ),
+        ),
+      );
+    }),
+    Effect.timeoutOption(budgetMs),
+  );
 
 const OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS = 5_000;
 
@@ -622,20 +652,21 @@ export const makeOpenCode2ModelLoader = <E>(
       );
       // The first read can include a cold server start, so only settling shares the budget.
       // Each retry borrows the managed server, so retries well inside its idle TTL keep it alive.
-      return tracked.pipe(
+      return Effect.timed(tracked).pipe(
         Effect.retry({ while: isActivatingPlugins, schedule: Schedule.spaced("1 second") }),
         Effect.timeoutOption(PLUGIN_ACTIVATION_DEADLINE),
         Effect.flatMap((first) =>
           Option.isNone(first)
             ? Effect.succeedNone
-            : settleOpenCode2Catalog(tracked, activated, first.value).pipe(
-                Effect.timeoutOption(
-                  resolveProviderProbeTimeoutMs(
-                    "opencode",
-                    OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS,
-                    environment,
-                  ),
+            : settleOpenCode2Catalog(
+                tracked,
+                activated,
+                resolveProviderProbeTimeoutMs(
+                  "opencode",
+                  OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS,
+                  environment,
                 ),
+                { models: first.value[1], readMs: Duration.toMillis(first.value[0]) },
               ),
         ),
         Effect.catch((error) =>
@@ -657,12 +688,11 @@ export const readSettledOpenCode2Catalog = <E>(
   environment?: NodeJS.ProcessEnv,
   activated: Effect.Effect<void> = Effect.void,
 ) =>
-  settleOpenCode2Catalog(list, activated).pipe(
-    Effect.timeoutOption(
-      resolveProviderProbeTimeoutMs("opencode", OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS, environment),
-    ),
-    Effect.orElseSucceed(() => Option.none<ReadonlyArray<OpenCode2Model>>()),
-  );
+  settleOpenCode2Catalog(
+    list,
+    activated,
+    resolveProviderProbeTimeoutMs("opencode", OPENCODE_2_CATALOG_SETTLE_TIMEOUT_MS, environment),
+  ).pipe(Effect.orElseSucceed(() => Option.none<ReadonlyArray<OpenCode2Model>>()));
 
 // The registry keeps this many per-directory snapshots; older directories need no watch.
 const WATCHED_DIRECTORIES = 16;

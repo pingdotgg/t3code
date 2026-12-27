@@ -200,6 +200,21 @@ describe("readSettledOpenCode2Catalog", () => {
     }),
   );
 
+  it.effect("settles when slow reads leave no room to wait for a slow plugin list", () =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        settleProjectCatalog({
+          "/api/model": Effect.as(Effect.sleep("2200 millis"), MODELS_BODY),
+          "/api/provider": PROVIDERS_BODY,
+          "/api/plugin": Effect.as(Effect.sleep("2900 millis"), PLUGINS_BODY),
+        }),
+      );
+      yield* TestClock.adjust("10 seconds");
+
+      assert.strictEqual(Option.getOrThrow(yield* Fiber.join(fiber)).length, 2);
+    }),
+  );
+
   it.effect("settles a project catalog while OpenCode never answers its plugin list", () =>
     Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(
