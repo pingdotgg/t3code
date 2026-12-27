@@ -882,6 +882,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       );
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+        if (yield* readCliDesiredCloudLink.pipe(withSecrets)) {
+          yield* setCliDesiredCloudLink(true, "managed").pipe(withSecrets);
+        }
       }
       // The linked user goes last: it marks a complete link that startup can recover. After a
       // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.

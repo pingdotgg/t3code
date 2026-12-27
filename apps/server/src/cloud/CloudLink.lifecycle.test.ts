@@ -992,4 +992,25 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(CloudLink.shouldRetryCloudLink(error)).toBe(true);
     }).pipe(run);
   });
+
+  it.effect("supersedes stale CLI publish_only state when a managed tunnel is installed", () => {
+    const { values, run } = makeReleaseHarness(
+      [...linkSecrets, [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
+      { respond: () => Response.json({ status: "ready" }) },
+    );
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const result = yield* link.applyRelayConfig({
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "user-123",
+        environmentCredential: "fresh-credential",
+        cloudMintPublicKey,
+        endpointRuntime: tunnelConfig,
+      });
+
+      expect(result).toMatchObject({ ok: true, endpointRuntimeStatus: { status: "running" } });
+      expect(new TextDecoder().decode(values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe("managed");
+    }).pipe(run);
+  });
 });
