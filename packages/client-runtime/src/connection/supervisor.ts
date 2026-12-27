@@ -406,6 +406,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   // Set while a phone app is closed and no work in it needs this environment.
   let unusedSinceMs: number | null = null;
+  let backgroundWorkChanged = false;
   const { appState } = wakeups;
   if (appState !== undefined) {
     const clock = yield* Clock.Clock;
@@ -427,6 +428,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           // Work that begins in a closed app connects at once, and so does work that ends, since
           // a retry delay from before could last longer than the time that is left to connect.
           if (closed && wasUnused !== (unusedSinceMs !== null)) {
+            backgroundWorkChanged = true;
             Queue.offerUnsafe(signals, { _tag: "ConnectRequested" });
           }
         });
@@ -1919,6 +1921,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       replacing = false;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      if (backgroundWorkChanged) {
+        backgroundWorkChanged = false;
+        resetRetryLadder();
+      }
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example

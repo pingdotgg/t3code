@@ -1114,12 +1114,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.awaitConnected(box, { minGeneration: 5 }),
       Connection.expectTransport(other, { socketCountUnchanged: true }),
 
-      // The 30 s start over when that work ends, without a retry delay left over from before.
+      // The 30 s start over when that work ends, with quick retries whatever failed before.
       Connection.setEndpoint(box, { failSocketOpen: true }),
       ...dropAndWait("10 minutes"),
-      Connection.setEndpoint(box, { failSocketOpen: false }),
       readAloudFrom(),
-      Story.advance("100 millis"),
+      Story.advance("5 seconds"),
+      Connection.setEndpoint(box, { failSocketOpen: false }),
+      Story.advance("20 seconds"),
       Story.Client.awaitConnected(box, { minGeneration: 6 }),
       Story.advance("40 seconds"),
       Connection.remember(box),

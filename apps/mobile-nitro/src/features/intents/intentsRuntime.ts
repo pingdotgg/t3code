@@ -129,6 +129,11 @@ const expiredReply = (): Reply => ({
   message: m(msg("That took too long, so T3 Code didn't do it. Try again.")),
 });
 
+const threadMissingReply = (): Reply => ({
+  ok: false,
+  message: m(msg("That thread didn't load. Check that its environment is connected.")),
+});
+
 async function perform(request: IntentRequest, expiresAt: number | undefined): Promise<Reply> {
   const expired = () => expiresAt !== undefined && Date.now() >= expiresAt;
   switch (request.action) {
@@ -140,10 +145,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
       const ref = { environmentId: request.environmentId, threadId: request.threadId };
       openAppLink({ kind: "thread", ...ref });
       if ((await waitForValue(environmentThreadDetails.threadAtom(ref))) === null) {
-        return {
-          ok: false,
-          message: m(msg("That thread didn't load. Check that its environment is connected.")),
-        };
+        return threadMissingReply();
       }
       await waitForConnection(request.environmentId);
       if (expired()) return expiredReply();
@@ -152,7 +154,8 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         text: request.text,
         canSteer: readThreadCanSteer(ref),
       });
-      if (outcome?._tag === "Failure") {
+      if (outcome === null) return threadMissingReply();
+      if (outcome._tag === "Failure") {
         return { ok: false, message: atomCommandFailureMessage(outcome, m) };
       }
       return { ok: true, message: m(msg`Sent to ${{ title: threadTitle(ref) }}.`) };
