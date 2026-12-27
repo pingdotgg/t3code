@@ -27,6 +27,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ServerConfig from "../config.ts";
 import {
+  OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -127,8 +128,17 @@ interface HarnessOptions {
 const makeHarness = (options: HarnessOptions = {}) => {
   const thread = options.thread === undefined ? {} : options.thread;
   const scope = makeScope(options.capabilities ?? new Set(["preview", "worktree"]));
-  const dispatch = vi.fn((command: unknown) =>
-    (options.dispatchGate ?? Effect.void).pipe(
+  const dispatch = vi.fn((command: unknown) => {
+    const metadataCommand = command as {
+      readonly commandId: CommandId;
+      readonly type: "thread.metadata.update";
+      readonly continuation?: {
+        readonly messageId: string;
+        readonly text?: string;
+        readonly resumeRunId?: RunId;
+      };
+    };
+    return (options.dispatchGate ?? Effect.void).pipe(
       Effect.andThen(
         options.dispatchInterrupts
           ? (Effect.failCause(Cause.interrupt()) as never)
@@ -137,17 +147,41 @@ const makeHarness = (options: HarnessOptions = {}) => {
             : options.dispatchCause !== undefined
               ? (Effect.fail(
                   new OrchestratorDispatchError({
-                    commandId: (command as { readonly commandId: CommandId }).commandId,
-                    commandType: (command as { readonly type: "thread.metadata.update" }).type,
+                    commandId: metadataCommand.commandId,
+                    commandType: metadataCommand.type,
                     cause: options.dispatchCause,
                   }),
                 ) as never)
               : options.dispatchFails
                 ? (Effect.fail("simulated dispatch failure") as never)
-                : Effect.succeed({ sequence: 1, storedEvents: [] }),
+                : metadataCommand.continuation?.resumeRunId !== undefined
+                  ? (Effect.fail(
+                      new OrchestratorCommandRejectedError({
+                        commandId: metadataCommand.commandId,
+                        commandType: metadataCommand.type,
+                        cause: "Expected active run is no longer active on this thread.",
+                      }),
+                    ) as never)
+                  : (Effect.succeed({
+                      sequence: 1,
+                      storedEvents:
+                        metadataCommand.continuation?.text !== undefined
+                          ? [
+                              {
+                                event: {
+                                  type: "run.created",
+                                  payload: {
+                                    userMessageId: metadataCommand.continuation.messageId,
+                                    status: "queued",
+                                  },
+                                },
+                              },
+                            ]
+                          : [],
+                    }) as never),
       ),
-    ),
-  );
+    );
+  });
   const listLocalBranchNames = vi.fn((_: string) =>
     Effect.succeed(
       options.existingBranchWorktreePath === undefined

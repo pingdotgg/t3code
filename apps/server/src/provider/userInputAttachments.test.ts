@@ -170,8 +170,8 @@ describe("question answer paths", () => {
         yield* Deferred.succeed(writeReleased, undefined);
         yield* Fiber.join(interrupting);
         yield* Deferred.succeed(renameReleased, undefined);
-        expect(yield* Fiber.join(retry)).toBe(path + ".txt");
-        expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Retried");
+        expect(yield* Fiber.join(retry)).toBe(extractedTextPath(path));
+        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Retried");
         expect(
           NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.endsWith(".part")),
         ).toEqual([]);
@@ -244,12 +244,12 @@ describe("question answer paths", () => {
             expect(yield* documents.ensure(path)).toBeUndefined();
             expect(yield* documents.ensure(path)).toBeUndefined();
             expect(worker).toHaveBeenCalledTimes(1);
-            expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+            expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
             yield* TestClock.adjust("1 second");
-            expect(yield* documents.ensure(path)).toBe(path + ".txt");
-            expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe("Available");
+            expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+            expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe("Available");
             expect(worker).toHaveBeenCalledTimes(2);
-            expect(yield* documents.ensure(path)).toBe(path + ".txt");
+            expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
             expect(worker).toHaveBeenCalledTimes(2);
           }),
         (worker) => Effect.sync(() => worker.mockRestore()),
@@ -280,7 +280,7 @@ describe("question answer paths", () => {
               yield* TestClock.adjust(`${seconds} seconds`);
               expect(yield* documents.ensure(path)).toBeUndefined();
               expect(worker).toHaveBeenCalledTimes(1);
-              expect(NodeFS.existsSync(path + ".txt")).toBe(false);
+              expect(NodeFS.existsSync(extractedTextPath(path))).toBe(false);
             }
           }),
         (worker) => Effect.sync(() => worker.mockRestore()),
@@ -2846,8 +2846,8 @@ describe("question answer paths", () => {
             1,
           );
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);
@@ -2912,9 +2912,9 @@ describe("question answer paths", () => {
       expect(notebookLimited).not.toContain("## Cell 10001");
       expect(notebookLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
       expect(yield* (yield* DocumentText.DocumentText).ensure(notebookPath)).toBe(
-        notebookPath + ".txt",
+        extractedTextPath(notebookPath),
       );
-      expect(NodeFS.readFileSync(notebookPath + ".txt", "utf8")).toBe(notebookLimited);
+      expect(NodeFS.readFileSync(extractedTextPath(notebookPath), "utf8")).toBe(notebookLimited);
       const progressPath = NodePath.join(config.attachmentsDir, "progress.ipynb");
       NodeFS.writeFileSync(
         progressPath,

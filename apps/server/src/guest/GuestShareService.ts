@@ -25,8 +25,10 @@ import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -289,7 +291,28 @@ const make = Effect.gen(function* () {
     return decodeSessionClaims(base64UrlDecodeUtf8(parts.payload));
   });
 
-  const connectHostname = resolveGuestEndpoint({ relayTunnel });
+  // Concurrent requests share one in-flight inspection, never a finished one, so a host that stops
+  // serving the link is noticed on the next request. Uninterruptible between publishing the
+  // Deferred and settling it: one left unsettled would hang every later guest request.
+  let inFlightHostname: Deferred.Deferred<string | null, "retry"> | null = null;
+  const connectHostname: Effect.Effect<string | null> = Effect.uninterruptibleMask((restore) => {
+    if (inFlightHostname !== null) {
+      // The leading request was interrupted: inspect again rather than fail this one.
+      return restore(Deferred.await(inFlightHostname)).pipe(
+        Effect.catch(() => restore(connectHostname)),
+      );
+    }
+    const deferred = Deferred.makeUnsafe<string | null, "retry">();
+    inFlightHostname = deferred;
+    return restore(resolveGuestEndpoint({ relayTunnel })).pipe(
+      Effect.onExit((exit) => {
+        inFlightHostname = null;
+        return Exit.isSuccess(exit)
+          ? Deferred.succeed(deferred, exit.value)
+          : Deferred.fail(deferred, "retry");
+      }),
+    );
+  });
   // A beta: while it is off, no link opens and every guest request is refused.
   const sharingEnabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.guestSharingEnabled),

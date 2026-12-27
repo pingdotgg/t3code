@@ -194,7 +194,6 @@ export const hasActiveWork = Effect.gen(function* () {
       )
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
-          INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
         WHERE thread.deleted_at IS NULL
           AND thread.archived_at IS NULL
           AND (CASE WHEN json_valid(thread.payload_json)

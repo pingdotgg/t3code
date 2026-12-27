@@ -45,6 +45,7 @@ import * as ServerBrowser from "./ServerBrowser.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
+import { testChromiumLaunchOptions } from "./testChromium.testkit.ts";
 
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},
@@ -888,6 +889,12 @@ it.effect.each([
             probed.resolve();
             return new Promise(() => {});
           }
+          if (method === "Page.getNavigationHistory") {
+            return Promise.resolve({
+              currentIndex: 1,
+              entries: [{ url: "http://localhost:5173/prev" }, { url: "http://localhost:5173/" }],
+            });
+          }
           if (method === "Runtime.terminateExecution") stopped = true;
           if (method === "Page.reload") navigatedAfterStop.push(stopped);
           return send(method, input);
@@ -1283,6 +1290,22 @@ it.effect.each([
       const started = Promise.withResolvers<void>();
       const committed = Promise.withResolvers<void>();
       const page = contexts[0]!.page;
+      if (method === "goBack") {
+        for (const cdp of contexts[0]!.sessions) {
+          const baseSend = cdp.send.getMockImplementation()!;
+          cdp.send.mockImplementation(async (operation, input) =>
+            operation === "Page.getNavigationHistory"
+              ? {
+                  currentIndex: 1,
+                  entries: [
+                    { url: "http://localhost:5173/prev" },
+                    { url: "http://localhost:5173/" },
+                  ],
+                }
+              : baseSend(operation, input),
+          );
+        }
+      }
       page[method].mockImplementationOnce(() => {
         started.resolve();
         return committed.promise;
@@ -3101,13 +3124,34 @@ it.effect("stops typing long text at the request's deadline and says how far it 
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
       const page = contexts[0]!.page;
-      page.evaluate.mockImplementation(async () => true as never);
       let now = 1_700_000_000_000;
       const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
       yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
-      // Each piece of keys takes 10 seconds here: over the request's 5, under the 15-second default.
+      // Each key takes 10 seconds here: over the request's 5, under the 15-second default.
       const type = vi.fn(async (_text: string) => void (now += 10_000));
-      Object.assign(page, { keyboard: { type } });
+      const guard = {
+        evaluate: async (
+          fn: (g: {
+            readonly lost: Promise<void>;
+            readonly ready: () => boolean;
+            readonly stop: () => boolean;
+          }) => unknown,
+        ) =>
+          fn({
+            lost: new Promise<void>(() => {}),
+            ready: () => true,
+            stop: () => false,
+          }),
+        [Symbol.asyncDispose]: async () => {},
+      };
+      Object.assign(page, {
+        evaluateHandle: async () => ({
+          asElement: () => ({ fill: vi.fn(async () => {}) }),
+          evaluateHandle: async () => guard,
+          [Symbol.asyncDispose]: async () => {},
+        }),
+        keyboard: { type },
+      });
       const failure = yield* broker
         .invoke<void>({
           scope,
@@ -3118,8 +3162,8 @@ it.effect("stops typing long text at the request's deadline and says how far it 
         })
         .pipe(Effect.flip);
       expect(failure._tag).toBe("PreviewAutomationTimeoutError");
-      expect(failure.message).toMatch(/after 64 of 200 characters/);
-      expect(type.mock.calls).toEqual([["a".repeat(64)]]);
+      expect(failure.message).toMatch(/Sent 1 of 200 UTF-16 code units/);
+      expect(type.mock.calls).toEqual([["a"]]);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -4245,7 +4289,7 @@ it.effect("a page's file picker goes to the controller and takes its uploaded fi
 const realSelectPage = (html: string) =>
   Effect.gen(function* () {
     const chromiumBrowser = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
+      Effect.promise(() => chromium.launch({ ...testChromiumLaunchOptions(), headless: true })),
       (launched) => Effect.promise(() => launched.close()),
     );
     const context = yield* Effect.promise(() => chromiumBrowser.newContext());
@@ -6186,7 +6230,7 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
 it.live("a page's title change without navigation reaches its session", () =>
   Effect.gen(function* () {
     const native = yield* Effect.acquireRelease(
-      Effect.promise(() => chromium.launch({ headless: true })),
+      Effect.promise(() => chromium.launch({ ...testChromiumLaunchOptions(), headless: true })),
       (browser) => Effect.promise(() => browser.close()),
     );
     const context = yield* Effect.promise(() => native.newContext());
@@ -6326,7 +6370,7 @@ it.live(
     Effect.scoped(
       Effect.gen(function* () {
         const chromiumBrowser = yield* Effect.acquireRelease(
-          Effect.promise(() => chromium.launch({ headless: true })),
+          Effect.promise(() => chromium.launch({ ...testChromiumLaunchOptions(), headless: true })),
           (launched) => Effect.promise(() => launched.close()),
         );
         realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());

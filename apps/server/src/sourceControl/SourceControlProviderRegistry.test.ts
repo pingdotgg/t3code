@@ -278,7 +278,7 @@ it.effect("refines the caller-selected remote instead of choosing another config
 
     assert.strictEqual(handle.context?.provider.kind, "gitlab");
     assert.strictEqual(handle.context?.remoteName, "upstream");
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("falls back to a non-origin remote when origin is not configured", () =>
@@ -463,7 +463,7 @@ it.effect("asks again after a check that could not answer", () =>
     yield* resolveUnknown(registry, "b");
     assert.strictEqual(asks, 2);
     assert.strictEqual(managedAsks, 2);
-  }),
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
 it.effect("asks again once Settings change", () =>

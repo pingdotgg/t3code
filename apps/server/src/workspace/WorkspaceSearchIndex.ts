@@ -72,6 +72,7 @@ const GIT_GREP_STAT_SLICE_MS = 4;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
+const IGNORE_FILE_PATH = /(^|[\\/])\.(git)?ignore$/;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
 const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
 // A rescan that outlasts this leaves the read on the previous scan.
@@ -1456,9 +1457,9 @@ function isIgnoredPath(
   return false;
 }
 
-export const FileFinderCreate = Context.Reference<typeof FileFinder.create>(
+export const FileFinderCreate = Context.Reference<(typeof FileFinder)["create"]>(
   "t3/workspace/WorkspaceSearchIndex/FileFinderCreate",
-  { defaultValue: () => FileFinder.create.bind(FileFinder) },
+  { defaultValue: () => (options) => FileFinder.create(options) },
 );
 
 const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
@@ -1581,6 +1582,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return ignored;
   });
   let ignoredPaths = yield* loadIgnoredPaths();
+  // Bumped by the watcher; a load counts as current only for the generation it started under,
+  // so a change reported while a load is in flight still triggers the next one.
+  let ignoreFilesGeneration = 0;
+  let ignoredPathsGeneration = 0;
+  const ignoredPathsPermit = yield* Semaphore.make(1);
+  const reloadIgnoredPaths = Effect.fn("WorkspaceSearchIndex.reloadIgnoredPaths")(function* (
+    onlyIfStale: boolean,
+  ) {
+    if (onlyIfStale && ignoredPathsGeneration === ignoreFilesGeneration) return;
+    yield* ignoredPathsPermit.withPermit(
+      Effect.gen(function* () {
+        if (onlyIfStale && ignoredPathsGeneration === ignoreFilesGeneration) return;
+        const generation = ignoreFilesGeneration;
+        ignoredPaths = yield* loadIgnoredPaths();
+        ignoredPathsGeneration = generation;
+      }),
+    );
+  });
   if (variant === "paths") {
     yield* waitForIndexReady(
       cwd,
@@ -2140,12 +2159,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
+    // fff answers an ignore-file edit by rescanning the folder, reported as one `rescan` event.
+    if (events.some((event) => event.kind === "rescan" || IGNORE_FILE_PATH.test(event.path))) {
+      ignoreFilesGeneration += 1;
+    }
     // fff reports a link replaced in place as `modified`, so edits to known links count too.
     const editsOnly = events.every(
       (event) =>
-        event.kind === "modified" &&
-        !/(^|[\\/])\.(git)?ignore$/.test(event.path) &&
-        !isKnownLink(event.path),
+        event.kind === "modified" && !IGNORE_FILE_PATH.test(event.path) && !isKnownLink(event.path),
     );
     if (!editsOnly) invalidateSymlinkScan();
   };
@@ -2211,6 +2232,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return done;
   });
   const listSymlinkEntries = Effect.fn("WorkspaceSearchIndex.listSymlinkEntries")(function* () {
+    yield* reloadIgnoredPaths(true);
     if (
       lastSymlinkScanExpiresAt !== undefined &&
       (yield* Clock.currentTimeMillis) >= lastSymlinkScanExpiresAt
@@ -2246,6 +2268,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     execute: (pageSize: number) => Promise<Result<SearchPage<I> & Metadata>>,
     pathOf: (item: I) => string,
   ): Effect.fn.Return<SearchPage<I> & Metadata, WorkspaceSearchIndexSearchFailed> {
+    yield* reloadIgnoredPaths(true);
     let size = pageSize;
     while (true) {
       const fetchSize = size;
@@ -2315,7 +2338,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             cause,
           }),
       ).pipe(Effect.catchTags({ WorkspaceSearchIndexScanTimedOut: () => Effect.void }));
-      ignoredPaths = yield* loadIgnoredPaths();
+      yield* reloadIgnoredPaths(false);
       invalidateSymlinkScan();
     },
     (effect, mode) =>
@@ -2444,6 +2467,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (wordRegex === "") return { matches: [], truncated: false };
     const searchInput = wordRegex === undefined ? input : { ...input, query: wordRegex };
     const prefilterWholeWord = canPrefilterWholeWord(input);
+    // Path reads subscribe through the symlink scan; content reads never reach it.
+    yield* ensureWatching();
+    yield* reloadIgnoredPaths(true);
     const indexReady = yield* isContentIndexReady();
     if (!indexReady) {
       const gitResult = yield* searchContentsWithGit(searchInput, prefilterWholeWord);

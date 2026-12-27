@@ -136,31 +136,31 @@ layer("McpAppModelContext", (it) => {
         INSERT INTO orchestration_v2_projection_runs
           (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
         VALUES
-          ('run-before-clear', ${clearedThread}, 1, 'codex', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}'),
-          ('run-clear', ${clearedThread}, 2, 'codex', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02","userMessageId":"msg-clear"}'),
-          ('run-after-clear', ${clearedThread}, 3, 'codex', 'completed', '2026-01-03', '{"startedAt":"2026-01-03"}'),
-          ('run-scheduled-fresh', ${clearedThread}, 4, 'codex', 'completed', '2026-01-04', '{"freshContext":true,"startedAt":"2026-01-04","userMessageId":"msg-restart"}')
+          ('run-cleared-before', ${clearedThread}, 1, 'codex', 'completed', '2026-01-01', '{"startedAt":"2026-01-01"}'),
+          ('run-cleared-clear', ${clearedThread}, 2, 'codex', 'completed', '2026-01-02', '{"freshContext":true,"startedAt":"2026-01-02","userMessageId":"msg-clear"}'),
+          ('run-cleared-after', ${clearedThread}, 3, 'codex', 'completed', '2026-01-03', '{"startedAt":"2026-01-03"}'),
+          ('run-cleared-scheduled-fresh', ${clearedThread}, 4, 'codex', 'completed', '2026-01-04', '{"freshContext":true,"startedAt":"2026-01-04","userMessageId":"msg-restart"}')
       `;
       yield* sql`
         INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
         VALUES
-          ('item-before-clear', ${clearedThread}, 'run-before-clear', 1, 'dynamic_tool', 'completed', '2026-01-01', '{}'),
-          ('item-after-clear', ${clearedThread}, 'run-after-clear', 2, 'dynamic_tool', 'completed', '2026-01-03', '{}'),
-          ('item-scheduled-prompt', ${clearedThread}, 'run-scheduled-fresh', 3, 'user_message', 'completed', '2026-01-04', '{"messageId":"msg-scheduled","scheduledTaskId":"sched-1"}'),
-          ('item-restart-prompt', ${clearedThread}, 'run-scheduled-fresh', 4, 'user_message', 'completed', '2026-01-04', '{"messageId":"msg-restart"}')
+          ('item-cleared-before', ${clearedThread}, 'run-cleared-before', 1, 'dynamic_tool', 'completed', '2026-01-01', '{}'),
+          ('item-cleared-after', ${clearedThread}, 'run-cleared-after', 2, 'dynamic_tool', 'completed', '2026-01-03', '{}'),
+          ('item-cleared-scheduled-prompt', ${clearedThread}, 'run-cleared-scheduled-fresh', 3, 'user_message', 'completed', '2026-01-04', '{"messageId":"msg-scheduled","scheduledTaskId":"sched-1"}'),
+          ('item-cleared-restart-prompt', ${clearedThread}, 'run-cleared-scheduled-fresh', 4, 'user_message', 'completed', '2026-01-04', '{"messageId":"msg-restart"}')
       `;
 
       yield* store.set({
         threadId: clearedThread,
-        itemId: TurnItemId.make("item-before-clear"),
+        itemId: TurnItemId.make("item-cleared-before"),
         server: "todos",
         tool: "list_todos",
         text: "stale pre-clear note",
       });
       yield* store.set({
         threadId: clearedThread,
-        itemId: TurnItemId.make("item-after-clear"),
+        itemId: TurnItemId.make("item-cleared-after"),
         server: "todos",
         tool: "list_todos",
         text: "fresh post-clear note",

@@ -8555,7 +8555,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           yield* TestClock.adjust("30 seconds");
           assert.equal(probes, live ? 0 : 2);
         }).pipe(Effect.scoped, Effect.ensuring(setWatching(false).pipe(Effect.ignore)));
-      }),
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("persists rejected command receipts across retries", () =>

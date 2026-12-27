@@ -60,6 +60,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
   serverGitConfigEnv,
@@ -78,7 +79,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
-const CHECKPOINT_REFS_PREFIX_SLASH = "refs/t3/checkpoints/";
+const CHECKPOINT_REFS_PREFIX_SLASH = `${CHECKPOINT_REFS_PREFIX}/`;
 
 function filterPrivateCheckpointRefs(stdout: string): string {
   if (!stdout.includes(CHECKPOINT_REFS_PREFIX_SLASH)) {

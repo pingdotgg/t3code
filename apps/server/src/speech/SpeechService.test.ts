@@ -566,6 +566,9 @@ it.effect("uses vocabulary only for supported transcription and always applies a
             text: { committed: "git hub", tentative: "Robert" },
           });
           native.finish.mockResolvedValueOnce("git hub and Robert on the server");
+          if (vocabulary) {
+            native.transcribe.mockResolvedValueOnce({ text: "git hub and Robert on the server" });
+          }
           const stream = yield* speech.startStream(options);
           expect(yield* stream.feed(pcm())).toEqual({
             revision: 1,

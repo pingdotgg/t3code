@@ -3804,6 +3804,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         out("session.prompt", { sessionID: SESSION, id: PROMPT_ID, text: "<any>" }),
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
+        event("session.tool.input.started", {
+          sessionID: SESSION,
+          assistantMessageID: "msg_asst_1",
+          id: "call-script",
+          name: "execute",
+        }),
         event("session.tool.called", {
           sessionID: SESSION,
           assistantMessageID: "msg_asst_1",

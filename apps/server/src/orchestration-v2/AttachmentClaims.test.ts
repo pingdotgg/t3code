@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
 import {
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
@@ -57,7 +58,7 @@ describe("AttachmentClaims", () => {
       const pendingId = createPendingAttachmentId("docx");
       const path = NodePath.join(config.attachmentsDir, pendingId + ".docx");
       NodeFS.writeFileSync(path, "invalid document");
-      NodeFS.writeFileSync(path + ".txt", "North calibration: 946");
+      NodeFS.writeFileSync(extractedTextPath(path), "North calibration: 946");
       const claimed = yield* claimPendingAttachments({
         threadId: "thread-document",
         attachments: [
@@ -76,7 +77,7 @@ describe("AttachmentClaims", () => {
       expect(yield* documents.ensure(claimed.claimedPaths[0]!)).toBe(claimed.claimedPaths[1]);
       yield* releaseClaimedAttachments(claimed.claimedPaths);
       expect(NodeFS.existsSync(claimed.claimedPaths[1]!)).toBe(false);
-      expect(NodeFS.existsSync(path + ".txt")).toBe(true);
+      expect(NodeFS.existsSync(extractedTextPath(path))).toBe(true);
     }).pipe(Effect.provide(layerTest)),
   );
 

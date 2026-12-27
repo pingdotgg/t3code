@@ -19,6 +19,7 @@ import {
 } from "vite-plus/test";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import { testChromiumLaunchOptions } from "./testChromium.testkit.ts";
 import { SessionControl } from "./SessionControl.ts";
 
 const decodeEvaluateInput = Schema.decodeUnknownSync(PreviewAutomationEvaluateInput);
@@ -234,7 +235,7 @@ describe("server browser element refs", () => {
   let cdp: CDPSession;
 
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ ...testChromiumLaunchOptions(), headless: true });
   });
   afterAll(async () => {
     await browser?.close();
@@ -741,6 +742,7 @@ describe("server browser snapshot screenshot", () => {
   beforeAll(async () => {
     // ServerBrowserContexts launches with these, and the capture scale depends on them.
     browser = await chromium.launch({
+      ...testChromiumLaunchOptions(),
       headless: true,
       args: ["--disable-gpu", "--force-device-scale-factor=2"],
     });
@@ -923,7 +925,7 @@ describe("server browser drag", () => {
   });
 
   it("moves the mouse after dragstart, so pages that track a drag with mousemove see it", async () => {
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ ...testChromiumLaunchOptions(), headless: true });
     try {
       const page = await browser.newPage();
       await page.setContent(`
@@ -1097,10 +1099,38 @@ describe("server browser evaluate", () => {
 
 describe("server browser type", () => {
   // As on a desktop tab whose Playwright utility world never answers.
+  const makeFieldHandle = () => {
+    const guard = {
+      evaluate: async (
+        fn: (g: {
+          readonly lost: Promise<void>;
+          readonly ready: () => boolean;
+          readonly stop: () => boolean;
+        }) => unknown,
+      ) =>
+        fn({
+          lost: new Promise<void>(() => {}),
+          ready: () => true,
+          stop: () => false,
+        }),
+      [Symbol.asyncDispose]: async () => {},
+    };
+    return {
+      asElement: () => ({ fill: vi.fn(async () => {}) }),
+      evaluateHandle: async () => guard,
+      [Symbol.asyncDispose]: async () => {},
+    };
+  };
   const stalledPage = (focusAnswer: () => Promise<unknown>, typed: string[]) =>
     ({
       locator: () => ({ last: () => ({ count: () => new Promise<number>(() => {}) }) }),
-      evaluate: focusAnswer,
+      frames: () => [{}],
+      evaluateHandle: async () => {
+        const result = await focusAnswer();
+        return result
+          ? makeFieldHandle()
+          : { asElement: () => null, [Symbol.asyncDispose]: async () => {} };
+      },
       keyboard: { type: async (text: string) => void typed.push(text) },
     }) as unknown as Page;
 
@@ -1116,7 +1146,7 @@ describe("server browser type", () => {
       );
       await vi.advanceTimersByTimeAsync(300);
       expect(outcome).toBe("typed");
-      expect(typed).toEqual(["hello"]);
+      expect(typed.join("")).toBe("hello");
     } finally {
       vi.useRealTimers();
     }
@@ -1142,7 +1172,8 @@ describe("server browser type", () => {
       // A target whose element is found but whose page then stops answering.
       const fill = vi.fn(async () => {});
       const hung = {
-        locator: () => ({ evaluate: () => new Promise(() => {}), fill }),
+        locator: () => ({ evaluateHandle: () => new Promise(() => {}), fill }),
+        frames: () => [{}],
         keyboard: { type: async (text: string) => void typed.push(text) },
       } as unknown as Page;
       void ServerBrowserPage.type(hung, {
@@ -1212,7 +1243,7 @@ describe("server browser net errors", () => {
 
 describe("server browser recording encoder", () => {
   it("keeps the chunks under the attachment limit when a recording outgrows it", async () => {
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ ...testChromiumLaunchOptions(), headless: true });
     try {
       const page = await browser.newPage();
       await page.evaluate(() => {

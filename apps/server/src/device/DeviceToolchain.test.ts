@@ -83,12 +83,12 @@ it.effect("unreadable inventory stays unknown instead of reporting no installs",
     Effect.provideService(
       FileSystem.FileSystem,
       FileSystem.makeNoop({
-        readDirectory: () =>
+        readDirectoryEntries: () =>
           Effect.fail(
             PlatformError.systemError({
               _tag: "PermissionDenied",
               module: "FileSystem",
-              method: "readDirectory",
+              method: "readDirectoryEntries",
               description: "denied",
             }),
           ),

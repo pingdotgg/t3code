@@ -14,6 +14,7 @@ import { chromium, type Browser, type BrowserContext, type BrowserType } from "p
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import { testChromiumLaunchOptions } from "./testChromium.testkit.ts";
 
 const launches = vi.hoisted(() => ({
   launch: vi.fn<BrowserType["launch"]>(),
@@ -413,6 +414,7 @@ describe("ServerBrowserContexts", () => {
       const { port } = reserved.address() as NodeNet.AddressInfo;
       await new Promise((resolve) => reserved.close(resolve));
       const desktop = await launchPersistentChromium(userDataDir, {
+        ...testChromiumLaunchOptions(),
         headless: true,
         args: [`--remote-debugging-port=${port}`],
       });
@@ -451,7 +453,7 @@ describe("ServerBrowserContexts", () => {
     // The pool's own launch options, on the browser Playwright installs for tests.
     launches.launch.mockImplementation((launch = {}) => {
       const { executablePath: _installed, ...bundled } = launch;
-      return launchChromium(bundled);
+      return launchChromium({ ...testChromiumLaunchOptions(), ...bundled });
     });
     const server = NodeHttp.createServer((request, response) => {
       const send = (type: string, body: string) =>
@@ -477,7 +479,7 @@ describe("ServerBrowserContexts", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       // What this browser sends on this host without any override, as the oracle.
-      const probe = await launchChromium();
+      const probe = await launchChromium(testChromiumLaunchOptions());
       const version = probe.version();
       const major = version.split(".")[0];
       const headless = await (await probe.newPage()).evaluate(() => navigator.userAgent);

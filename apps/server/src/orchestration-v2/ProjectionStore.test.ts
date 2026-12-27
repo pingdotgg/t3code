@@ -2290,11 +2290,17 @@ it.effect("SQL shells use the latest subagent owner for duplicate provider-threa
         );
       }
     });
-    const owned = [
-      { taskId: nativeTaskId, description: item.title, kind: "subagent", providerInstanceId },
+    const owned = (runId: RunId) => [
+      {
+        taskId: nativeTaskId,
+        description: item.title,
+        kind: "subagent",
+        providerInstanceId,
+        runId,
+      },
     ];
-    yield* assertOwners(threadId, owned);
-    yield* assertOwners(otherThreadId, owned);
+    yield* assertOwners(threadId, owned(initial.runs[0]!.id));
+    yield* assertOwners(otherThreadId, owned(otherRun.id));
     yield* store.apply({
       id: EventId.make("event:duplicate-provider-thread-owner:stopped"),
       type: "turn-item.updated",

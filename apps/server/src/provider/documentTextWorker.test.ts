@@ -903,7 +903,7 @@ it("separates numeric EPUB footnote markers from nearby text", async () => {
       }),
     );
     expect(await extractDocumentText(path, ".epub")).toBe(
-      "Stock: 12[1]; Remaining: 45[2]; SKU: 123; See note A.\nRestock Monday.",
+      "## Chapter 1\nStock: 12[1]; Remaining: 45[2]; SKU: 123; See note A.\nRestock Monday.",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
@@ -952,7 +952,7 @@ it("keeps left scripts in EPUB MathML equations", async () => {
       }),
     );
     expect(await extractDocumentText(path, ".epub")).toBe(
-      "Isotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
+      "## Chapter 1\nIsotope: {}_6^14 C, sum {}_b^a ∑, tensor R_i^j.",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
@@ -977,7 +977,7 @@ it("keeps EPUB SVG diagram labels apart outside figures", async () => {
           "</body></html>",
       }),
     );
-    expect(await extractDocumentText(path, ".epub")).toBe("Price: $5\n34\n12");
+    expect(await extractDocumentText(path, ".epub")).toBe("## Chapter 1\nPrice: $5\n34\n12");
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
@@ -1012,7 +1012,7 @@ it("keeps MathML accents distinct from EPUB equation limits", async () => {
       }),
     );
     expect(await extractDocumentText(path, ".epub")).toBe(
-      "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
+      "## Chapter 1\nSeries: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
@@ -1041,7 +1041,9 @@ it("keeps spaced numbers distinct in EPUB and ODT equations", async () => {
           "</body></html>",
       }),
     );
-    expect(await extractDocumentText(path, ".epub")).toBe("Rows: 1 23≠12 3≠1 .5≠1. 5≠123.");
+    expect(await extractDocumentText(path, ".epub")).toBe(
+      "## Chapter 1\nRows: 1 23≠12 3≠1 .5≠1. 5≠123.",
+    );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });
   }
@@ -1095,7 +1097,7 @@ it("keeps task list checkboxes in EPUB text", async () => {
       }),
     );
     expect(await extractDocumentText(path, ".epub")).toBe(
-      "☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
+      "## Chapter 1\n☐ Book the venue\n☒ Send invites\nAgree  and  stay as before.",
     );
   } finally {
     await NodeFSP.rm(folder, { recursive: true, force: true });

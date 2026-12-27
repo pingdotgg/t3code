@@ -896,8 +896,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
 
         for (let run = 0; run < 3; run++) {
           yield* TestClock.adjust("6 minutes");
-          yield* workspaceEntries.refresh(cwd, "passive");
-          yield* workspaceEntries.refresh(cwd, "passive");
+          yield* workspaceEntries.refresh(cwd);
         }
 
         expect({ rescans, destroyed }).toEqual({ rescans: 2, destroyed: 1 });
@@ -1281,7 +1280,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         yield* workspaceEntries.refresh(cwd, "passive");
         finishWait.resolve();
         yield* Fiber.join(refresh);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("90 seconds");
         yield* workspaceEntries.refresh(cwd, "passive");
         scansOutlastWait = false;
         const result = yield* searchNeedle;

@@ -4842,14 +4842,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const backgrounding = yield* Deferred.make<void>();
+        const switching = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const harness = yield* makeWakeHarnessWithOptions({
-          backgroundTasks: () =>
-            Deferred.succeed(backgrounding, undefined).pipe(
-              Effect.andThen(Deferred.await(release)),
-              Effect.as(true),
-            ),
+          setModel: () =>
+            Deferred.succeed(switching, undefined).pipe(Effect.andThen(Deferred.await(release))),
         });
         const document = ChatFileAttachment.make({
           type: "file",
@@ -4901,6 +4898,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
             nativeTurnId: `turn:${input.attemptId}`,
           }),
+          modelSelection: {
+            ...CLAUDE_TEST_MODEL_SELECTION,
+            model: "claude-opus-4-6",
+          },
           message: {
             createdBy: "user",
             creationSource: "web",
@@ -4910,7 +4911,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         });
         const pending = yield* Effect.forkScoped(steer);
-        yield* Deferred.await(backgrounding);
+        yield* Deferred.await(switching);
         assert.lengthOf(harness.offeredMessages, 1);
         yield* harness.offerAndWait(
           claudeSdkFrame({

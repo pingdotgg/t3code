@@ -1442,15 +1442,8 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       ["rev-parse", "log", "config"],
       ["commit-tree", "update-ref"],
     ];
-    assert.deepStrictEqual(rebuilt, [
-      ...start,
-      "read-tree",
-      "ls-files",
-      "add",
-      "write-tree",
-      ...end,
-    ]);
-    // HEAD lacks untracked.txt, so check-ignore runs; the last diff-tree checks .gitattributes.
+    assert.deepStrictEqual(rebuilt, [...start, "read-tree", "add", "write-tree", ...end]);
+    // HEAD lacks untracked.txt, so check-ignore runs; unchanged tree skips the .gitattributes diff-tree.
     assert.deepStrictEqual(commands, [
       ...start,
       "diff-tree",
@@ -1458,7 +1451,6 @@ it.effect("a capture through a kept index skips the index rebuild and its scan",
       "cat-file",
       "add",
       "write-tree",
-      "diff-tree",
       ...end,
     ]);
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
@@ -2983,7 +2975,6 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         "config",
         "rev-parse",
         "read-tree",
-        "ls-files",
         "add",
         "write-tree",
         "commit-tree",
@@ -3811,7 +3802,11 @@ it.effect("checkpoint capture meters every git process it starts, including stre
       }),
     );
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-metrics-" });
-    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fileSystem.writeFileString(`${cwd}/flagged.txt`, "flagged\n");
+    yield* git(["add", "flagged.txt"]);
+    yield* git(["commit", "-m", "add flagged file", "--", "flagged.txt"]);
+    yield* git(["update-index", "--assume-unchanged", "flagged.txt"]);
 
     yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 

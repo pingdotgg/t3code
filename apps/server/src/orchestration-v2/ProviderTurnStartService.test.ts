@@ -214,10 +214,12 @@ function startWithMissingWorktree(
             Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedNone,
+          get: () =>
+            Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(projection.runs.map((run) => run.id)),
+          getNodeErrorItems: () => Effect.succeed([]),
           getThreadRecords: () => {
             projectionReadCount += 1;
             return Effect.succeed(projection);
@@ -1575,7 +1577,10 @@ function makeLocalCommandHarness(input: {
             } as never),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedNone,
+          get: () =>
+            Effect.succeedSome({
+              workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+            } as never),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () =>
@@ -1584,6 +1589,7 @@ function makeLocalCommandHarness(input: {
                 runs.filter((source) => source.status !== "rolled_back").map((source) => source.id),
               ),
             ),
+          getNodeErrorItems: () => Effect.succeed([]),
           getThreadRecords,
           getTurnStartContext,
           getTurnItem: () => Effect.succeed(null),

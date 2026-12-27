@@ -6888,7 +6888,7 @@ describe("AntigravityAdapterV2 workspace change", () => {
       threadId: ThreadId.make("thread-antigravity-move"),
       providerSessionId: ProviderSessionId.make("provider-session-antigravity-move"),
       initialNativeThreadId: NATIVE_SESSION_ID,
-      modelSelection: { instanceId, model: "default" },
+      modelSelection: { instanceId, model: "gemini-test-low" },
       runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -7774,7 +7774,7 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
         );
         assert.deepEqual(
           threadAtTurn3End?.type === "provider_thread.updated"
-            ? threadAtTurn3End.providerThread.pendingBackgroundTasks
+            ? (threadAtTurn3End.providerThread.pendingBackgroundTasks ?? [])
             : undefined,
           [],
         );

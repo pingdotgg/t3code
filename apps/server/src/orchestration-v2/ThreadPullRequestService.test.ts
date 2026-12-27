@@ -707,14 +707,14 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.fromQueue(domainEvents),
-          getPullRequestSnapshot: ({ threadId }) =>
+          getPullRequestSnapshot: ({ threadId, excludeSubagents }) =>
             threadId !== undefined
               ? Effect.succeed({ snapshotSequence: 1, threads: [child] })
               : Queue.offer(sweeps, undefined).pipe(
                   Effect.as({
                     schemaVersion: 2,
                     snapshotSequence: 1,
-                    threads: [parent, child],
+                    threads: excludeSubagents ? [parent] : [parent, child],
                     archivedThreads: [],
                   }),
                 ),
@@ -832,15 +832,27 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.never,
-          getPullRequestSnapshot: () =>
-            Queue.offer(sweeps, undefined).pipe(
+          getPullRequestSnapshot: (options) => {
+            const settled = options?.settled;
+            const visible =
+              typeof settled === "object" && "recent" in settled
+                ? threads
+                    .toSorted(
+                      (left, right) =>
+                        DateTime.toEpochMillis(right.updatedAt) -
+                        DateTime.toEpochMillis(left.updatedAt),
+                    )
+                    .slice(0, settled.recent)
+                : threads;
+            return Queue.offer(sweeps, undefined).pipe(
               Effect.as({
                 schemaVersion: 2,
                 snapshotSequence: 1,
-                threads,
+                threads: visible,
                 archivedThreads: [],
               }),
-            ),
+            );
+          },
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           listShells: () => Effect.succeed([project]),

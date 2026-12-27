@@ -870,22 +870,101 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
   ] as const)("compacts before the cache expires only when $name", ({ delivery, compacts }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make(`thread:idle-compaction-delivery-${delivery}`);
       const runId = RunId.make(`run:idle-compaction-delivery-${delivery}`);
+      const rootNodeId = NodeId.make(`node:idle-compaction-delivery-${delivery}-root`);
       const taskId = NodeId.make(`node:idle-compaction-delivery-${delivery}-task`);
 
       yield* seedParentWithTerminalTask({
         threadId,
         projectId: ProjectId.make(`project:idle-compaction-delivery-${delivery}`),
         runId,
-        rootNodeId: NodeId.make(`node:idle-compaction-delivery-${delivery}-root`),
+        rootNodeId,
         taskId,
         deliveryState: delivery === "none" ? "delivered" : "claimed",
         completionWake: "always",
         parentRunStatus: "completed",
         ...(delivery === "none" ? {} : { deliveryTaskIds: [taskId] }),
         now,
+      });
+      const seeded = yield* orchestrator.getThreadProjection(threadId);
+      const seededProviderThread = seeded.providerThreads[0]!;
+      yield* eventSink.write({
+        commandId: CommandId.make(`command:idle-compaction-warm-cache:${threadId}`),
+        events: [
+          {
+            id: EventId.make(`event:idle-compaction-thread:${threadId}`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...seeded.thread,
+              activeProviderThreadId: seededProviderThread.id,
+            },
+          },
+          {
+            id: EventId.make(`event:idle-compaction-provider-thread:${threadId}`),
+            type: "provider-thread.updated",
+            threadId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              ...seededProviderThread,
+              driver: ProviderDriverKind.make("claudeAgent"),
+            },
+          },
+          {
+            id: EventId.make(`event:idle-compaction-user-message:${threadId}`),
+            type: "message.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(`message:seed-user:${threadId}`),
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              role: "user",
+              text: "Explain this code",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make(`event:idle-compaction-turn:${threadId}`),
+            type: "provider-turn.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`provider-turn:idle-compaction:${threadId}`),
+              providerThreadId: seededProviderThread.id,
+              nodeId: rootNodeId,
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              tokenUsage: {
+                usedTokens: 250_000,
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.add(now, { minutes: 10 })),
+                updatedAt: DateTime.formatIso(now),
+              },
+            },
+          },
+        ],
       });
       if (delivery === "sent") {
         yield* orchestrator.dispatch({

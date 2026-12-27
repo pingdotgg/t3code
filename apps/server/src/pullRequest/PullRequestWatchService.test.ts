@@ -25,6 +25,7 @@ import {
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";
+import { threadPullRequestKeysEqual } from "../sourceControl/threadPullRequests.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -121,23 +122,74 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   options: HarnessOptions = {},
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
-  const thread = options.thread === undefined ? makeThread([]) : options.thread;
+  const initialThread = options.thread === undefined ? makeThread([]) : options.thread;
+  const threadRef = yield* Ref.make<PullRequestTestThread | null>(initialThread);
   const project = options.project === undefined ? makeProject() : options.project;
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
-        Effect.succeed(
-          id === thread?.id
-            ? {
-                ...v2PullRequestThread(thread),
-                ...(options.snoozedUntil !== undefined && {
-                  snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
-                }),
-              }
-            : null,
+        Ref.get(threadRef).pipe(
+          Effect.map((current) =>
+            id === current?.id
+              ? {
+                  ...v2PullRequestThread(current),
+                  ...(options.snoozedUntil !== undefined && {
+                    snoozedUntil: DateTime.makeUnsafe(options.snoozedUntil),
+                  }),
+                }
+              : null,
+          ),
         ),
       dispatch: (command) =>
         Ref.update(commands, (recorded) => [...recorded, command]).pipe(
+          Effect.andThen(
+            command.type === "thread.pull-request.watch"
+              ? Ref.update(threadRef, (current) => {
+                  if (current === null || current.id !== command.threadId) return current;
+                  const existing = current.pullRequests ?? [];
+                  const matchIndex = existing.findIndex((link) =>
+                    threadPullRequestKeysEqual(link, command),
+                  );
+                  if (command.watching) {
+                    const watch = {
+                      startedAt: "2026-08-20T00:00:00.000Z",
+                      headSha: null,
+                      failedChecks: [],
+                      passed: false,
+                      passedChecks: [],
+                      remarksThrough: "2026-08-20T00:00:00.000Z",
+                      remarkIds: [],
+                      conflicting: false,
+                      wakes: 0,
+                    };
+                    if (matchIndex >= 0) {
+                      const next = existing.slice();
+                      next[matchIndex] = { ...existing[matchIndex]!, watch };
+                      return { ...current, pullRequests: next };
+                    }
+                    const added: ThreadPullRequestLink = {
+                      host: command.host,
+                      repository: command.repository,
+                      number: command.number,
+                      url:
+                        command.link?.url ??
+                        `https://${command.host}/${command.repository}/pull/${command.number}`,
+                      source: command.link?.source ?? "agent",
+                      linkedAt: "2026-08-20T00:00:00.000Z",
+                      snapshot: null,
+                      stack: null,
+                      watch,
+                    };
+                    return { ...current, pullRequests: [...existing, added] };
+                  }
+                  if (matchIndex < 0) return current;
+                  const next = existing.slice();
+                  const { watch: _watch, ...unwatched } = existing[matchIndex]!;
+                  next[matchIndex] = unwatched;
+                  return { ...current, pullRequests: next };
+                })
+              : Effect.void,
+          ),
           Effect.as({ sequence: 1, storedEvents: [] }),
         ),
     }),

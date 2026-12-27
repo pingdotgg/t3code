@@ -1840,14 +1840,15 @@ it.effect("replays an attachment send after the client loses the reply", () => {
               Effect.sync(() => {
                 sendCount += 1;
                 receipts.add(sendInput.commandId);
-                storedMessages.push({ attachments: sendInput.attachments });
+                const message = { attachments: sendInput.attachments };
+                storedMessages.push(message);
                 const run = {
                   id: RunId.make(`run-${sendCount}`),
                   status: "queued" as const,
                   messageId: sendInput.messageId,
                 };
                 runsByMessageId.set(sendInput.messageId, run);
-                return { run } as never;
+                return { run, message } as never;
               }),
           }),
         ),

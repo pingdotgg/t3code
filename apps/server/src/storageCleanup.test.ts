@@ -5197,10 +5197,11 @@ describe("storage cleanup reports and local file policies", () => {
         yield* fs.symlink(directory, linked);
         yield* fs.writeFileString(expired, "expired");
         yield* fs.utimes(expired, 1, 1);
+        const expectedBytes = yield* allocatedBytes(fs, expired);
 
         const report = yield* service.runNow;
         expect(report.entries.filter((entry) => entry.kind === kind)).toMatchObject([
-          { outcome: "removed", reason: `Removed 1 ${label}`, files: 1, bytes: 7 },
+          { outcome: "removed", reason: `Removed 1 ${label}`, files: 1, bytes: expectedBytes },
         ]);
         expect((yield* fs.readDirectory(directory)).toSorted()).toEqual([
           `00-dangling-${name}`,
