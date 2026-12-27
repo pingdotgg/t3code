@@ -5195,7 +5195,7 @@ const ThreadViewBase = Html.component({
                       snapshot.rows.length > 0 &&
                       h.div
                         .class(
-                          "pointer-events-none absolute start-(--chat-lane-inset-start) end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
+                          "pointer-events-none absolute start-(--chat-lane-inset-start) end-(--chat-lane-inset-end) bottom-1.5 z-30 flex select-none justify-center py-1.5",
                         )
                         .children(
                           Button(h, {
