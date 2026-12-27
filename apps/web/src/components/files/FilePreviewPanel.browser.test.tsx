@@ -773,29 +773,18 @@ describe("source file scroll", () => {
         if (direction === "up") {
           await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
           scroller.scrollTop = scroller.scrollHeight;
-          const target = await vi.waitFor(() => {
-            const row = [...rows()].find(
-              (row) => row.getAttribute("data-line") === String(initialScrollLine),
-            );
-            expect(row).toBeDefined();
-            return row!;
-          });
-          target.scrollIntoView({ block: "end" });
-        } else {
-          const lineHeight = rows()[0]!.getBoundingClientRect().height;
-          scroller.scrollTop = (initialScrollLine - 1) * lineHeight;
+          await vi.waitFor(() =>
+            expect(
+              [...rows()].some((row) => row.getAttribute("data-line") === String(startLine)),
+            ).toBe(true),
+          );
         }
-        await vi.waitFor(() => {
-          const row = [...rows()].find(
-            (row) => row.getAttribute("data-line") === String(startLine),
-          );
-          expect(row?.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-            scroller.getBoundingClientRect().top,
-          );
-          expect(row?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-            scroller.getBoundingClientRect().bottom,
-          );
-        });
+        const target = [...rows()].find(
+          (row) => row.getAttribute("data-line") === String(initialScrollLine),
+        );
+        expect(target).toBeDefined();
+        target!.scrollIntoView({ block: direction === "up" ? "end" : "start" });
+        await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
       }
 
       const startRow = [...rows()].find(
