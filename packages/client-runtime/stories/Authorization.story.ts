@@ -514,6 +514,18 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
         Auth.expectCounts(box, { relayConnectsDelta: 1 }),
 
+        // A temporary ticket failure and relay outage must not strand a still-authorized device.
+        Auth.rememberCounts(box),
+        Auth.setHostFault(box, { wsTicket: { status: 503, once: true } }),
+        Auth.setRelay(box, { connectFault: { kind: "unavailable", status: 503 } }),
+        Auth.authorize(box, { mode: "dpop", expectFailure: { tag: "ConnectionTransientError" } }),
+        Auth.authorize(box, {
+          mode: "dpop",
+          expectHttpBaseUrl: "https://deep-relay-v2.example.test",
+        }),
+        Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+        Auth.setRelay(box, { connectFault: null }),
+
         // Wrong environmentId from relay /connect blocks with configuration without touching host.
         Auth.setRelayDpop(box, null),
         Auth.rememberCounts(box),

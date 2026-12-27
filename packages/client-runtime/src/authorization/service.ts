@@ -486,7 +486,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   );
 
   const getDpopToken = Effect.fn("clientRuntime.connection.remote.getDpopToken")(function* (
-    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0],
+    input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpopHttp"]>[0] & {
+      readonly refreshAccessToken?: string;
+    },
   ) {
     const session = yield* cloudSession.identity;
     if (Option.isNone(session)) {
@@ -518,6 +520,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           token.dpopThumbprint === thumbprint &&
           token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
           token.accessToken !== input.rejectedAccessToken &&
+          token.accessToken !== input.refreshAccessToken &&
           (owner?.accessToken !== token.accessToken || owner.identity === identity),
       );
     });
@@ -830,19 +833,39 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         return yield* mapDpopSocketError(cachedSocket.failure, connectionMethod);
       }
       yield* assertSession(selected.identity);
+      const accessToken = selected.token.accessToken;
+      // A ticket timeout or tunnel outage does not revoke the session. Ask for a new
+      // route, but keep the old one usable on retry if Connect is also unavailable.
+      const refresh =
+        !staleRelayDescriptor &&
+        cachedSocket.failure._tag !== "EnvironmentAuthInvalidError" &&
+        mapDpopSocketError(cachedSocket.failure, connectionMethod)._tag ===
+          "ConnectionTransientError";
       selected = yield* getDpopToken({
         ...request,
-        rejectedAccessToken: selected.token.accessToken,
-      });
+        ...(refresh ? { refreshAccessToken: accessToken } : { rejectedAccessToken: accessToken }),
+      }).pipe(
+        Effect.tapError((error) =>
+          refresh && error._tag === "ConnectionBlockedError"
+            ? tokenLock.withPermits(1)(
+                removeRejectedToken(input.expectedEnvironmentId, accessToken),
+              )
+            : Effect.void,
+        ),
+      );
     }
     const socket = yield* openSocket(selected);
     if (Result.isFailure(socket)) {
-      if (endpoint === undefined || socket.failure._tag === "ConnectionBlockedError") {
+      const failure = mapDpopSocketError(socket.failure, connectionMethod);
+      if (
+        socket.failure._tag === "EnvironmentAuthInvalidError" ||
+        failure._tag === "ConnectionBlockedError"
+      ) {
         yield* tokenLock.withPermits(1)(
           removeRejectedToken(input.expectedEnvironmentId, selected.token.accessToken),
         );
       }
-      return yield* mapDpopSocketError(socket.failure, connectionMethod);
+      return yield* failure;
     }
     yield* assertSession(selected.identity);
     return socket.success;

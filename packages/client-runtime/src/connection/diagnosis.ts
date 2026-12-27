@@ -161,6 +161,9 @@ function headline(
     case "device":
       return resolve(msg("This device could not prepare the connection"));
     case "relay":
+      if (failure?.reason === "timeout" && failure.i18nMessage?.[0]) {
+        return resolve(failure.i18nMessage[0]);
+      }
       return failure?.reason === "authentication"
         ? resolve(msg("T3 Connect did not accept this device's sign-in"))
         : resolve(msg("This device can't reach T3 Connect"));

@@ -20,7 +20,10 @@ import {
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
-import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import {
+  ManagedRelayRequestFailedError,
+  ManagedRelayRequestTimeoutError,
+} from "../relay/managedRelay.ts";
 
 const backoff = (lastFailure: ConnectionAttemptError): SupervisorConnectionState => ({
   ...AVAILABLE_CONNECTION_STATE,
@@ -93,6 +96,14 @@ describe("presentConnectionDiagnosis", () => {
         cause: new TypeError("Failed to fetch"),
       }),
     );
+    const timeout = mapManagedRelayError(
+      new ManagedRelayRequestTimeoutError({
+        activity: "Relay environment connection",
+        timeoutMs: 12_000,
+        traceId: null,
+      }),
+    );
+    expect(diagnose(backoff(timeout))?.headline).toBe("Relay environment connection timed out.");
     const state = backoff(failure);
     expect(diagnose(state)?.headline).toBe("This device can't reach T3 Connect");
     expect(diagnose(state)?.retryAttempt).toBe(3);

@@ -522,11 +522,15 @@ function isRejectedDpopAccessToken(error: ManagedRelayClientError): boolean {
 }
 
 function timeoutRelayRequest(activity: ManagedRelayRequestActivity) {
+  // EnvironmentConnector waits up to 10s for the host. Leave room for the relay round trip
+  // so the client can receive a tunnel diagnosis instead of timing out first.
+  const timeoutMs =
+    activity === "Relay environment connection" ? 12_000 : MANAGED_RELAY_REQUEST_TIMEOUT_MS;
   return <A, E, R>(
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E | ManagedRelayClientError, R> =>
     effect.pipe(
-      Effect.timeoutOption(Duration.millis(MANAGED_RELAY_REQUEST_TIMEOUT_MS)),
+      Effect.timeoutOption(Duration.millis(timeoutMs)),
       Effect.flatMap(
         Option.match({
           onNone: () =>
@@ -537,7 +541,7 @@ function timeoutRelayRequest(activity: ManagedRelayRequestActivity) {
                 Effect.fail(
                   new ManagedRelayRequestTimeoutError({
                     activity,
-                    timeoutMs: MANAGED_RELAY_REQUEST_TIMEOUT_MS,
+                    timeoutMs,
                     traceId,
                   }),
                 ),
