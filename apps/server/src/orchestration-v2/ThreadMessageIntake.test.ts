@@ -426,6 +426,71 @@ it.effect(
     }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect("replaying an accepted message does not claim its upload a second time", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-replay");
+    const messageId = MessageId.make("replayed");
+    const commandId = CommandId.make("dispatch-replay");
+    const id = ChatAttachmentId.make(createPendingAttachmentId());
+    const upload = {
+      type: "image" as const,
+      id,
+      name: "photo.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${id}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const captured: Array<OrchestrationV2ServerCommand> = [];
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("replay:thread", makeThread(threadId, now), now)],
+      });
+      yield* sink.commitCommand({
+        commandId,
+        commandType: "message.dispatch",
+        threadId,
+        acceptedAt: now,
+        effects: [],
+        events: [
+          messageUpdatedEvent(
+            "replay:message",
+            makeMessage(threadId, messageId, now, {
+              role: "user",
+              text: "photo",
+              attachments: [
+                { ...upload, id: ChatAttachmentId.make(createAttachmentId(threadId)!) },
+              ],
+            }),
+            now,
+          ),
+        ],
+      });
+      // Halt at dispatch, before the normal reply would clean up a redundant copy.
+      yield* dispatchCommand({
+        type: "message.dispatch",
+        commandId,
+        threadId,
+        messageId,
+        text: "photo",
+        attachments: [upload],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(Effect.flip);
+    }).pipe(Effect.provide(makeIntakeRuntime(captured)));
+    expect(captured).toMatchObject([{ commandId, attachments: [upload] }]);
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((file) => file.startsWith("thread-replay-")),
+    ).toEqual([]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;

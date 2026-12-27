@@ -238,6 +238,14 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
     (command.type !== "queued-run.edit" || command.attachments === undefined)
   )
     return yield* threads.dispatch(command);
+  // A reconnect can replay a message after its live update has reached the client.
+  // Dispatch still validates the receipt, but needs no new permanent attachment copies.
+  if (
+    command.type === "message.dispatch" &&
+    command.attachments.some(AttachmentClaims.attachmentIsPendingUpload) &&
+    (yield* threads.hasAcceptedReceipt(command.commandId))
+  )
+    return yield* threads.dispatch(command);
   // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
   if (command.type === "queued-run.edit") {
     if (yield* threads.hasReceipt(command.commandId)) {
@@ -297,6 +305,18 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
           ),
         ),
       ),
+      // The first send may commit between the receipt check and the retry taking
+      // the thread lock. On cancellation keep every copy the stored message uses.
+      Effect.onInterrupt(() => {
+        if (command.type !== "message.dispatch" || claimed.claimedPaths.length === 0)
+          return Effect.void;
+        return Effect.gen(function* () {
+          if (!(yield* threads.hasAcceptedReceipt(command.commandId))) return;
+          const messages = yield* threads.getMessagesById(command.threadId, [command.messageId]);
+          const stored = messages.get(command.messageId);
+          if (stored) yield* releaseUnusedClaims(claimed.claimedPaths, stored.attachments);
+        }).pipe(Effect.ignore);
+      }),
       Effect.tapError((error) =>
         dispatchWasNotAccepted(error)
           ? AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths)
