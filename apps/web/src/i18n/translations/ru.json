@@ -460,6 +460,9 @@
   ],
   "9438f05ee269d191": "Отклонено",
   "d507ee6caf81d7fd": "Закрыто",
+  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
+  "cc61c0e08d01bcfe": "All",
+  "a1fdbf665cdd2259": "Xcode",
   "127f416f5b8ac336": "macOS может учитывать память локальных агентов и их инструментов в общем объёме памяти T3 Code.",
   "0720c6a62e83b5b4": [
     "Локальные агенты и их инструменты используют около ",
@@ -14768,6 +14771,64 @@
   "099eef32a2cf82a1": "Шаблон изображения",
   "26916b8f5cd2d44b": "Шаблон письма",
   "06b52c7c27f85367": "Шаблон Slack",
+  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
+  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
+  "e59457b01db9a4eb": "Xcode DerivedData",
+  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
+  "8f2133b6403b34d6": "Xcode caches",
+  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
+  "db5d4c2afe2cd697": "Xcode previews",
+  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
+  "f509a4c8fd13d2cd": "Xcode documentation",
+  "596556002b8133b0": "Offline documentation may need to download again.",
+  "531b151253eba267": "XCTest devices",
+  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
+  "9f7865c78adca80e": "CoreSimulator caches",
+  "6ee7df229aff3eda": "The next simulator launch may take longer.",
+  "67dd482cc5dff74f": "CocoaPods cache",
+  "5a72bdb103c390d2": "Swift Package Manager cache",
+  "ebeac53d94811d38": "iOS device support",
+  "e8acb07ab732d3a6": "watchOS device support",
+  "2a056a4f8df39f51": "tvOS device support",
+  "776ebaa8d138f4ec": "visionOS device support",
+  "eac6d632ab565674": "iOS device logs",
+  "66251ee963928287": "Keep crash reports you still need for debugging.",
+  "67103897b725c550": "Xcode archives",
+  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
+  "dd129aac0c9dbfaa": "iPhone or iPad backup",
+  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
+  "07d5cab7c0708ec2": "Gradle caches",
+  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
+  "e65f3aa2af40b885": "Android build cache",
+  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
+  "6131ba5bce6afe2f": "Android system image",
+  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
+  "da551d9fe2077b9e": "Flutter and Dart pub cache",
+  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
+  "c94262fe5dcb2ec5": "npm cache",
+  "0c0f5f5fa80edbc3": "Yarn cache",
+  "fc08b170b75b082d": "Bun install cache",
+  "b69500d68fb98426": "pnpm store",
+  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
+  "8c5e1bca48d918bf": "Cargo registry cache",
+  "6fb3dd776bdf0c15": "Go build cache",
+  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
+  "6aca63ddc0afa6aa": "pip cache",
+  "bb2de7f7a49b3dcf": "uv cache",
+  "dba66a01424f74c6": "Old Claude CLI version",
+  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
+  "1f2eccab97915d15": "Simulator runtime",
+  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
+  "a828456c8574d34b": "Simulator device",
+  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
+  "8415a1c61c3711ca": "Prune unavailable simulators",
+  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
+  "224d6ed4abc66f0e": "Docker build cache",
+  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
+  "8c7a57360baa0a3f": "Unused images and stopped containers",
+  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
+  "3ac6c69d33008d85": "Unused Docker volumes",
+  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
   "a9fc75232c0c5868": [
     [
       "ms"
@@ -27730,6 +27791,58 @@
   "aa08d60db30c1d73": "Настроить устройства",
   "66dffd5ccc368fb8": "Посмотрите, что запускается в этом окружении, прежде чем использовать симуляторы и эмуляторы.",
   "8c17dca2ebf5a65a": "Симуляторы",
+  "d44eac39ba0cb745": "Node",
+  "7c89b3f59b44ee24": "Languages",
+  "6d0d0a9df2f73f14": "AI CLIs",
+  "80dc3a632b9bf98a": "Docker",
+  "41b3a386382104f1": [
+    "Last used ",
+    [
+      "date"
+    ]
+  ],
+  "775f3c3dd76ddc8c": [
+    "Modified ",
+    [
+      "date"
+    ]
+  ],
+  "3bbbe83cbbfe8c8d": [
+    "At least ",
+    [
+      "size"
+    ]
+  ],
+  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "420581ff163f8a81": [
+    "Could not clean ",
+    [
+      "count"
+    ],
+    " items."
+  ],
+  "5b23bf7d550f9fef": "Cleaned one item.",
+  "e6bb730d4c9cee34": [
+    "Cleaned ",
+    [
+      "count"
+    ],
+    " items."
+  ],
+  "d7dbd22b542a4fa0": [
+    "Clean ",
+    [
+      "size"
+    ],
+    " on ",
+    [
+      "host"
+    ],
+    "?"
+  ],
+  "4241afb00d776941": "Selected files will be deleted permanently.",
+  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
+  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
   "fe07417ad744e88c": "Доступ агентов",
   "aef0117743a4cfda": "Включить Device Hub",
   "3e49cb6102c735e1": "Разрешить агентам управлять устройствами",
@@ -27899,6 +28012,30 @@
       "size"
     ],
     " можно освободить"
+  ],
+  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "99ee1e8820fab1ec": [
+    "Reclaimed ",
+    [
+      "size"
+    ]
+  ],
+  "55c44d4bc7d0e236": [
+    "Moved ",
+    [
+      "size"
+    ],
+    " to Trash"
+  ],
+  "95437eff286a2843": [
+    "Could not clean ",
+    [
+      "count"
+    ],
+    " items. ",
+    [
+      "reason"
+    ]
   ],
   "0765135698602fa1": "Широта",
   "36a71e4aa21e0b7a": "Долгота",
@@ -34082,6 +34219,12 @@
     }
   ],
   "72c4913365ddfd69": "Операция ACP не выполнена.",
+  "5fc81e011a31ab52": "Node.js",
+  "7bdd467325d6e2d7": "Flutter",
+  "2929ec5a750895d2": "Rust",
+  "4eae2feb68210602": "Android",
+  "74407e829d39b869": "Python",
+  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
   "f77ac1fe59643605": "Заголовки должны быть корректным JSON.",
   "160709a0460c0139": "Заголовки должны быть JSON-объектом со строковыми значениями.",
   "5225dbce031c356d": "Не удалось получить список сеансов ACP",
@@ -35206,6 +35349,23 @@
       "v": "v"
     }
   ],
+  "fa78dd8f52d742e5": "Find files you can rebuild or reinstall. Age is based on the project folder.",
+  "65dff2b27c64dfbc": "Scan caches",
+  "79c0af61baebd48a": "Node.js · npkill",
+  "da7ec9d4b8f4e122": "Flutter · flutterkill",
+  "87d7ee80f65ceb67": "Scan location",
+  "9ae79459e4433708": "Registered projects",
+  "e41ff14bbe0d11fa": "Selected disk",
+  "64a74506f4e0bb7d": "Partial results. Some items were protected, unreadable or beyond the scan limit.",
+  "6f8e88af990f5c45": "No matching caches found.",
+  "27a888cb663b9696": [
+    "reclaimable across ",
+    [
+      "count"
+    ],
+    " caches"
+  ],
+  "b149fb469599d6d0": "Clear selection",
   "ed54c0ae91cde3e2": "Не удалось подготовить изменения. Подсказки — в разделе «Дополнительно».",
   "0a3b48e9d137869d": "Сочетание сохранено",
   "427e93936e9b1b90": [
@@ -37265,6 +37425,7 @@
   "6a328224de0502b9": "по умолчанию",
   "3a6db4ed8fb7bb53": "Поиск шрифтов…",
   "ea08337bcadd35b4": "Шрифты не найдены.",
+  "0aaf4f28b59760c6": "Find caches and developer tools across this host. Review personal data before cleaning.",
   "552e844450a93349": "Данные профиля браузера недоступны для очистки.",
   "80015361e96c9fa9": "Как в системе",
   "a5e20701f9d2dcdd": "Светлое",
@@ -37771,6 +37932,8 @@
   ],
   "7a06c344a44a1337": "Снять выделение",
   "9dd213c5175c8eca": "Выбрать все",
+  "f01f8574530203c7": "Select >30d old",
+  "c0200c0609724d6a": "Select all caches",
   "9a39c49efb0558f8": [
     "Не удалось проверить, какие машины уже привязаны, поэтому выбрать ни одну нельзя: ",
     [
@@ -38541,6 +38704,17 @@
   "93b7ec1b229a1891": "Для общих настроек нужно разрешение на изменение каждой копии в этой группе.",
   "89d42b4f72b4fa15": "Это подключение не может менять этот проект.",
   "1381f649a54865d2": "Название",
+  "063404cd5a667474": "Profile",
+  "870a91739a011822": "Cache",
+  "ac53d0dfebe7a30a": "Last modified",
+  "7c4bc288cfb8e392": "Size",
+  "7f5978f877c86ce9": "Review the selected paths before cleaning.",
+  "0d2c9aef094d9985": "These caches may need to be rebuilt or downloaded again.",
+  "ff652a0e1a37f80c": "Cleanup method",
+  "6cdbc5b17cdcbfeb": "Move to Trash (recoverable)",
+  "ee3ebd9cfbf3dd42": "Delete permanently (instant reclaim)",
+  "ccea3492b7d8a7df": "Empty Trash on that machine to free space.",
+  "dba636f7c8fb5a32": "This permanently removes all selected files and cannot be undone.",
   "82b10d50406f35b8": "Общее название этой группы проектов на боковой панели и в списках тредов.",
   "5c0bce378e4ca231": "Сбросить название проекта к значению по умолчанию",
   "6776ca527dd2a19f": "Сбросить значок проекта к значению по умолчанию",
@@ -41877,6 +42051,47 @@
   ],
   "14c0cbf099871015": "Через",
   "449d7c48b8113f6a": "Сегодня",
+  "9bfb06fb47f757bb": [
+    "and ",
+    [
+      "count"
+    ],
+    " more"
+  ],
+  "4d81a88a68e936d8": [
+    "Permanently delete ",
+    [
+      "size"
+    ],
+    " on ",
+    [
+      "host"
+    ],
+    "? This cannot be undone."
+  ],
+  "b5f190d56205e4dc": [
+    "Move ",
+    [
+      "size"
+    ],
+    " to Trash on ",
+    [
+      "host"
+    ],
+    "? Empty Trash on that machine to free space."
+  ],
+  "9f60f965b6d733e7": [
+    "Clean selected (",
+    [
+      "count"
+    ],
+    " · ",
+    [
+      "size"
+    ],
+    ")"
+  ],
+  "ae51229185d4513f": "Delete permanently",
   "e5ff1b8fe8ba62ee": "Варианты в каждом меню откладывания, от ближайшего. День недели означает ближайший после сегодняшнего.",
   "afdaed9cb0f89a4b": "Сбросить варианты откладывания к значению по умолчанию",
   "66a753ad66627601": "На сегодня уже прошло",
@@ -42882,6 +43097,22 @@
   "1b0dc012d1226d25": "На уровень вверх",
   "2b8dab4fb69cde56": "Найдите большие папки и файлы на этом диске. Сканирование может занять несколько минут.",
   "e2a09504e23bd191": "Отменить сканирование",
+  "85a00fc6b5735c38": "Scan host caches",
+  "ae54b185f83abc2f": [
+    "estimated across ",
+    [
+      "count"
+    ],
+    " items"
+  ],
+  "1570fa7846978bbd": "Select all safe",
+  "80eea8bf570080ab": "Review",
+  "52ee652d9d5dec9f": "Safe",
+  "e537606cfe74563b": "Docker prune and simctl actions are permanent.",
+  "27cebc9864e0f1bd": "File cleanup method",
+  "b1caecc856ebd2fd": "Move files to Trash",
+  "f6e328d01343a436": "Delete files permanently",
+  "53a3e6a104fc875d": "Confirm cleanup",
   "48c179da7ad0221e": "Сканировать снова",
   "3eb1902392eea5c6": "Сканировать хранилище",
   "069a6c1223b558ad": "Данные приложения",
