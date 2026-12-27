@@ -69,8 +69,8 @@ export const layer = Layer.effect(Foo, make);
 - **Imports.** Import Effect modules as namespaces from their subpaths:
   `import * as Effect from "effect/Effect"`, never `import { Effect } from "effect"`. Consumers use
   a service module the same way: `import * as Foo from "./Foo.ts"`, then `yield* Foo.Foo` and
-  `Foo.layer`. Never `import { layer as fooLayer }`. Named imports are fine for packages like
-  `@t3tools/contracts` and for modules used only for a pure helper, error, schema, config value, or
+  `Foo.layer`. Never `import { layer as fooLayer }`. Named imports are fine for
+  `@t3tools/contracts/*` modules and for modules used only for a pure helper, error, schema, config value, or
   type. A barrel exposes a whole service module as `export * as TokenStore from "./tokenStore.ts"`,
   not as renamed `make` and `layer` exports.
 - **Interface.** No standalone `FooShape`; name the type `Foo["Service"]`.

@@ -1,8 +1,8 @@
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type {
-  RepositoryIdentity,
   SourceControlProviderAuth,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import {
   type HostCredentialSettings,
   hostAccountsFor,

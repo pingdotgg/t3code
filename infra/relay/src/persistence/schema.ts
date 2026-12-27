@@ -159,9 +159,15 @@ export const relayAgentActivityRows = pgTable(
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
     environmentPublicKey: text("environment_public_key").notNull(),
     threadId: varchar("thread_id", { length: 512 }).notNull(),
-    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState>(),
+    // JSON null is a tombstone, kept so a replayed older publish cannot recreate the thread.
+    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState | null>(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
+    // Every publish proof `jti` applied in the current and previous window, by the relay's clock.
+    // Null on rows last written before these columns existed.
+    proofWindowStart: integer("proof_window_start"),
+    proofJtis: text("proof_jtis").array(),
+    previousProofJtis: text("previous_proof_jtis").array(),
   },
   (table) => [
     primaryKey({ columns: [table.environmentId, table.environmentPublicKey, table.threadId] }),
