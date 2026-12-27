@@ -143,6 +143,57 @@ export const HostStorageAnalyzeInput = Schema.Struct({
 });
 export type HostStorageAnalyzeInput = typeof HostStorageAnalyzeInput.Type;
 
+export const BuildArtifactProfile = Schema.Literals([
+  "node",
+  "flutter",
+  "rust",
+  "android",
+  "python",
+]);
+export type BuildArtifactProfile = typeof BuildArtifactProfile.Type;
+
+export const HostBuildArtifactEntry = Schema.Struct({
+  path: NonBlankString,
+  name: NonBlankString,
+  profile: BuildArtifactProfile,
+  projectPath: NonBlankString,
+  projectName: NonBlankString,
+  sizeBytes: NonNegativeInt,
+  /** Project directory modification time in Unix milliseconds. */
+  lastModifiedAt: Schema.Number,
+});
+export type HostBuildArtifactEntry = typeof HostBuildArtifactEntry.Type;
+
+const artifactPaths = Schema.Array(NonBlankString).check(Schema.isMaxLength(500));
+export const HostScanBuildArtifactsInput = Schema.Struct({
+  roots: Schema.optionalKey(artifactPaths),
+  profiles: Schema.Array(BuildArtifactProfile).check(Schema.isMaxLength(5)),
+  maxDepth: Schema.optionalKey(NonNegativeInt),
+});
+export type HostScanBuildArtifactsInput = typeof HostScanBuildArtifactsInput.Type;
+
+export const HostScanBuildArtifactsResult = Schema.Struct({
+  entries: Schema.Array(HostBuildArtifactEntry),
+  totalBytes: NonNegativeInt,
+  scannedRoots: Schema.Array(NonBlankString),
+  truncated: Schema.Boolean,
+  skippedCount: NonNegativeInt,
+});
+export type HostScanBuildArtifactsResult = typeof HostScanBuildArtifactsResult.Type;
+
+export const HostCleanBuildArtifactsInput = Schema.Struct({
+  paths: artifactPaths,
+  mode: Schema.optionalKey(Schema.Literals(["trash", "permanent"])),
+});
+export type HostCleanBuildArtifactsInput = typeof HostCleanBuildArtifactsInput.Type;
+
+export const HostCleanBuildArtifactsResult = Schema.Struct({
+  deletedPaths: Schema.Array(NonBlankString),
+  reclaimedBytes: NonNegativeInt,
+  failed: Schema.Array(Schema.Struct({ path: NonBlankString, error: Schema.String })),
+});
+export type HostCleanBuildArtifactsResult = typeof HostCleanBuildArtifactsResult.Type;
+
 export const HostStorageEntry = Schema.Struct({
   name: NonBlankString,
   path: NonBlankString,

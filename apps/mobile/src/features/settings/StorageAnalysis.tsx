@@ -1,6 +1,17 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import {
+  artifactAge,
+  artifactFeedback,
+  artifactLabels,
+  artifactProfiles,
+  artifactRows,
+  artifactTarget,
+  artifactTitle,
+  createArtifactCleaner,
+  mobileArtifactReview,
+} from "@t3tools/client-runtime/buildArtifacts";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
@@ -35,6 +46,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Chip } from "../../components/ui/Chip";
 import { ControlPill } from "../../components/ui/ControlPill";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -68,6 +80,9 @@ export function StorageAnalysis({
   const [limit, setLimit] = useState(50);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const canScanArtifacts = useAtomValue(
+    serverEnvironment.scanBuildArtifacts.permissionAtom(environmentId),
+  );
   const permission = serverEnvironment.manageStorage.permissionAtom(environmentId);
   const canManage = useAtomValue(permission);
   const host =
@@ -209,6 +224,14 @@ export function StorageAnalysis({
           onPress={() => open(path)}
         />
       </ListSection>
+      {canScanArtifacts && (
+        <ArtifactSection
+          key={JSON.stringify([environmentId, mount])}
+          environmentId={environmentId}
+          mount={mount}
+          host={host}
+        />
+      )}
       {folder ? (
         <ListSection title={gt`Files and folders`}>
           {folder.entries.length === 0 ? (
@@ -511,5 +534,126 @@ export function BulkCleanup({
         })
       }
     />
+  );
+}
+
+function ArtifactSection({
+  environmentId,
+  mount,
+  host,
+}: {
+  environmentId: EnvironmentId;
+  mount: string;
+  host: string;
+}) {
+  const m = useMessages();
+  const canClean = useAtomValue(
+    serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
+  );
+  const [cleaner] = useState(() =>
+    createArtifactCleaner(appAtomRegistry, environmentId, mount, serverEnvironment),
+  );
+  const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
+  const { scanning, cleaning, result, selected } = state;
+  const busy = scanning || cleaning;
+  const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
+  const permanent = permanentSelection === selected;
+  const [limit, setLimit] = useState(20);
+  const rows = artifactRows(result?.entries ?? [], "size");
+  const review = mobileArtifactReview(state, host, permanent, m);
+  const submit = async () => {
+    setPermanentSelection(null);
+    const response = await cleaner.clean(selected, permanent ? "permanent" : "trash", m);
+    if (!response) return;
+    const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
+
+    Dialog.alert(title, problem ?? "");
+  };
+  const gt = useGT();
+  const confirm = () =>
+    void Dialog.confirm({
+      title: review.title,
+      message: review.message,
+      confirmText: review.title,
+      destructive: true,
+      onConfirm: () => void submit(),
+    });
+  return (
+    <ListSection title={m(artifactTitle)} problem={review.problem}>
+      <View className="flex-row flex-wrap gap-2 p-3">
+        {artifactProfiles.map((profile) => (
+          <Chip
+            key={profile}
+            label={m(artifactLabels[profile])}
+            selected={state.profiles.includes(profile)}
+            disabled={busy}
+            onPress={() => cleaner.toggleProfile(profile)}
+          />
+        ))}
+      </View>
+      <View className="flex-row flex-wrap gap-2 px-3 pb-2">
+        <Chip
+          label={gt`Registered projects`}
+          selected={!state.disk}
+          disabled={busy}
+          onPress={() => cleaner.setDisk(false)}
+        />
+        <Chip
+          label={gt`Selected disk`}
+          selected={state.disk}
+          disabled={busy}
+          onPress={() => cleaner.setDisk(true)}
+        />
+      </View>
+      {state.disk && <Text className="px-4 text-foreground-muted">{mount}</Text>}
+      <ListActionRow
+        label={scanning ? gt`Cancel scan` : gt`Scan caches`}
+        {...(review.summary ? { detail: review.summary } : {})}
+        disabled={cleaning || !state.profiles.length}
+        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+      />
+      {result && !rows.length && (
+        <Text className="p-4 text-foreground-muted">{gt`No matching caches found.`}</Text>
+      )}
+      {rows.slice(0, limit).map((entry) => (
+        <ListRow
+          key={entry.path}
+          label={entry.projectName + " · " + artifactTarget(entry)}
+          description={entry.projectPath}
+          detail={formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)}
+          selected={selected.has(entry.path)}
+          disabled={busy || !canClean}
+          onPress={() => cleaner.toggle(entry.path)}
+        />
+      ))}
+      {rows.length > limit && (
+        <ListActionRow label={gt`Show more`} onPress={() => setLimit(limit + 20)} />
+      )}
+      {canClean && selected.size > 0 && (
+        <>
+          <View className="flex-row flex-wrap gap-2 p-3">
+            <Chip
+              label={gt`Move to Trash`}
+              selected={!permanent}
+              disabled={busy}
+              onPress={() => setPermanentSelection(null)}
+            />
+            <Chip
+              label={gt`Delete permanently`}
+              selected={permanent}
+              disabled={busy}
+              onPress={() => setPermanentSelection(selected)}
+            />
+          </View>
+          <ListActionRow
+            label={review.label}
+            tone="danger"
+            disabled={busy}
+            loading={cleaning}
+            onPress={confirm}
+          />
+        </>
+      )}
+    </ListSection>
   );
 }

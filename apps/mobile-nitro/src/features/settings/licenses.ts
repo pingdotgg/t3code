@@ -58,6 +58,22 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
+    key: "npkill",
+    name: "npkill",
+    version: msg("Build cache scanner"),
+    license: "MIT",
+    source: "https://github.com/voidcosmos/npkill",
+    noticeText: mitNotice("Copyright (c) 2025 Estefanía García Gallardo and Juan Torres Gómez"),
+  },
+  {
+    key: "flutterkill",
+    name: "flutterkill",
+    version: msg("Build cache scanner"),
+    license: "MIT",
+    source: "https://github.com/akshaynexus/flutterkill",
+    noticeText: mitNotice("Copyright (c) 2025 Estefanía García Gallardo and Juan Torres Gómez"),
+  },
+  {
     key: "nitro-ui@0.6.1",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
     version: "0.6.1",
