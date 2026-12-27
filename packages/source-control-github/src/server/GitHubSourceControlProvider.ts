@@ -28,7 +28,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import {
+  ACCESS_HINT_STAKES,
+  GH_PROCESS_CONCURRENCY,
+  savedTokenRefusedDetail,
+} from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -412,7 +416,9 @@ function fromGitHubApiError(
       return failure(error.message, error, "unauthenticated");
     case "GitHubApiAuthenticationError":
       return failure(
-        "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
+        error.credential === "settings"
+          ? savedTokenRefusedDetail(error.host)
+          : "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry.",
         error,
         "unauthenticated",
       );
