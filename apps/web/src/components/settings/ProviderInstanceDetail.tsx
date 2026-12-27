@@ -533,7 +533,13 @@ export function ProviderInstanceDetail({
 
         {advisory ? (
           <Alert variant={strongAdvisory ? "warning" : "info"} role="status">
-            {strongAdvisory ? <AlertTriangleIcon /> : <ArrowUpCircleIcon />}
+            {strongAdvisory ? (
+              <AlertTriangleIcon />
+            ) : advisory.checkFailed ? (
+              <InfoIcon />
+            ) : (
+              <ArrowUpCircleIcon />
+            )}
             <AlertTitle>{advisory.title}</AlertTitle>
             <AlertDescription>
               {advisory.detail ? (
