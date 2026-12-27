@@ -172,6 +172,24 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   );
 });
 
+it("explains a session an ACP agent refuses because it was sent MCP servers", () => {
+  const providerSessionId = ProviderSessionId.make("provider-session:mcp-refused");
+  const message = makeProviderFailure({
+    cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
+      driver: ProviderDriverKind.make("acpRegistry"),
+      providerSessionId,
+      cause: {
+        _tag: "AcpRequestError",
+        method: "session/new",
+        code: -32602,
+        errorMessage: "Invalid params: session-level mcpServers declarations are not supported",
+      },
+    }),
+  }).message;
+
+  assert.match(message, /MCP/iu);
+});
+
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {
   const codexRejection = (message: string) =>
     new ProviderAdapter.ProviderAdapterTurnStartError({
