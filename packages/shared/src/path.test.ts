@@ -69,6 +69,18 @@ describe("resolvePastedPath", () => {
     expect(resolvePastedPath(previous, next)).toBe(next);
   });
 
+  // Select all and paste: the box already holds the pasted path's parent folder.
+  it.each([
+    ["an absolute folder", "/work/", "/work/R\\&D\\ 2026", true, "/work/R&D 2026"],
+    ["the home folder", "~/", "~/My\\ App", true, "~/My App"],
+    ["a Windows folder on the current drive", "/work/", "/work/code\\ Docs", false, null],
+    ["a Windows home", "~/", "~/code\\ Docs", false, null],
+    ["a backslash in a folder name", "/work/", "/work/data\\#1", true, null],
+    ["a name with a bare space", "/work/", "/work/a\\ b c", true, null],
+  ])("reads an escaped path over %s", (_case, previous, next, posixDestination, expected) => {
+    expect(resolvePastedPath(previous, next, posixDestination)).toBe(expected ?? next);
+  });
+
   it.each(["/Users/me/a\\ b", "'/Users/me/My Code'"])(
     "leaves %s typed one character at a time",
     (typed) => {

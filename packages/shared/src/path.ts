@@ -225,6 +225,13 @@ const QUOTED_PATH_AT_END =
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
+// Shell output never leaves whitespace bare, so every space in it follows a backslash.
+const SHELL_ESCAPED_SPACES = /^(?=[^]*\\\s)(?:[^\s\\]|\\[^])+$/;
+
+/** Whether a server `os` or a `navigator.platform` names a system where `\` is not a separator. */
+export function isPosixPlatform(platform: string | null | undefined): boolean {
+  return /^(?:darwin|mac|linux)/i.test(platform ?? "");
+}
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
@@ -235,7 +242,11 @@ function isPastedFolderPath(value: string): boolean {
  * What a folder box holds after a change. A full path pasted into it replaces the box, even after
  * the text already there, because `~/'/a b'` would create that nested folder.
  */
-export function resolvePastedPath(previous: string, next: string): string {
+export function resolvePastedPath(
+  previous: string,
+  next: string,
+  posixDestination = false,
+): string {
   const isTyping = next.startsWith(previous)
     ? next.length === previous.length + 1
     : previous.startsWith(next);
@@ -255,7 +266,18 @@ export function resolvePastedPath(previous: string, next: string): string {
   // Without a trailing separator, `/a` then `/a/b` is a longer path, not one pasted after a folder.
   const afterFolder = /[/\\]$/.test(previous) && next.startsWith(previous);
   const path = afterFolder ? next.slice(previous.length) : next;
-  if (!isPastedFolderPath(path)) return next;
+  if (!isPastedFolderPath(path)) {
+    // `/a/` replaced by `/a/b\ c` reads the same as `b\ c` pasted after it. A lone backslash can
+    // belong to a name (`b\#1`), so only escaped spaces mark shell text. Windows roots `/a/` on the
+    // current drive and reads `\ ` as a separator, so the destination must be known to be POSIX.
+    const isShellText =
+      posixDestination &&
+      afterFolder &&
+      (isPosixAbsolutePath(previous) || previous.startsWith("~/")) &&
+      previous.endsWith("/") &&
+      SHELL_ESCAPED_SPACES.test(path);
+    return isShellText ? previous + path.replace(SHELL_ESCAPE, "$1") : next;
+  }
   // `\` separates folders in Windows paths, so it only escapes in `/` and `~/` paths.
   if (isWindowsAbsolutePath(path)) return path;
   // A //host/share (or /\host/share, as Windows reads either separator) is ambiguous without the

@@ -130,7 +130,7 @@ import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -2200,6 +2200,7 @@ function ScheduledTaskEditorForm({
                     existingWorktreePath: resolvePastedPath(
                       current.existingWorktreePath,
                       event.target.value,
+                      isPosixPlatform(environment?.serverConfig?.environment.platform.os),
                     ),
                   }))
                 }

@@ -8,7 +8,7 @@ import {
   getCloneDirectoryPath,
   projectSubdirectory,
 } from "@t3tools/client-runtime/operations/projects";
-import { resolvePastedPath } from "@t3tools/shared/path";
+import { isPosixPlatform, resolvePastedPath } from "@t3tools/shared/path";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import type { ProjectIgnoredFile } from "@t3tools/contracts/project";
@@ -417,7 +417,13 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 dir="ltr"
                 value={destinationPath}
                 onChange={(event) => {
-                  setPathOverride(resolvePastedPath(destinationPath, event.target.value));
+                  setPathOverride(
+                    resolvePastedPath(
+                      destinationPath,
+                      event.target.value,
+                      isPosixPlatform(targetEnvironment?.serverConfig?.environment.platform.os),
+                    ),
+                  );
                   setError(null);
                 }}
                 spellCheck={false}
