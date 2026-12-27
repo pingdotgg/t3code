@@ -1,7 +1,7 @@
 # One pull request per operation. `GraphQLResolver.aliased` repeats each under an alias per
 # pull request, so a batch is one request and a missing pull request fails only its own slice.
 
-fragment PullRequestSummaryFields on PullRequest {
+fragment PullRequestSummaryFieldsBase on PullRequest {
   number
   title
   url
@@ -24,15 +24,9 @@ fragment PullRequestSummaryFields on PullRequest {
       name
     }
   }
-  latestReviews(first: 20) {
-    nodes {
-      state
-      isMinimized
-      author {
-        login
-      }
-    }
-  }
+}
+
+fragment PullRequestCommitRollup on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
@@ -44,19 +38,100 @@ fragment PullRequestSummaryFields on PullRequest {
   }
 }
 
+# GitHub charges for a connection once per place that selects it, so the reviews are written out
+# whole here and in the legacy variant, which has no `isMinimized`, and not split over fragments.
+fragment PullRequestSummaryFields on PullRequest {
+  ...PullRequestSummaryFieldsBase
+  latestReviews(first: 20) {
+    nodes {
+      state
+      isMinimized
+      author {
+        login
+      }
+    }
+  }
+  latestOpinionatedReviews(first: 20) {
+    nodes {
+      state
+      isMinimized
+    }
+  }
+}
+
 query PullRequestSummary($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      ...PullRequestCommitRollup
+    }
+  }
+}
+
+query PullRequestSummaryLegacy($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...PullRequestSummaryFieldsBase
+      ...PullRequestCommitRollup
+      latestReviews(first: 20) {
+        nodes {
+          state
+          author {
+            login
+          }
+        }
+      }
+      latestOpinionatedReviews(first: 20) {
+        nodes {
+          state
+        }
+      }
+    }
+  }
+}
+
+fragment SummaryChecks on StatusCheckRollup {
+  state
+  contexts(first: 100) @include(if: $detailedChecks) {
+    nodes {
+      ... on CheckRun {
+        name
+      }
+      ... on StatusContext {
+        context
+      }
+    }
+    pageInfo {
+      hasNextPage
     }
   }
 }
 
 # github.com only: Enterprise Server has no pull request stacks.
-query PullRequestSummaryWithStacks($owner: String!, $name: String!, $number: Int!) {
+query PullRequestSummaryWithStacks(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $detailedChecks: Boolean!
+) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PullRequestSummaryFields
+      headRefOid
+      baseRef {
+        ...PullRequestRefUpdateRule
+        rules(first: 100) {
+          ...PullRequestMergeRules
+        }
+      }
+      statusCheckRollup {
+        ...SummaryChecks
+      }
+      potentialMergeCommit {
+        statusCheckRollup {
+          ...SummaryChecks
+        }
+      }
       stack {
         number
         size
@@ -119,43 +194,55 @@ query PullRequestWatchFingerprint(
 ) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      state
-      mergeable
-      headRefOid
-      comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
-        totalCount
-        nodes {
-          lastEditedAt
-        }
-      }
-      reviews(last: 100) {
-        totalCount
-        nodes {
-          lastEditedAt
-        }
-      }
-      reviewThreads {
-        totalCount
-      }
+      ...WatchFields
       # totalCount ignores itemTypes and counts every timeline item; filteredCount honours it.
       mergeQueueRemovals: timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT])
         @include(if: $mergeQueue) {
         filteredCount
       }
-      commits(last: 1) {
-        nodes {
-          commit {
-            statusCheckRollup {
-              contexts {
-                checkRunCountsByState {
-                  state
-                  count
-                }
-                statusContextCountsByState {
-                  state
-                  count
-                }
-              }
+    }
+  }
+}
+
+query PullRequestWatchFingerprintLegacy($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      ...WatchFields
+    }
+  }
+}
+
+fragment WatchFields on PullRequest {
+  state
+  mergeable
+  headRefOid
+  comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    totalCount
+    nodes {
+      lastEditedAt
+    }
+  }
+  reviews(last: 100) {
+    totalCount
+    nodes {
+      lastEditedAt
+    }
+  }
+  reviewThreads {
+    totalCount
+  }
+  commits(last: 1) {
+    nodes {
+      commit {
+        statusCheckRollup {
+          contexts {
+            checkRunCountsByState {
+              state
+              count
+            }
+            statusContextCountsByState {
+              state
+              count
             }
           }
         }

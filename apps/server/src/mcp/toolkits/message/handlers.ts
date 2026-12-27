@@ -1,4 +1,5 @@
-import { type MessageId, OrchestratorMcpFailure, type ThreadId } from "@t3tools/contracts";
+import type { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

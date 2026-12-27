@@ -25,7 +25,7 @@ export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
  * sibling over that slot so TalkBack gets its own focus stop without nesting Pressables.
  */
 export function TreeRow(props: TreeRowProps) {
-  const { onPress, stop } = props;
+  const { onPress, stop, menuActions = [] } = props;
   const { buttonSize } = useAndroidControlSizing();
   const { fontScale } = useWindowDimensions();
   const [headerBandHeight, setHeaderBandHeight] = useState<number | null>(null);
@@ -52,24 +52,20 @@ export function TreeRow(props: TreeRowProps) {
   );
 
   const mainRow = onPress ? (
-    <TreeRowMenu title={props.title} action={props.menuAction}>
-      <RowPressable
-        accessibilityRole={props.accessibilityRole ?? "link"}
-        accessibilityLabel={props.accessibilityLabel}
-        accessibilityHint={props.accessibilityHint}
-        accessibilityState={props.accessibilityState}
-        accessibilityActions={
-          props.menuAction ? [{ name: "menu", label: props.menuAction.label }] : undefined
-        }
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "menu") props.menuAction?.run();
-        }}
-        onPress={onPress}
-        className="active:opacity-70"
-      >
-        {body}
-      </RowPressable>
-    </TreeRowMenu>
+    <RowPressable
+      accessibilityRole={props.accessibilityRole ?? "link"}
+      accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
+      accessibilityState={props.accessibilityState}
+      accessibilityActions={menuActions.map(({ id, label }) => ({ name: id, label }))}
+      onAccessibilityAction={(event) => {
+        menuActions.find((action) => action.id === event.nativeEvent.actionName)?.onPress();
+      }}
+      onPress={onPress}
+      className="active:opacity-70"
+    >
+      {body}
+    </RowPressable>
   ) : (
     <View
       accessible
@@ -81,7 +77,13 @@ export function TreeRow(props: TreeRowProps) {
   );
 
   if (!stop) {
-    return mainRow;
+    return onPress && menuActions.length > 0 ? (
+      <TreeRowMenu title={props.title} actions={menuActions}>
+        {mainRow}
+      </TreeRowMenu>
+    ) : (
+      mainRow
+    );
   }
 
   const endOffset = TREE_PAD_X + (onPress ? TREE_DISCLOSURE_SIZE : 0);

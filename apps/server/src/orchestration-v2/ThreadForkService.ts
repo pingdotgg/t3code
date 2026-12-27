@@ -1,5 +1,5 @@
+import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -11,8 +11,7 @@ import {
   OrchestrationV2ThreadProjection,
   sideChatContextThreadId,
   ThreadGroup,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -169,6 +168,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         autoSettleDisabledAt: null,
         // A guest link belongs to the thread it was made for.
         guestShare: null,
+        lastResultAt: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,

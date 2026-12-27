@@ -6,7 +6,7 @@ const { execFileMock } = vi.hoisted(() => ({ execFileMock: vi.fn() }));
 
 vi.mock("node:child_process", () => ({ execFile: execFileMock }));
 
-import { activeWindow } from "./ActiveWindow.ts";
+import { activeWindow, macCapturedWindow } from "./ActiveWindow.ts";
 
 beforeEach(() => {
   execFileMock.mockReset();
@@ -173,6 +173,27 @@ it.each([
 
   assert.strictEqual(window?.id, 1);
   assert.deepEqual(window?.bounds, bounds);
+});
+
+it.each([
+  {
+    name: "the window Chrome's link bubble is attached to",
+    image: { width: 3_840, height: 2_340 },
+    id: 2,
+  },
+  { name: "a small window that stands alone", image: { width: 322, height: 44 }, id: 1 },
+])("resolves a capture to $name", async ({ image, id }) => {
+  stubMacLookup(
+    macLookup([
+      { id: 1, title: "", bounds: { x: -1, y: 1_179, width: 161, height: 22 } },
+      { id: 2, title: "Video", bounds: { x: 0, y: 30, width: 1_920, height: 1_170 } },
+      { id: 3, title: "Other display", bounds: { x: -2_560, y: 0, width: 2_560, height: 1_440 } },
+    ]),
+  );
+
+  const window = macCapturedWindow((await activeWindow("darwin"))!, image, () => 2);
+
+  assert.strictEqual(window.id, id);
 });
 
 it("reports the process failure when osascript exits before reading stdin", async () => {

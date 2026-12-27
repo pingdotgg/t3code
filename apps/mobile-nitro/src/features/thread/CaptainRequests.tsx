@@ -6,7 +6,8 @@ import {
   pickCaptainRequest,
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
-import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 

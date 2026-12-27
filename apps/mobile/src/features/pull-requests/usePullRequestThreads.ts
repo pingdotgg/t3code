@@ -1,7 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, useGT, select } from "gt-react-native";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Dialog from "../../components/ui/Dialog";
@@ -15,10 +15,12 @@ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-r
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  ThreadId,
-  type PullRequestDetail,
-  type PullRequestLinkedThreadsResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestDetail,
+  PullRequestLinkedThreadsResult,
+} from "@t3tools/contracts/pullRequest";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";

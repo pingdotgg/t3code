@@ -4,10 +4,8 @@
   "type": "module",
   "exports": {
     "./shared/definition": "./src/shared/definition.ts",
+    "./shared/icon": "./src/shared/icon.ts",
     "./server/driver": "./src/server/driver.ts"
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",

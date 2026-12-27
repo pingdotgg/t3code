@@ -1,14 +1,21 @@
+import { resolveTextGenerationProvider } from "@t3tools/client-runtime/provider-instance-settings";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+} from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
   defaultInstanceIdForDriver,
-  type ModelSelection,
-  type ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import {
   type ServerSettings,
-} from "@t3tools/contracts";
+  type ClientSettings,
+  UnifiedSettings,
+} from "@t3tools/contracts/settings";
 import {
   type CustomModelDefinition,
   createModelSelection,
@@ -17,7 +24,6 @@ import {
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
@@ -37,10 +43,10 @@ import {
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
-import { sortModelsForProviderInstance } from "./modelOrdering";
+import { MAX_CUSTOM_MODEL_LENGTH } from "@t3tools/client-runtime/custom-model-editor";
+import { sortModelsForProviderInstance } from "@t3tools/client-runtime/model-ordering";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
-export const MAX_CUSTOM_MODEL_LENGTH = 256;
 const DEFAULT_TEXT_GENERATION_INSTANCE_ID = ProviderInstanceId.make("codex");
 
 // Legacy per-driver buckets would leak custom-instance models into stock instances.
@@ -71,6 +77,7 @@ export interface AppModelOption {
   isCustom: boolean;
   isDefault?: boolean;
   isLegacy?: boolean;
+  notice?: string;
   isUnavailable?: boolean;
 }
 
@@ -109,6 +116,7 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.notice) option.notice = model.notice;
   return option;
 }
 
@@ -209,7 +217,7 @@ export function getAppModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
-  // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
+  // Started threads and saved tasks keep a model the user hid later; hiding only affects new choices.
   listOptions?: { readonly keepHiddenSelection?: boolean },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
@@ -360,6 +368,7 @@ export function getCustomModelOptionsByInstance(
   providers: ReadonlyArray<ServerProvider>,
   selectedInstanceId?: ProviderInstanceId | null,
   selectedModel?: string | null,
+  listOptions?: { readonly keepHiddenSelection?: boolean },
 ): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
   const out = new Map<ProviderInstanceId, ReadonlyArray<ModelEsque>>();
   for (const entry of deriveProviderInstanceEntries(providers)) {
@@ -369,6 +378,7 @@ export function getCustomModelOptionsByInstance(
         settings,
         entry,
         entry.instanceId === selectedInstanceId ? selectedModel : null,
+        listOptions,
       ),
     );
   }
@@ -425,19 +435,18 @@ export function resolveAppModelSelectionState(
     instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
     model: DEFAULT_TEXT_GENERATION_MODEL,
   };
-  const supportedProviders = providers.filter(
-    (provider) => provider.supportsTextGeneration !== false,
+  const provider = resolveTextGenerationProvider(
+    selection.instanceId,
+    scopedEntries
+      ? providers.filter((candidate) =>
+          scopedEntries.some(
+            (scoped) => scoped.instanceId === candidate.instanceId && scoped.enabled,
+          ),
+        )
+      : providers,
   );
-  const entries = deriveProviderInstanceEntries(supportedProviders).filter(
-    (entry) =>
-      !scopedEntries ||
-      scopedEntries.some((scoped) => scoped.instanceId === entry.instanceId && scoped.enabled),
-  );
-  const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
-  );
-  const entry =
-    selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
+  const entry = provider && deriveProviderInstanceEntries([provider])[0];
+  const selectedEntry = entry?.instanceId === selection.instanceId ? entry : undefined;
   if (entry) {
     const selectedModel = selectedEntry ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.

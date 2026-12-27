@@ -1,5 +1,9 @@
-import { Atom } from "effect/reactivity";
-import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
+import * as Atom from "effect/reactivity/Atom";
+import {
+  threadGroupRowLayout,
+  type ThreadGroupDestination,
+  type ThreadGroupRow,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -39,12 +43,10 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ThreadGroup,
-  type ThreadIssueLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
@@ -82,6 +84,7 @@ import {
   Text as RNText,
   useWindowDimensions,
   View,
+  type AccessibilityActionEvent,
   type GestureResponderEvent,
   type TextLayoutEvent,
 } from "react-native";
@@ -129,7 +132,7 @@ import {
 } from "../../state/thread-pr-presentation";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
-import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { ThreadSwipeable, type ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
@@ -170,6 +173,7 @@ import {
   type ThreadListStatus,
   type ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { threadGroupPinnable } from "@t3tools/client-runtime/state/thread-groups";
 import { threadCanArchive } from "../home/threadArchive";
 import {
@@ -774,6 +778,7 @@ function ThreadGroupRail(props: {
 }
 
 const GROUP_MENU_ACTION_IDS = {
+  newThread: "group:new-thread",
   edit: "group:edit",
   ungroup: "group:ungroup",
   pin: "group:pin",
@@ -794,8 +799,8 @@ export type ThreadGroupHeadingActions = Pick<
 >;
 
 /**
- * A thread group's heading: toggles its rows, and long press or ⋯ pins, settles, snoozes,
- * renames or ungroups it.
+ * A thread group's heading: toggles its rows, and long press or ⋯ starts a thread in it, pins,
+ * settles, snoozes, renames or ungroups it.
  */
 export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: {
   readonly heading: ThreadListGroupHeading;
@@ -812,6 +817,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   readonly snoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly actions: ThreadGroupHeadingActions;
+  /** The projects and machines a new thread in the group can start in. */
+  readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
+  readonly onNewThreadInGroup: (group: ThreadGroup, projectRef: ScopedProjectRef) => void;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
 }) {
@@ -837,7 +845,26 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  const destinations = props.newThreadDestinations;
+  const newThreadTitle = gt`New thread in group`;
   const menuActions: MenuAction[] = [
+    destinations.length > 1
+      ? {
+          id: GROUP_MENU_ACTION_IDS.newThread,
+          title: newThreadTitle,
+          image: "square.and.pencil",
+          subactions: destinations.map(({ projectRef, projectLabel, environmentLabel }) => ({
+            id: `${GROUP_MENU_ACTION_IDS.newThread}:${scopedProjectKey(projectRef)}`,
+            title: projectLabel,
+            ...(environmentLabel ? { subtitle: environmentLabel } : {}),
+          })),
+        }
+      : {
+          id: `${GROUP_MENU_ACTION_IDS.newThread}:${destinations[0] ? scopedProjectKey(destinations[0].projectRef) : ""}`,
+          title: newThreadTitle,
+          image: "square.and.pencil",
+          attributes: { disabled: destinations.length === 0 },
+        },
     ...(threadGroupPinnable(heading.section)
       ? [
           {
@@ -898,6 +925,13 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     runThreadGroupHeadingAction(heading, choice, props.actions, m);
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const { event } = nativeEvent;
+    if (event.startsWith(`${GROUP_MENU_ACTION_IDS.newThread}:`)) {
+      // A queued selection can arrive after the destinations change: look the project up, not a row.
+      const key = event.slice(GROUP_MENU_ACTION_IDS.newThread.length + 1);
+      const destination = destinations.find((entry) => scopedProjectKey(entry.projectRef) === key);
+      if (destination) props.onNewThreadInGroup(heading.group, destination.projectRef);
+      return;
+    }
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
@@ -1226,6 +1260,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   readonly rowLayout: SidebarRowLayout;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly environmentLabel: string | null;
@@ -1311,6 +1346,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
     ),
     project: props.project,
+    projectDisplayName: props.projectDisplayName,
     projectIconFallbacks: props.projectIconFallbacks,
     branch: branch ?? null,
     isWorktree: false,
@@ -1407,8 +1443,10 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
           simultaneousWith={props.simultaneousSwipeGesture}
           threadTitle={pendingTask.title}
         >
-          {() => (
+          {(_close, swipeAccessibility) => (
             <Menu
+              {...swipeAccessibility}
+              accessibilityLabel={pendingTask.title}
               actions={(isDraft ? DRAFT_TASK_MENU_ACTIONS : PENDING_TASK_MENU_ACTIONS).map(
                 (action) => ({
                   ...action,
@@ -1419,10 +1457,11 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
               shouldOpenOnLongPress
             >
               <RowPressable
+                {...swipeAccessibility}
                 accessibilityHint={
                   isDraft
-                    ? gt`Opens the draft in the new task composer. Swipe left to discard.`
-                    : gt`Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.`
+                    ? gt`Opens the draft in the new task composer.`
+                    : gt`Sends when the environment reconnects. Opens the task for editing.`
                 }
                 accessibilityLabel={pendingTask.title}
                 accessibilityRole="button"
@@ -1473,6 +1512,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   /** The thread's machine snooze presets resolved at `snoozePresetMinute`. */
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
+  readonly projectDisplayName: string | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
@@ -1836,16 +1876,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     const minute = threadListMinute(new Date().toISOString());
     if (minute > snoozeMinute) setTouchedSnoozeMinute(minute);
   };
-  const snoozePresetActions = useMemo(
-    () => [
-      ...snoozePresets.map((preset) => ({
+  const snoozeMenuItems = useCallback(
+    (presets: typeof snoozePresets) => [
+      ...presets.map((preset) => ({
         id: `snooze:${preset.id}`,
         title: preset.label,
         subtitle: preset.whenLabel,
       })),
       { id: "snooze:custom", title: gt({ context: "custom snooze time" })`Custom…`, subtitle: "" },
     ],
-    [gt, snoozePresets],
+    [gt],
+  );
+  const snoozePresetActions = useMemo(
+    () => snoozeMenuItems(snoozePresets),
+    [snoozeMenuItems, snoozePresets],
   );
   const reorderMenuItems = useMemo<MenuAction[]>(
     () =>
@@ -2169,7 +2213,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     thread.branch,
   ]);
   const handleMenuAction = useCallback(
-    ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+    (
+      { nativeEvent }: { readonly nativeEvent: { readonly event: string } },
+      displayedPresets = snoozePresets,
+    ) => {
       if (nativeEvent.event === "select") {
         onStartMultiSelect?.(thread);
         return;
@@ -2261,7 +2308,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       }
       const snoozeSelection = resolveThreadListSnoozeMenuSelection({
         event: nativeEvent.event,
-        displayedPresets: snoozePresets,
+        displayedPresets,
         now: new Date(),
         presets: props.snoozePresets,
         resolve: m,
@@ -2307,8 +2354,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityLabel: gt`Archive ${{ title: thread.title }}`,
         icon: "archivebox" as const,
         label: gt({ context: "verb, thread action" })`Archive`,
-        swipeHint: gt`Opens the thread. Swipe left to archive.`,
-        swipeSnoozeHint: gt`Opens the thread. Swipe left for archive and snooze actions.`,
         onPress: handleArchive,
       };
     }
@@ -2317,8 +2362,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         accessibilityLabel: gt`Wake ${{ title: thread.title }} now`,
         icon: "clock" as const,
         label: gt({ context: "verb, thread action" })`Wake`,
-        swipeHint: gt`Opens the thread. Swipe left to wake.`,
-        swipeSnoozeHint: gt`Opens the thread. Swipe left for wake and snooze actions.`,
         onPress: handleUnsnooze,
       };
     }
@@ -2327,16 +2370,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           accessibilityLabel: gt`Un-settle ${{ title: thread.title }}`,
           icon: "arrow.uturn.backward" as const,
           label: gt({ context: "verb, thread action" })`Un-settle`,
-          swipeHint: gt`Opens the thread. Swipe left to un-settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for un-settle and snooze actions.`,
           onPress: handleUnsettle,
         }
       : {
           accessibilityLabel: gt`Settle ${{ title: thread.title }}`,
           icon: "checkmark" as const,
           label: gt({ context: "verb, thread action" })`Settle`,
-          swipeHint: gt`Opens the thread. Swipe left to settle.`,
-          swipeSnoozeHint: gt`Opens the thread. Swipe left for settle and snooze actions.`,
           onPress: handleSettle,
         };
   }, [
@@ -2365,14 +2404,24 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         icon: "clock" as const,
         label: gt({ context: "verb, thread action" })`Snooze`,
         menu: { actions: snoozePresetActions, onPressAction: handleMenuAction, title },
-        onPress: () =>
-          Dialog.choose(
+        onPress: () => {
+          // A screen reader gets here without the touch that brings the row's snooze times up to date.
+          const presets = resolveThreadListSnoozePresets(
+            {
+              secondary: snoozeSecondary,
+              now: threadListMinute(new Date().toISOString()),
+              presets: snoozePresetSettings,
+            },
+            m,
+          );
+          return Dialog.choose(
             title,
-            snoozePresetActions.map((item) => ({
+            snoozeMenuItems(presets).map((item) => ({
               text: [item.title, item.subtitle].filter(Boolean).join(" · "),
-              onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }),
+              onPress: () => handleMenuAction({ nativeEvent: { event: item.id } }, presets),
             })),
-          ),
+          );
+        },
       };
     }
     const [label, icon] =
@@ -2399,15 +2448,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const secondaryAction = buttons.primary === null ? null : swipeButton(buttons.secondary);
   const canUseMenu =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
-  const swipeAccessibilityHint =
-    !canUseMenu || !primaryAction
-      ? gt`Opens the thread`
-      : primaryAction === defaultAction &&
-          (secondaryAction === null || buttons.secondary === "snooze")
-        ? secondaryAction === null
-          ? defaultAction.swipeHint
-          : defaultAction.swipeSnoozeHint
-        : gt`Opens the thread. Swipe left for ${{ actions: [primaryAction.label, secondaryAction?.label].filter(Boolean).join(", ") }}.`;
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const muteTitle =
@@ -2432,9 +2472,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       isRegeneratingTitle && "opacity-55",
     ),
     project: props.project,
+    projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
-    isWorktree: Boolean(thread.worktreePath?.trim()),
+    isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
     issueAction:
       !props.preview && !selectionMode && issueBadgeLabel
@@ -2523,7 +2564,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       <View
         className={cn(
           "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+          multiSelected ? "border-primary bg-primary" : "border-foreground/55 bg-transparent",
         )}
         style={{
           width: checkboxSize,
@@ -2548,7 +2589,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={props.outline?.differences.layout ?? rowLayout}
+      layout={
+        props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
+      }
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
@@ -2621,8 +2664,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
 
   // Keep one View around ThreadRowLines so sync/busy opacity changes do not remount its subtree mid-tap.
+  // Not collapsable: without an opacity Android drops the native view, and a quick change back can
+  // leave the row's old status text on screen under the new one.
   const dimmedCardContent = (
-    <View style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}>
+    <View
+      collapsable={false}
+      style={fadeCard ? FADED_CARD_STYLE : syncDimmed ? SYNC_DIMMED_STYLE : undefined}
+    >
       {cardContent}
     </View>
   );
@@ -2706,7 +2754,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       else onSelectThread(thread);
     },
   });
-  const rowContent = (close: () => void) =>
+  // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
+  const rowAccessibility = (swipe?: ThreadSwipeAccessibility) => ({
+    accessibilityActions: [
+      ...(variant === "card" || props.outline ? rowAccessibilityActions : slimAccessibilityActions),
+      ...(swipe?.accessibilityActions ?? []),
+    ],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
+      if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
+      if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
+      if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
+        showThreadHostPressureNote(hostPressure);
+      }
+      swipe?.onAccessibilityAction(event);
+    },
+  });
+  const rowContent = (close: () => void, accessibility?: ReturnType<typeof rowAccessibility>) =>
     variant === "card" || props.outline ? (
       <RowPressable
         key={`${thread.environmentId}:${thread.id}`}
@@ -2717,24 +2781,12 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           grouped && "min-h-[44px] justify-center android:min-h-[48px]",
         )}
         accessibilityHint={
-          selectionMode ? selectionHint : props.preview ? undefined : swipeAccessibilityHint
+          selectionMode ? selectionHint : props.preview ? undefined : gt`Opens the thread`
         }
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : rowAccessibilityActions}
-        onAccessibilityAction={
-          selectionMode
-            ? undefined
-            : (event) => {
-                if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
-                if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-                if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
-              }
-        }
+        {...accessibility}
         {...rowPress(close)}
         style={cardStyle}
       >
@@ -2767,28 +2819,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
         accessibilityHint={
-          selectionMode ? selectionHint : props.preview ? undefined : swipeAccessibilityHint
+          selectionMode ? selectionHint : props.preview ? undefined : gt`Opens the thread`
         }
         accessibilityLabel={rowAccessibilityLabel}
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={selectionMode ? { checked: multiSelected } : { selected }}
-        accessibilityActions={selectionMode ? undefined : slimAccessibilityActions}
-        onAccessibilityAction={
-          selectionMode
-            ? undefined
-            : (event) => {
-                if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
-                if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
-                if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
-                  showThreadHostPressureNote(hostPressure);
-                }
-              }
-        }
+        {...accessibility}
         className={rowBackgroundClassName}
         {...rowPress(close)}
         style={slimStyle}
       >
         <View
+          collapsable={false}
           style={syncDimmed ? SYNC_DIMMED_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-2",
@@ -2929,22 +2971,30 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
 
   if (props.preview || selectionMode || !canUseMenu)
-    return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={swipeContainerStyle}>
+        {rowContent(() => {}, selectionMode ? undefined : rowAccessibility())}
+      </View>
+    );
 
-  const withMenu = (close: () => void) => (
-    <Menu
-      accessibilityLabel={rowAccessibilityLabel}
-      actions={
-        triageOnly
-          ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-          : menuActions
-      }
-      onPressAction={handleMenuAction}
-      shouldOpenOnLongPress
-    >
-      {rowContent(close)}
-    </Menu>
-  );
+  const withMenu = (close: () => void, swipe?: ThreadSwipeAccessibility) => {
+    const accessibility = rowAccessibility(swipe);
+    return (
+      <Menu
+        {...accessibility}
+        accessibilityLabel={rowAccessibilityLabel}
+        actions={
+          triageOnly
+            ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+            : menuActions
+        }
+        onPressAction={handleMenuAction}
+        shouldOpenOnLongPress
+      >
+        {rowContent(close, accessibility)}
+      </Menu>
+    );
+  };
   return (
     <View collapsable={false} onTouchStart={refreshSnoozeMinute}>
       {customSnoozeOpen && (
@@ -3024,6 +3074,7 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
+  readonly projectDisplayName: string | null;
   readonly projectIconFallbacks?: ComponentProps<typeof ProjectFavicon>["fallbackProjects"];
   readonly branch: string | null;
   readonly isWorktree?: boolean;
@@ -3114,9 +3165,9 @@ export function threadRowItemNode(
         />
       ) : null;
     case "projectName":
-      return project ? (
+      return content.projectDisplayName ? (
         <Text className={cn("text-xs", tone.text)} numberOfLines={1}>
-          {project.title}
+          {content.projectDisplayName}
         </Text>
       ) : null;
     case "environment":
@@ -3137,8 +3188,9 @@ export function threadRowItemNode(
           )}
         </View>
       ) : null;
-    case "branch":
-      return content.branch ? (
+    case "branch": {
+      const branchLabel = content.branch || (content.isWorktree ? m(msg("Detached HEAD")) : null);
+      return branchLabel ? (
         <View className="min-w-0 flex-row items-center gap-1">
           {content.isWorktree ? (
             <ThreadWorktreeSymbol size={metrics.machineIconSize} tintColorClassName={tone.icon} />
@@ -3155,11 +3207,12 @@ export function threadRowItemNode(
               ellipsizeMode="middle"
               numberOfLines={1}
             >
-              {content.branch}
+              {branchLabel}
             </Text>
           )}
         </View>
       ) : null;
+    }
     case "issues": {
       if (!content.issues?.[0]) return null;
       const badge = (

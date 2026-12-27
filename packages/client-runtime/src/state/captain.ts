@@ -1,18 +1,17 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  type EnvironmentId,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
-  type ProviderInstanceId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
   type ThreadCaptain,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 import { CAPTAIN_ROLE_ITEM_PREFIX, sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, part, plural, type M } from "gt-i18n";
 
 import { deadlineStore } from "../clock.ts";
@@ -682,14 +681,12 @@ export function captainCountsText(counts: CaptainCounts, resolve: M): string | n
 /** A thread a captain has at work. */
 export interface CaptainWorker extends ScopedThreadRef {
   readonly since: string | null;
-  readonly providerInstanceId: ProviderInstanceId;
 }
 
 export interface CaptainWork {
   /** When the oldest of its threads at work started. */
   readonly since: string | null;
-  /** The agents that run them, each once. */
-  readonly providers: ReadonlyArray<Pick<CaptainWorker, "environmentId" | "providerInstanceId">>;
+  readonly any: boolean;
 }
 
 /** What a captain's row says of its threads at work. One that waits for the user is not. */
@@ -700,10 +697,7 @@ export function captainWork(
   const waiting = threadKeys(needsYou);
   const working = workers.filter((worker) => !waiting.has(threadKey(worker)));
   const starts = working.flatMap(({ since }) => (since === null ? [] : [since])).sort();
-  const providers = new Map(
-    working.map((worker) => [`${worker.environmentId}:${worker.providerInstanceId}`, worker]),
-  );
-  return { since: starts[0] ?? null, providers: [...providers.values()] };
+  return { since: starts[0] ?? null, any: working.length > 0 };
 }
 
 /**
@@ -716,7 +710,7 @@ export function captainRowStatus(
   work: CaptainWork,
 ): { readonly status: ThreadListStatus; readonly workingSince: string | null } {
   const own = status === "working" || status === "preparing";
-  if (!own && !(work.providers.length > 0 && (status === "waiting" || status === "ready"))) {
+  if (!own && !(work.any && (status === "waiting" || status === "ready"))) {
     return { status, workingSince: null };
   }
   const turnEnd = captain.latestRun?.completedAt;

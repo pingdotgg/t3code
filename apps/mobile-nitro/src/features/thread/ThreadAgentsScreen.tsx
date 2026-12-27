@@ -11,7 +11,7 @@ import {
   pickCaptainRequest,
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveWorkflowGroups,
   isActiveSubagentStatus,
@@ -29,19 +29,18 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2Subagent,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -62,7 +61,6 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
-import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -79,6 +77,7 @@ import {
 import { prColor } from "../home/ThreadListRow.tsx";
 import { threadPrBadge } from "../home/threadPrBadge.ts";
 import { moveThreadToCaptain } from "./threadCaptainActions.ts";
+import { confirmDeleteThread } from "../home/threadListActions.ts";
 import { QueuedPill } from "./QueueSheet.tsx";
 import {
   buildSubagentProviderLookup,
@@ -382,6 +381,7 @@ function AgentRowBody(props: {
   const m = useMessages();
   const { row, tree } = props;
   const { environmentId, reach } = tree;
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -432,7 +432,7 @@ function AgentRowBody(props: {
           detail: captainRequestText(request, m),
         };
 
-  const treeRow = (
+  return (
     <TreeRow
       level={props.level}
       branch={props.branch}
@@ -445,6 +445,7 @@ function AgentRowBody(props: {
             {presentation.statusLabel}
           </MetaText>
           <MetaElapsed
+            environmentId={environmentId}
             timing={{
               status: row.status,
               startedAt: row.startedAt === null ? null : DateTime.formatIso(row.startedAt),
@@ -509,25 +510,34 @@ function AgentRowBody(props: {
             : () => tree.onOpen(target, presentation.title)
       }
       stop={props.stop}
-    />
-  );
-  if (removable === null) return treeRow;
-  return (
-    <ContextMenu
-      items={[
-        {
-          id: "remove",
-          title: m(msg("Remove from captain")),
-          systemImage: "square.stack.3d.up",
-        },
+      menuActions={[
+        ...(removable === null
+          ? []
+          : [
+              {
+                id: "remove-from-captain",
+                title: m(msg("Remove from captain")),
+                systemImage: "square.stack.3d.up",
+                onPress: () =>
+                  void moveThreadToCaptain(removable.threadRef, {
+                    from: removable.captainThreadId,
+                  }),
+              },
+            ]),
+        ...(childShell === null || row.subtreeActive
+          ? []
+          : [
+              {
+                id: "delete",
+                title: m(msg({ context: "verb, thread action" })`Delete`),
+                systemImage: "trash",
+                destructive: true,
+                onPress: () =>
+                  void confirmDeleteThread(scopeThreadShell(environmentId, childShell)),
+              },
+            ]),
       ]}
-      onSelect={(id) => {
-        if (id !== "remove") return;
-        void moveThreadToCaptain(removable.threadRef, { from: removable.captainThreadId });
-      }}
-    >
-      {treeRow}
-    </ContextMenu>
+    />
   );
 }
 

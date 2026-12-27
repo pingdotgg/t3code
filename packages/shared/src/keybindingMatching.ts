@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 
 // Matching only: the desktop preview guest bundles this file without the rest of the
 // keybindings module, so it stays free of parsing, defaults, and contracts runtime code.
@@ -107,6 +107,8 @@ export function isMacPlatform(platform: string): boolean {
 export function normalizeEventKey(key: string): string {
   const normalized = key.toLowerCase();
   if (normalized === "esc") return "escape";
+  // macOS types a non-breaking space for Option+Space.
+  if (normalized === "\u00a0") return " ";
   return normalized;
 }
 

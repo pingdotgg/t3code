@@ -13,7 +13,7 @@ import {
   pickCaptainRequest,
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
@@ -25,22 +25,21 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   isOrchestrationV2WorkActive,
-  type EnvironmentId,
-  type OrchestrationProjectShell,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type ProjectId,
-  type ThreadId,
-  AuthOrchestrationOperateScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
@@ -70,6 +69,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads";
+import { useThreadListActions } from "../home/useThreadListActions";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import {
   buildSubagentProviderLookup,
@@ -337,6 +337,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const messages = useMessages();
+  const { confirmDeleteThread } = useThreadListActions();
 
   useMountThreadFamily(target, "sheet");
   const familyReadState = threadFamilyRead(
@@ -467,6 +468,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       if (closeInspectorSheet !== null) closeInspectorSheet(() => {});
       else if (!isInspector) navigation.goBack();
     },
+    onDelete: (child) => confirmDeleteThread(scopeThreadShell(target.environmentId, child)),
   };
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(
@@ -584,6 +586,7 @@ type AgentTreeContext = {
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
+  readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
 function AgentSubtree(props: {
@@ -682,6 +685,7 @@ function AgentRowBody(props: {
   const { row, tree } = props;
   const gt = useGT();
   const messages = useMessages();
+  const { childShell } = row;
   const displaySubagent =
     row.subagent ??
     (row.childShell !== null
@@ -745,7 +749,11 @@ function AgentRowBody(props: {
           >
             {presentation.statusLabel}
           </Text>
-          <AgentElapsed row={row} tickSeconds={tree.tickSeconds} />
+          <AgentElapsed
+            environmentId={tree.environmentId}
+            row={row}
+            tickSeconds={tree.tickSeconds}
+          />
           {presentation.runsOn !== null ? (
             <>
               <MetaSeparator />
@@ -817,33 +825,54 @@ function AgentRowBody(props: {
               : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
       }
       stop={props.stop}
-      menuAction={
-        tree.canMoveThreads &&
+      menuActions={[
+        ...(tree.canMoveThreads &&
         captain !== null &&
-        row.childShell !== null &&
-        canRemoveFromCaptain(row.childShell, captain.id)
-          ? {
-              label: gt`Remove from captain`,
-              image: "square.stack.3d.up",
-              run: () =>
-                void moveThreadToCaptain(
-                  { environmentId: tree.environmentId, id: row.childShell!.id },
-                  { from: captain.id },
-                  messages,
-                ),
-            }
-          : null
-      }
+        childShell !== null &&
+        canRemoveFromCaptain(childShell, captain.id)
+          ? [
+              {
+                id: "remove-from-captain",
+                label: gt`Remove from captain`,
+                image: "square.stack.3d.up",
+                onPress: () =>
+                  void moveThreadToCaptain(
+                    { environmentId: tree.environmentId, id: childShell.id },
+                    { from: captain.id },
+                    messages,
+                  ),
+              },
+            ]
+          : []),
+        ...(childShell === null || row.subtreeActive
+          ? []
+          : [
+              {
+                id: "delete",
+                label: gt({ context: "verb, thread action" })`Delete`,
+                image: "trash",
+                destructive: true,
+                onPress: () => tree.onDelete(childShell),
+              },
+            ]),
+      ]}
     />
   );
 }
 
 function AgentElapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
   if (isOrchestrationV2WorkActive(props.row.status)) {
-    return <LiveAgentElapsed row={props.row} tickSeconds={props.tickSeconds} />;
+    return (
+      <LiveAgentElapsed
+        environmentId={props.environmentId}
+        row={props.row}
+        tickSeconds={props.tickSeconds}
+      />
+    );
   }
   return <SettledAgentElapsed row={props.row} />;
 }
@@ -873,10 +902,11 @@ function SettledAgentElapsed(props: {
 }
 
 function LiveAgentElapsed(props: {
+  readonly environmentId: EnvironmentId;
   readonly row: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">;
   readonly tickSeconds: boolean;
 }) {
-  const elapsed = useSubagentElapsed(props.row, props.tickSeconds);
+  const elapsed = useSubagentElapsed(props.environmentId, props.row, props.tickSeconds);
   return elapsed === null ? null : (
     <>
       <MetaSeparator />
@@ -888,11 +918,13 @@ function LiveAgentElapsed(props: {
 }
 
 export function useSubagentElapsed(
+  environmentId: EnvironmentId,
   timing: Pick<ThreadSubagentOverviewRow, "status" | "startedAt" | "completedAt">,
   tickSeconds: boolean,
 ): string | null {
   const running = isOrchestrationV2WorkActive(timing.status);
   const nowMs = useVisibleElapsedClock(
+    environmentId,
     tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
   );
   const messages = useMessages();

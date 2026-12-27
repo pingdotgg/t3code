@@ -1,17 +1,19 @@
 import {
   EventId,
+  type NodeId,
+  type ProviderThreadId,
+  type ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
-  type NodeId,
-  type ProviderThreadId,
-  type ThreadId,
   isListedThreadLineage,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   CAPTAIN_ROLE_ITEM_PREFIX,
   MESSAGE_USER_TOOL_NAME,
