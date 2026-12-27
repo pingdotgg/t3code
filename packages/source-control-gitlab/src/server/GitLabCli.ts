@@ -172,6 +172,7 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
       VcsProcessMissingExitCodeError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsRepositoryDetectionError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointSizeLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointLinkRemovalError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsCheckpointStorageError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsUnsupportedOperationError: (cause) => new GitLabCliCommandError({ ...context, cause }),
     });
