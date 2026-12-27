@@ -1611,6 +1611,83 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  // regression: #66825
+  it.effect.each([
+    {
+      work: "subagent",
+      launch: [
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+        returnedRunning(),
+        execStart(CHILD),
+      ],
+      stop: interruptSeq(CHILD),
+      after: [execInt(CHILD), ...stoppedWake],
+    },
+    {
+      work: "subagent that already reported",
+      launch: [
+        ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+        returnedRunning(),
+        execStart(CHILD),
+        execOk(CHILD),
+        subagentReport("msg_report", "CHILD_OK"),
+      ],
+      stop: [],
+      after: [execStart(), ...interruptSeq(), execInt()],
+    },
+    {
+      work: "shell",
+      launch: [
+        ...toolOk(
+          "call-shell",
+          "shell",
+          { command: "sleep 600", background: true },
+          [{ type: "text", text: "Launched" }],
+          { shellID: "sh_background" },
+        ),
+        ...shellOut("", 0),
+      ],
+      stop: [
+        ...shellOut("", 0),
+        ...req("shell.remove", { id: "sh_background", "location[directory]": WORK }, null),
+      ],
+      after: [],
+    },
+  ])("stops a background $work launched while Stop is in flight", ({ launch, stop, after }) =>
+    Effect.gen(function* () {
+      const offered: Array<string | null> = [];
+      const gate = makeProviderReplayGate(["settled"]);
+      const { thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          out("session.interrupt", { sessionID: SESSION }),
+          ...launch,
+          reply("session.interrupt", { interrupted: true }),
+          execInt(),
+          ...stop,
+          ...after,
+          ev("session.usage.updated", { sessionID: SESSION }, "settled"),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+        ],
+        { replayGate: gate },
+      ).pipe(offerLayer((request) => Effect.sync(() => void offered.push(request.detail))));
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitStarted();
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      assert.isUndefined(terminal.childTurnsContinue);
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+      assert.isTrue(yield* Effect.promise(() => gate.waitForReached("settled")));
+      gate.release("settled");
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      assert.deepEqual(offered, []);
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([
