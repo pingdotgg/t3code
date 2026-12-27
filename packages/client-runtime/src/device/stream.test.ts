@@ -491,7 +491,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the keys of the simulator's own layout", async () => {
-    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
+    const { client, key, tap, readPackets, expectPackets } = await connectKeyboard(FRENCH_KEYS);
     try {
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
@@ -522,6 +522,11 @@ describe("iOS key protocol", () => {
         ]);
         key("up", "KeyE", "e");
       }
+      // Losing focus drops the accent.
+      tap("BracketLeft", "Dead");
+      client.releaseKeys();
+      tap("KeyE", "e");
+      await expectPackets(["+8", "-8"]);
       tap("BracketLeft", "Dead");
       expect(tap("KeyB", "^b")).toEqual([]);
       expect(tap("KeyE", "\u00ea", ["Composing"])).toEqual([]);
@@ -594,7 +599,10 @@ describe("iOS key protocol", () => {
       openApp(newerApp);
       key("down", "ShiftLeft", "Shift", ["Shift"]);
       await expectTyped(["+e1"]);
-      // iOS does not get this character, so its setting is still the old one.
+      // iOS does not get these characters, so its setting is still the old one.
+      client.typeText("\u4e2d");
+      expect(tap("", "\u4e2d", ["Shift"])).toEqual([]);
+      await vi.advanceTimersByTimeAsync(0);
       setInputAvailable(false);
       expect(tap("KeyA", "A", ["Shift"])).toEqual([]);
       await vi.advanceTimersByTimeAsync(0);

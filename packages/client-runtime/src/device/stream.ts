@@ -469,6 +469,7 @@ export function createDeviceStreamClient(
   let iosAppMayHaveChanged = platform === "ios";
   let unconfirmedIosApp: string | null = null;
   let iosConfirmation: AbortController | null = null;
+  let iosKeySent = false;
   let iosKeyboardRequest: AbortController | null = null;
   // Typing waits here while its layout is looked up. Input that comes after it waits too, so text
   // does not end up in a field the user taps next.
@@ -1300,7 +1301,7 @@ export function createDeviceStreamClient(
   // setting read before an app's first key can be old, and is right after its first character.
   const confirmIosKeyboardLayout = async () => {
     const app = unconfirmedIosApp;
-    if (app === null || !iosAppLayouts.has(app) || !inputOpen()) return;
+    if (app === null || !iosKeySent) return;
     unconfirmedIosApp = null;
     const confirmation = new AbortController();
     iosConfirmation = confirmation;
@@ -1631,6 +1632,7 @@ export function createDeviceStreamClient(
     // The app gets its layout with its first key, not when a key that sends nothing asks for it.
     if (type === "down" && unconfirmedIosApp !== null && iosKeyboardLayout !== undefined)
       iosAppLayouts.set(unconfirmedIosApp, iosKeyboardLayout);
+    if (!isModifierUsage(usage)) iosKeySent = true;
     sendNow(taggedJson(IOS_MSG_KEY, { type, usage }));
   }, inputOpen);
 
@@ -1675,6 +1677,7 @@ export function createDeviceStreamClient(
       return;
     }
     const usage = hidUsageForCode(event.code);
+    iosKeySent = false;
     iosKeyboard.keyDown(event, usage, character, iosKeyboardLayout ?? null);
     // Ctrl+Space picks another keyboard, but this app keeps its own.
     if (event.code === "Space" && event.ctrlKey) forgetUnconfirmedIosApp();
@@ -1813,12 +1816,15 @@ export function createDeviceStreamClient(
       else {
         runInOrder(() => {
           if (!iosKeyboardLayout) return;
+          iosKeySent = false;
           iosKeyboard.typeText(text, iosKeyboardLayout);
           void confirmIosKeyboardLayout();
         }, "typing");
       }
     },
     releaseKeys: () => {
+      // Mac browsers drop a pending accent when they lose focus. Others may still add it later.
+      if (isMacPlatform(navigator.platform)) deadKey = null;
       // Once now for the keys that are down, and once in order for the ones that wait.
       iosKeyboard.releaseAll();
       runInOrder(() => {
