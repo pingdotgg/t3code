@@ -137,7 +137,7 @@ export const T3_FILE_ICON_SPRITE = `
 </svg>`;
 
 // Pierre's built-in symbols use fill="currentColor" and take their color from `token`.
-// String remaps omit `token`, while object remaps preserve it in both FileTree and resolveIcon.
+// `RemappedIcon` does not type `token`, but Pierre's `remapEntryToIcon` spreads object entries at runtime.
 function builtInIcon<const Token extends string>(token: Token) {
   return { name: `file-tree-builtin-${token}`, token } as const;
 }
