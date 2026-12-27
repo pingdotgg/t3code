@@ -100,7 +100,9 @@ import {
 import {
   appNotesText,
   recordAppNotes,
+  storedAppNotes,
   unseenAppNotes,
+  withDeliveredAppNotes,
   type AppNotes,
   type DeliveredAppNotes,
 } from "./appNotes.ts";
@@ -1592,13 +1594,23 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             patch: Partial<OrchestrationV2ProviderThread>,
           ) {
             const updatedAt = yield* DateTime.now;
-            state.providerThread = { ...state.providerThread, ...patch, updatedAt };
+            state.providerThread = withDeliveredAppNotes(
+              state.nativeSessionId,
+              { ...state.providerThread, ...patch, updatedAt },
+              state.deliveredAppNotes,
+            );
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: OPENCODE_PROVIDER,
               providerThread: state.providerThread,
             });
           });
+
+        const forgetAppNotes = Effect.fnUntraced(function* (state: OpenCodeThreadState) {
+          if (state.deliveredAppNotes.size === 0) return;
+          state.deliveredAppNotes.clear();
+          yield* updateProviderThread(state, {});
+        });
 
         const itemOrdinal = (turn: ActiveOpenCodeTurn, nativeItemId: string): number => {
           const existing = turn.itemOrdinals.get(nativeItemId);
@@ -3582,7 +3594,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (hasConnected) {
                 for (const state of threads.values()) {
                   // The gap may have hidden a compaction.
-                  state.deliveredAppNotes.clear();
+                  yield* forgetAppNotes(state);
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3594,7 +3606,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
-              state?.deliveredAppNotes.clear();
+              if (state !== undefined) yield* forgetAppNotes(state);
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -3920,7 +3932,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         ): OpenCodeThreadState => {
           const existing = threads.get(nativeSession.id);
           if (existing !== undefined) {
-            existing.providerThread = providerThread;
+            existing.providerThread = withDeliveredAppNotes(
+              nativeSession.id,
+              providerThread,
+              existing.deliveredAppNotes,
+            );
             if (appThread !== null) existing.appThread = appThread;
             if (nativeSession.permission !== undefined)
               existing.permission = nativeSession.permission;
@@ -3943,7 +3959,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
-            deliveredAppNotes: new Map(),
+            deliveredAppNotes: storedAppNotes(nativeSession.id, providerThread),
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4169,7 +4185,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 return client.session.promptAsync(prompt, { signal });
               }),
             );
-            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
+            if (sent && appNotes.length > 0) {
+              recordAppNotes(state.deliveredAppNotes, appNotes);
+              // Stored with the thread, since an idle session's process closes.
+              yield* updateProviderThread(state, {});
+            }
             return;
           }
           if (bareCommand === undefined) {
@@ -4947,7 +4967,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (threadInput.runtimePolicy !== undefined) {
                 yield* applyPermissionRules(state, threadInput.runtimePolicy);
               }
-              return providerThread;
+              return state.providerThread;
             },
             (effect, threadInput) =>
               effect.pipe(

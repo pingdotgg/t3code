@@ -121,7 +121,9 @@ import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts"
 import {
   appNotesText,
   recordAppNotes,
+  storedAppNotes,
   unseenAppNotes,
+  withDeliveredAppNotes,
   type AppNotes,
   type DeliveredAppNotes,
 } from "../appNotes.ts";
@@ -1172,7 +1174,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       userMcp: [],
       instructions: undefined,
       subagentInstructions: undefined,
-      deliveredAppNotes: new Map(),
+      deliveredAppNotes: storedAppNotes(sessionId, providerThread),
     });
 
     const rootOf = (state: ThreadState): ThreadState => {
@@ -1307,10 +1309,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emit({
         type: "provider_thread.updated",
         driver,
-        providerThread: state.providerThread,
+        providerThread: withDeliveredAppNotes(
+          state.sessionId,
+          state.providerThread,
+          state.deliveredAppNotes,
+        ),
         pendingBackgroundWork,
         ...(state.sessionScopedBackground === true ? { sessionScoped: true } : {}),
       });
+    });
+
+    // Stored with the thread, since an idle one is unloaded and its process may close.
+    const publishAppNotes = Effect.fnUntraced(function* (state: ThreadState) {
+      state.providerThread = { ...state.providerThread, updatedAt: yield* DateTime.now };
+      yield* emitProviderThread(state);
+    });
+
+    const addAppNotes = Effect.fnUntraced(function* (state: ThreadState, notes: AppNotes) {
+      if (notes.length === 0) return;
+      recordAppNotes(state.deliveredAppNotes, notes);
+      yield* publishAppNotes(state);
+    });
+
+    const forgetAppNotes = Effect.fnUntraced(function* (state: ThreadState) {
+      if (state.deliveredAppNotes.size === 0) return;
+      state.deliveredAppNotes.clear();
+      yield* publishAppNotes(state);
     });
 
     // Goal changes share the event stream, so do not create a span per notification.
@@ -2926,7 +2950,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
       if (delivered) {
-        recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
+        yield* addAppNotes(state, steer.appNotes ?? []);
         yield* emit({
           ...steer.event,
           status: "completed",
@@ -4493,7 +4517,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (event.type === "session.compaction.ended") {
-        threads.get(event.data.sessionID)?.deliveredAppNotes.clear();
+        const state = threads.get(event.data.sessionID);
+        if (state !== undefined) yield* forgetAppNotes(state);
       }
       const sessionId = sessionOfEvent(event);
       const cleared = sessionId === undefined ? undefined : clearing.get(sessionId);
@@ -5198,7 +5223,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.mcp = undefined;
         state.directoryInvalidation = Symbol();
         // The gap may have hidden a compaction.
-        state.deliveredAppNotes.clear();
+        yield* forgetAppNotes(state);
         state.goalFresh = false;
         state.goalRefreshing = false;
         state.goalRevision += 1;
@@ -5479,7 +5504,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       providerThread = withReportedModel(providerThread, native.model);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
-        existing.providerThread = providerThread;
+        existing.providerThread = withDeliveredAppNotes(
+          native.id,
+          providerThread,
+          existing.deliveredAppNotes,
+        );
         existing.model = native.model;
         existing.directory = directory;
         existing.directoryInvalidation = undefined;
@@ -5735,13 +5764,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           )
         : yield* read;
       return {
-        providerThread: {
-          ...providerThread,
-          providerSessionId: input.providerSessionId,
-          nativeConversationHeadRef: head === undefined ? null : ref(head, "weak"),
-          status: "idle" as const,
-          updatedAt: yield* DateTime.now,
-        },
+        providerThread: withDeliveredAppNotes(
+          sessionId,
+          {
+            ...providerThread,
+            providerSessionId: input.providerSessionId,
+            nativeConversationHeadRef: head === undefined ? null : ref(head, "weak"),
+            status: "idle" as const,
+            updatedAt: yield* DateTime.now,
+          },
+          threads.get(sessionId)?.deliveredAppNotes ?? new Map(),
+        ),
         messages: [],
         runtimeRequests: [],
       };
@@ -6575,7 +6608,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ? {}
               : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
           });
-          recordAppNotes(state.deliveredAppNotes, appNotes);
+          yield* addAppNotes(state, appNotes);
         }),
       );
     });

@@ -2952,6 +2952,41 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
+  // regression: #67355
+  it.effect("repeats an MCP app note in a reopened session only after a compaction", () =>
+    Effect.gen(function* () {
+      const appContext = [{ key: "mcp_app_item-1", text: "The user picked BLUE" }];
+      const prompts: Array<unknown> = [];
+      const session = {
+        promptAsync: async (input: unknown) => (prompts.push(input), ok(true)),
+      };
+      const first = yield* openHarness({ suffix: "note-first", session });
+      yield* first.thread.startTurn("one", { appContext });
+      const { providerThread: noted } = yield* first.harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.nativeMetadata?.deliveredInstructions !== undefined,
+      );
+      yield* first.push(ev.compacted());
+      yield* first.harness.awaitEventOf(
+        "turn_item.updated",
+        (event) => event.turnItem.type === "compaction",
+      );
+      const compacted = first.thread.currentProviderThread();
+      for (const [suffix, existingProviderThread] of [
+        ["note-kept", noted],
+        ["note-compacted", compacted],
+      ] as const) {
+        const next = yield* openHarness({ suffix, session, skipEnsure: true });
+        const thread = yield* next.harness.ensureThread({ existingProviderThread });
+        yield* thread.startTurn("again", { appContext });
+      }
+      assert.deepEqual(
+        prompts.map((prompt) => JSON.stringify(prompt).includes("picked BLUE")),
+        [true, false, true],
+      );
+    }),
+  );
+
   it.effect("keeps a newly admitted prompt alive across stale idle and delayed busy evidence", () =>
     Effect.gen(function* () {
       const [p, pStart, sp, spStart, stopStart, stCalled, steerStCalled, abortCalled] = Array.from(
