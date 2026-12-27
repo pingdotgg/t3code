@@ -204,17 +204,6 @@ query T3Issue($id: String!, $comments: Int!) {
   }
 }
 
-query T3IssueSummary($id: String!, $comments: Int!) {
-  issue(id: $id) {
-    ...LinearIssue
-    comments(first: $comments) {
-      nodes {
-        id
-      }
-    }
-  }
-}
-
 query T3IssueAttachments($id: String!, $after: String!) {
   issue(id: $id) {
     attachments(first: 50, after: $after) {

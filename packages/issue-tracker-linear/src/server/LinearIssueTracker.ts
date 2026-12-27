@@ -332,15 +332,22 @@ const notFound = (operation: string) =>
 const failed = (operation: string, detail: string) =>
   new IssueTrackerError({ tracker: LinearApi.KIND, operation, reason: "failed", detail });
 
+/** Where an issue's history and attachments carry on, as one opaque `activityCursor`. */
+const ActivityCursor = Schema.fromJsonString(
+  Schema.Struct({
+    history: Schema.NullOr(Schema.String),
+    attachments: Schema.NullOr(Schema.String),
+  }),
+);
+const encodeActivityCursor = Schema.encodeSync(ActivityCursor);
+const decodeActivityCursor = Schema.decodeUnknownEffect(ActivityCursor);
+
 /**
- * Every node of a connection whose first page is already read. Stops at a page with nothing new,
- * since a Linear cursor can repeat nodes. Untraced: `getIssue`'s span covers it.
+ * Every node of a connection past a cursor. Stops at a page with nothing new, since a Linear
+ * cursor can repeat nodes. Untraced: `getIssueActivity`'s span covers it.
  */
-const readAll = Effect.fnUntraced(function* <A extends { readonly id: string }>(
-  first: {
-    readonly nodes: ReadonlyArray<A>;
-    readonly pageInfo: LinearApi.LinearPageInfo;
-  },
+const readRest = Effect.fnUntraced(function* <A extends { readonly id: string }>(
+  cursor: string | null,
   next: (
     after: string,
   ) => Effect.Effect<
@@ -348,8 +355,8 @@ const readAll = Effect.fnUntraced(function* <A extends { readonly id: string }>(
     IssueTrackerError
   >,
 ) {
-  const nodes = new Map(first.nodes.map((node) => [node.id, node]));
-  let after = LinearApi.nextCursor(first.pageInfo);
+  const nodes = new Map<string, A>();
+  let after = cursor;
   while (after) {
     const known = nodes.size;
     const page = yield* next(after);
@@ -511,57 +518,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           );
       }),
 
-      // One read per key, not a filtered listing: a listing misses archived and moved issues.
-      getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
-        const [reads, failures] = yield* Effect.partition(
-          input.keys,
-          Effect.fnUntraced(function* (key) {
-            const identifier = yield* requireIdentifier("getIssueSummaries", key);
-            const read = yield* linear.getIssueSummary(identifier, COMMENTS_PAGE);
-            // A moved issue answers with its new identifier; the caller knows it by `key`.
-            return read === null ? [] : [{ ...toSummary(read.issue, read.commentCount), key }];
-          }),
-          { concurrency: "unbounded" },
-        );
-        // One failed read leaves its own issue unknown, not the others.
-        const [failure] = failures;
-        if (failure !== undefined && reads.length === 0) return yield* failure;
-        return reads.flat();
-      }),
-
-      getIssueLink: Effect.fn("LinearIssueTracker.getIssueLink")(function* (input) {
-        const identifier = yield* requireIdentifier("getIssueLink", input.key);
-        const read = yield* linear.getIssueSummary(identifier, 1);
-        if (read === null) return yield* notFound("getIssueLink");
-        const { title, url, displayKey } = toSummary(read.issue);
-        return { title, url, displayKey };
-      }),
-
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {
         const identifier = yield* requireIdentifier("getIssue", input.key);
         // One read of the viewer: the id matches reactions, the handle is what the client sees.
         // A missing issue interrupts it rather than waiting for it.
-        const [[issue, attachments, history], me] = yield* Effect.all(
+        const [issue, me] = yield* Effect.all(
           [
             linear.getIssue(identifier, COMMENTS_PAGE).pipe(
               Effect.filterOrElse(
                 (issue) => issue !== null,
                 () => notFound("getIssue"),
-              ),
-              Effect.flatMap((issue) =>
-                Effect.all(
-                  [
-                    Effect.succeed(issue),
-                    readAll(issue.attachments, (after) =>
-                      linear.getAttachments({ identifier, after }),
-                    ),
-                    // A brief read may leave out events, so a later page must not slow or fail it.
-                    input.brief === true
-                      ? Effect.succeed(issue.history.nodes)
-                      : readAll(issue.history, (after) => linear.getHistory({ identifier, after })),
-                  ],
-                  { concurrency: 2 },
-                ),
               ),
             ),
             linear.viewer().pipe(
@@ -572,6 +538,8 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           { concurrency: 2 },
         );
         const viewer = me?.id ?? null;
+        const history = LinearApi.nextCursor(issue.history.pageInfo);
+        const attachments = LinearApi.nextCursor(issue.attachments.pageInfo);
         return {
           ...toSummary(issue, issue.comments.nodes.length),
           body: issue.description ?? "",
@@ -583,6 +551,29 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           commentsCursor: issue.comments.pageInfo.hasNextPage
             ? issue.comments.pageInfo.endCursor
             : null,
+          events: toEvents(issue.history.nodes),
+          linkedPullRequests: toLinkedPullRequests(issue.attachments.nodes),
+          ...(history || attachments
+            ? { activityCursor: encodeActivityCursor({ history, attachments }) }
+            : {}),
+        };
+      }),
+
+      getIssueActivity: Effect.fn("LinearIssueTracker.getIssueActivity")(function* (input) {
+        const identifier = yield* requireIdentifier("getIssueActivity", input.key);
+        const cursor = yield* decodeActivityCursor(input.cursor).pipe(
+          Effect.mapError(() => failed("getIssueActivity", "This is not an activity cursor.")),
+        );
+        const [history, attachments] = yield* Effect.all(
+          [
+            readRest(input.brief === true ? null : cursor.history, (after) =>
+              linear.getHistory({ identifier, after }),
+            ),
+            readRest(cursor.attachments, (after) => linear.getAttachments({ identifier, after })),
+          ],
+          { concurrency: 2 },
+        );
+        return {
           events: toEvents(history),
           linkedPullRequests: toLinkedPullRequests(attachments),
         };

@@ -2,6 +2,7 @@ import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
   threadIssueKeysEqual,
+  mergeIssueActivity,
   type IssueDetail,
   type IssueRef,
 } from "@t3tools/contracts/issue";
@@ -14,7 +15,6 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import { endedNote } from "../../../sourceControl/mergedListPage.ts";
-import type { TrackerIssueLink } from "@t3tools/source-control-core/server/IssueTracker";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -34,8 +34,7 @@ interface ResolvedTarget extends IssueRef {
   readonly host: string;
   readonly url: string | null;
   readonly writable: boolean;
-  /** Present when resolving the URL already read them; `issue` only when asked for. */
-  readonly link?: TrackerIssueLink;
+  /** Present when resolving the URL already read the issue. */
   readonly issue?: IssueDetail;
 }
 
@@ -113,12 +112,11 @@ const make = Effect.gen(function* () {
    */
   const resolveTarget = Effect.fn("IssuesToolkit.resolveTarget")(function* (
     input: IssueTargetInput,
-    options?: { readonly detail?: boolean },
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
       const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred, options);
+      const resolved = yield* issues.resolveUrl(input.url, preferred);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
@@ -159,6 +157,18 @@ const make = Effect.gen(function* () {
     target.issue === undefined
       ? issues.detail({ ...refOf(target), brief: true })
       : Effect.succeed(target.issue);
+
+  /** The links past the detail's first page; the ones already read stand when those cannot be. */
+  const allLinkedPullRequests = (target: ResolvedTarget, detail: IssueDetail) =>
+    detail.activityCursor === undefined
+      ? Effect.succeed(detail.linkedPullRequests)
+      : issues.activity({ ...refOf(target), cursor: detail.activityCursor, brief: true }).pipe(
+          Effect.map((rest) => mergeIssueActivity(detail, rest).linkedPullRequests),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not read an issue's remaining linked pull requests", cause),
+          ),
+          Effect.orElseSucceed(() => detail.linkedPullRequests),
+        );
 
   /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
   const linkFailure = <E>(cause: Cause.Cause<E>) =>
@@ -226,8 +236,9 @@ const make = Effect.gen(function* () {
     ),
     read_issue: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const target = yield* resolveTarget(input, { detail: true });
+        const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
+        const linkedPullRequests = yield* allLinkedPullRequests(target, detail);
         return {
           ...identityOf(target),
           url: target.url ?? detail.url,
@@ -252,7 +263,7 @@ const make = Effect.gen(function* () {
             ...(comment.internal === true ? { internal: true } : {}),
           })),
           commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
-          linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
+          linkedPullRequests: linkedPullRequests.map((pullRequest) => ({
             url: pullRequest.url,
             title: pullRequest.title,
             state: pullRequest.state,
@@ -315,7 +326,7 @@ const make = Effect.gen(function* () {
           return { ...identityOf(target), url: target.url ?? linked.url, alreadyLinked: true };
         }
         // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.link ?? (yield* issues.linkMetadata(refOf(target)));
+        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({

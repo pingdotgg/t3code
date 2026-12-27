@@ -1,8 +1,10 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueTrackerKind,
+  type IssueActivity,
   type IssueComment,
   type IssueCommentsPage,
+  type IssueEvent,
   type IssueListEntry,
   type IssueListResult,
 } from "@t3tools/contracts/issue";
@@ -80,7 +82,7 @@ describe("createIssueCommentPager", () => {
     const detail = Atom.make(
       AsyncResult.success({ comments: [comment("newest")], commentsCursor: "first-page" }),
     );
-    const pager = createIssueCommentPager(detail);
+    const pager = createIssueCommentPager(detail, () => Atom.make(AsyncResult.initial()));
     const registry = AtomRegistry.make();
     const unmount = registry.mount(pager.view);
     const ids = () => registry.get(pager.view).comments.map(({ id }) => id);
@@ -118,6 +120,50 @@ describe("createIssueCommentPager", () => {
       await pager.loadOlder(registry, read);
       expect(cursors).toEqual(["first-page", "first-page"]);
       expect(ids()).toEqual(["older", "newest"]);
+    } finally {
+      unmount();
+      registry.dispose();
+    }
+  });
+});
+
+describe("an issue whose activity runs past its first page", () => {
+  const event = (id: string): IssueEvent => ({
+    id,
+    kind: "renamed",
+    actor: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    detail: id,
+  });
+  const detailOf = (newest: string, activityCursor: string) =>
+    AsyncResult.success({
+      comments: [],
+      commentsCursor: null,
+      events: [event(newest)],
+      linkedPullRequests: [],
+      activityCursor,
+    });
+
+  it("shows the first page at once and keeps older events while a moved cursor is read", () => {
+    const detail = Atom.make(detailOf("b", "one"));
+    const reads = Atom.family((_cursor: string) =>
+      Atom.make<AsyncResult.AsyncResult<IssueActivity, string>>(AsyncResult.initial(true)),
+    );
+    const pager = createIssueCommentPager(detail, reads);
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(pager.view);
+    const ids = () => registry.get(pager.view).detail?.events.map(({ id }) => id);
+    try {
+      expect(ids()).toEqual(["b"]);
+      const rest = { events: [event("b"), event("a")], linkedPullRequests: [] };
+      registry.set(reads("one"), AsyncResult.success(rest));
+      expect(ids()).toEqual(["b", "a"]);
+
+      registry.set(detail, detailOf("c", "two"));
+      expect(ids()).toEqual(["c", "b", "a"]);
+      registry.set(reads("two"), AsyncResult.failure(Cause.fail("rate-limited")));
+      expect(ids()).toEqual(["c", "b", "a"]);
+      expect(registry.get(pager.view).activityFailed).toBe(true);
     } finally {
       unmount();
       registry.dispose();

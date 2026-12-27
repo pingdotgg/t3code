@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { IssueTrackerKind, mergeIssueActivity } from "@t3tools/contracts/issue";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
@@ -450,18 +450,26 @@ describe("LinearIssueTracker", () => {
             };
           },
         });
-        const detail = yield* (yield* tracker).getIssue({ ...target, key: "ENG-7" });
-        expect(detail.events.map((event) => event.detail)).toEqual(
+        const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const detail = yield* api.getIssue(ref);
+        // Badges and previews wait for this read, so it must not follow the cursors.
+        expect(new Set(requests.map((request) => request.operation))).toEqual(
+          new Set(["T3Issue", "T3Viewer"]),
+        );
+        const rest = yield* api.getIssueActivity!({ ...ref, cursor: detail.activityCursor! });
+        const whole = mergeIssueActivity(detail, rest);
+        expect(whole.events.map((event) => event.detail)).toEqual(
           range(0, 205).map((index) => `Title ${index}`),
         );
-        expect(detail.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 103));
+        expect(whole.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 103));
         const operations = requests.map((request) => request.operation);
         expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(2);
         expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(2);
       }),
     );
 
-    it.effect("needs a later history page only for a whole read", () =>
+    it.effect("reads no history for a brief activity read", () =>
       Effect.gen(function* () {
         const { tracker, requests } = fakeLinear({
           T3Viewer: viewer,
@@ -478,17 +486,6 @@ describe("LinearIssueTracker", () => {
               },
             },
           }),
-          T3IssueSummary: ({ id }) =>
-            id === "ENG-429"
-              ? new Response(null, { status: 429 })
-              : id === "ENG-404"
-                ? Response.json({ errors: [{ message: "Entity not found: Issue" }] })
-                : {
-                    issue: {
-                      ...issue("OPS-3"),
-                      comments: { nodes: [{ id: "cmt_1" }, { id: "cmt_2" }] },
-                    },
-                  },
           T3IssueAttachments: ({ after }) => {
             expect(after).toBe("a_50");
             return { issue: { attachments: { nodes: pulls(51, 53), pageInfo: LAST_PAGE } } };
@@ -500,24 +497,13 @@ describe("LinearIssueTracker", () => {
         });
         const api = yield* tracker;
         const ref = { ...target, key: "ENG-7" };
-        const [link, summaries] = yield* Effect.all([
-          api.getIssueLink!(ref),
-          api.getIssueSummaries!({ ...target, keys: ["ENG-7", "ENG-404", "ENG-429"] }),
-        ]);
-        expect(link).toMatchObject({ displayKey: "OPS-3" });
-        // Known by the key it was asked for, though the issue has moved to another team.
-        expect(summaries).toMatchObject([{ key: "ENG-7", displayKey: "OPS-3", commentCount: 2 }]);
-        expect(new Set(requests.map((request) => request.operation))).toEqual(
-          new Set(["T3IssueSummary"]),
-        );
-
-        const brief = yield* api.getIssue({ ...target, key: "ENG-7", brief: true });
-        expect(brief.linkedPullRequests.map((pull) => pull.number)).toEqual(range(1, 53));
+        const cursor = (yield* api.getIssue(ref)).activityCursor!;
+        const brief = yield* api.getIssueActivity!({ ...ref, cursor, brief: true });
+        expect(brief.linkedPullRequests.map((pull) => pull.number)).toEqual([51, 52]);
         expect(requests.map((request) => request.operation)).not.toContain("T3IssueHistory");
 
-        const error = yield* Effect.flip(api.getIssue({ ...target, key: "ENG-7" }));
+        const error = yield* Effect.flip(api.getIssueActivity!({ ...ref, cursor }));
         expect(error.reason).toBe("rate-limited");
-        expect(requests.map((request) => request.operation)).toContain("T3IssueHistory");
       }),
     );
 
@@ -532,12 +518,15 @@ describe("LinearIssueTracker", () => {
           T3IssueHistory: () => ({ issue: { history } }),
           T3IssueAttachments: () => ({ issue: { attachments } }),
         });
-        const detail = yield* (yield* tracker).getIssue({ ...target, key: "ENG-7" });
-        expect(detail.events).toHaveLength(2);
-        expect(detail.linkedPullRequests).toHaveLength(2);
+        const api = yield* tracker;
+        const ref = { ...target, key: "ENG-7" };
+        const cursor = (yield* api.getIssue(ref)).activityCursor!;
+        const rest = yield* api.getIssueActivity!({ ...ref, cursor });
+        expect(rest.events).toHaveLength(2);
+        expect(rest.linkedPullRequests).toHaveLength(2);
         const operations = requests.map((request) => request.operation);
-        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(1);
-        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(1);
+        expect(operations.filter((name) => name === "T3IssueHistory")).toHaveLength(2);
+        expect(operations.filter((name) => name === "T3IssueAttachments")).toHaveLength(2);
       }),
     );
   });

@@ -1,8 +1,9 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ExecutionEnvironmentCapabilities } from "@t3tools/contracts/environment";
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
   IssueListResult,
+  mergeIssueActivity,
+  type IssueActivity,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -190,11 +191,43 @@ function prependIssueComments(
   return [...older.filter((comment) => !seen.has(comment.id)), ...current];
 }
 
-export function createIssueCommentPager<E>(
-  detailAtom: Atom.Atom<
-    AsyncResult.AsyncResult<Pick<IssueDetail, "comments" | "commentsCursor">, E>
-  >,
+type PagedIssue = Pick<IssueDetail, "comments" | "commentsCursor" | "activityCursor"> &
+  Partial<IssueActivity>;
+
+const NO_ACTIVITY: IssueActivity = { events: [], linkedPullRequests: [] };
+
+/**
+ * An open issue's conversation. The detail shows at once; what lies past its `activityCursor` is
+ * read behind it, only while the view is mounted, and laid into `detail`.
+ */
+export function createIssueCommentPager<D extends PagedIssue, E>(
+  detailAtom: Atom.Atom<AsyncResult.AsyncResult<D, E>>,
+  readActivity: (cursor: string) => Atom.Atom<AsyncResult.AsyncResult<IssueActivity, unknown>>,
 ) {
+  const activityOf = (registryGet: <A>(atom: Atom.Atom<A>) => A) => {
+    const cursor = AsyncResult.getOrElse(registryGet(detailAtom), () => null)?.activityCursor;
+    return cursor === undefined ? null : readActivity(cursor);
+  };
+  const activity = Atom.make(
+    (get): { readonly rest: IssueActivity | null; readonly failed: boolean } => {
+      const atom = activityOf(get);
+      if (atom === null) return { rest: null, failed: false };
+      const result = get(atom);
+      // A new event moves the cursor; the older ones stay while they are read again.
+      const held = Option.getOrNull(get.self<{ readonly rest: IssueActivity | null }>())?.rest;
+      return {
+        rest: AsyncResult.getOrElse(result, () => held ?? null),
+        failed: result._tag === "Failure" && !result.waiting,
+      };
+    },
+  );
+  const whole = Atom.make((get): D | null => {
+    const detail = AsyncResult.getOrElse(get(detailAtom), () => null);
+    const { rest } = get(activity);
+    return detail === null || rest === null
+      ? detail
+      : { ...detail, ...mergeIssueActivity({ ...NO_ACTIVITY, ...detail }, rest) };
+  });
   const state = Atom.make<{
     readonly older: (IssueCommentsPage & { readonly seed: string }) | null;
     readonly loadingOlder: boolean;
@@ -220,6 +253,8 @@ export function createIssueCommentPager<E>(
   const view = Atom.make((get) => {
     const { comments, older, nextCursor, loadingOlder, unavailable } = get(page);
     return {
+      detail: get(whole),
+      activityFailed: get(activity).failed,
       comments: prependIssueComments(comments, older?.comments ?? []),
       nextCursor,
       loadingOlder,
@@ -235,10 +270,15 @@ export function createIssueCommentPager<E>(
       if (current.refreshing) return;
       registry.set(state, { ...current, refreshing: true });
       let succeeded = false;
+      const rest = activityOf((atom) => registry.get(atom));
       try {
         await read();
         const result = registry.get(detailAtom);
         succeeded = result._tag === "Success" && !result.waiting;
+        // A moved cursor is a new read already; the same one still holds the old answer.
+        if (rest !== null && rest === activityOf((atom) => registry.get(atom))) {
+          registry.refresh(rest);
+        }
       } finally {
         const latest = registry.get(state);
         // A successful read invalidates older pages even when the query reuses unchanged detail.
@@ -280,20 +320,7 @@ export function createIssueCommentPager<E>(
 
 const SIDEBAR_PENDING_DETAILS = 4;
 
-type LinkedIssueMode = "summary" | "gitlab-summary" | "detail";
-
-/** Trackers whose linked issues are read through `issues.summaries`; the rest read the detail. */
-const SUMMARY_TRACKERS: Record<LinkedIssueMode, ReadonlyArray<string>> = {
-  summary: ["gitlab", "linear"],
-  "gitlab-summary": ["gitlab"],
-  detail: [],
-};
-
-/** How a server's linked issues are read. Older servers summarize fewer trackers, or none. */
-export function linkedIssueMode(capabilities: ExecutionEnvironmentCapabilities): LinkedIssueMode {
-  if (capabilities.gitLabIssueSummaries !== true) return "detail";
-  return capabilities.linearIssueSummaries === true ? "summary" : "gitlab-summary";
-}
+type LinkedIssueMode = "summary" | "detail";
 
 type IssueListRefreshMode = "manual" | "background";
 
@@ -350,15 +377,15 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      const trackers = Exit.isSuccess(config)
-        ? SUMMARY_TRACKERS[linkedIssueMode(config.value.environment.capabilities)]
-        : [];
-      const readable = entries.filter((entry) => {
-        if (trackers.includes(entry.request.ref.tracker)) return true;
-        entry.completeUnsafe(Exit.map(config, () => null));
-        return false;
-      });
-      const groups = Arr.groupBy(readable, ({ request: { ref } }) =>
+      if (
+        Exit.isFailure(config) ||
+        config.value.environment.capabilities.gitLabIssueSummaries !== true
+      ) {
+        const unavailable = Exit.map(config, () => null);
+        for (const entry of entries) entry.completeUnsafe(unavailable);
+        return;
+      }
+      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
       yield* Effect.forEach(
@@ -397,7 +424,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (!SUMMARY_TRACKERS.summary.includes(target.input.tracker)) return;
+        if (target.input.tracker !== "gitlab") return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -432,7 +459,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
   });
   const queryForLink = (input: IssueRef, mode: LinkedIssueMode) =>
-    SUMMARY_TRACKERS[mode].includes(input.tracker) ? summary : detail;
+    mode === "summary" && input.tracker === "gitlab" ? summary : detail;
 
   const sidebarStates = Atom.family((key: string) => {
     const [environmentId, refs, mode] = JSON.parse(key) as [
@@ -482,7 +509,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (SUMMARY_TRACKERS.summary.includes(input.tracker)) registry.refresh(summary(target));
+      if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
@@ -567,6 +594,12 @@ export function createIssueEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.projectId, input.scope, input.key, input.cursor]),
       },
+    }),
+    /** What lies past a detail's `activityCursor`, for an open issue only. */
+    activity: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:issues:activity",
+      tag: WS_METHODS.issuesActivity,
+      staleTimeMs: 30_000,
     }),
     /** Read when the composer opens: what a scope offers a new issue changes with a commit. */
     templates: createEnvironmentRpcQueryAtomFamily(runtime, {

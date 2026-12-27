@@ -8,6 +8,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   type IssueDetail,
   type IssueTrackerProjectBinding,
@@ -543,6 +544,42 @@ describe("issue toolkit handlers", () => {
           });
         }
         expect(yield* Ref.get(harness.links)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("reads links past the first page, and keeps the first when the rest fail", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const link = (number: number) => ({
+          repository: "acme/web",
+          number,
+          title: `Pull ${number}`,
+          url: `https://github.com/acme/web/pull/${number}`,
+          state: "open" as const,
+          isDraft: false,
+          closesIssue: false,
+        });
+        const paged = { ...detail, linkedPullRequests: [link(1)], activityCursor: "more" };
+        const read = (activity: IssueService.IssueService["Service"]["activity"]) =>
+          makeHarness({
+            issueOverrides: {
+              ...defaultIssueOverrides,
+              detail: () => Effect.succeed(paged),
+              activity,
+            },
+          }).pipe(
+            Effect.flatMap((harness) => harness.call("read_issue", { key: "7" })),
+            Effect.map((issue) => issue.linkedPullRequests.map((pull) => pull.title)),
+          );
+        expect(
+          yield* read(() => Effect.succeed({ events: [], linkedPullRequests: [link(2)] })),
+        ).toEqual(["Pull 1", "Pull 2"]);
+        expect(
+          yield* read(() =>
+            Effect.fail(new IssueOperationError({ operation: "activity", detail: "Rate limited" })),
+          ),
+        ).toEqual(["Pull 1"]);
       }),
     ),
   );

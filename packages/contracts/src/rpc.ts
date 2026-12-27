@@ -223,6 +223,8 @@ import {
   IssueCandidates,
   IssueCandidatesInput,
   IssueCommentInput,
+  IssueActivity,
+  IssueActivityInput,
   IssueCommentsPage,
   IssueCommentsPageInput,
   IssueCreateInput,
@@ -785,6 +787,7 @@ export const WS_METHODS = {
   issuesDetail: "issues.detail",
   issuesSummaries: "issues.summaries",
   issuesComments: "issues.comments",
+  issuesActivity: "issues.activity",
   issuesTemplates: "issues.templates",
   issuesCandidates: "issues.candidates",
   issuesCreate: "issues.create",
@@ -1673,6 +1676,12 @@ const WsIssuesLinkedThreadsRpc = Rpc.make(WS_METHODS.issuesLinkedThreads, {
 const WsIssuesCommentsRpc = Rpc.make(WS_METHODS.issuesComments, {
   payload: IssueCommentsPageInput,
   success: IssueCommentsPage,
+  error: IssueRpcError,
+});
+
+const WsIssuesActivityRpc = Rpc.make(WS_METHODS.issuesActivity, {
+  payload: IssueActivityInput,
+  success: IssueActivity,
   error: IssueRpcError,
 });
 
@@ -2816,6 +2825,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
+  WsIssuesActivityRpc,
   WsIssuesTemplatesRpc,
   WsIssuesCandidatesRpc,
   WsIssuesLinkedThreadsRpc,

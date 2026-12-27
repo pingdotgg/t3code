@@ -17,6 +17,8 @@ import {
   IssueUnavailableError,
   issueTrackerBindingScopes,
   type IssueTrackerAccountId,
+  type IssueActivity,
+  type IssueActivityInput,
   type IssueCandidates,
   type IssueCandidatesInput,
   type IssueCommentInput,
@@ -112,12 +114,6 @@ const traced =
 export function trackerDetail(error: IssueTrackerError): string {
   return error.detail.trim() || "The issue tracker request failed.";
 }
-
-const toLink = ({ title, url, displayKey }: TrackerIssueLink): TrackerIssueLink => ({
-  title,
-  url,
-  displayKey,
-});
 
 /** One project's resolved tracker: which driver, where it is served from, and its container. */
 interface ProjectTrackerBinding {
@@ -240,6 +236,10 @@ export class IssueService extends Context.Service<
     readonly comments: (
       input: IssueCommentsPageInput,
     ) => Effect.Effect<IssueCommentsPage, IssueError>;
+    /** Everything past a detail's `activityCursor`. A `brief` read may leave out events. */
+    readonly activity: (
+      input: IssueActivityInput & { readonly brief?: boolean },
+    ) => Effect.Effect<IssueActivity, IssueError>;
     readonly templates: (input: IssueScopeRef) => Effect.Effect<IssueTemplateList, IssueError>;
     readonly candidates: (
       input: IssueCandidatesInput,
@@ -259,18 +259,17 @@ export class IssueService extends Context.Service<
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
-     * A standalone link must match the workspace its connected account reads it from. That read comes
-     * back as `link`, and with `detail` also as a brief `issue`, so callers need not repeat it.
+     * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
+     * and must match the workspace in the issue's canonical URL from the connected tracker; that
+     * read comes back as `issue`, so callers need not read it again.
      */
     readonly resolveUrl: (
       url: string,
       preferredProjectId?: ProjectId,
-      options?: { readonly detail?: boolean },
     ) => Effect.Effect<
       IssueRef & {
         readonly host: string;
         readonly writable: boolean;
-        readonly link?: TrackerIssueLink;
         readonly issue?: IssueDetail;
       },
       IssueError
@@ -764,7 +763,10 @@ const make = Effect.gen(function* () {
           host: project.host,
           scope: project.scope,
           key: input.key,
-        }).pipe(Effect.map(toLink), Effect.mapError(toIssueError("detail")));
+        }).pipe(
+          Effect.map(({ title, url, displayKey }) => ({ title, url, displayKey })),
+          Effect.mapError(toIssueError("detail")),
+        );
       }),
     );
 
@@ -780,6 +782,24 @@ const make = Effect.gen(function* () {
             cursor: input.cursor,
           })
           .pipe(Effect.mapError(toIssueError("comments"))),
+      ),
+    );
+
+  const activity: IssueService["Service"]["activity"] = (input) =>
+    requireProject(input).pipe(
+      Effect.flatMap((project) =>
+        project.api.getIssueActivity === undefined
+          ? Effect.fail(unsupported("activity", "reading more activity"))
+          : project.api
+              .getIssueActivity({
+                cwd: project.project.workspaceRoot,
+                host: project.host,
+                scope: project.scope,
+                key: input.key,
+                cursor: input.cursor,
+                brief: input.brief === true,
+              })
+              .pipe(Effect.mapError(toIssueError("activity"))),
       ),
     );
 
@@ -994,7 +1014,7 @@ const make = Effect.gen(function* () {
   };
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
-    function* (url, preferredProjectId, options) {
+    function* (url, preferredProjectId) {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
@@ -1055,28 +1075,6 @@ const make = Effect.gen(function* () {
         }
         return found.resolved;
       }
-      const readLinked = (served: SupportedProject & { readonly writable: boolean }) => {
-        const target = {
-          cwd: served.project.workspaceRoot,
-          host: served.host,
-          scope: link.scope,
-          key: link.key,
-        };
-        const read: Effect.Effect<
-          { readonly link: TrackerIssueLink; readonly issue?: IssueDetail },
-          IssueTrackerError
-        > =
-          options?.detail === true
-            ? served.api
-                .getIssue({ ...target, brief: true })
-                .pipe(
-                  Effect.map((issue) => ({ link: toLink(issue), issue: toDetail(served, issue) })),
-                )
-            : (served.api.getIssueLink ?? served.api.getIssue)(target).pipe(
-                Effect.map((issue) => ({ link: toLink(issue) })),
-              );
-        return read.pipe(Effect.mapError(toIssueError("resolveUrl")));
-      };
       // Team keys repeat across workspaces, and each account reaches one: try the accounts in
       // preference order, and keep the one whose canonical issue URL names the link's workspace.
       // The exact team before a fallback, as `serve` and the client resolver pick it.
@@ -1097,8 +1095,15 @@ const make = Effect.gen(function* () {
           { projectId: preferredProjectId, tracker, scope: link.scope },
           standalone.api,
         );
-        const read = yield* readLinked(served);
-        const canonicalUrl = parseUrl(read.link.url);
+        const issue = yield* served.api
+          .getIssue({
+            cwd: served.project.workspaceRoot,
+            host: served.host,
+            scope: link.scope,
+            key: link.key,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")));
+        const canonicalUrl = parseUrl(issue.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical === null || canonical.workspace !== standalone.link.workspace) {
           return yield* new IssueOperationError({
@@ -1114,23 +1119,30 @@ const make = Effect.gen(function* () {
           scope: served.scope,
           key: link.key,
           writable: served.writable,
-          ...read,
+          issue: toDetail(served, issue),
         };
       }
       let failure: IssueError | null = null;
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
         if (found === null) continue;
-        const read = yield* readLinked(found.served).pipe(Effect.result);
+        const read = yield* found.lender.api
+          .getIssue({
+            cwd: found.lender.project.workspaceRoot,
+            host: found.lender.host,
+            scope: link.scope,
+            key: link.key,
+          })
+          .pipe(Effect.mapError(toIssueError("resolveUrl")), Effect.result);
         if (read._tag === "Failure") {
           // Another workspace's account not having the key is a miss, not why the link failed.
           if (failure === null || isNotFound(failure)) failure = read.failure;
           continue;
         }
-        const canonicalUrl = parseUrl(read.success.link.url);
+        const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
-          return { ...found.resolved, ...read.success };
+          return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }
       return yield* (
@@ -1150,6 +1162,7 @@ const make = Effect.gen(function* () {
     detail: traced("detail", detail),
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
+    activity: traced("activity", activity),
     templates: traced("templates", templates),
     candidates: interactive(traced("candidates", candidates)),
     create: interactive(traced("create", create)),
