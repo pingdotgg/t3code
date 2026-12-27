@@ -81,6 +81,7 @@ interface RunningThread {
     readonly threadId: string;
     readonly environment?: string;
     readonly turnId?: string;
+    readonly earlierTurnIds?: ReadonlyArray<string>;
   };
 }
 
@@ -1545,7 +1546,13 @@ export const make = Effect.gen(function* () {
           runId,
           sql`
           UPDATE workflow_steps
-          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
+          SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId},
+              earlier_turns_json = CASE
+                WHEN thread_id IS NOT ${threadId} OR environment_id IS NOT ${environment}
+                  OR turn_id IS NULL THEN NULL
+                WHEN turn_id = ${turnId} THEN earlier_turns_json
+                ELSE json_insert(COALESCE(earlier_turns_json, '[]'), '$[#]', turn_id)
+              END
           WHERE run_id = ${runId} AND name = ${name}
         `,
         );
@@ -1557,8 +1564,9 @@ export const make = Effect.gen(function* () {
         thread_id: string;
         environment_id: string | null;
         turn_id: string | null;
+        earlier_turns_json: string | null;
       }>`
-        SELECT name, thread_id, environment_id, turn_id FROM workflow_steps
+        SELECT name, thread_id, environment_id, turn_id, earlier_turns_json FROM workflow_steps
         WHERE run_id = ${runId} AND status = 'running' AND thread_id IS NOT NULL
       `.pipe(Effect.orDie);
       return rows.map((row) => ({
@@ -1567,6 +1575,9 @@ export const make = Effect.gen(function* () {
           threadId: row.thread_id,
           ...(row.environment_id === null ? {} : { environment: row.environment_id }),
           ...(row.turn_id === null ? {} : { turnId: row.turn_id }),
+          ...(row.earlier_turns_json === null
+            ? {}
+            : { earlierTurnIds: jsonValue(row.earlier_turns_json) as ReadonlyArray<string> }),
         },
       }));
     }),

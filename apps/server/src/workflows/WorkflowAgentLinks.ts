@@ -355,16 +355,17 @@ export const make = Effect.gen(function* () {
   });
 
   const interrupt = (
-    threadId: string,
+    { threadId, turnId, earlierTurnIds = [] }: Parameters<Service["interrupt"]>[0],
     environment: string,
-    runId?: string,
     options?: Parameters<Service["interrupt"]>[1],
   ) => {
     const tool = "t3_thread_interrupt";
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
-      ...(runId === undefined ? {} : { runId }),
-      ...(runId === undefined || options?.reason !== undefined ? {} : { stopTasks: true }),
+      ...(turnId === undefined ? {} : { runId: turnId }),
+      ...(turnId === undefined || options?.reason !== undefined
+        ? {}
+        : { stopTasksOf: [...earlierTurnIds, turnId] }),
       reason: options?.reason ?? RUN_CANCELLED,
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(

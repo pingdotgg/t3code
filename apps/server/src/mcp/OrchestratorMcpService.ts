@@ -4905,13 +4905,13 @@ const make = Effect.gen(function* () {
               ),
         ),
       );
-      if (input.stopTasks === true && input.runId !== undefined) {
+      if (input.stopTasksOf !== undefined) {
         yield* threadManagement
           .stopRunDelegatedTasks({
             projectId: target.thread.projectId,
             commandId: stableCommandId({ scope, requestKey: key, operation: "run-tasks-stop" }),
             threadId: input.threadId,
-            runId: input.runId,
+            runIds: input.stopTasksOf,
             reason: agentStopReason(input.reason),
             ...(stoppedBy === undefined ? {} : { stoppedBy }),
           })

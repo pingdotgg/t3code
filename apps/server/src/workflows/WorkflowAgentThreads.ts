@@ -1,11 +1,5 @@
 // Agent steps as threads: a step's turn is an ordinary thread turn that was asked for a result.
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ThreadId,
-  type RunId,
-} from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -365,8 +359,7 @@ const make = Effect.gen(function* () {
     }),
     interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target, options) {
       const environment = elsewhere(target.environment);
-      if (environment !== undefined)
-        return yield* linked.interrupt(target.threadId, environment, target.turnId, options);
+      if (environment !== undefined) return yield* linked.interrupt(target, environment, options);
       const thread = target.threadId;
       const threadId = ThreadId.make(thread);
       const shell = yield* threads
@@ -391,7 +384,10 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       if (options?.reason === undefined && target.turnId !== undefined) {
         yield* threads
-          .stopRunDelegatedTasks({ ...stop, runId: target.turnId as RunId })
+          .stopRunDelegatedTasks({
+            ...stop,
+            runIds: [...(target.earlierTurnIds ?? []), target.turnId].map((id) => RunId.make(id)),
+          })
           .pipe(Effect.mapError(failed("Could not stop the tasks its agent delegated")));
       }
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);

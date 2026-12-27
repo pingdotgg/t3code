@@ -125,8 +125,8 @@ export class WorkflowAgents extends Context.Service<
     ) => Effect.Effect<AgentResult, WorkflowAgentError>;
     /**
      * Stop whatever the thread is doing, for `reason`, which its thread shows, or because its run
-     * was cancelled, which also stops the tasks the turn delegated. `ended` when the turn had
-     * already ended.
+     * was cancelled, which also stops the tasks the step's turns delegated. `ended` when the
+     * turn had already ended.
      */
     readonly interrupt: (
       thread: {
@@ -134,6 +134,8 @@ export class WorkflowAgents extends Context.Service<
         readonly environment?: string | undefined;
         /** The step's own turn. With it, a turn of someone else's on the same thread is left alone. */
         readonly turnId?: string | undefined;
+        /** The step's turns on this thread before `turnId`. */
+        readonly earlierTurnIds?: ReadonlyArray<string> | undefined;
       },
       options?: { readonly once?: boolean; readonly reason?: string },
     ) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;

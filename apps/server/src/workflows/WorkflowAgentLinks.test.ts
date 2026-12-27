@@ -404,14 +404,17 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.interrupt("thread-1", "env-b", "turn-1"),
+        links.interrupt(
+          { threadId: "thread-1", turnId: "turn-2", earlierTurnIds: ["turn-1"] },
+          "env-b",
+        ),
       ),
       stopped.layer,
     );
     assert.deepInclude(stopped.calls.at(-1)?.arguments, {
       threadId: "thread-1",
-      runId: "turn-1",
-      stopTasks: true,
+      runId: "turn-2",
+      stopTasksOf: ["turn-1", "turn-2"],
       reason: "Its workflow run was cancelled",
     });
 
@@ -554,7 +557,7 @@ it.effect("a cancellation stop asks once and distinguishes missing turns from li
         t3_thread_interrupt: [new OrchestratorMcpFailure({ code, message: code })],
       });
       const stop = Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.interrupt("thread-1", "env-b", "turn-1", { once: true }),
+        links.interrupt({ threadId: "thread-1", turnId: "turn-1" }, "env-b", { once: true }),
       ).pipe(Effect.provide(there.layer));
       if (ended) {
         assert.strictEqual(yield* stop, "ended");

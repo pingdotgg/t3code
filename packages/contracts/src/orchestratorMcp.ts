@@ -816,10 +816,10 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
    */
   stop: Schema.optional(Schema.Boolean),
   /**
-   * With `runId`, also stop the tasks that run delegated and the turns their
-   * results started, even when the run itself has ended.
+   * Also stop the tasks these runs of the thread delegated and the turns their
+   * results started, even when the runs themselves have ended.
    */
-  stopTasks: Schema.optional(Schema.Boolean),
+  stopTasksOf: Schema.optional(Schema.Array(RunId)),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;

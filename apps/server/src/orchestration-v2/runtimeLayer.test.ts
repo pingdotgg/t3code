@@ -5272,7 +5272,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       ),
   );
 
-  it.effect.each([{ turn: "ended" }, { turn: "running" }] as const)(
+  it.effect.each([{ turn: "ended" }, { turn: "running" }, { turn: "corrected" }] as const)(
     "[#66950] cancelling a step whose turn is $turn stops the tasks its agent delegated",
     ({ turn }) =>
       Effect.gen(function* () {
@@ -5288,7 +5288,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           title: "Workflow cancel",
           workspaceRoot: `/tmp/${projectId}`,
         });
-        const started = yield* agents.start({
+        const step = {
           key: `${projectId}/step/0`,
           origin: { runId: projectId, workflow: "cancel", step: "step" },
           title: "Step",
@@ -5298,7 +5298,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           project: projectId,
           environment: undefined,
           thread: undefined,
-        });
+        };
+        const started = yield* agents.start(step);
         const threadId = ThreadId.make(started.threadId);
         const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
         yield* orchestrator.dispatch({
@@ -5315,24 +5316,35 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           createdBy: "agent",
           creationSource: "mcp",
         });
-        if (turn === "ended") {
+        const end = Effect.fnUntraced(function* (index: number) {
           const now = yield* DateTime.now;
-          const current = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+          const current = (yield* orchestrator.getThreadProjection(threadId)).runs[index]!;
           yield* eventSink.write({
             events: [
               {
-                id: EventId.make(`${threadId}:ended`),
+                id: EventId.make(`${current.id}:ended`),
                 type: "run.updated",
                 threadId,
-                runId: run.id,
+                runId: current.id,
                 occurredAt: now,
                 payload: { ...current, status: "completed", startedAt: now, completedAt: now },
               },
             ],
           });
+        });
+        if (turn !== "running") yield* end(0);
+        let stopping: Parameters<typeof agents.interrupt>[0] = started;
+        if (turn === "corrected") {
+          const correction = yield* agents.start({
+            ...step,
+            key: `${projectId}/step/0/correct/0`,
+            thread: started.threadId,
+          });
+          yield* end(1);
+          stopping = { ...correction, earlierTurnIds: [started.turnId] };
         }
 
-        yield* agents.interrupt(started);
+        yield* agents.interrupt(stopping);
         yield* effectWorker.drain();
 
         const { runs, subagents } = yield* orchestrator.getThreadProjection(threadId);
@@ -5341,7 +5353,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
           ["interrupted"],
         );
         // The stopped task's own result must not start the agent again either.
-        assert.lengthOf(runs, 1);
+        assert.lengthOf(runs, turn === "corrected" ? 2 : 1);
         assert.isNull(runs[0]?.delegatedCompletion?.delivery ?? null);
       }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
@@ -5431,10 +5443,25 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
+      const followUp = (name: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          threadId: first.childThreadId!,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: name,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
       yield* delegate(yield* setStatus(threadId, 2, "running"), "person's");
+      // The finished task's thread takes work from both turns.
+      yield* followUp("person's follow-up");
       yield* setStatus(threadId, 2, "completed");
       // The first task's result started this turn.
       yield* delegate(yield* setStatus(threadId, 1, "running"), "second");
+      yield* followUp("step's follow-up");
 
       yield* agents.interrupt(started);
 
@@ -5446,6 +5473,11 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent steps", (it) => {
       });
       assert.equal(yield* childStatus("second"), "interrupted");
       assert.notEqual(yield* childStatus("person's"), "interrupted");
+      const shared = (yield* orchestrator.getThreadProjection(first.childThreadId!)).runs;
+      assert.deepEqual(
+        shared.map((run) => run.status),
+        ["completed", "starting", "cancelled"],
+      );
     }).pipe(Effect.provide(layerWorkflowAgentThreads)),
   );
 
