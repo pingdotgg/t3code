@@ -1,3 +1,4 @@
+import { usageProviderColors } from "@t3tools/client-runtime/state/usage-providers";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectLimitAccounts,
@@ -63,11 +64,6 @@ export interface SubscriptionUsageSnapshot {
 
 const SNAPSHOT_MAX_AGE = 15 * 60_000;
 export const WIDGET_REFRESH_INTERVAL = 5 * 60_000;
-
-const PROVIDER_WIDGET_COLORS = {
-  claude: { light: "#d97757", dark: "#d97757" },
-  codex: { light: "#3c3c43", dark: "#e6e6e6" },
-} as const;
 
 export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>) {
   const attempted = new Map<Id, number>();
@@ -249,8 +245,11 @@ function subscriptionUsageProps(
       .map((driver) => {
         const pool = pools.find((candidate) => candidate.driver === driver);
         const name = driver === "codex" ? "Codex" : "Claude";
-        const colors =
-          driver === "codex" ? PROVIDER_WIDGET_COLORS.codex : PROVIDER_WIDGET_COLORS.claude;
+        const kind = driver === "codex" ? "codex" : "claude";
+        const colors = {
+          light: usageProviderColors("light")[kind],
+          dark: usageProviderColors("dark")[kind],
+        };
         if (!pool) {
           return {
             name,

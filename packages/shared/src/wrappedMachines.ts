@@ -56,7 +56,7 @@ const LEAST_KNOWN_SHARE = 0.9;
 const isUsageProvider = Schema.is(UsageProviderKind);
 
 /** The provider whose history on disk holds a driver's sessions too. */
-function usageProviderOf(driver: string): UsageProviderKind | null {
+export function usageProviderOf(driver: string): UsageProviderKind | null {
   const provider = driver === "claudeAgent" ? "claude" : driver;
   return isUsageProvider(provider) ? provider : null;
 }
