@@ -296,7 +296,9 @@ export const make = Effect.gen(function* () {
     // while collecting the finished turn's activity, output or reply.
     let reached = false;
     const withProgress = Effect.mapError((error: WorkflowAgentError) =>
-      reached && error.final !== true ? new WorkflowAgentError({ ...error, reached }) : error,
+      reached && error.final !== true
+        ? new WorkflowAgentError({ reason: error.reason, reached })
+        : error,
     );
     while (true) {
       const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
