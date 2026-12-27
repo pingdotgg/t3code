@@ -95,6 +95,17 @@ describe("blocks that a list item or quote cannot hold", () => {
   });
 });
 
+describe("editing a pasted diff", () => {
+  it("keeps a line inside the hunk literal and turns one after it into a list", () => {
+    using editor = makeEditor("@@ -1,2 +1,2 @@\n fn\n-before\n+after\nitem\nprose");
+    placeCaret(editor, "-before", 1);
+    editor.view.dispatch(editor.state.tr.insertText("  "));
+    placeCaret(editor, "item");
+    editor.view.dispatch(editor.state.tr.insertText("- "));
+    expect(storedDraft(editor)).toBe("@@ -1,2 +1,2 @@\n fn\n-  before\n+after\n- item\n\nprose");
+  });
+});
+
 describe("Enter in a list item", () => {
   it.each([
     [
