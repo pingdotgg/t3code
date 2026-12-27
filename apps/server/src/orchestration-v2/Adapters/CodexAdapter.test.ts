@@ -5728,11 +5728,15 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
   const openAwaitedCommandHarness = Effect.fn("CodexAdapter.test.openAwaitedCommandHarness")(
     function* (scenario: string, processId: string | null, endTurn?: Deferred.Deferred<void>) {
       const released = yield* Deferred.make<void>();
+      let started = false;
       const opened = yield* openCodexHarness({
         scenario,
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
             Effect.gen(function* () {
+              if (started)
+                return yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              started = true;
               yield* controller.emitCommand({
                 threadId,
                 turnId,
@@ -5845,60 +5849,16 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("clears a roster on the run that read it after its turn ends", () =>
+  // The run that read the roster stays open for the clear, unless a newer run or Stop ended it.
+  it.effect.each([
+    { ends: "command" as const, sessionScoped: undefined },
+    { ends: "command after a newer run" as const, sessionScoped: true },
+    { ends: "stopped run" as const, sessionScoped: true },
+  ])("delivers the roster clear to whoever can store it ($ends)", ({ ends, sessionScoped }) =>
     Effect.gen(function* () {
       const endTurn = yield* Deferred.make<void>();
       const { thread, harness, released, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
-        "codex-bg-awaited-in-turn",
-        "4242",
-        endTurn,
-      );
-      const turn = yield* thread.startTurn("Start bg.");
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "running",
-      );
-      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
-      const listed = yield* nextRosterEvent();
-      assert.isUndefined(listed.sessionScoped);
-      yield* Deferred.succeed(endTurn, undefined);
-      yield* harness.awaitTerminal(turn);
-      yield* Deferred.succeed(released, undefined);
-      // The run that read the roster stays open for it, so the clear must reach that run.
-      const cleared = yield* nextRosterEvent();
-      assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
-      assert.isUndefined(cleared.sessionScoped);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("stores the roster clear itself once Stop ends the run that read it", () =>
-    Effect.gen(function* () {
-      const { thread, harness, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
-        "codex-bg-awaited-stopped",
-        "4242",
-        yield* Deferred.make<void>(),
-      );
-      const turn = yield* thread.startTurn("Start bg.");
-      yield* harness.awaitEventOf(
-        "turn_item.updated",
-        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "running",
-      );
-      assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
-      assert.isUndefined((yield* nextRosterEvent()).sessionScoped);
-      yield* turn.interrupt();
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-      // An interrupted run stops reading whatever work it saw pending.
-      const cleared = yield* nextRosterEvent();
-      assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
-      assert.isTrue(cleared.sessionScoped);
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
-  it.effect("clears a roster on the run that read it when Stop follows its turn", () =>
-    Effect.gen(function* () {
-      const endTurn = yield* Deferred.make<void>();
-      const { thread, harness, nextRosterEvent, mark } = yield* openAwaitedCommandHarness(
-        "codex-bg-awaited-stopped-settled",
+        `codex-bg-awaited-${ends.replaceAll(" ", "-")}`,
         "4242",
         endTurn,
       );
@@ -5909,13 +5869,18 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
       );
       assert.deepEqual(yield* mark(["4242"]), { matched: ["4242"] });
       assert.isUndefined((yield* nextRosterEvent()).sessionScoped);
-      yield* Deferred.succeed(endTurn, undefined);
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      yield* turn.interrupt({ requestRuntimeRestart: true });
-      // No terminal ends a completed run on Stop, so it still reads the clear.
+      if (ends === "stopped run") {
+        yield* turn.interrupt();
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      } else {
+        yield* Deferred.succeed(endTurn, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        if (ends === "command after a newer run") yield* thread.turn("How is it going?");
+        yield* Deferred.succeed(released, undefined);
+      }
       const cleared = yield* nextRosterEvent();
       assert.deepEqual(cleared.providerThread.pendingBackgroundTasks, []);
-      assert.isUndefined(cleared.sessionScoped);
+      assert.equal(cleared.sessionScoped, sessionScoped);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

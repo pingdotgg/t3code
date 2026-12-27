@@ -3228,14 +3228,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           ReadonlyArray<OrchestrationV2PendingBackgroundTask>
         >();
-        // A run that read a non-empty roster stays open for it until it reads the clear.
-        const runReadRosters = new Set<string>();
+        // The run that read a non-empty roster stays open for it until it reads the clear.
+        const rosterReaders = new Map<string, ActiveCodexTurnContext["projectionRunId"]>();
         // An interrupted or closed run stops reading whatever work it saw pending.
         const forgetRunReaders = (contexts: ReadonlyArray<ActiveCodexTurnContext>) => {
           for (const context of contexts) {
             const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
             if (context.subagent === null && nativeThreadId != null)
-              runReadRosters.delete(nativeThreadId);
+              rosterReaders.delete(nativeThreadId);
           }
         };
         const setRootProviderThread = (
@@ -3520,11 +3520,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           });
         });
 
-        const rememberRootProviderThread = Effect.fnUntraced(function* (
-          providerThread: OrchestrationV2ProviderThread,
-        ) {
+        const rememberRootProviderThread = Effect.fnUntraced(function* ({
+          providerThread,
+          runId,
+        }: Pick<ProviderAdapter.ProviderAdapterTurnInput, "providerThread" | "runId">) {
           const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
           if (nativeThreadId == null) return;
+          // A newer run takes the thread over, so the earlier reader can no longer store its roster.
+          if (rosterReaders.get(nativeThreadId) !== runId) rosterReaders.delete(nativeThreadId);
           setRootProviderThread(nativeThreadId, providerThread);
           yield* emitGoalUpdate(nativeThreadId);
         });
@@ -3719,7 +3722,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (continuation !== undefined) {
             yield* watchProviderRetry(context, continuation.retry);
           }
-          yield* rememberRootProviderThread(input.turnInput.providerThread);
+          yield* rememberRootProviderThread(input.turnInput);
           if (input.turnInput.runtimePolicy.cwd !== null) {
             threadCwds.set(input.turnInput.providerThread.id, input.turnInput.runtimePolicy.cwd);
           }
@@ -3828,12 +3831,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ]);
             }
           }
-          const activeNativeThreadIds = new Set(
+          const activeRunIds = new Map(
             [...(yield* Ref.get(activeTurns)).values()].flatMap((context) =>
-              context.subagent === null ? [context.providerThread.nativeThreadRef?.nativeId] : [],
+              context.subagent === null
+                ? [[context.providerThread.nativeThreadRef?.nativeId, context.projectionRunId]]
+                : [],
             ),
           );
-          for (const [nativeThreadId, providerThread] of rootProviderThreads) {
+          for (const nativeThreadId of new Set([
+            ...rosters.keys(),
+            ...publishedAwaitedRosters.keys(),
+          ])) {
+            const providerThread = rootProviderThreads.get(nativeThreadId);
+            if (providerThread === undefined) continue;
             const tasks = rosters.get(nativeThreadId) ?? [];
             const previous =
               publishedAwaitedRosters.get(nativeThreadId) ??
@@ -3855,30 +3865,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             };
             publishedAwaitedRosters.set(nativeThreadId, tasks);
             rootProviderThreads.set(nativeThreadId, updated);
-            const runReads =
-              activeNativeThreadIds.has(nativeThreadId) || runReadRosters.has(nativeThreadId);
-            if (runReads && tasks.length > 0) runReadRosters.add(nativeThreadId);
-            else runReadRosters.delete(nativeThreadId);
+            const reader = activeRunIds.get(nativeThreadId) ?? rosterReaders.get(nativeThreadId);
+            if (reader !== undefined && tasks.length > 0) rosterReaders.set(nativeThreadId, reader);
+            else rosterReaders.delete(nativeThreadId);
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: CODEX_PROVIDER,
               providerThread: updated,
               // With no run reading this stream, the session stores the roster itself.
-              ...(runReads ? {} : { sessionScoped: true }),
+              ...(reader === undefined ? { sessionScoped: true } : {}),
             });
           }
         });
 
-        const clearRunningCommandItem = (
+        // Untraced: every finished command passes here, inside its item event's span.
+        const clearRunningCommandItem = Effect.fnUntraced(function* (
           nativeTurnId: string,
           nativeItemId: string,
           completion?: ToolCompletion,
-        ) =>
-          Ref.modify(runningCommandItemsByTurn, (current) => {
+        ) {
+          const { drained, awaited } = yield* Ref.modify(runningCommandItemsByTurn, (current) => {
             if (completion) queueToolCompletion(completion);
             const items = current.get(nativeTurnId);
-            if (items === undefined || !items.has(nativeItemId)) {
-              return [items === undefined || items.size === 0, current] as const;
+            const item = items?.get(nativeItemId);
+            if (items === undefined || item === undefined) {
+              return [
+                { drained: items === undefined || items.size === 0, awaited: false },
+                current,
+              ] as const;
             }
             const remaining = new Map(items);
             remaining.delete(nativeItemId);
@@ -3888,8 +3902,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             } else {
               updated.set(nativeTurnId, remaining);
             }
-            return [remaining.size === 0, updated] as const;
-          }).pipe(Effect.tap(publishAwaitedCommandRosters));
+            return [
+              { drained: remaining.size === 0, awaited: item.awaited === true },
+              updated,
+            ] as const;
+          });
+          if (awaited) yield* publishAwaitedCommandRosters();
+          return drained;
+        });
 
         interface PendingMcpCapture {
           readonly item: Extract<CodexDynamicToolItem, { readonly type: "mcpToolCall" }>;
@@ -7092,7 +7112,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     updated.delete(context.nativeTurnId);
                     return updated;
                   });
-                  runReadRosters.delete(payload.threadId);
+                  rosterReaders.delete(payload.threadId);
                   yield* publishAwaitedCommandRosters();
                   yield* releaseSettledTurnIfIdle(context.nativeTurnId);
                 }
@@ -9399,7 +9419,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             threadId: turnInput.threadId,
             providerTurn,
           });
-          yield* rememberRootProviderThread(turnInput.providerThread);
+          yield* rememberRootProviderThread(turnInput);
           if (reply !== null) {
             const artifacts = yield* buildAgentMessageArtifacts(
               context,
