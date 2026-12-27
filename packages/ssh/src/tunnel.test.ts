@@ -666,7 +666,7 @@ describe("ssh tunnel scripts", () => {
         );
         yield* Effect.gen(function* () {
           const manager = yield* SshTunnel.SshEnvironmentManager;
-          const target = { alias: "devbox", hostname: "devbox", username: "developer", port: null };
+          const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
           const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
           assert(first.tunnelClaim !== undefined);
           if (secondPort === undefined) {
@@ -698,10 +698,8 @@ describe("ssh tunnel scripts", () => {
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
         if (args.includes("-G")) {
-          // A Match user block before Host can change the host once User is known.
-          const host = args.includes("developer@devbox") ? "matched.example" : "base.example";
           return Effect.succeed(
-            makeSuccessfulProcess(`hostname ${host}\nuser developer\nport 22\n`),
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport 22\n`),
           );
         }
         if (args.includes("-N")) {
@@ -730,7 +728,7 @@ describe("ssh tunnel scripts", () => {
         const first = yield* manager.ensureEnvironment(target, { claimTunnel: true });
         assert(first.tunnelClaim !== undefined);
         yield* manager.finishTunnelClaim(first.tunnelClaim, false);
-        const second = yield* manager.ensureEnvironment(first.target, { claimTunnel: true });
+        const second = yield* manager.ensureEnvironment(target, { claimTunnel: true });
         assert(second.tunnelClaim !== undefined);
         assert.strictEqual(second.httpBaseUrl, "http://127.0.0.1:41773/");
         assert.strictEqual(reservations, 1);
@@ -739,57 +737,69 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "opens only its own forward for an alias with configured forwards",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const requests: ReadonlyArray<string>[] = [];
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const args = commandArgs(command);
-            if (args.includes("-G")) {
-              return makeSuccessfulProcess(
-                "hostname devbox\nuser developer\nport 22\nlocalforward 8080 [127.0.0.1]:8080\n",
-              );
-            }
-            if (args.includes("-N")) {
-              requests.push(args);
-              const socket = args.find((arg) => arg.startsWith("ControlPath="))!.slice(12);
-              yield* fs.writeFileString(socket, "").pipe(Effect.orDie);
-              return makeRunningProcess(() => undefined);
-            }
-            if (args.includes("-O")) requests.push(args);
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
-          }),
-        );
-        const layer = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Layer.succeed(HttpClient.HttpClient, testHttpClient),
-          Layer.succeed(NetService.NetService, testNetService),
-          SshAuth.SshPasswordPrompt.disabledLayer,
-          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
-        );
-        yield* Effect.gen(function* () {
-          const manager = yield* SshTunnel.SshEnvironmentManager;
-          yield* manager.ensureEnvironment({
-            alias: "devbox",
-            hostname: "devbox",
-            username: "developer",
-            port: null,
-          });
-        }).pipe(Effect.provide(layer), Effect.scoped);
+  it.effect("keeps an alias's configured forwards out of the tunnel", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-home-" });
+      yield* fs.makeDirectory(`${home}/.ssh/work hosts`, { recursive: true });
+      yield* fs.writeFileString(
+        `${home}/.ssh/config`,
+        'Include "work hosts/*"\nHost devbox\n  User developer\n  LocalForward 8080 127.0.0.1:8080\n',
+      );
+      yield* fs.writeFileString(
+        `${home}/.ssh/work hosts/devbox`,
+        "Host devbox\n  Port 2222\n  RemoteForward=9090 127.0.0.1:9090\n",
+      );
+      let tunnelArgs: ReadonlyArray<string> = [];
+      let tunnelConfig = "";
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return makeSuccessfulProcess(
+              "hostname devbox\nuser developer\nport 2222\nlocalforward 8080 [127.0.0.1]:8080\n",
+            );
+          }
+          if (!args.includes("-N")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          tunnelArgs = args;
+          assert(command._tag === "StandardCommand" && command.options.cwd !== undefined);
+          const { cwd } = command.options;
+          assert.isTrue(yield* fs.exists(`${cwd}/${args[args.indexOf("-F") + 1]}`));
+          const copies = yield* fs.readDirectory(cwd);
+          tunnelConfig = (yield* Effect.forEach(copies, (copy) =>
+            fs.readFileString(`${cwd}/${copy}`),
+          )).join("\n");
+          return makeRunningProcess(() => undefined);
+        }).pipe(Effect.orDie),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.scoped,
+      );
 
-        const [login, forward] = requests;
-        assert(login !== undefined && forward !== undefined);
-        // ClearAllForwardings would clear a -L given to the login too.
-        assert.include(login, "ClearAllForwardings=yes");
-        assert.notInclude(login, "-L");
-        assert.equal(forward[forward.indexOf("-O") + 1], "forward");
-        assert.equal(forward[forward.indexOf("-L") + 1], "127.0.0.1:41773:127.0.0.1:3773");
-      }).pipe(Effect.provide(NodeServices.layer)),
+      assert.equal(tunnelArgs[tunnelArgs.indexOf("-L") + 1], "41773:127.0.0.1:3773");
+      assert.include(tunnelConfig, "User developer");
+      assert.include(tunnelConfig, "Port 2222");
+      assert.notMatch(tunnelConfig, /^\s*(?:Local|Remote)Forward/mu);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("fails with a readiness error when ssh never connects", () =>

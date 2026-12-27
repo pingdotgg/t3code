@@ -36,27 +36,18 @@ const makeFailedProcess = (input: { readonly stdout: string; readonly stderr?: s
 };
 
 describe("ssh command", () => {
-  it.effect("resolves the target and detects configured forwards from ssh -G", () =>
+  it.effect("parses resolved ssh config output into a target", () =>
     Effect.sync(() => {
       assert.deepEqual(
         parseSshResolveOutput(
-          { alias: "devbox", hostname: "devbox", username: null, port: null },
-          [
-            "hostname devbox.example.com",
-            "user julius",
-            "port 2222",
-            "localforward [127.0.0.1]:8080 [127.0.0.1]:8080",
-            "",
-          ].join("\n"),
+          "devbox",
+          ["hostname devbox.example.com", "user julius", "port 2222", ""].join("\n"),
         ),
         {
-          target: {
-            alias: "devbox",
-            hostname: "devbox.example.com",
-            username: "julius",
-            port: 2222,
-          },
-          hasForwards: true,
+          alias: "devbox",
+          hostname: "devbox.example.com",
+          username: "julius",
+          port: 2222,
         },
       );
     }),

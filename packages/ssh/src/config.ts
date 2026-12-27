@@ -1,6 +1,7 @@
 import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -311,6 +312,86 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
     }
   }
 });
+
+const FORWARD_DIRECTIVES = new Set([
+  "localforward",
+  "remoteforward",
+  "dynamicforward",
+  "clearallforwardings",
+]);
+// readconf.c READCONF_MAX_DEPTH
+const MAX_INCLUDE_DEPTH = 16;
+
+/**
+ * Copies the user's and the system's SSH config into `directory` without port forwards and returns
+ * the file name to pass to `ssh -F`. OpenSSH has no option that ignores configured forwards but
+ * keeps a command-line `-L`, and Windows has no ControlMaster to add one through.
+ */
+export const writeSshConfigWithoutForwards = Effect.fn("ssh/config.writeSshConfigWithoutForwards")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homeDir = yield* HostProcess.HomeDirectory;
+    const environment = yield* HostProcess.Environment;
+    let copies = 0;
+
+    // The enclosing operation's span covers every copied file.
+    const copyFile: (
+      source: string,
+      baseDir: string,
+      depth: number,
+    ) => Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =
+      Effect.fnUntraced(function* (source, baseDir, depth) {
+        const raw = yield* fs
+          .readFileString(source)
+          .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.undefined));
+        if (raw === undefined) return "";
+        const lines: string[] = [];
+        for (const line of raw.split(/\r?\n/u)) {
+          const parsed = parseSshConfigLine(line);
+          if (parsed !== null && FORWARD_DIRECTIVES.has(parsed.directive)) continue;
+          if (
+            parsed?.directive !== "include" ||
+            parsed.args === null ||
+            depth >= MAX_INCLUDE_DEPTH
+          ) {
+            lines.push(line);
+            continue;
+          }
+          for (const pattern of parsed.args) {
+            // ssh expands what expandGlob cannot; forwards in such an Include still apply.
+            if (/%|\$\{|\[/u.test(pattern) || /^~[^/\\]/u.test(pattern)) {
+              lines.push(`Include "${pattern}"`);
+              continue;
+            }
+            const included = yield* expandGlob(
+              path.resolve(baseDir, expandHomePath(pattern, homeDir)),
+            );
+            for (const file of included) {
+              if (file.type === "Directory") continue;
+              lines.push(yield* copyFile(file.path, baseDir, depth + 1));
+            }
+          }
+        }
+        const copy = path.join(directory, `${copies++}.conf`);
+        yield* fs.writeFileString(copy, lines.join("\n"));
+        return `Include "${copy.replaceAll("\\", "/")}"`;
+      });
+
+    const userDir = path.join(homeDir, ".ssh");
+    const systemDir =
+      (yield* HostProcess.Platform) === "win32"
+        ? path.join(environment.PROGRAMDATA ?? "C:\\ProgramData", "ssh")
+        : "/etc/ssh";
+    // -F replaces both default files, which ssh reads in this order.
+    const includes = [
+      yield* copyFile(path.join(userDir, "config"), userDir, 0),
+      yield* copyFile(path.join(systemDir, "ssh_config"), systemDir, 0),
+    ];
+    yield* fs.writeFileString(path.join(directory, "config"), includes.join("\n"));
+    return "config";
+  },
+);
 
 interface KnownHost {
   readonly hostname: string;
