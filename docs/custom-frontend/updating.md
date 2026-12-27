@@ -53,8 +53,20 @@ commit that was pushed, and anything you could not verify.
 
 ## Publishing builds
 
-Off by default. `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns it on, and
-`T3CODE_PUBLISH= scripts/custom-frontend/install.sh` turns it off again.
+`.github/workflows/better-t3.yml` publishes from GitHub, so a Mac that is off holds nobody back. It
+looks for a new Nightly every 20 minutes, merges it into `release`, checks, signs and publishes.
+
+- The repository variable `BETTER_T3_CI=enabled` turns it on. A run started by hand is always a
+  rehearsal: it builds, signs and tests the push, and publishes nothing.
+- The workflow runs from `my-frontend`, the default branch, but builds only `release`. The build job
+  sees no secrets. The publish job runs code from `release` only, and recomputes the merge itself.
+- The `better-t3-production` environment holds the signing key and a deploy key. The deploy key is
+  there because GitHub's own token can't push upstream commits that change workflow files.
+- After three failures it leaves that Nightly alone until `release` moves or a newer one is out. To
+  fix a conflict, merge the Nightly's tag into `release` and push.
+
+A Mac can publish instead: `T3CODE_PUBLISH=fork scripts/custom-frontend/install.sh` turns that on and
+`T3CODE_PUBLISH= scripts/custom-frontend/install.sh` off. Never run both, or they race for `release`.
 
 - Each T3 Code version has one GitHub release, `better-t3-<version>`. Its `latest.json` names the
   current build. To withdraw a build, publish a newer one: installed copies never go back.
