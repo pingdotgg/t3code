@@ -98,3 +98,55 @@ it.live("a copied middle-truncated value has no line break in it, as apps/web (#
     expect(event.clipboardData?.getData("text/plain")).toBe(LABEL);
   }),
 );
+
+const NARROW = `${"i".repeat(60)}-the-same-tail`;
+const WIDE = `${"W".repeat(60)}-the-same-tail`;
+
+/** A label that a button swaps for another one too long for its box. */
+const RenamedHost = Html.component({
+  name: "MiddleTruncateRenamedHost",
+  props: Schema.Struct({ label: Schema.String }),
+  model: Schema.String,
+  message: Schema.String,
+}).make({
+  init: ({ props }) => props.label,
+  update: ($, label) => $.set(label),
+  view: (h, label) =>
+    h.div.children(
+      h.button.on("click", WIDE).children("Rename"),
+      h.div
+        .style({ display: "flex", fontFamily: "sans-serif", fontSize: "16px" })
+        .children(MiddleTruncate(h, label)),
+    ),
+});
+
+const mountRenamed = (label: string) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const element = document.body.appendChild(document.createElement("div"));
+        element.style.width = "150px";
+        return element;
+      }),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(RenamedHost, { label }, container));
+    const clip = () => container.querySelector<HTMLElement>(".peer")?.style.clipPath ?? null;
+    yield* Effect.promise(() => expectBrowser.poll(clip).not.toBe(null));
+    return { container, clip };
+  });
+
+it.live("a new label too long for the same box is fitted again, as apps/web", () =>
+  Effect.gen(function* () {
+    const fresh = yield* mountRenamed(WIDE);
+    const renamed = yield* mountRenamed(NARROW);
+    yield* Effect.promise(() => expectBrowser.poll(fresh.clip).not.toBe(""));
+    yield* Effect.promise(() => expectBrowser.poll(renamed.clip).not.toBe(fresh.clip()));
+    // Past the frame where its observer reports the box's first size.
+    yield* Effect.promise(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    renamed.container.querySelector("button")!.click();
+    yield* Effect.promise(() => expectBrowser.poll(renamed.clip).toBe(fresh.clip()));
+  }),
+);
