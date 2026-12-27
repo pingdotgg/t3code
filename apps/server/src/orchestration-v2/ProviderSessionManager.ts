@@ -2213,15 +2213,11 @@ export const layerWithOptions = (
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
                   Effect.catchCause(() => Effect.succeed(false)),
                 );
-          const hasProcessBoundRuntimeWork =
-            probedRuntime.hasProcessBoundBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasProcessBoundBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
           const runtimeProcessBound =
-            (hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true) ||
-            hasProcessBoundRuntimeWork;
+            hasPendingRuntimeWork &&
+            (probedRuntime.backgroundTasksEndWithProcess === true ||
+              (probedRuntime.hasProcessBoundBackgroundWork !== undefined &&
+                (yield* probedRuntime.hasProcessBoundBackgroundWork)));
           // Closing a session stops its agent scope and descendant tracker, which would kill a
           // dev server the agent started while its thread is still active.
           const hasListeningAgentServer = runtimeProcessBound
@@ -2231,7 +2227,6 @@ export const layerWithOptions = (
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
           const hasPendingWork =
             hasPendingRuntimeWork ||
-            hasProcessBoundRuntimeWork ||
             hasListeningAgentServer ||
             holdsSkillHooks ||
             // Releasing the session drops its background copies, while preparing and once ready.
@@ -2271,7 +2266,6 @@ export const layerWithOptions = (
               yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
                 providerSessionId: input.providerSessionId,
                 pinnedForMs: now - pinnedSinceMs,
-                ...(hasProcessBoundRuntimeWork ? { processBoundBackgroundWork: true } : {}),
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
                 ...(holdsSkillHooks ? { skillHooks: true } : {}),
               });

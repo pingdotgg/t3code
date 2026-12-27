@@ -962,10 +962,8 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
-   * Whether the session currently holds background work that ends with its process, for a
-   * provider whose work is only sometimes process-bound (such as shells on a T3-owned server).
-   * Only the idle-pin cap reads this: releasing the session still keeps its task roster unless
-   * `backgroundTasksEndWithProcess` is also set.
+   * Whether some pending background work ends with the process, for a provider where that depends
+   * on the work or the server. It only lifts the idle-pin cap; releasing keeps the task roster.
    */
   readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
   /**

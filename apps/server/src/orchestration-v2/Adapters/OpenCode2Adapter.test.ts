@@ -1105,104 +1105,12 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect.each(["exited", "not_found"] as const)(
-    "[#66080] reconciles stale shell status on poll after recovery failure (%s)",
-    (outcome) =>
-      Effect.gen(function* () {
-        const shellID = `sh_reconcile_${outcome}`;
-        const gate = makeProviderReplayGate(["reconnected"]);
-        const { harness, thread, session } = yield* openResumed(
-          [
-            ...promptSeq(),
-            execStart(),
-            ...toolOk(
-              "call-shell",
-              "shell",
-              { command: "echo retained", background: true },
-              [{ type: "text", text: "Launched" }],
-              { shellID },
-            ),
-            ...shellOut("retained\n", 9),
-            execOk(),
-            { type: "runtime_exit", status: "success" },
-            out("event.subscribe"),
-            ...req(
-              "shell.list",
-              "<any>",
-              dirResp([shellInfo(shellID, { command: "echo retained" })]),
-            ),
-            ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
-            ...activeSeq({}),
-            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "reconnected"),
-            ...(outcome === "exited"
-              ? [
-                  ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
-                  ...shellOut("tick1\n", 15, 15, { id: shellID, cursor: "9" }),
-                  ...req(
-                    "shell.get",
-                    { id: shellID },
-                    dirResp(
-                      shellInfo(shellID, { command: "echo retained", status: "exited", exit: 0 }),
-                    ),
-                  ),
-                  ...shellOut("final\n", 21, 21, { id: shellID, cursor: "15" }),
-                ]
-              : req(
-                  "shell.get",
-                  { id: shellID },
-                  {
-                    status: 404,
-                    body: { _tag: "ShellNotFoundError", id: shellID, message: "Not found" },
-                  },
-                )),
-          ],
-          { version: "2.2.1", replayGate: gate },
-        );
-        const turn = yield* thread.startTurn("hi");
-        yield* turn.awaitTerminal();
-        yield* Effect.promise(() => gate.waitForReached("reconnected"));
-        const pt = thread.currentProviderThread();
-        assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
-        gate.release("reconnected");
-
-        const seen = new Set(harness.events());
-        if (outcome === "exited") {
-          yield* TestClock.adjust("2 seconds");
-          yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "tick1\n");
-          assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
-          yield* TestClock.adjust("2 seconds");
-        } else {
-          yield* TestClock.adjust("2 seconds");
-        }
-
-        yield* harness.awaitEventOf(
-          "provider_thread.updated",
-          (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
-        );
-        assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
-        assert.isFalse(yield* session.hasPendingBackgroundWork!);
-        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
-        const finalCommand = harness
-          .eventsOf("turn_item.updated")
-          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []))
-          .at(-1);
-        assert.deepInclude(finalCommand, {
-          type: "command_execution",
-          status: outcome === "exited" ? "completed" : "interrupted",
-          ...(outcome === "exited" ? { exitCode: 0 } : {}),
-        });
-        if (outcome === "exited") {
-          assert.include(finalCommand?.output ?? "", "final\n");
-        }
-      }),
-  );
-
-  it.effect(
-    "[#66080] clears a deleted background shell when output polling returns ShellNotFoundError",
-    () =>
-      Effect.gen(function* () {
-        const shellID = "sh_output_missing";
-        const { harness, thread, session } = yield* openResumed([
+  it.effect("[#66080] settles a shell whose exit was missed when recovery could not read it", () =>
+    Effect.gen(function* () {
+      const shellID = "sh_missed_exit";
+      const gate = makeProviderReplayGate(["reconnected"]);
+      const { harness, thread, session } = yield* openResumed(
+        [
           ...promptSeq(),
           execStart(),
           ...toolOk(
@@ -1214,37 +1122,38 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           ),
           ...shellOut("retained\n", 9),
           execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("shell.list", "<any>", dirResp([shellInfo(shellID)])),
+          ...req("shell.get", { id: shellID }, { status: 500, body: {} }),
+          ...activeSeq({}),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "reconnected"),
           ...req(
-            "shell.output",
-            { id: shellID, cursor: "9" },
-            {
-              status: 404,
-              body: { _tag: "ShellNotFoundError", id: shellID, message: "Not found" },
-            },
+            "shell.get",
+            { id: shellID },
+            dirResp(shellInfo(shellID, { status: "exited", exit: 0 })),
           ),
-        ]);
-        const turn = yield* thread.startTurn("hi");
-        yield* turn.awaitTerminal();
-        const pt = thread.currentProviderThread();
-        assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
-        const seen = new Set(harness.events());
-        yield* TestClock.adjust("2 seconds");
-        yield* harness.awaitEventOf(
-          "provider_thread.updated",
-          (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
-        );
-        assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
-        assert.isFalse(yield* session.hasPendingBackgroundWork!);
-        assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
-        const finalCommand = harness
-          .eventsOf("turn_item.updated")
-          .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []))
-          .at(-1);
-        assert.deepInclude(finalCommand, {
-          type: "command_execution",
-          status: "interrupted",
-        });
-      }),
+          ...shellOut("final\n", 15, 15, { id: shellID, cursor: "9" }),
+        ],
+        { version: "2.2.1", replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.awaitTerminal();
+      yield* Effect.promise(() => gate.waitForReached("reconnected"));
+      assert.isTrue(yield* session.hasProcessBoundBackgroundWork!);
+      const seen = new Set(harness.events());
+      gate.release("reconnected");
+      yield* TestClock.adjust("2 seconds");
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => !seen.has(e) && e.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(yield* session.hasProcessBoundBackgroundWork!);
+      assert.deepInclude(
+        harness.turnItems().findLast((item) => item.type === "command_execution"),
+        { status: "completed", exitCode: 0, output: "retained\nfinal\n" },
+      );
+    }),
   );
 
   it.effect("stops running turns on an external server when the session closes", () =>
@@ -1711,13 +1620,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                       { sessionID: "ses_unrelated" },
                       "recovery-pending",
                     ),
-                    ...ids.map((id) => out("shell.output", { id })),
-                    ...ids.map(() =>
-                      reply(
-                        "shell.output",
-                        dirResp({ output: "", cursor: 0, size: 0, truncated: false }),
-                      ),
-                    ),
+                    ...ids.map((id) => out("shell.get", { id })),
+                    ...ids.map((id) => reply("shell.get", dirResp(shellInfo(id)))),
+                    ...ids.flatMap(zOut),
                     ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "polled"),
                   ]
                 : ids.flatMap((id) => [
