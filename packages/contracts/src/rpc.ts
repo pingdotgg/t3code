@@ -306,23 +306,6 @@ import {
   ProjectCreateFromThreadInput,
   ProjectCreateFromThreadResult,
   ProjectEnsureScratchResult,
-  ProjectListEntriesError,
-  ProjectListEntriesInput,
-  ProjectListEntriesResult,
-  ProjectListIgnoredFilesInput,
-  ProjectListIgnoredFilesResult,
-  ProjectReadFileError,
-  ProjectReadFileInput,
-  ProjectReadFileResult,
-  ProjectSearchContentsError,
-  ProjectSearchContentsInput,
-  ProjectSearchContentsResult,
-  ProjectSearchEntriesError,
-  ProjectSearchEntriesInput,
-  ProjectSearchEntriesResult,
-  ProjectWriteFileError,
-  ProjectWriteFileInput,
-  ProjectWriteFileResult,
 } from "./project.ts";
 import {
   TerminalAttachInput,
@@ -497,14 +480,10 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { PROJECT_FILE_RPC_METHODS, ProjectFilesRpcGroup } from "./workspaceUpload.ts";
 
 export const WS_METHODS = {
-  projectsListEntries: "projects.listEntries",
-  projectsListIgnoredFiles: "projects.listIgnoredFiles",
-  projectsReadFile: "projects.readFile",
-  projectsSearchContents: "projects.searchContents",
-  projectsSearchEntries: "projects.searchEntries",
-  projectsWriteFile: "projects.writeFile",
+  ...PROJECT_FILE_RPC_METHODS,
   projectsMutate: "projects.mutate",
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
@@ -1645,42 +1624,6 @@ const WsSourceControlPublishHostRpc = Rpc.make(WS_METHODS.sourceControlPublishHo
   error: Schema.Union([SourceControlRepositoryError, EnvironmentAuthorizationError]),
 });
 
-const WsProjectsSearchEntriesRpc = Rpc.make(WS_METHODS.projectsSearchEntries, {
-  payload: ProjectSearchEntriesInput,
-  success: ProjectSearchEntriesResult,
-  error: Schema.Union([ProjectSearchEntriesError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectsSearchContentsRpc = Rpc.make(WS_METHODS.projectsSearchContents, {
-  payload: ProjectSearchContentsInput,
-  success: ProjectSearchContentsResult,
-  error: Schema.Union([ProjectSearchContentsError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectsListEntriesRpc = Rpc.make(WS_METHODS.projectsListEntries, {
-  payload: ProjectListEntriesInput,
-  success: ProjectListEntriesResult,
-  error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectsListIgnoredFilesRpc = Rpc.make(WS_METHODS.projectsListIgnoredFiles, {
-  payload: ProjectListIgnoredFilesInput,
-  success: ProjectListIgnoredFilesResult,
-  error: Schema.Union([ProjectListEntriesError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
-  payload: ProjectReadFileInput,
-  success: ProjectReadFileResult,
-  error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
-});
-
-const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
-  payload: ProjectWriteFileInput,
-  success: ProjectWriteFileResult,
-  error: Schema.Union([ProjectWriteFileError, EnvironmentAuthorizationError]),
-});
-
 const WsProjectsMutateRpc = Rpc.make(WS_METHODS.projectsMutate, {
   payload: ProjectMutation,
   success: Project,
@@ -2670,15 +2613,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectCloneCancelRpc,
   WsProjectCloneRetryRpc,
   WsSubscribeProjectClonesRpc,
-  WsProjectsListEntriesRpc,
-  WsProjectsListIgnoredFilesRpc,
-  WsProjectsReadFileRpc,
-  WsProjectsSearchContentsRpc,
-  WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
-  WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
@@ -2779,5 +2716,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 )
-  .merge(LocalUsageRpcGroup, GitHistoryRpcGroup, QuickRepliesRpcGroup, TextGeneratorRpcGroup)
+  .merge(
+    LocalUsageRpcGroup,
+    GitHistoryRpcGroup,
+    ProjectFilesRpcGroup,
+    QuickRepliesRpcGroup,
+    TextGeneratorRpcGroup,
+  )
   .middleware(RpcScopeAuthorization);

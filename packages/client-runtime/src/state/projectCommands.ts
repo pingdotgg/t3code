@@ -71,6 +71,34 @@ function writtenFilePaths(
   );
 }
 
+function bumpWrittenProjectPaths(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly relativePaths: ReadonlyArray<string>;
+  readonly resolvedPaths: Iterable<string>;
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly refreshPath: (
+    environmentId: EnvironmentId,
+    path: string,
+    registry: AtomRegistry.AtomRegistry,
+  ) => void;
+}): void {
+  // A diff can be rooted at a nested repository inside the editor's workspace.
+  for (const relativePath of input.relativePaths) {
+    let directory = input.cwd;
+    for (const segment of relativePath.split("/")) {
+      const revision = projectFileWriteRevision(input.environmentId, directory);
+      if (input.registry.getNodes().has(revision)) {
+        input.registry.update(revision, (count) => count + 1);
+      }
+      directory = resolveWorkspaceFilePath(segment, directory);
+    }
+  }
+  for (const fullPath of input.resolvedPaths) {
+    input.refreshPath(input.environmentId, fullPath, input.registry);
+  }
+}
+
 export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProjectNotLoadedError>()(
   "ScratchProjectNotLoadedError",
   { projectId: ProjectId },
@@ -241,6 +269,41 @@ export function createProjectEnvironmentAtoms<R, E>(
       scheduler: projectScheduler,
       concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
     }),
+    createUploadUrl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:projects:create-upload-url",
+      tag: WS_METHODS.projectsCreateUploadUrl,
+      execute: (input) => requestGuarded(WS_METHODS.projectsCreateUploadUrl, input),
+    }),
+    notifyUploadedFiles: createEnvironmentCommand(runtime, {
+      label: "environment-data:projects:notify-uploaded-files",
+      execute: (
+        input: { readonly cwd: string; readonly relativePaths: ReadonlyArray<string> },
+        registry,
+        environmentId,
+      ) => {
+        const resolvedPaths = [
+          ...new Set(
+            input.relativePaths.map((relativePath) =>
+              resolveWorkspaceFilePath(relativePath, input.cwd),
+            ),
+          ),
+        ];
+        return Effect.forEach(resolvedPaths, fileMetadata.invalidate).pipe(
+          Effect.tap(() =>
+            Effect.sync(() =>
+              bumpWrittenProjectPaths({
+                environmentId,
+                cwd: input.cwd,
+                relativePaths: input.relativePaths,
+                resolvedPaths,
+                registry,
+                refreshPath: fileMetadata.refreshPath,
+              }),
+            ),
+          ),
+        );
+      },
+    }),
     writeFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:projects:write-file",
       tag: WS_METHODS.projectsWriteFile,
@@ -257,17 +320,16 @@ export function createProjectEnvironmentAtoms<R, E>(
           ),
         ),
       onSuccess: ({ environmentId, input }, registry, result) =>
-        Effect.sync(() => {
-          // A diff can be rooted at a nested repository inside the editor's workspace.
-          let directory = input.cwd;
-          for (const segment of result.relativePath.split("/")) {
-            const revision = projectFileWriteRevision(environmentId, directory);
-            if (registry.getNodes().has(revision)) registry.update(revision, (count) => count + 1);
-            directory = resolveWorkspaceFilePath(segment, directory);
-          }
-          for (const path of writtenFilePaths(input, result))
-            fileMetadata.refreshPath(environmentId, path, registry);
-        }),
+        Effect.sync(() =>
+          bumpWrittenProjectPaths({
+            environmentId,
+            cwd: input.cwd,
+            relativePaths: [result.relativePath],
+            resolvedPaths: writtenFilePaths(input, result),
+            registry,
+            refreshPath: fileMetadata.refreshPath,
+          }),
+        ),
     }),
   };
 }

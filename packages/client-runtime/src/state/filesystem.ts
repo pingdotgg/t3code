@@ -1,5 +1,6 @@
 import {
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   type FilesystemBrowseEntry,
   WS_METHODS,
   sessionGrantsScope,
@@ -66,6 +67,18 @@ export function resolveFilesystemReadAccess(
     canReadFiles: sessionGrantsScope(input.session, AuthFilesystemReadScope),
     isPending: false,
     error: null,
+  };
+}
+
+export function resolveFilesystemWriteAccess(input: {
+  readonly session: SessionGrantInput | null;
+  readonly sessionError: string | null;
+}) {
+  if (input.sessionError !== null || input.session === null) {
+    return { canWriteFiles: false };
+  }
+  return {
+    canWriteFiles: sessionGrantsScope(input.session, AuthFilesystemWriteScope),
   };
 }
 

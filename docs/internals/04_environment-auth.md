@@ -154,8 +154,11 @@ credential never falls back to the reusable dev credential.
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory,
-or a folder a worktree links in from outside it). Writes stay inside the workspace root, symlinks
-included; see [`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+or a folder a worktree links in from outside it). Writes (`projects.writeFile` and signed streaming
+uploads minted via `projects.createUploadUrl` under `filesystem:write`) require a registered
+workspace (`KnownWorkspaces`) and stay inside the real workspace root—rejecting symlinks outside
+the root, `.git` metadata directories, and server-internal state paths; see
+[`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
 identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never

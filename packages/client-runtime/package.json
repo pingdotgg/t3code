@@ -255,6 +255,10 @@
       "types": "./src/state/attachmentUploads.ts",
       "default": "./src/state/attachmentUploads.ts"
     },
+    "./state/workspace-uploads": {
+      "types": "./src/state/workspaceUploads.ts",
+      "default": "./src/state/workspaceUploads.ts"
+    },
     "./text-paste": {
       "types": "./src/textPaste.ts",
       "default": "./src/textPaste.ts"

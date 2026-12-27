@@ -6,6 +6,8 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectCreateUploadUrlInput,
+  ProjectCreateUploadUrlResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -15,21 +17,47 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
+import {
+  makeWorkspaceFileUploads,
+  type StoreWorkspaceUploadResult,
+  type WorkspaceUploadClaims,
+  WorkspaceUploadSigningError,
+} from "./WorkspaceFileUpload.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import {
+  isInsideRealRoot,
+  makeResolveWriteTarget,
+  WorkspaceFilePathEscapeError,
+  WorkspaceFileSystemOperationError,
+  WorkspacePathNotFileError,
+  WorkspaceUploadDirectoryCollisionError,
+} from "./WorkspaceWriteTarget.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+
+export {
+  WorkspaceFilePathEscapeError,
+  WorkspaceFileSystemOperationError,
+  WorkspacePathNotFileError,
+  WorkspaceUploadDirectoryCollisionError,
+  WorkspaceUploadSigningError,
+};
+export type { StoreWorkspaceUploadResult, WorkspaceUploadClaims };
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -37,64 +65,6 @@ const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // the default four-thread pool to the rest of the server.
 const FILE_READ_LANES = 2;
 const FILE_READ_TIMEOUT = "10 seconds";
-
-// NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
-const isGitMetadataName = (segment: string) => {
-  const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toUpperCase();
-  return name === ".GIT" || name === "GIT~1";
-};
-
-export class WorkspaceFileSystemOperationError extends Schema.TaggedError<WorkspaceFileSystemOperationError>()(
-  "WorkspaceFileSystemOperationError",
-  {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-    operationPath: Schema.String,
-    operation: Schema.Literals([
-      "realpath-workspace-root",
-      "realpath-target",
-      "open",
-      "stat",
-      "read",
-      "close",
-      "make-directory",
-      "write-file",
-    ]),
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Workspace file operation '${this.operation}' failed at '${this.operationPath}' for resolved path '${this.resolvedPath}' (requested as '${this.relativePath}' in '${this.workspaceRoot}').`;
-  }
-}
-
-export class WorkspaceFilePathEscapeError extends Schema.TaggedError<WorkspaceFilePathEscapeError>()(
-  "WorkspaceFilePathEscapeError",
-  {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedWorkspaceRoot: Schema.String,
-    resolvedPath: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Workspace file '${this.relativePath}' resolves outside workspace root '${this.workspaceRoot}': ${this.resolvedPath}`;
-  }
-}
-
-export class WorkspacePathNotFileError extends Schema.TaggedError<WorkspacePathNotFileError>()(
-  "WorkspacePathNotFileError",
-  {
-    workspaceRoot: Schema.String,
-    relativePath: Schema.String,
-    resolvedPath: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Workspace path '${this.relativePath}' in '${this.workspaceRoot}' is not a file: ${this.resolvedPath}`;
-  }
-}
 
 export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinaryFileError>()(
   "WorkspaceBinaryFileError",
@@ -116,6 +86,15 @@ export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceBinaryFileError,
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
+
+export type WorkspaceUploadUrlError =
+  | WorkspaceFileSystemOperationError
+  | WorkspaceFilePathEscapeError
+  | WorkspacePathNotFileError
+  | WorkspaceUploadDirectoryCollisionError
+  | WorkspaceUploadSigningError
+  | WorkspacePaths.WorkspacePathOutsideRootError
+  | KnownWorkspaces.UnknownWorkspaceError;
 
 export class WorkspaceFileSystem extends Context.Service<
   WorkspaceFileSystem,
@@ -139,6 +118,15 @@ export class WorkspaceFileSystem extends Context.Service<
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
+    /** Issues a signed streaming upload URL after checking containment and file/directory conflicts. */
+    readonly createUploadUrl: (
+      input: ProjectCreateUploadUrlInput,
+    ) => Effect.Effect<ProjectCreateUploadUrlResult, WorkspaceUploadUrlError>;
+    readonly validateUploadToken: (token: string) => Effect.Effect<WorkspaceUploadClaims | null>;
+    readonly storeUpload: (
+      claims: WorkspaceUploadClaims,
+      body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
+    ) => Effect.Effect<StoreWorkspaceUploadResult>;
   }
 >()("t3/workspace/WorkspaceFileSystem") {}
 
@@ -172,6 +160,8 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const signer = yield* AssetSigner.AssetSigner;
+  const random = yield* SecureRandom.SecureRandom;
 
   const toHostPath = (requestedPath: string) =>
     toHostDrivePath(requestedPath).pipe(
@@ -239,36 +229,6 @@ export const make = Effect.gen(function* () {
     const byPath = new Map(paths.map((value, index) => [value, entries[index] ?? null]));
     return { entries: input.paths.map((value) => byPath.get(value) ?? null) };
   });
-
-  /** Both paths must already be real paths. */
-  const isInsideRealRoot = (realWorkspaceRoot: string, realPath: string) => {
-    const relative = path.relative(realWorkspaceRoot, realPath);
-    return !(
-      relative.startsWith(`..${path.sep}`) ||
-      relative === ".." ||
-      path.isAbsolute(relative)
-    );
-  };
-
-  // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
-  // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
-  const isInGitFolder = async (absolutePath: string) => {
-    if (absolutePath.split(path.sep).some(isGitMetadataName)) return true;
-    for (let folder = path.dirname(absolutePath); ; folder = path.dirname(folder)) {
-      const [head, commondir, objects, refs, dotGit] = await Promise.all(
-        ["HEAD", "commondir", "objects", "refs", ".git"].map((name) =>
-          NodeFSP.lstat(path.join(folder, name)).catch((error: NodeJS.ErrnoException) => {
-            // Any other failure leaves the folder unknown, so the write is refused.
-            if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
-            throw error;
-          }),
-        ),
-      );
-      // Git recognizes HEAD with commondir or objects/refs as a repository.
-      if (head && (commondir || (objects && refs))) return true;
-      if (dotGit?.isFile() || path.dirname(folder) === folder) return false;
-    }
-  };
 
   /**
    * `filesystem:read` covers the whole OS account, so a workspace-relative path
@@ -387,7 +347,7 @@ export const make = Effect.gen(function* () {
         }),
     });
     // A link out of the workspace reads like an absolute path would; writes still refuse it.
-    const outsideRoot = !isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath);
+    const outsideRoot = !isInsideRealRoot(path, realWorkspaceRoot, resolved.realTargetPath);
     if (outsideRoot && isNetworkPath(resolved.realTargetPath)) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
@@ -546,86 +506,20 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
-  const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
-    input: ProjectWriteFileInput,
-  ) {
-    const target = yield* workspacePaths.resolveRelativePathWithinRoot({
-      workspaceRoot: input.cwd,
-      relativePath: input.relativePath,
-    });
-    const realWorkspaceRoot = yield* Effect.tryPromise({
-      // Resolve `..` in cwd the way the relative path was resolved, before following links.
-      try: () => NodeFSP.realpath(path.resolve(input.cwd)),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: target.absolutePath,
-          operationPath: input.cwd,
-          operation: "realpath-workspace-root",
-          cause,
-        }),
-    });
-
-    // Split the host path, not the display relativePath: on POSIX `\` is a file name character.
-    const segments = path.relative(input.cwd, target.absolutePath).split(path.sep);
-    const realTargetPath = yield* Effect.tryPromise({
-      try: async () => {
-        for (let depth = segments.length; depth > 0; depth--) {
-          const candidate = path.join(realWorkspaceRoot, ...segments.slice(0, depth));
-          try {
-            return path.join(await NodeFSP.realpath(candidate), ...segments.slice(depth));
-          } catch (error) {
-            // Only a missing entry is skipped; one that exists but cannot resolve is a dangling link.
-            const exists = await NodeFSP.lstat(candidate).then(
-              () => true,
-              () => false,
-            );
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT" || exists) throw error;
-          }
-        }
-        return path.join(realWorkspaceRoot, ...segments);
-      },
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: target.absolutePath,
-          operationPath: target.absolutePath,
-          operation: "realpath-target",
-          cause,
-        }),
-    });
-    // The path as named is checked too: a `.git/config` symlink resolves away the `.git`.
-    const namedTargetPath = path.join(realWorkspaceRoot, ...segments);
-    const inGitFolder = Effect.fn("WorkspaceFileSystem.inGitFolder")((checkedPath: string) =>
-      Effect.tryPromise({
-        try: () => isInGitFolder(checkedPath),
-        catch: (cause) =>
-          new WorkspaceFileSystemOperationError({
-            workspaceRoot: input.cwd,
-            relativePath: input.relativePath,
-            resolvedPath: realTargetPath,
-            operationPath: checkedPath,
-            operation: "stat",
-            cause,
-          }),
-      }),
-    );
-    if (
-      !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
-      (yield* inGitFolder(realTargetPath)) ||
-      (yield* inGitFolder(namedTargetPath))
-    ) {
-      return yield* new WorkspaceFilePathEscapeError({
-        workspaceRoot: input.cwd,
-        relativePath: input.relativePath,
-        resolvedWorkspaceRoot: realWorkspaceRoot,
-        resolvedPath: realTargetPath,
-      });
-    }
-    return { relativePath: target.relativePath, realTargetPath };
+  const writeTargets = makeResolveWriteTarget({
+    path,
+    workspacePaths,
+    isServerInternalPath,
+  });
+  const { resolveWriteTarget } = writeTargets;
+  const uploads = makeWorkspaceFileUploads({
+    fileSystem,
+    path,
+    knownWorkspaces,
+    workspaceEntries,
+    signer,
+    random,
+    writeTargets,
   });
 
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
@@ -686,7 +580,14 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  return WorkspaceFileSystem.of({
+    getMetadata,
+    readFile,
+    writeFile,
+    createUploadUrl: uploads.createUploadUrl,
+    validateUploadToken: uploads.validateUploadToken,
+    storeUpload: uploads.storeUpload,
+  });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

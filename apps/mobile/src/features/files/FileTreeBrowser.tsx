@@ -5,11 +5,12 @@ import type { ProjectEntry } from "@t3tools/contracts";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
@@ -19,6 +20,8 @@ import {
   type FileTreeNode,
   type VisibleFileTreeNode,
 } from "./fileTree";
+
+import type { DirectoryUploadActions } from "./WorkspaceUploadOverlay";
 
 const fileTreeCache = new WeakMap<ReadonlyArray<ProjectEntry>, ReadonlyArray<FileTreeNode>>();
 const OPTIMISTIC_SELECTION_TIMEOUT_MS = 1_000;
@@ -41,11 +44,12 @@ const FileTreeRow = function FileTreeRow(props: {
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile?: (path: string) => void;
   readonly onPressFile: (path: string) => void;
+  readonly onUploadToDirectory?: DirectoryUploadActions;
 }) {
   const { node, depth } = props.item;
   const gt = useGT();
 
-  return (
+  const row = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={node.path}
@@ -100,6 +104,30 @@ const FileTreeRow = function FileTreeRow(props: {
       ) : null}
     </Pressable>
   );
+
+  if (node.kind !== "directory" || !props.onUploadToDirectory) {
+    return row;
+  }
+
+  return (
+    <Menu
+      shouldOpenOnLongPress
+      title={node.path}
+      actions={[
+        { id: "choose-files", title: gt("Choose files"), image: "doc" },
+        { id: "choose-photos", title: gt("Choose from Photos"), image: "photo" },
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "choose-files") {
+          props.onUploadToDirectory?.chooseFiles(node.path);
+        } else if (nativeEvent.event === "choose-photos") {
+          props.onUploadToDirectory?.choosePhotos(node.path);
+        }
+      }}
+    >
+      {row}
+    </Menu>
+  );
 };
 
 export function FileTreeBrowser(props: {
@@ -121,6 +149,8 @@ export function FileTreeBrowser(props: {
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
+  readonly onUploadToDirectory?: DirectoryUploadActions;
+  readonly headerBanner?: ReactNode;
   readonly bottomPadding?: number;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
@@ -135,6 +165,7 @@ export function FileTreeBrowser(props: {
     onLoadDirectory,
     onPreviewFile,
     onSelectFile,
+    onUploadToDirectory,
     loadingDirectories,
     selectedPath: controlledSelectedPath,
   } = props;
@@ -214,10 +245,11 @@ export function FileTreeBrowser(props: {
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}
       onPressFile={handleSelectFile}
+      onUploadToDirectory={onUploadToDirectory}
     />
   );
 
-  const extraData = { expandedPaths, loadingDirectories, selectedPath };
+  const extraData = { expandedPaths, loadingDirectories, selectedPath, onUploadToDirectory };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (
@@ -244,6 +276,7 @@ export function FileTreeBrowser(props: {
       renderItem={renderItem}
       ListHeaderComponent={
         <>
+          {props.headerBanner}
           {props.error && props.entries.length > 0 ? (
             <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
               {props.error}

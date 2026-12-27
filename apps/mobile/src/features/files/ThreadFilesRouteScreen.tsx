@@ -66,10 +66,18 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { FileTreeBrowser } from "./FileTreeBrowser";
 import { useFileTreeEntries } from "./useFileTreeEntries";
+import { useMobileWorkspaceUpload } from "./useMobileWorkspaceUpload";
+import {
+  expandUploadedTargetDirectories,
+  FileHeader,
+  FilesBrowserHeader,
+  FilesUnavailable,
+  MobileUploadConflictSheet,
+  MobileUploadProgressBanner,
+} from "./WorkspaceUploadOverlay";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 import { SourceFileSurface } from "./SourceFileSurface";
 import { ThreadFileNavigatorPane } from "./thread-file-navigator-pane";
-import { AppBar } from "../../components/ui/AppBar";
 import { useContentTopInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 import { WorkspaceFileImagePreview } from "./WorkspaceFileImagePreview";
 import { WorkspaceFilePreviewError } from "./WorkspaceFilePreviewError";
@@ -90,104 +98,31 @@ import {
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 
-function FilesBrowserHeader(props: {
-  readonly projectName: string;
-  readonly searchQuery: string;
-  readonly onSearchQueryChange: (query: string) => void;
-  readonly onRefresh: () => void;
-  readonly onBack: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <AppBar
-      title={gt("Files", { $context: "screen title, workspace files" })}
-      subtitle={props.projectName}
-      onBack={props.onBack}
-      hideBottomBorder
-      matchSearchSurface
-      search={{
-        value: props.searchQuery,
-        onChangeText: props.onSearchQueryChange,
-        placeholder: gt("Search files"),
-        closeAccessibilityLabel: gt("Close file search"),
-        clearAccessibilityLabel: gt("Clear file search"),
-      }}
-      refresh={{ accessibilityLabel: gt("Refresh files"), onPress: props.onRefresh }}
-    />
-  );
-}
+function FilesToolbarBottomFade() {
+  const sheetColor = String(useUniwindTheme()["--color-sheet"]);
 
-function FileHeader(props: {
-  readonly title: string;
-  readonly subtitle: string;
-  readonly activeMode: string;
-  readonly fileInspectorSupported: boolean;
-  readonly onBack: () => void;
-  readonly onReturnToThread: () => void;
-  readonly actions: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string;
-    readonly icon: string;
-    readonly inline: boolean;
-    readonly onPress: () => unknown;
-  }>;
-}) {
-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
-  const gt = useGT();
-  const { panes } = useWorkspacePaneState();
-  const modes = props.actions.filter(({ inline }) => inline);
+  if (process.env.EXPO_OS !== "ios") {
+    return null;
+  }
+
   return (
-    <AppBar
-      title={props.title}
-      subtitle={props.subtitle}
-      onBack={props.onBack}
-      hideBottomBorder
-      backInSplitView={
-        props.fileInspectorSupported
-          ? {
-              accessibilityLabel: gt("Return to chat"),
-              icon: "chevron.left",
-              onPress: props.onReturnToThread,
-            }
-          : undefined
-      }
-      actions={
-        props.fileInspectorSupported
-          ? [
-              {
-                accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt("Hide file navigator")
-                  : gt("Show file navigator"),
-                icon: "sidebar.right",
-                selected: panes.auxiliaryPaneVisible,
-                onPress: toggleAuxiliaryPane,
-              },
-            ]
-          : undefined
-      }
-      menus={[
-        {
-          title: gt("File actions"),
-          icon: "ellipsis",
-          separateBackground: false,
-          items: [
-            ...(modes.length > 0
-              ? [
-                  {
-                    id: "modes",
-                    inline: true,
-                    items: modes.map((action) => ({
-                      ...action,
-                      selected: action.id === props.activeMode,
-                    })),
-                  },
-                ]
-              : []),
-            ...props.actions.filter(({ inline }) => !inline),
-          ],
-        },
-      ]}
-    />
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="absolute inset-x-0 bottom-0 z-[1] h-28"
+    >
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="files-toolbar-bottom-fade" x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0%" stopColor={sheetColor} stopOpacity={0} />
+            <Stop offset="58%" stopColor={sheetColor} stopOpacity={0.72} />
+            <Stop offset="100%" stopColor={sheetColor} stopOpacity={0.96} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#files-toolbar-bottom-fade)" />
+      </Svg>
+    </View>
   );
 }
 
@@ -441,64 +376,6 @@ function useThreadFilesWorkspace(params: {
   };
 }
 
-function FilesUnavailable({
-  title,
-  detail,
-  onBack,
-}: {
-  title?: string;
-  detail?: string;
-  onBack: () => void;
-}) {
-  const gt = useGT();
-  return (
-    <View className="flex-1 bg-sheet">
-      <AppBar
-        title={gt("Files", { $context: "screen title, workspace files" })}
-        onBack={onBack}
-        onBackToList={onBack}
-        hideBottomBorder
-      />
-      <ScreenContent>
-        <View className="flex-1 items-center justify-center px-6">
-          <EmptyState
-            title={title ?? gt("Files unavailable")}
-            detail={detail ?? gt("This thread does not have an active workspace path.")}
-          />
-        </View>
-      </ScreenContent>
-    </View>
-  );
-}
-
-function FilesToolbarBottomFade() {
-  const sheetColor = String(useUniwindTheme()["--color-sheet"]);
-
-  if (process.env.EXPO_OS !== "ios") {
-    return null;
-  }
-
-  return (
-    <View
-      pointerEvents="none"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      className="absolute inset-x-0 bottom-0 z-[1] h-28"
-    >
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id="files-toolbar-bottom-fade" x1="0%" x2="0%" y1="0%" y2="100%">
-            <Stop offset="0%" stopColor={sheetColor} stopOpacity={0} />
-            <Stop offset="58%" stopColor={sheetColor} stopOpacity={0.72} />
-            <Stop offset="100%" stopColor={sheetColor} stopOpacity={0.96} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#files-toolbar-bottom-fade)" />
-      </Svg>
-    </View>
-  );
-}
-
 export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -530,6 +407,21 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     cwd: canReadFiles && !hasFileInspector ? cwd : null,
     searchQuery,
   });
+  const upload = useMobileWorkspaceUpload({
+    environmentId,
+    cwd: canReadFiles && !hasFileInspector ? cwd : null,
+    onBatchSettled: (summary) => {
+      expandUploadedTargetDirectories({
+        targetDirectories: summary.targetDirectories,
+        setExpandedPaths: entriesQuery.setExpandedPaths,
+        loadDirectory: entriesQuery.loadDirectory,
+        refresh: entriesQuery.refresh,
+      });
+    },
+  });
+  const uploadActions = upload.canWriteFiles
+    ? { chooseFiles: upload.chooseFiles, choosePhotos: upload.choosePhotos }
+    : undefined;
   const handleReturnToThread = () => {
     if (navigation.canGoBack()) {
       navigation.goBack();
@@ -633,6 +525,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         onSearchQueryChange={setSearchQuery}
         onRefresh={entriesQuery.refresh}
         onBack={handleReturnToThread}
+        uploadActions={uploadActions}
       />
       <ScreenContent>
         <FileTreeBrowser
@@ -652,6 +545,17 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
           selectedPath={entriesQuery.selectedPath}
           onPreviewFile={handlePreviewFile}
           onRefresh={entriesQuery.refresh}
+          onUploadToDirectory={uploadActions}
+          headerBanner={
+            upload.batch ? (
+              <MobileUploadProgressBanner
+                batch={upload.batch}
+                onCancel={upload.cancel}
+                onRetry={upload.retryFailed}
+                onDismiss={upload.dismiss}
+              />
+            ) : null
+          }
           onSelectFile={(path) => {
             entriesQuery.selectPath(path);
             handleSelectFile(path);
@@ -660,6 +564,10 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
         />
         <FilesToolbarBottomFade />
       </ScreenContent>
+      <MobileUploadConflictSheet
+        conflict={upload.batch?.pendingConflict ?? null}
+        onResolve={upload.resolveConflict}
+      />
     </View>
   );
 }
@@ -705,6 +613,31 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     cwd: canReadFiles ? directoryPath : null,
     searchQuery,
   });
+  // Directory routes are only writable when the directory sits inside the workspace root.
+  const directoryRelativeToWorkspace =
+    directoryPath !== null ? resolveWorkspaceRelativeFilePath(cwd, directoryPath) : null;
+  const directoryUpload = useMobileWorkspaceUpload({
+    environmentId,
+    cwd: canReadFiles && directoryRelativeToWorkspace !== null ? cwd : null,
+    defaultTargetDirectory: directoryRelativeToWorkspace ?? "",
+    onBatchSettled: (summary) => {
+      const prefix = directoryRelativeToWorkspace ?? "";
+      const localTargets = prefix
+        ? summary.targetDirectories.map((dir) =>
+            dir === prefix ? "" : dir.startsWith(`${prefix}/`) ? dir.slice(prefix.length + 1) : dir,
+          )
+        : summary.targetDirectories;
+      expandUploadedTargetDirectories({
+        targetDirectories: localTargets,
+        setExpandedPaths: entriesQuery.setExpandedPaths,
+        loadDirectory: entriesQuery.loadDirectory,
+        refresh: entriesQuery.refresh,
+      });
+    },
+  });
+  const directoryUploadActions = directoryUpload.canWriteFiles
+    ? { chooseFiles: directoryUpload.chooseFiles, choosePhotos: directoryUpload.choosePhotos }
+    : undefined;
   const [modeOverride, setModeOverride] = useState<{
     readonly path: string;
     readonly mode: FileViewMode;
@@ -901,6 +834,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     fileInspector.supported && environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
         cwd={directoryPath ?? cwd}
+        uploadRootCwd={
+          directoryPath === null ? cwd : directoryRelativeToWorkspace !== null ? cwd : null
+        }
+        uploadTargetDirectory={directoryRelativeToWorkspace ?? ""}
         environmentId={environmentId}
         projectName={directoryPath ?? projectName}
         selectedPath={directoryPath === null ? relativePath : null}
@@ -1118,6 +1055,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           onSearchQueryChange={setSearchQuery}
           onRefresh={entriesQuery.refresh}
           onBack={handleBack}
+          uploadActions={directoryUploadActions}
         />
         <ScreenContent>
           <FileTreeBrowser
@@ -1136,6 +1074,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             searchTruncated={entriesQuery.searchTruncated}
             selectedPath={entriesQuery.selectedPath}
             onRefresh={entriesQuery.refresh}
+            onUploadToDirectory={directoryUploadActions}
+            headerBanner={
+              directoryUpload.batch ? (
+                <MobileUploadProgressBanner
+                  batch={directoryUpload.batch}
+                  onCancel={directoryUpload.cancel}
+                  onRetry={directoryUpload.retryFailed}
+                  onDismiss={directoryUpload.dismiss}
+                />
+              ) : null
+            }
             onSelectFile={(path) => {
               entriesQuery.selectPath(path);
               handleSelectFile(path);
@@ -1144,6 +1093,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           />
           <FilesToolbarBottomFade />
         </ScreenContent>
+        <MobileUploadConflictSheet
+          conflict={directoryUpload.batch?.pendingConflict ?? null}
+          onResolve={directoryUpload.resolveConflict}
+        />
       </View>,
     );
   }

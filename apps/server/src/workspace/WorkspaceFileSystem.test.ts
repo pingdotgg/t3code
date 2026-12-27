@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -57,30 +58,29 @@ const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
       : Effect.void,
 });
 
+const layerSignerTest = Layer.mock(AssetSigner.AssetSigner)({});
+const layerEntriesTest = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
 const layerProject = WorkspaceFileSystem.layer.pipe(
+  Layer.provide(layerSignerTest),
   Layer.provide(layerKnownWorkspacesTest),
   Layer.provide(WorkspacePaths.layer),
-  Layer.provide(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+  Layer.provide(layerEntriesTest),
 );
-
 const layerTest = Layer.empty.pipe(
   Layer.provideMerge(layerProject),
-  Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+  Layer.provideMerge(layerSignerTest),
+  Layer.provideMerge(layerEntriesTest),
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provideMerge(
-    ServerConfig.ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-workspace-files-test-",
-    }),
+    ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-files-test-" }),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const makeTempDir = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.makeTempDirectoryScoped({
-    prefix: "t3code-workspace-files-",
-  });
+  return yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-workspace-files-" });
 });
 
 const writeTextFile = Effect.fn("writeTextFile")(function* (
