@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { rawAsset } from "../rawAsset.ts";
 
 // For each change in a watched folder, libuv on Windows looks the file up on the watching thread,
 // and NTFS holds that lookup while the file is being flushed. The server watches the folders its
@@ -24,15 +25,14 @@ type ToWorker =
       readonly path: string;
       readonly recursive: boolean;
     }
-  | { readonly type: "close"; readonly id: number };
+  | { readonly type: "close" | "taken"; readonly id: number };
 
 type FromWorker =
   | { readonly type: "ready" | "close"; readonly id: number }
   | {
-      readonly type: "event";
+      readonly type: "events";
       readonly id: number;
-      readonly event: string;
-      readonly filename: string | null;
+      readonly events: ReadonlyArray<{ readonly event: string; readonly filename: string | null }>;
     }
   | {
       readonly type: "error";
@@ -40,33 +40,7 @@ type FromWorker =
       readonly error: { readonly message: string; readonly code?: string };
     };
 
-// Inline source runs from bundles, asar archives and single-executable builds without module files.
-const workerSource = `
-const { parentPort } = require("node:worker_threads");
-const { watch } = require("node:fs");
-const watchers = new Map();
-const post = (message) => parentPort.postMessage(message);
-const fail = (id, error) => {
-  watchers.delete(id);
-  post({ type: "error", id, error: { message: String(error && error.message), code: error && error.code } });
-};
-parentPort.on("message", ({ type, id, path, recursive }) => {
-  if (type === "close") {
-    watchers.get(id)?.close();
-    watchers.delete(id);
-    post({ type: "close", id });
-    return;
-  }
-  try {
-    const watcher = watch(path, { recursive }, (event, filename) => post({ type: "event", id, event, filename }));
-    watcher.on("error", (error) => fail(id, error));
-    watchers.set(id, watcher);
-    post({ type: "ready", id });
-  } catch (error) {
-    fail(id, error);
-  }
-});
-`;
+const workerSource = rawAsset("process/watch.raw.cjs");
 
 type Listener = (event: string, filename: string | null) => void;
 
@@ -77,6 +51,7 @@ class WorkerWatcher extends NodeEvents.EventEmitter {
   readonly #failReady: (error: Error) => void;
   readonly listener: Listener;
   readonly #close: () => Promise<void>;
+  #closed: Promise<void> | undefined;
 
   constructor(listener: Listener, close: () => Promise<void>) {
     super();
@@ -97,7 +72,7 @@ class WorkerWatcher extends NodeEvents.EventEmitter {
 
   /** Resolves once Windows has released the folder, so that it can be deleted. */
   close(): Promise<void> {
-    return this.#close();
+    return (this.#closed ??= this.#close());
   }
 }
 
@@ -151,8 +126,9 @@ class WatchWorker {
       case "ready":
         watcher.setReady();
         break;
-      case "event":
-        watcher.listener(message.event, message.filename);
+      case "events":
+        for (const { event, filename } of message.events) watcher.listener(event, filename);
+        this.#post({ type: "taken", id: message.id });
         break;
       case "error":
         this.#watchers.delete(message.id);
