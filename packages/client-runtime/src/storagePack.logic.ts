@@ -219,8 +219,8 @@ function pack(
   return placed;
 }
 
-function draftPacked(
-  input: StorageGraphInput,
+export function draftPacked(
+  input: Pick<StorageGraphInput, "runningPaths">,
   ranked: ReadonlyArray<StorageWorktree>,
   capacity: number,
 ): ReadonlyArray<BubbleDraft> {

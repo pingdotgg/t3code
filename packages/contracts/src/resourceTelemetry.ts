@@ -134,6 +134,9 @@ export const HostDiskSnapshot = Schema.Struct({
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 
+/** A logical path for a size-only breakdown of this server's configured data directory. */
+export const APP_STORAGE_PATH = "~/.t3";
+
 export const HostStorageAnalyzeInput = Schema.Struct({
   mount: NonBlankString,
   path: Schema.optionalKey(NonBlankString),
@@ -156,6 +159,15 @@ export const HostStorageAnalysis = Schema.Struct({
   parent: Schema.NullOr(NonBlankString),
   totalBytes: NonNegativeInt,
   entries: Schema.Array(HostStorageEntry),
+  appData: Schema.optionalKey(
+    Schema.Struct({
+      database: NonNegativeInt,
+      attachments: NonNegativeInt,
+      logs: NonNegativeInt,
+      caches: NonNegativeInt,
+      other: NonNegativeInt,
+    }),
+  ),
   partial: Schema.Boolean,
 });
 export type HostStorageAnalysis = typeof HostStorageAnalysis.Type;

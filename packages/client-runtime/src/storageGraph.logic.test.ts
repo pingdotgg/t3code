@@ -1,8 +1,14 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import type { VcsWorktreeEntry } from "@t3tools/contracts/git";
+import { ProjectId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VcsCleanupWorktreeInput, VcsWorktreeEntry } from "@t3tools/contracts/git";
 import { expect, it } from "vite-plus/test";
-import { exclusiveSizes } from "./worktreeStorage.ts";
+import {
+  exclusiveSizes,
+  storageFootprint,
+  storageOverview,
+  mountFor,
+  bulkCleanSafeWorktrees,
+} from "./worktreeStorage.ts";
 import { layoutStorageGraph, storageTone, type StorageWorktree } from "./storageGraph.logic.ts";
 import { projectStep, worktreesInFocus } from "./storageFocus.logic.ts";
 import { packStorageBubbles } from "./storagePack.logic.ts";
@@ -15,6 +21,7 @@ function tree(
   const project = path.split("/")[1]!;
   return {
     project,
+    mount: "/",
     workspaceRoot: "/" + project,
     path,
     bytes,
@@ -88,4 +95,81 @@ it("packs crowded worktrees without overlap, loss or merging running and disposa
         bubble.radius + other.radius,
       );
   }
+});
+
+it("attributes projects and their linked worktrees to the longest matching mount across drives", () => {
+  const disks = [{ mount: "/" }, { mount: "/mnt/ssd" }];
+  const root = "/mnt/ssd/app";
+  const checkout = tree(root, 100, { main: true });
+  const linked = tree("/home/dev/.t3/worktrees/app/fix", 25);
+  const active = tree("/mnt/ssd/app/wip", 15, { threadCount: 2 });
+  const items = exclusiveSizes(
+    [checkout, linked, active].map((item) => ({
+      ...item,
+      workspaceRoot: root,
+      project: "App",
+      input: checkout.input,
+      mount: mountFor(item.path, disks),
+    })),
+  );
+  const summary = storageFootprint(items, new Set());
+  expect(summary.projects).toEqual([
+    {
+      id: checkout.input.projectId,
+      name: "App",
+      mounts: ["/mnt/ssd", "/"],
+      projectCheckoutBytes: 85,
+      worktreesBytes: 40,
+      safeToCleanCount: 1,
+      safeToCleanBytes: 25,
+      totalWorktreeCount: 2,
+      linkedThreadCount: 2,
+    },
+  ]);
+  const filtered = storageOverview(
+    { worktrees: items, appData: null, incomplete: false, loading: false, cleaning: null },
+    EnvironmentId.make("host"),
+    [],
+    "/mnt/ssd",
+  );
+  expect(filtered.items?.map((item) => item.path)).toEqual([root, active.path]);
+  expect(filtered.summary.safeToCleanBytes).toBe(25);
+  expect(storageFootprint([{ ...linked, bytes: null }], new Set()).safeToCleanBytes).toBeNull();
+  expect(mountFor("D:\\code\\web", [{ mount: "C:\\" }, { mount: "d:\\" }])).toBe("d:\\");
+});
+
+it("bulk cleanup never submits protected or running worktrees and continues after a failure", async () => {
+  const items = [
+    tree("/app", 1),
+    tree("/app/primary", 1, { main: true }),
+    tree("/app/dirty", 1, { dirty: true }),
+    tree("/app/locked", 1, { locked: true }),
+    tree("/app/open", 1, { threadCount: 1 }),
+    tree("/app/running", 1),
+    tree("/app/blocked", 1, { blockedReason: "active" }),
+    tree("/app/unmerged", 1, { merged: false }),
+    tree("/app/one", 1),
+    tree("/app/two", 1),
+  ];
+  const submitted: VcsCleanupWorktreeInput[] = [];
+  const progress: number[] = [];
+  const failures = await bulkCleanSafeWorktrees(
+    items,
+    new Set(["/app/running"]),
+    async (input) => {
+      submitted.push(input);
+      if (input.path === "/app/one") throw new Error("changed");
+      return true;
+    },
+    (completed) => progress.push(completed),
+    new AbortController().signal,
+  );
+  expect(submitted.map((input) => input.path)).toEqual(["/app/one", "/app/two"]);
+  for (const input of submitted) {
+    expect(input.allowUnmerged).toBeUndefined();
+    expect(input.expectedHead).toBe("abc");
+    expect(input.expectedBranch).toBe("fix");
+  }
+  expect(failures).toEqual(["/app/one"]);
+  expect(progress).toEqual([0, 1, 2]);
 });

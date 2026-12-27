@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   atomCommandFailureMessage,
@@ -12,11 +13,17 @@ import {
   worktreeCleanupMessage,
   worktreeRepositories,
 } from "@t3tools/client-runtime/worktreeManagement";
+import {
+  createWorktreeScan,
+  repositoryStorage,
+  repositorySizeLabel,
+} from "@t3tools/client-runtime/worktreeStorage";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListWorktreesResult, VcsWorktreeEntry } from "@t3tools/contracts/git";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -24,15 +31,18 @@ import { Button } from "../../../components/ui/Button";
 import * as Dialog from "../../../components/ui/Dialog";
 import { FitSheet } from "../../../components/ui/FitSheet";
 import { FormField } from "../../../components/ui/FormSection";
+import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListSection } from "../../../components/ui/ListSection";
 import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../../state/atom-registry";
-import { useProjects } from "../../../state/entities";
+import { useProjects, useVisibleThreadShells } from "../../../state/entities";
 import { useEnvironments } from "../../../state/environments";
+import { serverEnvironment } from "../../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../../state/session";
 import { vcsEnvironment } from "../../../state/vcs";
+import { BulkCleanup } from "../../settings/StorageAnalysis";
 
 type WorktreeManagerProps = StaticScreenProps<{
   readonly targets: ReadonlyArray<{
@@ -147,7 +157,19 @@ function WorktreeList({
     null,
   );
   const [request, setRequest] = useState({ projectId, cwd });
-  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [scan] = useState(() =>
+    createWorktreeScan(appAtomRegistry, environmentId, vcsEnvironment, serverEnvironment),
+  );
+  const {
+    loading: measuring,
+    cleaning,
+    incomplete,
+  } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const busy = deleting || measuring || cleaning !== null;
+  const canMeasure = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
+  const cached = useAtomValue(scan.sizesAtom);
+  const threads = useVisibleThreadShells();
   const [query, setQuery] = useState("");
   const [mergedOnly, setMergedOnly] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -173,6 +195,13 @@ function WorktreeList({
     setRequest({ projectId, cwd });
   };
   const data = result?._tag === "Success" ? result.value : null;
+  const storage = repositoryStorage(
+    request,
+    data,
+    canMeasure ? cached : null,
+    environmentId,
+    threads,
+  );
   const baseBranch = data?.baseBranch ?? null;
   const entries = filterWorktrees(data?.worktrees ?? [], query, mergedOnly);
   const remove = (entry: VcsWorktreeEntry) => {
@@ -182,19 +211,19 @@ function WorktreeList({
       entry,
     );
     if (!controller || controller.signal.aborted || busy || !input || !canWrite) return;
-    setBusy(true);
+    setDeleting(true);
     void Dialog.confirm({
       title: gt`Delete worktree?`,
       message: m(worktreeCleanupMessage(entry, baseBranch)),
       confirmText: gt`Delete worktree`,
       destructive: true,
-      onCancel: () => setBusy(false),
+      onCancel: () => setDeleting(false),
       onConfirm: () => {
         if (
           controller.signal.aborted ||
           !readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
         ) {
-          setBusy(false);
+          setDeleting(false);
           return;
         }
         void runAtomCommand(
@@ -204,7 +233,7 @@ function WorktreeList({
           { reportFailure: false },
         ).then((response) => {
           if (controller.signal.aborted) return;
-          setBusy(false);
+          setDeleting(false);
           if (response._tag === "Failure")
             Dialog.alert(
               gt`Could not delete worktree`,
@@ -241,6 +270,28 @@ function WorktreeList({
         }
         {...(!canWrite ? { footer: gt`This connection cannot change source control.` } : {})}
       >
+        {data && (
+          <>
+            {canMeasure && (
+              <ListActionRow
+                label={measuring ? gt`Cancel scan` : gt`Measure sizes`}
+                description={m(repositorySizeLabel(storage, incomplete, formatBytes))}
+                disabled={busy && !measuring}
+                icon="internaldrive"
+                onPress={() => (measuring ? scan.cancel() : void scan.measure(request, data))}
+              />
+            )}
+            <BulkCleanup
+              manager
+              environmentId={environmentId}
+              plan={storage}
+              scan={scan}
+              cleaning={cleaning}
+              disabled={busy}
+              onRefresh={refresh}
+            />
+          </>
+        )}
         <View className="px-4 pt-3">
           <FormField
             accessibilityLabel={gt`Search worktrees`}
@@ -261,6 +312,7 @@ function WorktreeList({
         <Text className="text-foreground-muted">{gt`No matching worktrees`}</Text>
       ) : null}
       {entries.map((entry) => {
+        const bytes = storage.sizes.get(entry.path);
         const merge =
           entry.merged === null || !baseBranch
             ? gt`Merge status unknown`
@@ -276,10 +328,20 @@ function WorktreeList({
         return (
           <ListSection key={entry.path}>
             <View className="gap-1.5 p-4">
-              <Text selectable className="font-t3-medium text-foreground">
-                {entry.branch ?? gt`Detached HEAD`}
-                {entry.head ? `  ·  ${entry.head.slice(0, 8)}` : ""}
-              </Text>
+              <View className="flex-row flex-wrap items-center gap-2">
+                <Text selectable className="shrink font-t3-medium text-foreground">
+                  {entry.branch ?? gt`Detached HEAD`}
+                  {entry.head ? `  ·  ${entry.head.slice(0, 8)}` : ""}
+                </Text>
+                {bytes != null ? (
+                  <Text
+                    className="rounded bg-subtle-strong px-2 text-foreground"
+                    textRole="footnote"
+                  >
+                    {formatBytes(bytes)}
+                  </Text>
+                ) : null}
+              </View>
               <Text selectable textRole="footnote" className="text-foreground-muted">
                 {entry.path}
               </Text>

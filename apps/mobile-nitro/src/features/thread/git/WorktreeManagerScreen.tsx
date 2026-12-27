@@ -12,20 +12,30 @@ import {
   worktreeCleanupMessage,
   worktreeRepositories,
 } from "@t3tools/client-runtime/worktreeManagement";
+import {
+  createWorktreeScan,
+  repositoryStorage,
+  repositorySizeLabel,
+} from "@t3tools/client-runtime/worktreeStorage";
 import { AuthOrchestrationReadScope, AuthSourceControlWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VcsListWorktreesResult, VcsWorktreeEntry } from "@t3tools/contracts/git";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
-import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { View } from "nitro-ui-renderer";
+import { Text, View } from "nitro-ui-renderer";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { environmentPresentations } from "../../../state/environments.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
-import { readEnvironmentScope, useEnvironmentScope } from "../../../state/server.ts";
-import { environmentProjects } from "../../../state/threads.ts";
+import {
+  serverEnvironment,
+  readEnvironmentScope,
+  useEnvironmentScope,
+} from "../../../state/server.ts";
+import { environmentProjects, environmentThreadShells } from "../../../state/threads.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
@@ -33,6 +43,7 @@ import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { alert, confirmAlert } from "../../../ui/uikit.ts";
+import { BulkCleanup } from "../../settings/StorageAnalysis.tsx";
 import { FieldRow, Note, TextBlock, ToggleRow } from "../../settings/controls.tsx";
 
 export function WorktreeManagerScreen() {
@@ -143,7 +154,19 @@ function WorktreeList({
     null,
   );
   const [request, setRequest] = useState({ projectId, cwd });
-  const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [scan] = useState(() =>
+    createWorktreeScan(appAtomRegistry, environmentId, vcsEnvironment, serverEnvironment),
+  );
+  const {
+    loading: measuring,
+    cleaning,
+    incomplete,
+  } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const busy = deleting || measuring || cleaning !== null;
+  const canMeasure = useAtomValue(serverEnvironment.analyzeStorage.permissionAtom(environmentId));
+  const cached = useAtomValue(scan.sizesAtom);
+  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
   const [query, setQuery] = useState("");
   const [mergedOnly, setMergedOnly] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -168,6 +191,13 @@ function WorktreeList({
     setRequest({ projectId, cwd });
   };
   const data = result?._tag === "Success" ? result.value : null;
+  const storage = repositoryStorage(
+    request,
+    data,
+    canMeasure ? cached : null,
+    environmentId,
+    threads,
+  );
   const baseBranch = data?.baseBranch ?? null;
   const entries = filterWorktrees(data?.worktrees ?? [], query, mergedOnly);
   const remove = async (entry: VcsWorktreeEntry) => {
@@ -177,7 +207,7 @@ function WorktreeList({
       entry,
     );
     if (!controller || controller.signal.aborted || busy || !input || !canWrite) return;
-    setBusy(true);
+    setDeleting(true);
     const confirmed = await confirmAlert({
       title: m(msg("Delete worktree?")),
       message: m(worktreeCleanupMessage(entry, baseBranch)),
@@ -189,7 +219,7 @@ function WorktreeList({
       controller.signal.aborted ||
       !readEnvironmentScope(environmentId, AuthSourceControlWriteScope)
     ) {
-      setBusy(false);
+      setDeleting(false);
       return;
     }
     const response = await runAtomCommand(
@@ -199,7 +229,7 @@ function WorktreeList({
       { reportFailure: false },
     );
     if (controller.signal.aborted) return;
-    setBusy(false);
+    setDeleting(false);
     if (response._tag === "Failure")
       alert(
         m(msg("Could not delete worktree")),
@@ -224,6 +254,28 @@ function WorktreeList({
         }
         {...(!canWrite ? { footer: m(msg("This connection cannot change source control.")) } : {})}
       >
+        {data && (
+          <>
+            {canMeasure && (
+              <GroupedRow
+                title={measuring ? m(msg("Cancel scan")) : m(msg("Measure sizes"))}
+                subtitle={m(repositorySizeLabel(storage, incomplete, formatBytes))}
+                disabled={busy && !measuring}
+                icon="internaldrive"
+                onPress={() => (measuring ? scan.cancel() : void scan.measure(request, data))}
+              />
+            )}
+            <BulkCleanup
+              manager
+              environmentId={environmentId}
+              plan={storage}
+              scan={scan}
+              cleaning={cleaning}
+              disabled={busy}
+              onRefresh={refresh}
+            />
+          </>
+        )}
         <FieldRow
           verbatim
           placeholder={m(msg("Search worktrees"))}
@@ -245,6 +297,7 @@ function WorktreeList({
         <Note key="empty">{m(msg("No matching worktrees"))}</Note>
       ) : null}
       {entries.map((entry) => {
+        const bytes = storage.sizes.get(entry.path);
         const merge =
           entry.merged === null || !baseBranch
             ? m(msg("Merge status unknown"))
@@ -259,21 +312,36 @@ function WorktreeList({
               : m(msg("Clean"));
         return (
           <GroupedSection key={entry.path}>
-            <TextBlock
-              title={`${entry.branch ?? m(msg("Detached HEAD"))}${entry.head ? `  ·  ${entry.head.slice(0, 8)}` : ""}`}
-              lines={[
-                entry.path,
-                entry.upstream
-                  ? m(msg`Upstream ${{ upstream: entry.upstream }}`)
-                  : m(msg("No upstream")),
-                `${merge}  ·  ${clean}`,
-                entry.blockedReason &&
-                entry.blockedReason !== "dirty" &&
-                entry.blockedReason !== "detached"
-                  ? m(worktreeBlockedMessage(entry.blockedReason))
-                  : null,
-              ]}
-            />
+            <View layout={{ flexDirection: "row", alignItems: "center", paddingRight: 16 }}>
+              <View layout={{ flex: 1 }}>
+                {" "}
+                <TextBlock
+                  title={`${entry.branch ?? m(msg("Detached HEAD"))}${entry.head ? `  ·  ${entry.head.slice(0, 8)}` : ""}`}
+                  lines={[
+                    entry.path,
+                    entry.upstream
+                      ? m(msg`Upstream ${{ upstream: entry.upstream }}`)
+                      : m(msg("No upstream")),
+                    `${merge}  ·  ${clean}`,
+                    entry.blockedReason &&
+                    entry.blockedReason !== "dirty" &&
+                    entry.blockedReason !== "detached"
+                      ? m(worktreeBlockedMessage(entry.blockedReason))
+                      : null,
+                  ]}
+                />
+              </View>
+              {bytes != null && (
+                <View
+                  layout={{ paddingHorizontal: 7, paddingVertical: 3 }}
+                  style={{ background: theme.secondaryButton, cornerRadius: 6 }}
+                >
+                  <Text color={theme.secondaryButtonForeground} fontSize={13}>
+                    {formatBytes(bytes)}
+                  </Text>
+                </View>
+              )}
+            </View>
             {canWrite && worktreeCleanupInput({ projectId, cwd }, entry) ? (
               <GroupedRow
                 tint={theme.danger}

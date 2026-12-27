@@ -1,6 +1,4 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
-import { createWorktreeScan, worktreeBreakdown } from "@t3tools/client-runtime/worktreeStorage";
-import { vcsEnvironment } from "../../state/vcs.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatBytesPerSecond,
@@ -20,7 +18,7 @@ import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -32,11 +30,7 @@ import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import {
-  environmentProjects,
-  environmentThreadShells,
-  projectAtomOrNone,
-} from "../../state/threads.ts";
+import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -44,7 +38,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
-import { StorageAnalysis } from "./StorageAnalysis.tsx";
+import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
 export function SystemMonitorScreen() {
@@ -365,22 +359,20 @@ function Overview({
               key={gpu.key}
               label={m(msg`GPU · ${{ name: gpu.name }}`)}
               percent={gpu.usedPercent}
-              detail={
-                [
-                  gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
-                    ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
-                    : null,
-                  gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
-                  gpu.powerWatts != null
-                    ? gpu.powerLimitWatts != null
-                      ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
-                      : `${Math.round(gpu.powerWatts)}W`
-                    : null,
-                  gpu.fanSpeedPercent != null ? m(msg`Fan ${String(gpu.fanSpeedPercent)}%`) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || undefined
-              }
+              detail={[
+                gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
+                  ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
+                  : null,
+                gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
+                gpu.powerWatts != null
+                  ? gpu.powerLimitWatts != null
+                    ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
+                    : `${Math.round(gpu.powerWatts)}W`
+                  : null,
+                gpu.fanSpeedPercent != null ? m(msg`Fan ${String(gpu.fanSpeedPercent)}%`) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             />
           ))
         )}
@@ -490,7 +482,7 @@ function Storage({
   return (
     <View layout={{ gap: 16 }}>
       {canAnalyze && disks.length > 0 && (
-        <WorktreeSpace key={environmentId} environmentId={environmentId} disks={disks} />
+        <StorageFootprint key={environmentId} environmentId={environmentId} disks={disks} />
       )}
       <View
         layout={{
@@ -534,88 +526,5 @@ function Storage({
         </GroupedSection>
       ))}
     </View>
-  );
-}
-
-function WorktreeSpace({
-  environmentId,
-  disks,
-}: {
-  environmentId: EnvironmentId;
-  disks: HostStorageSummary["disks"];
-}) {
-  const m = useMessages();
-  const theme = useTheme();
-  const projects = useAtomValue(environmentProjects.projectsAtom);
-  const threads = useAtomValue(environmentThreadShells.visibleThreadShellsAtom);
-  const canRead = useAtomValue(vcsEnvironment.listWorktrees.permissionAtom(environmentId));
-  const [scan] = useState(() =>
-    createWorktreeScan(
-      appAtomRegistry,
-      vcsEnvironment.listWorktrees,
-      serverEnvironment.analyzeStorage,
-    ),
-  );
-  const { loading, worktrees, incomplete } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
-  const { segments, total } = worktreeBreakdown(worktrees ?? [], environmentId, threads);
-  if (!canRead) return null;
-  const toggle = () => (loading ? scan.cancel() : void scan.start(environmentId, projects, disks));
-  return (
-    <GroupedSection
-      title={m(msg("Worktree space"))}
-      problem={
-        incomplete
-          ? m(msg("Partial results. Some repositories or sizes are unavailable."))
-          : undefined
-      }
-    >
-      <GroupedRow
-        title={
-          loading
-            ? m(msg("Cancel worktree scan"))
-            : worktrees
-              ? m(msg("Rescan worktrees"))
-              : m(msg("Scan worktrees"))
-        }
-        icon="square.on.square"
-        onPress={toggle}
-      />
-      {worktrees && (
-        <View layout={{ padding: 16, gap: 10 }}>
-          <Text fontSize={16} color={theme.foreground}>
-            {!worktrees.length
-              ? m(msg("No worktrees found."))
-              : !segments.some((s) => s.measured)
-                ? m(msg("Sizes unavailable"))
-                : m(msg`${{ size: formatBytes(total) }} measured`)}
-          </Text>
-          {total > 0 && (
-            <View layout={{ height: 8, flexDirection: "row" }}>
-              {segments.map((s) => (
-                <View
-                  key={s.tone}
-                  layout={{ width: `${(s.bytes / total) * 100}%`, height: 8 }}
-                  style={{ background: s.color }}
-                />
-              ))}
-            </View>
-          )}
-          {segments.map((s) => (
-            <View key={s.tone} layout={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-              <View
-                layout={{ width: 9, height: 9 }}
-                style={{ background: s.color, cornerRadius: 5 }}
-              />
-              <Text layout={{ flex: 1 }} fontSize={14} color={theme.foreground}>
-                {`${m(s.label)} · ${s.count}`}
-              </Text>
-              <Text fontSize={14} color={theme.secondary}>
-                {s.measured ? formatBytes(s.bytes) : m(msg("Unknown"))}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-    </GroupedSection>
   );
 }

@@ -32,35 +32,45 @@ export function SystemStorage({
   const [selected, setSelected] = useState<string | null>(null);
   const volume = selected === null ? disks[0] : disks.find((disk) => disk.mount === selected);
   const search = { machine: environmentId, project: undefined, checkout: undefined };
+  const diskPicker = (
+    <Select value={volume?.mount ?? null} onValueChange={setSelected}>
+      <SelectTrigger size="sm" aria-label={gt`Disk`} data-broadcast-private>
+        <SelectValue placeholder={gt`Choose a disk`}>{volume?.displayName}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup data-broadcast-private>
+        {disks.map((disk) => (
+          <SelectItem key={disk.mount} value={disk.mount}>
+            <span dir="ltr" className="block truncate">
+              {disk.displayName}
+            </span>
+            {disk.displayName !== disk.mount && (
+              <span dir="ltr" className="block truncate font-mono text-xs text-muted-foreground">
+                {disk.mount}
+              </span>
+            )}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
   return (
     <>
+      {allowed && volume && (
+        <StorageGraph
+          key={environmentId}
+          diskPicker={diskPicker}
+          environmentId={environmentId}
+          disks={disks}
+          mount={volume.mount}
+        />
+      )}
+
       <div className="space-y-2 px-3 py-3 sm:px-4">
         {disks.length === 0 ? (
           <p className="text-sm text-muted-foreground">{gt`No disks reported by this environment.`}</p>
         ) : (
           <>
-            <Select value={volume?.mount ?? null} onValueChange={setSelected}>
-              <SelectTrigger size="sm" aria-label={gt`Disk`} data-broadcast-private>
-                <SelectValue placeholder={gt`Choose a disk`}>{volume?.displayName}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup data-broadcast-private>
-                {disks.map((disk) => (
-                  <SelectItem key={disk.mount} value={disk.mount}>
-                    <span dir="ltr" className="block truncate">
-                      {disk.displayName}
-                    </span>
-                    {disk.displayName !== disk.mount && (
-                      <span
-                        dir="ltr"
-                        className="block truncate font-mono text-xs text-muted-foreground"
-                      >
-                        {disk.mount}
-                      </span>
-                    )}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+            {diskPicker}
             {volume && (
               <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span className="wrap-anywhere font-mono" dir="ltr" data-broadcast-private>
@@ -75,14 +85,6 @@ export function SystemStorage({
           </>
         )}
       </div>
-      {allowed && volume && (
-        <StorageGraph
-          key={JSON.stringify([environmentId, volume.mount])}
-          environmentId={environmentId}
-          disks={disks}
-          mount={volume.mount}
-        />
-      )}
       {allowed && volume && (
         <StorageScan key={volume.mount} mount={volume.mount} environmentId={environmentId} />
       )}

@@ -19,7 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as HostResources from "./HostResources.ts";
-import { analyzeDirectory, planStorageChange, type Volume } from "./storageFiles.ts";
+import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFiles.ts";
 
 export class HostStorage extends Context.Service<
   HostStorage,
@@ -124,7 +124,7 @@ const make = Effect.gen(function* () {
   ) {
     const selected = yield* volume(input.mount);
     return yield* Effect.tryPromise({
-      try: (signal) => analyzeDirectory(selected, input.path ?? input.mount, signal),
+      try: (signal) => analyzeStoragePath(selected, input.path ?? input.mount, config, signal),
       catch: failed("Could not scan the selected folder. Check access and try again."),
     });
   }, scans.withPermits(1));

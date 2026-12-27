@@ -3,6 +3,7 @@ import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
+  APP_STORAGE_PATH,
   HostStorageError,
   type HostStorageAnalysis,
   type HostStorageEntry,
@@ -132,6 +133,73 @@ async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
       } else resolve({ bytes: size, partial: false });
     });
   });
+}
+
+// The disk browser must never list private files or offer edits inside the app directory.
+export async function analyzeStoragePath(
+  volume: Volume,
+  value: string,
+  config: { baseDir: string; stateDir: string; worktreesDir: string; secretsDir: string },
+  signal: AbortSignal,
+): Promise<HostStorageAnalysis> {
+  if (value === APP_STORAGE_PATH) {
+    const { baseDir, stateDir, worktreesDir, secretsDir } = config;
+    const base = await analyzeDirectory(
+      { ...volume, privatePaths: [stateDir, worktreesDir] },
+      baseDir,
+      signal,
+    );
+    const state = await analyzeDirectory(
+      { ...volume, privatePaths: [secretsDir] },
+      stateDir,
+      signal,
+    );
+    const totalBytes = base.totalBytes + state.totalBytes;
+    const database = state.entries.reduce(
+      (sum, entry) =>
+        /^state(?:v2)?\.sqlite(?:-wal|-shm)?$/.test(entry.name) ? sum + entry.bytes : sum,
+      0,
+    );
+    const attachments = state.entries.find((item) => item.name === "attachments")?.bytes ?? 0;
+    const logs = state.entries.find((item) => item.name === "logs")?.bytes ?? 0;
+    const caches = base.entries.find((item) => item.name === "caches")?.bytes ?? 0;
+    return {
+      mount: volume.mount,
+      path: baseDir,
+      parent: null,
+      entries: [],
+      totalBytes,
+      partial: base.partial || state.partial,
+      appData: {
+        database,
+        attachments,
+        logs,
+        caches,
+        other: totalBytes - database - attachments - logs - caches,
+      },
+    };
+  }
+  if (value !== config.worktreesDir && within(config.worktreesDir, value)) {
+    const root = await directory(
+      { ...volume, privatePaths: [config.stateDir, config.secretsDir] },
+      value,
+    );
+    if (!(await metadata(NodePath.join(root, ".git")))?.isFile()) refuse("Choose a Git worktree.");
+    const size = await folderSize(
+      volume,
+      root,
+      AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+    );
+    return {
+      mount: volume.mount,
+      path: root,
+      parent: null,
+      entries: [],
+      totalBytes: size.bytes,
+      partial: size.partial,
+    };
+  }
+  return analyzeDirectory(volume, value, signal);
 }
 
 export async function analyzeDirectory(

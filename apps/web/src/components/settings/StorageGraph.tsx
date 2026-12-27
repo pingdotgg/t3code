@@ -1,5 +1,7 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import {
   groupStep,
   layoutFocusedStorage,
@@ -15,17 +17,28 @@ import {
   storageTones,
   type StorageWorktree,
 } from "@t3tools/client-runtime/storageGraph.logic";
-import { createWorktreeScan, worktreeBreakdown } from "@t3tools/client-runtime/worktreeStorage";
 import {
   worktreeBlockedMessage,
   worktreeCleanupInput,
   worktreeCleanupMessage,
 } from "@t3tools/client-runtime/worktreeManagement";
-import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
+import {
+  createWorktreeScan,
+  worktreeBreakdown,
+  storageOverview,
+  cleanupCopy,
+  appDataDetails,
+  projectStorageDetails,
+  storageSize,
+  type CleanupPlan,
+  type WorktreeScan,
+} from "@t3tools/client-runtime/worktreeStorage";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, Trash2Icon } from "lucide-react";
-import { useContext, useState, useSyncExternalStore } from "react";
+import { ArrowLeftIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { type ReactNode, useContext, useState, useSyncExternalStore } from "react";
+
 import { formatBytes } from "../../lib/formatBytes";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -43,76 +56,285 @@ import {
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 export function StorageGraph({
   environmentId,
   disks,
   mount,
+  diskPicker,
 }: {
   environmentId: EnvironmentId;
   disks: HostStorageSummary["disks"];
   mount: string;
+  diskPicker: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const registry = useContext(RegistryContext);
   const projects = useProjects();
+  const threads = useVisibleThreadShells();
   const canRead = useAtomValue(vcsEnvironment.listWorktrees.permissionAtom(environmentId));
-  const [scan] = useState(() =>
-    createWorktreeScan(registry, vcsEnvironment.listWorktrees, serverEnvironment.analyzeStorage),
+  const database = useAtomValue(
+    serverEnvironment.databaseStorage({ environmentId, input: {} }),
+    selectEnvironmentQueryData,
   );
-  const { loading, worktrees, incomplete } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const [scan] = useState(() =>
+    createWorktreeScan(registry, environmentId, vcsEnvironment, serverEnvironment),
+  );
+  const state = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
+  const { loading, worktrees, appData, cleaning } = state;
+  const [scope, setScope] = useState("all");
+  const { summary, items, partial, measured, runningPaths } = storageOverview(
+    state,
+    environmentId,
+    threads,
+    scope === "all" ? undefined : mount,
+  );
+  const refresh = () => void scan.start(projects, disks);
+  const details = appDataDetails(appData, database?.databaseBytes, formatBytes);
+  const search = { machine: environmentId, project: undefined, checkout: undefined };
+  const total = measured !== null ? formatBytes(measured) : null;
   if (!canRead) return null;
   return (
-    <div className="space-y-2 p-4" data-broadcast-private>
+    <div className="space-y-4 p-4" data-broadcast-private>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-sm font-medium">{gt`Worktree space`}</h3>
-          <p className="text-xs text-muted-foreground">{gt`Compare projects and worktrees on this disk. Scanning may take several minutes.`}</p>
+          <h3 className="text-base font-semibold">{gt`AK Code storage footprint`}</h3>
+          <p className="text-xs text-muted-foreground">
+            {total
+              ? gt`${{ total }} measured across all drives`
+              : gt`Scan app data, projects and worktrees across all drives. This can take several minutes.`}
+          </p>
         </div>
         <Button
           variant="outline"
           size="sm"
-          onClick={() =>
-            loading ? scan.cancel() : void scan.start(environmentId, projects, disks, mount)
-          }
+          disabled={cleaning !== null}
+          onClick={loading ? scan.cancel : refresh}
         >
-          {loading && <Spinner />}
-          {loading
-            ? gt`Cancel worktree scan`
-            : worktrees
-              ? gt`Rescan worktrees`
-              : gt`Scan worktrees`}
+          {loading ? <Spinner /> : <RefreshCwIcon />}
+          {loading ? gt`Cancel scan` : worktrees ? gt`Rescan` : gt`Scan storage`}
         </Button>
       </div>
-      {incomplete && (
-        <p className="text-xs text-warning-foreground">{gt`Partial results. Some repositories or sizes are unavailable.`}</p>
+      <div className="space-y-3 rounded-xl border bg-muted/20 p-3 text-xs">
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            [gt`App data`, appData ? formatBytes(appData.totalBytes) : null],
+            [
+              gt`Projects`,
+              worktrees ? storageSize(summary.projectCheckoutBytes, formatBytes, m) : null,
+            ],
+            [gt`Worktrees`, worktrees ? storageSize(summary.worktreesBytes, formatBytes, m) : null],
+          ].map(([label, value]) => (
+            <div key={label} className="space-y-1">
+              <p className="text-muted-foreground">{label}</p>
+              <p className="text-base font-semibold tabular-nums sm:text-xl">{value ?? "–"}</p>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+          <div className="min-w-40 flex-1 space-y-1 text-muted-foreground">
+            <p className="wrap-anywhere font-mono text-foreground" dir="ltr">
+              {appData?.path ?? "~/.t3"}
+            </p>
+            <p>{details.map((d) => m(d)).join(" · ")}</p>
+            <p>{gt`Git checkpoints are included in project sizes.`}</p>
+          </div>
+          <Button
+            render={<Link to="/settings/maintenance" search={search} hash="storage-delete-now" />}
+            variant="outline"
+            size="sm"
+          >{gt`Maintenance`}</Button>
+        </div>
+      </div>
+      {worktrees && partial && (
+        <p
+          role="status"
+          className="text-xs text-warning-foreground"
+        >{gt`Partial results. Some folders or sizes are unavailable.`}</p>
       )}
-      {worktrees &&
-        (worktrees.length ? (
-          <StorageScene
-            environmentId={environmentId}
-            items={worktrees}
-            onRefresh={() => void scan.start(environmentId, projects, disks, mount)}
-          />
-        ) : (
-          <p className="text-xs text-muted-foreground">{gt`No worktrees found on this disk.`}</p>
-        ))}
+      {worktrees && (
+        <>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-medium">{gt`Projects on all drives`}</h3>
+              <BulkCleanup
+                environmentId={environmentId}
+                plan={summary}
+                scan={scan}
+                cleaning={cleaning}
+                onRefresh={refresh}
+              />
+            </div>
+            <div className="max-h-60 divide-y divide-border/60 overflow-auto text-xs">
+              {summary.projects.map((project) => {
+                const row = projectStorageDetails(project, formatBytes, m);
+                return (
+                  <div
+                    key={project.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2"
+                  >
+                    <div className="min-w-36 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="wrap-anywhere text-sm font-medium">{project.name}</span>
+                        {project.mounts.map((root) => (
+                          <span
+                            key={root}
+                            className="max-w-full truncate rounded bg-muted px-1.5 font-mono text-muted-foreground"
+                            dir="ltr"
+                          >
+                            {root}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-muted-foreground">{row.sizes}</p>
+                    </div>
+                    {project.safeToCleanCount > 0 && (
+                      <span className="text-success-foreground">{row.reclaimable}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-medium">{gt`Worktree space`}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <ToggleGroup
+                value={[scope]}
+                aria-label={gt`Worktree graph scope`}
+                onValueChange={([value]) => {
+                  if (value) setScope(value);
+                }}
+              >
+                <Toggle value="all">{gt`All drives`}</Toggle>
+                <Toggle value="disk">{gt`This disk only`}</Toggle>
+              </ToggleGroup>
+              {scope === "disk" && diskPicker}
+            </div>
+          </div>
+          {items?.length ? (
+            <StorageScene
+              key={scope === "all" ? "all" : mount}
+              environmentId={environmentId}
+              items={items}
+              runningPaths={runningPaths}
+              onRefresh={refresh}
+              cleaning={cleaning !== null}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">{gt`No worktrees found.`}</p>
+          )}
+        </>
+      )}
     </div>
+  );
+}
+
+export function BulkCleanup({
+  environmentId,
+  scan,
+  plan,
+  cleaning,
+  onRefresh,
+  manager = false,
+  disabled = false,
+}: {
+  environmentId: EnvironmentId;
+  scan: WorktreeScan;
+  plan: CleanupPlan;
+  cleaning: number | null;
+  onRefresh: () => void;
+  manager?: boolean;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const canClean = useAtomValue(vcsEnvironment.cleanupWorktree.permissionAtom(environmentId));
+  const [confirmed, setConfirmed] = useState<CleanupPlan | null>(null);
+  if (!canClean || (!plan.safe.length && !confirmed)) return null;
+  const copy = cleanupCopy(confirmed?.safe ?? plan.safe, formatBytes);
+  const remove = async () => {
+    if (!confirmed || cleaning !== null || disabled) return;
+    const failed = await scan.clean({ ...confirmed, runningPaths: plan.runningPaths });
+    if (!failed) return;
+    setConfirmed(null);
+    toastManager.add(
+      failed.length
+        ? {
+            type: "error",
+            title: gt`Some worktrees could not be removed`,
+            description: failed.join("\n"),
+          }
+        : { type: "success", title: gt`Worktrees cleaned` },
+    );
+    onRefresh();
+  };
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={disabled || cleaning !== null}
+        onClick={() => setConfirmed(plan)}
+      >
+        <Trash2Icon />
+        {manager ? gt`Clean all safe` : m(copy.label)}
+      </Button>
+      <AlertDialog
+        open={!!confirmed}
+        onOpenChange={(open) => {
+          if (!open && cleaning === null) setConfirmed(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Clean safe worktrees?`}</AlertDialogTitle>
+            <AlertDialogDescription>{m(copy.message)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div
+            data-broadcast-private
+            className="max-h-[40dvh] overflow-auto rounded-md bg-muted p-3 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+            dir="ltr"
+          >
+            {copy.paths}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              render={<Button variant="outline" disabled={cleaning !== null} />}
+            >{gt`Cancel`}</AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={disabled || cleaning !== null}
+              onClick={() => void remove()}
+            >
+              {cleaning === null
+                ? gt`Remove worktrees`
+                : gt`Cleaning ${{ cleaning }} of ${{ count: confirmed?.safe.length ?? 0 }}`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </>
   );
 }
 
 function StorageScene({
   environmentId,
   items,
+  runningPaths,
   onRefresh,
+  cleaning,
 }: {
+  cleaning: boolean;
   environmentId: EnvironmentId;
   items: readonly StorageWorktree[];
+  runningPaths: ReadonlySet<string>;
   onRefresh: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const threads = useVisibleThreadShells();
   const [steps, setSteps] = useState<readonly StorageZoomStep[]>([]);
   const [selected, setSelected] = useState<StorageWorktree | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -121,11 +343,11 @@ function StorageScene({
   const cleanup = useAtomCommand(vcsEnvironment.cleanupWorktree);
   const step = steps.at(-1);
   const worktrees = worktreesInFocus(items, step?.focus ?? null);
-  const { runningPaths, total, segments } = worktreeBreakdown(worktrees, environmentId, threads);
+  const { total, segments } = worktreeBreakdown(worktrees, runningPaths);
   const input = { worktrees, runningPaths, width, height };
   const layout = step ? layoutFocusedStorage(input, step.focus) : layoutStorageGraph(input);
   const target =
-    selected && canClean && storageTone(selected, runningPaths) === "safe"
+    selected && canClean && !cleaning && storageTone(selected, runningPaths) === "safe"
       ? worktreeCleanupInput(selected.input, selected.entry)
       : null;
   const remove = async () => {
@@ -289,6 +511,9 @@ function StorageScene({
             />
             <span className="flex-1 truncate">
               <bdi>{item.project}</bdi> · <bdi>{item.entry.branch ?? item.path}</bdi>
+            </span>
+            <span className="max-w-36 truncate font-mono text-muted-foreground" dir="ltr">
+              {item.mount}
             </span>
             <span>{size(item)}</span>
           </button>

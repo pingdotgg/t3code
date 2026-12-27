@@ -1,6 +1,4 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
-import { createWorktreeScan, worktreeBreakdown } from "@t3tools/client-runtime/worktreeStorage";
-import { vcsEnvironment } from "../../state/vcs";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
@@ -20,7 +18,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -34,19 +32,14 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useAppForeground } from "../../lib/appState";
-import {
-  useProject,
-  useProjects,
-  useVisibleThreadShells,
-  useQuietThreadShell,
-} from "../../state/entities";
+import { useProject, useQuietThreadShell } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
-import { StorageAnalysis } from "./StorageAnalysis";
+import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
 
@@ -396,22 +389,20 @@ function Overview({
               key={gpu.key}
               label={gt`GPU · ${{ name: gpu.name }}`}
               percent={gpu.usedPercent}
-              detail={
-                [
-                  gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
-                    ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
-                    : null,
-                  gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
-                  gpu.powerWatts != null
-                    ? gpu.powerLimitWatts != null
-                      ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
-                      : `${Math.round(gpu.powerWatts)}W`
-                    : null,
-                  gpu.fanSpeedPercent != null ? gt`Fan ${String(gpu.fanSpeedPercent)}%` : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || undefined
-              }
+              detail={[
+                gpu.usedMemoryBytes !== null && gpu.totalMemoryBytes !== null
+                  ? `${formatBytes(gpu.usedMemoryBytes)} / ${formatBytes(gpu.totalMemoryBytes)}`
+                  : null,
+                gpu.temperatureC != null ? `${Math.round(gpu.temperatureC)}°C` : null,
+                gpu.powerWatts != null
+                  ? gpu.powerLimitWatts != null
+                    ? `${Math.round(gpu.powerWatts)}W / ${Math.round(gpu.powerLimitWatts)}W`
+                    : `${Math.round(gpu.powerWatts)}W`
+                  : null,
+                gpu.fanSpeedPercent != null ? gt`Fan ${String(gpu.fanSpeedPercent)}%` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             />
           ))
         )}
@@ -526,7 +517,7 @@ function Storage({
   return (
     <>
       {canAnalyze && disks.length > 0 && (
-        <WorktreeSpace key={environmentId} environmentId={environmentId} disks={disks} />
+        <StorageFootprint key={environmentId} environmentId={environmentId} disks={disks} />
       )}
       <View className="flex-row items-center justify-between gap-2 px-1">
         <Text className="font-t3-medium text-foreground">{gt`Disks`}</Text>
@@ -566,78 +557,5 @@ function Storage({
         </ListSection>
       ))}
     </>
-  );
-}
-
-function WorktreeSpace({
-  environmentId,
-  disks,
-}: {
-  environmentId: EnvironmentId;
-  disks: HostStorageSummary["disks"];
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const projects = useProjects();
-  const threads = useVisibleThreadShells();
-  const canRead = useAtomValue(vcsEnvironment.listWorktrees.permissionAtom(environmentId));
-  const [scan] = useState(() =>
-    createWorktreeScan(
-      appAtomRegistry,
-      vcsEnvironment.listWorktrees,
-      serverEnvironment.analyzeStorage,
-    ),
-  );
-  const { loading, worktrees, incomplete } = useSyncExternalStore(scan.subscribe, scan.getSnapshot);
-  const { segments, total } = worktreeBreakdown(worktrees ?? [], environmentId, threads);
-  if (!canRead) return null;
-  const toggle = () => (loading ? scan.cancel() : void scan.start(environmentId, projects, disks));
-  return (
-    <ListSection
-      title={gt`Worktree space`}
-      problem={
-        incomplete ? gt`Partial results. Some repositories or sizes are unavailable.` : undefined
-      }
-    >
-      <ListActionRow
-        label={
-          loading ? gt`Cancel worktree scan` : worktrees ? gt`Rescan worktrees` : gt`Scan worktrees`
-        }
-        icon="square.on.square"
-        onPress={toggle}
-      />
-      {worktrees && (
-        <View className="gap-2.5 p-4">
-          <Text className="font-t3-medium text-foreground">
-            {!worktrees.length
-              ? gt`No worktrees found.`
-              : !segments.some((s) => s.measured)
-                ? gt`Sizes unavailable`
-                : gt`${{ size: formatBytes(total) }} measured`}
-          </Text>
-          {total > 0 && (
-            <View className="h-2 flex-row overflow-hidden rounded-full">
-              {segments.map((s) => (
-                <View
-                  key={s.tone}
-                  style={{ width: `${(s.bytes / total) * 100}%`, backgroundColor: s.color }}
-                />
-              ))}
-            </View>
-          )}
-          {segments.map((s) => (
-            <View key={s.tone} className="flex-row items-center gap-2">
-              <View className="size-2.5 rounded-full" style={{ backgroundColor: s.color }} />
-              <Text className="flex-1 text-foreground">
-                {m(s.label)} · {s.count}
-              </Text>
-              <Text className="text-foreground-muted">
-                {s.measured ? formatBytes(s.bytes) : gt`Unknown`}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-    </ListSection>
   );
 }
