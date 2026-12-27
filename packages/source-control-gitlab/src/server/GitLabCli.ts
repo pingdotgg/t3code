@@ -1,6 +1,7 @@
 import { repositoryLabel } from "@t3tools/contracts/environment";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -8,9 +9,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A driver is built without the Path service.
+import * as NodePath from "node:path";
 
 import { GitRefName, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
@@ -38,6 +42,8 @@ const PROJECT_ROUTE = /^projects\/([^/?]+%2F[^/?]+)/iu;
 /** A `subfolder`, or an `api_host` with a path, in glab's YAML settings. */
 const PATH_SETTING =
   /^[^#\n]*\b(?:subfolder["']?:[^\S\n]*(?!["']{2})[^\s#]|api_host["']?:[^\S\n]*["']?(?:https?:\/\/)?[^\s"'/#]+\/[^\s"'#])/imu;
+/** glab prefers a checkout's own `api_host` to a global one, also where it has no path. */
+const CHECKOUT_PATH_SETTING = /\b(?:subfolder|api_host)\b/u;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -331,12 +337,16 @@ export class GitLabCli extends Context.Service<
 
     /**
      * The path `host` is mounted below, `gitlab` for `https://host/gitlab/team/app`; empty when it
-     * has none.
+     * has none. A checkout at `cwd` can have its own.
      */
-    readonly serverPath: (host: string) => Effect.Effect<string, GitLabCliError>;
+    readonly serverPath: (input: {
+      readonly cwd?: string | undefined;
+      readonly host: string;
+    }) => Effect.Effect<string, GitLabCliError>;
 
     /** The API's name for `repository`, which is named as its web address does. */
     readonly apiProjectPath: (input: {
+      readonly cwd: string;
       readonly host?: string | undefined;
       readonly repository: string;
     }) => Effect.Effect<string, GitLabCliError>;
@@ -556,6 +566,8 @@ export const hostOf = (value: string) =>
     .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
     .replace(/\/.*$/, "");
 
+class ServerPathKey extends Data.Class<{ readonly cwd: string; readonly host: string }> {}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
@@ -662,14 +674,52 @@ export const make = Effect.gen(function* () {
     return !settings.includes("none") || settings.includes("path");
   });
 
+  // `glab config set` writes to the checkout's own Git directory unless told otherwise. Almost no
+  // checkout has such settings, so all others share one answer for each host.
+  const checkoutsWithPathSetting = yield* Cache.make({
+    capacity: 512,
+    timeToLive: Duration.minutes(15),
+    lookup: Effect.fnUntraced(
+      function* (cwd: string) {
+        const found = <A>(read: Effect.Effect<A, PlatformError.PlatformError>) =>
+          read.pipe(
+            Effect.asSome,
+            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeedNone),
+          );
+        // Without a `.git` above it, the folder can only be a bare repository.
+        let gitDirectory = cwd;
+        for (let directory = cwd; ; directory = NodePath.dirname(directory)) {
+          const entry = NodePath.join(directory, ".git");
+          const info = yield* found(fileSystem.stat(entry));
+          if (Option.isSome(info)) {
+            gitDirectory =
+              info.value.type === "File"
+                ? NodePath.resolve(
+                    directory,
+                    (yield* fileSystem.readFileString(entry)).replace(/^gitdir:/u, "").trim(),
+                  )
+                : entry;
+            break;
+          }
+          if (NodePath.dirname(directory) === directory) break;
+        }
+        const settings = yield* found(
+          fileSystem.readFileString(NodePath.join(gitDirectory, "glab-cli", "config.yml")),
+        );
+        return Option.isSome(settings) && CHECKOUT_PATH_SETTING.test(settings.value);
+      },
+      // glab decides about what can't be read here.
+      Effect.orElseSucceed(() => true),
+    ),
+  });
+
   // glab needs the path a server is mounted below for every request, so its settings have it. They
   // are read without asking the server: no outage can change which project a name means.
   const serverPaths = yield* Cache.makeWith(
-    Effect.fnUntraced(function* (host: string) {
-      if (!(yield* mayHavePath)) return "";
+    Effect.fnUntraced(function* ({ cwd, host }: ServerPathKey) {
+      if (cwd === homeDirectory && !(yield* mayHavePath)) return "";
       const setting = (key: string) =>
-        // Inside a checkout, glab would add that checkout's own settings.
-        runCommand({ cwd: homeDirectory, host, args: ["config", "get", key, "--host", host] }).pipe(
+        runCommand({ cwd, host, args: ["config", "get", key, "--host", host] }).pipe(
           Effect.map(({ stdout }) => stdout.trim()),
         );
       // Most servers have no path and need both answers, so neither read waits for the other.
@@ -691,15 +741,21 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(15) : Duration.zero),
     },
   );
-  const serverPath: GitLabCli["Service"]["serverPath"] = (host) =>
-    host === "gitlab.com" ? Effect.succeed("") : Cache.get(serverPaths, host);
+  const serverPath: GitLabCli["Service"]["serverPath"] = ({ cwd = homeDirectory, host }) =>
+    host === "gitlab.com"
+      ? Effect.succeed("")
+      : Cache.get(checkoutsWithPathSetting, cwd).pipe(
+          Effect.flatMap((hasOwn) =>
+            Cache.get(serverPaths, new ServerPathKey({ cwd: hasOwn ? cwd : homeDirectory, host })),
+          ),
+        );
 
-  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ host, repository }) => {
+  const apiProjectPath: GitLabCli["Service"]["apiProjectPath"] = ({ cwd, host, repository }) => {
     const path = repository.trim();
     // A name below a path has at least three parts.
     return host === undefined || path.split("/").length < 3
       ? Effect.succeed(path)
-      : serverPath(host).pipe(Effect.map((mount) => repositoryLabel(path, mount)));
+      : serverPath({ cwd, host }).pipe(Effect.map((mount) => repositoryLabel(path, mount)));
   };
 
   const execute: GitLabCli["Service"]["execute"] = (input) => {
@@ -708,7 +764,11 @@ export const make = Effect.gen(function* () {
     return Effect.forEach(input.args, (arg) => {
       const route = PROJECT_ROUTE.exec(arg);
       if (route === null) return Effect.succeed(arg);
-      return apiProjectPath({ host, repository: decodeURIComponent(route[1]!) }).pipe(
+      return apiProjectPath({
+        cwd: input.cwd,
+        host,
+        repository: decodeURIComponent(route[1]!),
+      }).pipe(
         Effect.map((path) => `projects/${encodeURIComponent(path)}${arg.slice(route[0].length)}`),
       );
     }).pipe(Effect.flatMap((args) => runCommand({ ...input, args })));

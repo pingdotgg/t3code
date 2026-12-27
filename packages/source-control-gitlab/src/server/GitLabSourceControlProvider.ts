@@ -200,8 +200,8 @@ export const discovery = {
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
   const { git, process } = yield* SourceControlHost.SourceControlHost;
-  const serverPathOf = (host: string) =>
-    gitlab.serverPath(host).pipe(Effect.orElseSucceed(() => ""));
+  const serverPathOf = (input: Parameters<typeof gitlab.serverPath>[0]) =>
+    gitlab.serverPath(input).pipe(Effect.orElseSucceed(() => ""));
 
   const publishHost = Effect.fn("GitLabSourceControlProvider.publishHost")(
     function* ({ cwd }: { readonly cwd: string }) {
@@ -307,18 +307,18 @@ export const make = Effect.gen(function* () {
     refineRepositoryIdentity: Effect.fn("GitLabSourceControlProvider.refineRepositoryIdentity")(
       function* (input) {
         const identity = yield* confirmGitLabIdentity(input);
-        const { displayName: path, locator, provider = "unknown" } = identity;
+        const { displayName: path, locator, provider = "unknown", rootPath: cwd } = identity;
         if (!path) return identity;
         const isSsh = isSshRemoteUrl(locator.remoteUrl);
         // Only a name of three parts can contain a path or read like one below it. A shorter one
         // needs the path only to get its web name, so glab is not asked for it on any other host.
         if ((!isSsh || provider === "unknown") && path.split("/").length < 3) return identity;
         const host = projectChangeRequestHost(identity, "gitlab.com");
-        const serverPath = yield* serverPathOf(host);
+        const serverPath = yield* serverPathOf({ cwd, host });
         if (!serverPath) return identity;
         // glab has a path for the host, so it is a GitLab even while its login can't be checked. One
         // saved without a host is returned for every host and does not tell.
-        if (provider === "unknown" && (yield* serverPathOf(""))) return identity;
+        if (provider === "unknown" && (yield* serverPathOf({ cwd, host: "" }))) return identity;
         const confirmed = { ...identity, provider: discovery.kind, serverPath };
         if (!isSsh) return confirmed;
         const displayName = `${serverPath}/${path}`;

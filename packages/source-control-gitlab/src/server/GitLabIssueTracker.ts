@@ -427,12 +427,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
     });
 
     const apiPath = (input: {
+      readonly cwd: string;
       readonly host: string;
       readonly scope: string;
       readonly operation: string;
     }) =>
       gitlab
-        .apiProjectPath({ host: input.host, repository: input.scope })
+        .apiProjectPath({ cwd: input.cwd, host: input.host, repository: input.scope })
         .pipe(Effect.mapError(fail(input.operation)));
 
     const awards = (input: {

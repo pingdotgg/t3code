@@ -401,7 +401,7 @@ it.effect.each([
         ),
       ),
     );
-    assert.strictEqual(yield* glab.serverPath("code.example.com"), "");
+    assert.strictEqual(yield* glab.serverPath({ host: "code.example.com" }), "");
     assert.strictEqual(calls > 0, row.asks);
   }),
 );
@@ -480,4 +480,70 @@ it.effect.each([
     // glab's settings are read once, not for every request.
     assert.lengthOf(calls, 4);
   }),
+);
+
+// regression: #20226. `glab config set subfolder gitlab` saves the path for its checkout only.
+it.effect("reads a path from the settings of the checkout a request runs in", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-gitlab-settings-" });
+    const at = (...parts: ReadonlyArray<string>) => path.join(root, ...parts);
+    const worktreeGit = at("mounted", ".git", "worktrees", "linked");
+    for (const directory of [
+      at("home", ".config", "glab-cli"),
+      at("mounted", ".git", "glab-cli"),
+      at("mounted", "packages"),
+      path.join(worktreeGit, "glab-cli"),
+      at("linked"),
+      at("plain", ".git"),
+    ]) {
+      yield* fileSystem.makeDirectory(directory, { recursive: true });
+    }
+    const settings = "subfolder: gitlab\n";
+    yield* fileSystem.writeFileString(at("home", ".config", "glab-cli", "config.yml"), "hosts:\n");
+    yield* fileSystem.writeFileString(at("mounted", ".git", "glab-cli", "config.yml"), settings);
+    yield* fileSystem.writeFileString(path.join(worktreeGit, "glab-cli", "config.yml"), settings);
+    yield* fileSystem.writeFileString(at("linked", ".git"), `gitdir: ${worktreeGit}\n`);
+
+    const calls: Array<string> = [];
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          TestSourceControlHost.layer({
+            process: {
+              run: ({ args, cwd }) => {
+                calls.push(`${path.relative(root, cwd)}: ${args.slice(0, 3).join(" ")}`);
+                return Effect.succeed(
+                  processOutput(args[2] === "subfolder" && cwd !== at("home") ? "gitlab\n" : ""),
+                );
+              },
+            },
+          }),
+          Layer.succeed(HostProcess.Environment, {}),
+          Layer.succeed(HostProcess.HomeDirectory, at("home")),
+        ),
+      ),
+    );
+    const read = (cwd: string) =>
+      glab.execute({
+        cwd,
+        host: "code.example.com",
+        args: ["api", "projects/gitlab%2Fteam%2Fapp/issues/7"],
+      });
+    const asked = (cwd: string) => [
+      `${cwd}: config get subfolder`,
+      `${cwd}: config get api_host`,
+      `${cwd}: api projects/team%2Fapp/issues/7`,
+    ];
+    yield* read(at("plain"));
+    yield* read(at("mounted", "packages"));
+    yield* read(at("linked"));
+    assert.deepStrictEqual(calls, [
+      // A checkout without settings of its own starts no glab to find that out.
+      "plain: api projects/gitlab%2Fteam%2Fapp/issues/7",
+      ...asked(path.join("mounted", "packages")),
+      ...asked("linked"),
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

@@ -1884,7 +1884,7 @@ export const make = Effect.gen(function* () {
     const project: Effect.Effect<string | undefined, GitLabPullRequestCliError> =
       fullPath === undefined
         ? Effect.undefined
-        : gitlab.apiProjectPath({ host: input.host, repository: fullPath });
+        : gitlab.apiProjectPath({ cwd: input.cwd, host: input.host, repository: fullPath });
     return project.pipe(
       Effect.flatMap((name) =>
         api({

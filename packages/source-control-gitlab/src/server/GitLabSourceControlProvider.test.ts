@@ -189,7 +189,7 @@ it.effect.each([
 ])("$name, while its login can't be checked", ({ remote, path, refined, ...row }) =>
   Effect.gen(function* () {
     const provider = yield* makeProvider({
-      serverPath: (host) =>
+      serverPath: ({ host }) =>
         row.serverPath === null
           ? Effect.die("glab was asked")
           : Effect.succeed(host === "" && !row.isSavedWithoutHost ? "" : row.serverPath),
