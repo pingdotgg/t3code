@@ -7159,6 +7159,70 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "counts a symlink the same with or without untracked files",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(cwd, ["checkout", "-b", "feature/link"]);
+          // A media extension must not hide the one line a link's target adds.
+          yield* fs.symlink("README.md", NodePath.join(cwd, "image.png"));
+          yield* git(cwd, ["add", "image.png"]);
+          const branchInsertions = () =>
+            driver
+              .statusDetailsLocal(cwd, { includeBranchChanges: true })
+              .pipe(Effect.map((status) => status.branchChanges?.insertions));
+          const expectStableCount = Effect.gen(function* () {
+            assert.equal(yield* branchInsertions(), 1);
+            yield* writeTextFile(cwd, "new.txt", "one\n");
+            assert.equal(yield* branchInsertions(), 2);
+            yield* fs.remove(NodePath.join(cwd, "new.txt"));
+          });
+
+          yield* expectStableCount;
+          yield* git(cwd, ["commit", "-m", "add link"]);
+          yield* expectStableCount;
+        }),
+    );
+
+    it.effect("drops merge base counts when the HEAD comparison fails", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add file"]);
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "restored.txt"]);
+        yield* git(cwd, ["commit", "-m", "remove file"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\nthree\n");
+        yield* writeTextFile(cwd, "new.txt", "one\n");
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("diff-index") &&
+          command.args.includes("--no-renames")
+            ? Effect.succeed(makeNonRepositoryHandle())
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "new.txt", insertions: 1, deletions: 0 },
+          { path: "restored.txt", insertions: 0, deletions: 0 },
+        ]);
+      }),
+    );
+
     it.effect("counts untracked commit selections before and after the first commit", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

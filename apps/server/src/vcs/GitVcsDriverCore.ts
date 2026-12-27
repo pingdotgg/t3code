@@ -5372,7 +5372,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
-        [...statusConfig, ...pollStatConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [
+          ...statusConfig,
+          ...pollStatConfig,
+          "diff-index",
+          "-M",
+          "--raw",
+          "--numstat",
+          "-z",
+          ref,
+          "--",
+        ],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
@@ -8185,7 +8195,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const pollStatConfig = options?.relaxStatCheck ? ["-c", "core.checkStat=minimal"] : [];
     const readNumstat = (
       ref: string,
-      args: ReadonlyArray<string> = roots.length > 0 ? ["-M", "--raw"] : ["-M"],
+      args: ReadonlyArray<string> = ["-M", "--raw"],
       paths: ReadonlyArray<string> = [],
     ) =>
       executeGit(
@@ -8267,12 +8277,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (differsFromHead) {
         const againstHead = yield* readNumstat(
           options?.headOid ?? "HEAD",
-          ["--no-renames"],
+          ["--no-renames", "--raw"],
           pathspecs,
         ).pipe(Effect.orElseSucceed(() => null));
-        if (againstHead?.exitCode === 0) {
-          files = parseReviewNumstatWithMeta(againstHead.stdout).files;
-        }
+        files =
+          againstHead?.exitCode === 0
+            ? parseReviewNumstatWithMeta(againstHead.stdout).files
+            : // Only plain additions count the same against the merge base.
+              files.filter((file) => changed.rawByPath.get(file.path)?.status === "A");
       }
       for (const file of files) {
         const root = untrackedRootOf(file.path, rootSet);
