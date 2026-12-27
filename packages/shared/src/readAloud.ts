@@ -66,6 +66,10 @@ const RESTART_END = new RegExp(
   "gu",
 );
 const SPACE = /\s/;
+// Initials ("e.g", "z. B", "J") and short forms that a name, number or example follows.
+const ABBREVIATION =
+  /(?:^|[^\p{L}\p{N}])(?:(?:\p{L}\.)*\p{L}|Dr|Mr|Mrs|Ms|Prof|St|Sr|Sra|vs|cf|ca|approx|Fig|Nr)$/u;
+const LOWERCASE_NEXT = /^["'“‘„«([]*\p{Ll}/u;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
 const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
@@ -703,6 +707,15 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
 // Longer lead-ins delay the word picked by more speech than they are worth.
 const MAX_LEAD_IN = 400;
 
+/** Whether the `RESTART_END` match at `index` is a period inside a sentence, such as in "e.g. this". */
+function isPeriodInSentence(text: string, index: number, matched: string) {
+  if (!matched.startsWith(".") || matched.includes("\n")) return false;
+  const next = text.slice(index + matched.length, index + matched.length + 8);
+  if (LOWERCASE_NEXT.test(next)) return true;
+  const before = text.slice(Math.max(0, index - 12), index);
+  return ABBREVIATION.test(before) || (/\bNo$/.test(before) && /^\d/.test(next));
+}
+
 /**
  * Where to start speech that should be heard from offset `at`: the start of its sentence, so the
  * voice reads the word in context, unless that sentence runs too long before it.
@@ -710,7 +723,8 @@ const MAX_LEAD_IN = 400;
 export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
-  while (RESTART_END.test(prefix)) start = RESTART_END.lastIndex;
+  for (const match of prefix.matchAll(RESTART_END))
+    if (!isPeriodInSentence(text, match.index, match[0])) start = match.index + match[0].length;
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
@@ -718,6 +732,7 @@ export function readAloudSentenceStart(text: string, at: number) {
 export function readAloudSentenceEnds(text: string) {
   const ends: number[] = [];
   for (const match of text.matchAll(RESTART_END)) {
+    if (isPeriodInSentence(text, match.index, match[0])) continue;
     const end = match.index + match[0].length;
     if (end < text.length && text.slice(ends.at(-1) ?? 0, end).trim()) ends.push(end);
   }
