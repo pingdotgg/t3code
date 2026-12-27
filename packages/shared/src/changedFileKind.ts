@@ -30,11 +30,19 @@ const GENERATED_FILES = new Set([
   "deno.lock",
   "flake.lock",
   "gemfile.lock",
+  "generated-uniwind-default-theme-variables.json",
+  "generated-uniwind-theme-names.json",
+  "generated-uniwind-themes.css",
   "go.sum",
   "go.work.sum",
   "gradle.lockfile",
+  "gradlew",
+  "gradlew.bat",
   "mix.lock",
   "module.bazel.lock",
+  "mvnw",
+  "mvnw.cmd",
+  "next-env.d.ts",
   "npm-shrinkwrap.json",
   "package-lock.json",
   "package.resolved",
@@ -46,22 +54,31 @@ const GENERATED_FILES = new Set([
   "podfile.lock",
   "poetry.lock",
   "pubspec.lock",
+  "uniwind-types.d.ts",
   "uv.lock",
+  "worker-configuration.d.ts",
   "yarn.lock",
 ]);
+// Unity writes a `.meta` file beside every asset. Other tools use that suffix for files people edit.
+const UNITY_META_PATH = /(^|\/)(Assets|Packages)\/.+\.meta$/;
 const GENERATED_NAME =
-  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.cs$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
+  /(^zz_generated\.|\.generated\.|\.gen\.|\.(g|freezed)\.dart$|\.designer\.(cs|vb)$|\.g(\.i)?\.cs$|\.pb\.((gw|validate)\.)?go$|\.connect\.go$|_easyjson\.go$|\.sql\.go$|_templ\.go$|\.twirp\.go$|_generated\.(go|h|rs|swift|dart)$|\.(pb|grpc)\.swift$|\.pb(grpc|enum|json|server)?\.dart$|_pb2(_grpc)?\.pyi?$|_pb\.(js|ts|d\.ts|rb)$|\.pb-c\.[ch]$|\.pb\.(cc|h)$|\.min\.(js|css)$|\.([cm]?js|jsx|d\.[cm]?ts|css)\.map$)/i;
 const GENERATED_DIRS = new Set(["__generated__", "_generated", "generated"]);
-// The schema state Entity Framework and Drizzle Kit write beside each migration.
+// The schema state Entity Framework and Drizzle Kit write beside each migration, and the dump Rails
+// rewrites after one (`db/queue_schema.rb` for an extra database).
 const MIGRATION_SNAPSHOT_PATH =
-  /ContextModelSnapshot\.cs$|(^|\/)meta\/(?:\d{4,}_snapshot|_journal)\.json$|(^|\/)\d{14}_[^/]+\/snapshot\.json$/;
+  /ContextModelSnapshot\.cs$|(^|\/)meta\/(?:\d{4,}_snapshot|_journal)\.json$|(^|\/)\d{14}_[^/]+\/snapshot\.json$|(^|\/)db\/(?:\w+_)?(?:schema\.rb|structure\.sql)$/;
+// Android's Room exports each database version, such as `schemas/com.shop.AppDatabase/3.json`.
+const ROOM_SCHEMA_PATH = /(^|\/)schemas\/\w+(?:\.\w+)+\/\d+\.json$/;
 
 const MOCK_NAME = /(\.snap$|\.(mocks?|fixtures?|stubs?|fakes?)\.[^.]+$|_(mocks?|fakes?)\.go$)/i;
 // Verify and ApprovalTests snapshots. Case-sensitive: `Order.Approved.cs` is a C# partial class.
 const DOTNET_SNAPSHOT_NAME = /\.(approved|verified)\.(cs|csv|html|json|md|sql|txt|xml|ya?ml)$/;
 // Case-sensitive after the prefix: `MockClock.ts` is a mock, `Mockup.ts` is not.
 const MOCK_PREFIX = /^([Mm]ocks?|[Ff]ixtures?|[Ss]tubs?|[Ff]akes?)([-_.A-Z]|$)/;
-const JS_TEST_FIXTURE = /^test[-_]?fixtures?\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const JS_TEST_SUPPORT = /(?:^test[-_]?fixtures?|\.testkit)\.(?:[cm]?[jt]s|[jt]sx)$/i;
+// Playwright keeps a test file's snapshots in a folder beside it, such as `home.spec.ts-snapshots/`.
+const PLAYWRIGHT_SNAPSHOT_DIR = /\.(?:test|spec)\.[cm]?[jt]sx?-snapshots$/;
 const MOCK_DIRS = new Set([
   "__fixtures__",
   "__mocks__",
@@ -81,7 +98,8 @@ const TEST_NAME =
   /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.(cy|story)\.[cm]?[jt]sx?$|_tests?\.[^.]+$|_spec\.(?!(mdx?|markdown|rst|adoc|txt)$)[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|\.tftest\.(hcl|json)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$|\.bats$|\.feature$|\.robot$|\.tests\.ps1$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not. `NativeFooSpec.mm` is a
 // module interface, so only `Test` counts there.
-const CLASS_TEST_NAME = /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|vb|php|swift|m)|Tests?\.mm)$/;
+const CLASS_TEST_NAME =
+  /((Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|fs|vb|php|swift|m)|Tests?\.mm)$/;
 const CPP_FILE = /\.(cc|cpp|cxx|mm|h|hpp)$/i;
 const CPP_UNITTEST_NAME = /_unittests?\.[^.]+$/i;
 // `SVGTests.cpp` can be product code, so a C++ class name counts only inside a folder such as
@@ -118,6 +136,8 @@ const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
 const REQUIREMENTS_PATH = /(^|\/)requirements\/[^/]+\.txt$/i;
+// Tapioca writes these Ruby type files. People write the ones in `sorbet/rbi/shims`.
+const TAPIOCA_RBI_PATH = /(^|\/)sorbet\/rbi\/(?:gems|dsl|annotations)\/.+\.rbi$/;
 
 /**
  * Sorts a changed file by its path alone, using common naming conventions. Lockfiles and build
@@ -138,6 +158,10 @@ function isCppTest(name: string, lowerCaseDirs: ReadonlyArray<string>): boolean 
   );
 }
 
+// `go mod vendor` copies modules under their host, such as `vendor/github.com/spf13/cobra/`. Only
+// `.go` files count: a folder such as `vendor/acme.ui/` can hold product code in another language.
+const GO_VENDOR_PATH = /(^|\/)vendor\/(?:modules\.txt$|[a-z\d.-]+\.[a-z]+\/.+\.go$)/;
+
 // Paths come from Git, where `/` is the only separator and `\` is a legal filename character.
 export function classifyChangedFile(path: string): ChangedFileKind {
   const segments = path.split("/");
@@ -151,11 +175,13 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(GENERATED_DIRS)
   )
     return "generated";
+  if (TAPIOCA_RBI_PATH.test(path)) return "generated";
   if (
     MOCK_NAME.test(name) ||
     DOTNET_SNAPSHOT_NAME.test(name) ||
     MOCK_PREFIX.test(name) ||
-    JS_TEST_FIXTURE.test(name) ||
+    JS_TEST_SUPPORT.test(name) ||
+    dirs.some((dir) => PLAYWRIGHT_SNAPSHOT_DIR.test(dir)) ||
     inDir(MOCK_DIRS)
   )
     return "mocks";
@@ -170,13 +196,16 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     isCppTest(name, dirs)
   )
     return "tests";
+  if (GO_VENDOR_PATH.test(path)) return "generated";
   // After mocks and tests, so a snapshot in a fixture folder stays test support.
   if (MIGRATION_SNAPSHOT_PATH.test(path)) return "generated";
+  if (ROOM_SCHEMA_PATH.test(path)) return "generated";
   if (
     (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
     !NOT_DOCS_NAME.test(name) &&
     !REQUIREMENTS_PATH.test(path)
   )
     return "docs";
+  if (UNITY_META_PATH.test(path)) return "generated";
   return "code";
 }
