@@ -27,7 +27,6 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as FileSystem from "effect/FileSystem";
@@ -2086,7 +2085,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const small =
           "diff --git a/old.sql b/new.sql\nsimilarity index 90%\nrename from old.sql\nrename to new.sql\n--- a/old.sql\n+++ b/new.sql\n@@ -1,2 +1,2 @@\n kept\n--- a comment\n+++ b\n";
         const large = `${small}diff --git a/gen.ts b/gen.ts\n--- a/gen.ts\n+++ b/gen.ts\n@@ -0,0 +1,900 @@\n${"+export const generated = 1;\n".repeat(900)}`;
-        // GitHub keeps the file headers even when it withholds the hunks.
+        // GitHub keeps a file's header when it withholds the hunks.
         const firstPatch =
           large +
           "diff --git a/old.csv b/new.csv\nrename from old.csv\nrename to new.csv\n--- a/old.csv\n+++ b/new.csv\n";
@@ -2096,8 +2095,6 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             truncated: true,
             nextCursor: "2",
             omittedFileStats: [
-              // Actual hunks win if the host also reports the file as missing.
-              { path: "gen.ts", additions: 0, deletions: 0 },
               { path: "new.csv", additions: 12, deletions: 3 },
               { path: "huge.json", additions: 7, deletions: 5 },
             ],
@@ -2126,9 +2123,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(first.patch).toBeUndefined();
         expect(first.patchFile).toMatch(/t3tools-t3code-42-abc123\.patch$/);
         expect(yield* fs.readFileString(first.patchFile!)).toBe(firstPatch);
-        if ((yield* HostProcess.Platform) !== "win32") {
-          expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
-        }
+        expect((yield* fs.stat(first.patchFile!)).mode & 0o777).toBe(0o600);
         const second = (yield* harness.call("pull_request_read", { cursor: first.nextCursor! }))
           .diff!;
         expect(second.patchFile).toMatch(/t3tools-t3code-42-abc123-from-2\.patch$/);

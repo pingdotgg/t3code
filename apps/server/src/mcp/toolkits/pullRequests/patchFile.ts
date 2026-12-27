@@ -13,7 +13,7 @@ export const INLINE_PATCH_MAX_CHARS = 16_000;
 
 const PATCH_FILE_MAX_AGE = Duration.days(1);
 
-/** `git diff --numstat` lines for a patch, then the files the host left out of it. */
+/** One `git diff --numstat` line per file, with the host's counts for files whose hunks it withheld. */
 export function patchFiles(
   patch: string,
   omitted: ReadonlyArray<PullRequestOmittedFileStat> = [],
@@ -30,7 +30,7 @@ export function patchFiles(
     const path = newPath ?? oldPath;
     if (path === null) continue;
     const name = oldPath !== null && oldPath !== path ? `${oldPath} => ${path}` : path;
-    // GitHub can keep a file's header but report its counts separately from the patch.
+    // GitHub and GitCafe keep a withheld file's header in the patch.
     const stat = remaining.get(path);
     remaining.delete(path);
     if (hunks === -1 && stat !== undefined) {
