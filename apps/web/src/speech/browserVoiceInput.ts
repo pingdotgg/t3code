@@ -25,7 +25,6 @@ import type {
 } from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 
-import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { msg } from "gt-react";
@@ -192,13 +191,15 @@ export function createAppleSpeechVoiceInputPlatform(input: {
     const system = window.desktopBridge?.getPreferredSystemLanguages?.() ?? [];
     if (!appleSpeech) throw new Error("Apple Speech is not available.");
     signal.throwIfAborted();
-    const prepared = await waitForAppleSpeech(
-      appleSpeech.prepare(
-        resolveAppleSpeechLocale(readAppleSpeechLocales(), speechLanguage, system) ??
-          navigator.language,
-      ),
-      signal,
+    const [first = navigator.language, ...rest] = new Set(
+      speechLanguage === "auto" ? system : [speechLanguage, ...system],
     );
+    // Only `prepare` knows every model a language has, so ask for each language in order.
+    let prepared = await waitForAppleSpeech(appleSpeech.prepare(first), signal);
+    for (const language of rest) {
+      if (prepared.ok || prepared.code !== "unsupported-locale") break;
+      prepared = await waitForAppleSpeech(appleSpeech.prepare(language), signal);
+    }
     throwIfVoiceTranscriptionAborted(signal);
     if (!prepared.ok) {
       if (prepared.code === "failed") throw new Error("Apple Speech could not prepare.");

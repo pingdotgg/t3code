@@ -2,7 +2,6 @@
 import AVFoundation
 import Foundation
 import Speech
-import Synchronization
 
 @available(iOS 26, macOS 26, *)
 enum AppleSpeechEngine {
@@ -47,26 +46,21 @@ enum AppleSpeechEngine {
     DictationTranscriber(locale: locale, preset: .longDictation)
   }
 
-  // Locales `prepare` matched to DictationTranscriber, so `transcribe` runs that model without another lookup.
-  private static let dictationLocales = Mutex<Set<String>>([])
+  // Marks a locale `prepare` matched to DictationTranscriber. It travels in the tag because the Mac helper
+  // runs `prepare` and `transcribe` as separate processes.
+  private static let dictationSuffix = "-x-dictation"
 
   static func prepare(_ identifier: String) async throws -> String {
     try requireAvailable()
     let requested = Locale(identifier: identifier)
     if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested),
       try await install(makeTranscriber(for: locale)) {
-      let resolved = locale.identifier(.bcp47)
-      dictationLocales.withLock { _ = $0.remove(resolved) }
-      return resolved
+      return locale.identifier(.bcp47)
     }
-    #if os(iOS)
     if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested),
       try await install(makeDictationTranscriber(for: locale)) {
-      let resolved = locale.identifier(.bcp47)
-      dictationLocales.withLock { _ = $0.insert(resolved) }
-      return resolved
+      return locale.identifier(.bcp47) + dictationSuffix
     }
-    #endif
     throw Failure.unsupportedLocale(identifier)
   }
 
@@ -91,11 +85,11 @@ enum AppleSpeechEngine {
     try requireAvailable()
     guard file.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
     let audioFile = try AVAudioFile(forReading: file)
-    let locale = Locale(identifier: identifier)
-    if dictationLocales.withLock({ $0.contains(identifier) }) {
+    if identifier.hasSuffix(dictationSuffix) {
+      let locale = Locale(identifier: String(identifier.dropLast(dictationSuffix.count)))
       return try await analyze(makeDictationTranscriber(for: locale), file: audioFile) { $0.text }
     }
-    return try await analyze(makeTranscriber(for: locale), file: audioFile) { $0.text }
+    return try await analyze(makeTranscriber(for: Locale(identifier: identifier)), file: audioFile) { $0.text }
   }
 
   private static func analyze<M: SpeechModule>(
