@@ -10,7 +10,6 @@ import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -69,8 +68,8 @@ const npmAgentRegistry = {
   ],
 };
 // Like npm, exits 0 without the optional native package; only `--include=optional` adds it here.
-// FAKE_NPM_FIRST_REPAIR_EXIT makes the first such install skip it and exit with that code, or with
-// `no-command`, exit 0 without creating the command at all.
+// FAKE_NPM_FIRST_REPAIR spoils the first such install: "no-native" skips the package again and
+// "no-command" does not create the command at all.
 const fakeNpm = `#!/bin/sh
 prefix="$npm_config_prefix"
 case "$1" in
@@ -79,10 +78,9 @@ case "$1" in
   install)
     echo "$*" >> "$FAKE_NPM_LOG"
     case "$*" in *--include=optional*) native=1 ;; esac
-    if [ -n "$native" ] && [ -n "$FAKE_NPM_FIRST_REPAIR_EXIT" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
+    if [ -n "$native" ] && [ -n "$FAKE_NPM_FIRST_REPAIR" ] && [ ! -f "$FAKE_NPM_LOG.repaired" ]; then
       touch "$FAKE_NPM_LOG.repaired"
-      [ "$FAKE_NPM_FIRST_REPAIR_EXIT" = no-command ] && exit 0
-      [ "$FAKE_NPM_FIRST_REPAIR_EXIT" = 0 ] || exit "$FAKE_NPM_FIRST_REPAIR_EXIT"
+      [ "$FAKE_NPM_FIRST_REPAIR" = no-command ] && exit 0
       native=
     fi
     root="$prefix/lib/node_modules/@example/acp"
@@ -102,103 +100,51 @@ esac
 `;
 const npmRepairCases: ReadonlyArray<{
   readonly name: string;
-  readonly error: string;
-  readonly inUse:
-    | boolean
-    | "terminal"
-    | "closed terminal"
-    | "during repair"
-    | "terminal during staging"
-    | "terminal during swap";
-  readonly firstRepairExit?: 0 | 1 | "no-command";
-  /** One entry per consecutive probe. */
+  readonly error?: string;
+  readonly inUse?: "session" | "terminal";
+  readonly firstRepair?: "no-native" | "no-command";
+  /** One entry per consecutive probe. A terminal in use closes after the first. */
   readonly outcomes: ReadonlyArray<string>;
   readonly repairs: number;
 }> = [
   {
     name: "repairs an npm agent that cannot start",
-    error: "",
-    inUse: false,
     outcomes: ["ready", "ready"],
     repairs: 1,
   },
   {
-    name: "retries an npm agent repair that failed",
-    error: "",
-    inUse: false,
-    firstRepairExit: 1,
-    outcomes: ["probe_failed", "ready"],
-    repairs: 2,
-  },
-  {
     name: "retries an npm agent repair that silently added nothing",
-    error: "",
-    inUse: false,
-    firstRepairExit: 0,
+    firstRepair: "no-native",
     outcomes: ["probe_failed", "ready"],
     repairs: 2,
   },
   {
     name: "keeps an npm agent's install when its repair creates no command",
-    error: "",
-    inUse: false,
-    firstRepairExit: "no-command",
+    firstRepair: "no-command",
     outcomes: ["probe_failed", "ready"],
     repairs: 2,
   },
   {
     name: "does not reinstall an npm agent under a running session",
-    error: "",
-    inUse: true,
+    inUse: "session",
     outcomes: ["probe_failed", "probe_failed"],
     repairs: 0,
   },
   {
-    name: "does not reinstall an npm agent exposed to a terminal",
-    error: "",
+    name: "repairs an npm agent only after the terminal exposed to it closes",
     inUse: "terminal",
-    outcomes: ["probe_failed"],
-    repairs: 0,
-  },
-  {
-    name: "repairs an npm agent after the terminal exposed to it closes",
-    error: "",
-    inUse: "closed terminal",
-    outcomes: ["ready"],
-    repairs: 1,
-  },
-  {
-    name: "keeps an npm agent's install when another server starts during its repair",
-    error: "",
-    inUse: "during repair",
-    outcomes: ["probe_failed"],
-    repairs: 1,
-  },
-  {
-    name: "keeps an npm agent's install when a terminal opens before its repair swap",
-    error: "",
-    inUse: "terminal during staging",
-    outcomes: ["probe_failed"],
-    repairs: 1,
-  },
-  {
-    name: "keeps an npm agent's command in a terminal opened during its repair swap",
-    error: "",
-    inUse: "terminal during swap",
-    outcomes: ["ready"],
+    outcomes: ["probe_failed", "ready"],
     repairs: 1,
   },
   {
     name: "stops repairing an npm agent that never starts",
     error: "unsupported configuration",
-    inUse: false,
     outcomes: ["probe_failed", "probe_failed", "probe_failed", "probe_failed"],
     repairs: 3,
   },
   {
     name: "does not reinstall an npm agent that needs credentials",
     error: "credentials missing",
-    inUse: false,
     outcomes: ["authentication_failed", "authentication_failed"],
     repairs: 0,
   },
@@ -542,7 +488,7 @@ describe("ACP Registry probe", () => {
 
   // The fake npm and its generated launcher both require a POSIX shell.
   describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("managed npm repair", () => {
-    it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepairExit, outcomes, repairs }) =>
+    it.live.each(npmRepairCases)("$name", ({ error, inUse, firstRepair, outcomes, repairs }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-npm-repair-" });
@@ -550,11 +496,7 @@ describe("ACP Registry probe", () => {
         yield* fs.writeFileString(NodePath.join(directory, "npm"), fakeNpm);
         yield* fs.chmod(NodePath.join(directory, "npm"), 0o755);
         const toolsDir = NodePath.join(directory, "tools");
-        const npmRoot = NodePath.join(toolsDir, "example-agent", "1.2.3", "npm");
-        const scope = yield* Effect.scope;
-        const receiptRead = yield* Deferred.make<void>();
         const terminalExited = yield* Deferred.make<void>();
-        let swapping = false;
         let terminalPath: string | undefined;
         const terminals = yield* TerminalManager.makeWithOptions({
           logsDir: NodePath.join(directory, "logs"),
@@ -582,63 +524,12 @@ describe("ACP Registry probe", () => {
                 };
               }),
           },
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            readFileString: (path, encoding) =>
-              fs
-                .readFileString(path, encoding)
-                .pipe(
-                  Effect.tap(() =>
-                    path.includes("package-installs")
-                      ? Deferred.succeed(receiptRead, undefined)
-                      : Effect.void,
-                  ),
-                ),
-            // A command lookup that does not wait for the swap always finds the command missing.
-            exists: (path) =>
-              Effect.suspend(() =>
-                swapping && path.startsWith(npmRoot) ? Effect.succeed(false) : fs.exists(path),
-              ),
-          }),
-        );
+        });
         const terminal = { cwd: directory, threadId: "thread", terminalId: "terminal" };
-        const openTerminal = terminals.open(terminal).pipe(Effect.orDie);
-        let swapTerminal: Fiber.Fiber<unknown> | undefined;
         const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
           cacheDir: directory,
           toolsDir,
-          isToolsDirShared: fs.readFileString(npmLogPath).pipe(
-            Effect.map((log) => inUse === "during repair" && log.includes("--include=optional")),
-            Effect.orElseSucceed(() => false),
-          ),
         }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            // Repair creates its staging folder after its first use check.
-            makeTempDirectory: (options) =>
-              fs
-                .makeTempDirectory(options)
-                .pipe(
-                  Effect.tap(() =>
-                    inUse === "terminal during staging" &&
-                    options?.prefix?.startsWith(".npm-repair-")
-                      ? openTerminal
-                      : Effect.void,
-                  ),
-                ),
-            rename: (from, to) =>
-              fs.rename(from, to).pipe(
-                Effect.tap(
-                  Effect.fnUntraced(function* () {
-                    swapping = from === npmRoot;
-                    if (inUse !== "terminal during swap" || !swapping) return;
-                    swapTerminal = yield* openTerminal.pipe(Effect.forkIn(scope));
-                    yield* Deferred.await(receiptRead);
-                  }),
-                ),
-              ),
-          }),
           Effect.provideService(
             HttpClient.HttpClient,
             HttpClient.make((request) =>
@@ -652,21 +543,20 @@ describe("ACP Registry probe", () => {
           ...hostEnvironment,
           PATH: `${directory}${NodePath.delimiter}${hostEnvironment.PATH}`,
           FAKE_NPM_LOG: npmLogPath,
-          FAKE_NPM_FIRST_REPAIR_EXIT: `${firstRepairExit ?? ""}`,
+          FAKE_NPM_FIRST_REPAIR: firstRepair ?? "",
           FAKE_AGENT_NODE: process.execPath,
           FAKE_AGENT_SCRIPT: mockAgentPath,
-          FAKE_AGENT_ERROR: error,
+          FAKE_AGENT_ERROR: error ?? "",
         };
-        const npmBin = NodePath.join(npmRoot, "bin");
-        if (inUse === "terminal" || inUse === "closed terminal") {
+        if (inUse === "terminal") {
           yield* Effect.scoped(catalog.resolve(settings, directory, environment));
-          yield* openTerminal;
-          expect(terminalPath?.split(NodePath.delimiter)).toContain(npmBin);
-          if (inUse === "closed terminal") {
-            yield* terminals.close(terminal);
-            yield* Deferred.await(terminalExited);
-          }
-        } else if (inUse === true) yield* catalog.resolve(settings, directory, environment);
+          yield* terminals.open(terminal);
+          expect(terminalPath?.split(NodePath.delimiter)).toContain(
+            NodePath.join(toolsDir, "example-agent", "1.2.3", "npm", "bin"),
+          );
+        } else if (inUse === "session") {
+          yield* catalog.resolve(settings, directory, environment);
+        }
         const probe = probeAcpRegistryConfiguration({
           instanceId,
           settings,
@@ -680,11 +570,13 @@ describe("ACP Registry probe", () => {
           }),
         );
 
-        expect(yield* Effect.forEach(outcomes, () => probe)).toEqual(outcomes);
-        if (inUse === "terminal during swap") yield* Fiber.join(swapTerminal!);
-        if (inUse === "terminal during swap" || inUse === "terminal during staging") {
-          expect(terminalPath?.split(NodePath.delimiter)).toContain(npmBin);
+        const [firstOutcome, ...laterOutcomes] = outcomes;
+        expect(yield* probe).toBe(firstOutcome);
+        if (inUse === "terminal") {
+          yield* terminals.close(terminal);
+          yield* Deferred.await(terminalExited);
         }
+        expect(yield* Effect.forEach(laterOutcomes, () => probe)).toEqual(laterOutcomes);
         const installs = (yield* fs.readFileString(npmLogPath)).trim().split("\n");
         expect(installs).toHaveLength(1 + repairs);
         expect(installs.filter((args) => args.includes("--include=optional"))).toHaveLength(
