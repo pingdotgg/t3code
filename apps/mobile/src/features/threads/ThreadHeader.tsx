@@ -9,6 +9,7 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
+import { snoozeMenuSettings } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -86,7 +87,7 @@ export function ThreadHeader(props: {
     });
     if (snoozeKey) {
       const date = new Date(now);
-      const choices = threadTitleSnoozes(date, serverConfig.settings.snoozePresets, m);
+      const choices = threadTitleSnoozes(date, snoozeMenuSettings(serverConfig.settings), m);
       titleMenu.push({
         id: `${snoozeKey}:${date.toDateString()}`,
         title: gt`Snooze until`,

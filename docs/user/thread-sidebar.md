@@ -104,6 +104,8 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake thread** to bring a thread back early.
 
+Turn on **Settings → Threads → Random snooze** to put **Random** first in snooze menus. It wakes a thread at a random time between your first and last timed options, between 8:00 and 20:00 when that range allows it. When you select several threads, each gets its own time. **Snooze group** keeps the group's threads together.
+
 ## Link a pull request
 
 The server automatically links open PRs matching an unsettled thread's branch. On web/desktop, right-click any PR link in a thread and choose **Link to thread** or **Unlink from thread** to override it.

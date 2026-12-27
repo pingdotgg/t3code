@@ -20,7 +20,6 @@ import {
   isListedThreadLineage,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
@@ -57,6 +56,7 @@ import {
   pickSnoozePreset,
   QUEUED_TURN_START_GRACE_MS,
   resolveSnoozePresets,
+  type SnoozeMenuSetting,
   snoozeWakeLabel,
   threadWokeAt,
   type SnoozePreset,
@@ -147,7 +147,7 @@ export function threadTitleActions(thread: EnvironmentThreadShell, now: string) 
   } as const;
 }
 
-export function threadTitleSnoozes(now: Date, presets: readonly SnoozePresetSetting[], resolve: M) {
+export function threadTitleSnoozes(now: Date, presets: readonly SnoozeMenuSetting[], resolve: M) {
   const shown = resolveSnoozePresets(now, { presets }, resolve);
   return shown.map(({ id, label, whenLabel }) => ({
     id,
@@ -166,7 +166,7 @@ export function resolveThreadListSnoozePresets(
   input: {
     readonly secondary: "snooze" | null;
     readonly now: string;
-    readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+    readonly presets: ReadonlyArray<SnoozeMenuSetting> | undefined;
   },
   resolve: M = mSource,
 ): ReadonlyArray<SnoozePreset> {
@@ -175,7 +175,7 @@ export function resolveThreadListSnoozePresets(
     : [];
 }
 
-function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) {
+function presetOptions(presets: ReadonlyArray<SnoozeMenuSetting> | undefined) {
   return presets ? { presets } : {};
 }
 
@@ -183,7 +183,7 @@ export function resolveThreadListSnoozeMenuSelection(input: {
   readonly event: string;
   readonly displayedPresets: ReadonlyArray<SnoozePreset>;
   readonly now: Date;
-  readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly presets: ReadonlyArray<SnoozeMenuSetting> | undefined;
   readonly resolve?: M;
 }):
   | { readonly _tag: "selected"; readonly preset: SnoozePreset }

@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts/server";
 import * as Atom from "effect/reactivity/Atom";
 
+import { snoozeMenuSettings, snoozePresetId, type SnoozeMenuSetting } from "./threadSettled.ts";
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
@@ -30,7 +32,7 @@ interface ListEnvironment {
   readonly providers: ReadonlyArray<ThreadListProvider>;
   readonly machineKind: EnvironmentMachineKind;
   readonly threadAutoSettleOptOut: boolean;
-  readonly snoozePresets: ServerConfig["settings"]["snoozePresets"];
+  readonly snoozePresets: ReadonlyArray<SnoozeMenuSetting>;
 }
 
 function sameProviders(
@@ -60,13 +62,7 @@ function sameSnoozePresets(
 ) {
   if (left === right) return true;
   if (left === undefined || right === undefined || left.length !== right.length) return false;
-  return left.every((preset, index) => {
-    const other = right[index]!;
-    if (preset.kind === "after") {
-      return other.kind === "after" && preset.minutes === other.minutes;
-    }
-    return other.kind === "at" && preset.day === other.day && preset.time === other.time;
-  });
+  return left.every((preset, index) => snoozePresetId(preset) === snoozePresetId(right[index]!));
 }
 
 function sameMap<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>) {
@@ -108,10 +104,11 @@ function selectEnvironment(
       : selectedProviders;
   const machineKind = resolveEnvironmentMachineKind(config);
   const threadAutoSettleOptOut = config.environment.capabilities.threadAutoSettleOptOut === true;
+  const selectedSnoozePresets = snoozeMenuSettings(config.settings);
   const snoozePresets =
-    prior !== undefined && sameSnoozePresets(prior.snoozePresets, config.settings.snoozePresets)
+    prior !== undefined && sameSnoozePresets(prior.snoozePresets, selectedSnoozePresets)
       ? prior.snoozePresets
-      : config.settings.snoozePresets;
+      : selectedSnoozePresets;
   return {
     config,
     isConnected,

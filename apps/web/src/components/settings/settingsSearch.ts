@@ -539,6 +539,14 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "random-snooze",
+    title: msg("Random snooze"),
+    to: "/settings/threads",
+    searchTerms: [msg("snooze options random time shuffle spread out")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
     to: "/settings/threads",

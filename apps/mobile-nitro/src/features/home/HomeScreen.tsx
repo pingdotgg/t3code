@@ -1795,7 +1795,7 @@ function ChatsContent() {
     void Actions.unsettleThreads(bulkPlan.unsettle);
   };
   const handleBulkSnooze = useCallback(
-    (snoozedUntil: string) => {
+    (snoozedUntil: string | (() => string)) => {
       const current = latestBulkStateRef.current;
       if (
         !current.selectionMode ||

@@ -1,16 +1,17 @@
 // oxlint-disable effecttsgo/global-date -- Tests exercise local calendar snooze boundaries.
 import * as DateTime from "effect/DateTime";
 import { RunId, RuntimeRequestId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   canSnooze,
   effectiveSnoozed,
   hasUnseenRunFailure,
+  pickSnoozePreset,
   resolveSnoozePresets,
   threadWokeAt,
   isThreadWokeUnseen,
+  type SnoozeMenuSetting,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
 import { isExpiredSnoozeRestoreFailure, planThreadUndo, restoreSnooze } from "./threadUndo.ts";
@@ -243,7 +244,7 @@ describe("threadWokeAt", () => {
 describe("resolveSnoozePresets", () => {
   const formatTime = (date: Date) =>
     `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
-  const menu = (now: Date, presets?: ReadonlyArray<SnoozePresetSetting>) =>
+  const menu = (now: Date, presets?: ReadonlyArray<SnoozeMenuSetting>) =>
     resolveSnoozePresets(now, { formatTime, ...(presets ? { presets } : {}) })
       .filter((preset) => preset.id !== "indefinite")
       .map((preset) => `${preset.label} ${preset.whenLabel}`);
@@ -283,6 +284,45 @@ describe("resolveSnoozePresets", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("offers Random first, and only with two timed options to pick between", () => {
+    // Wednesday 15:00.
+    const now = localDate(2026, 4, 8, 15);
+    expect(
+      menu(now, [
+        { kind: "random" },
+        { kind: "at", day: "tomorrow", time: "09:00" },
+        { kind: "after", minutes: 60 },
+      ]),
+    ).toEqual(["Random ", "In 1 hour 16:00", "Tomorrow 9:00"]);
+    expect(menu(now, [{ kind: "random" }, { kind: "after", minutes: 60 }])).toEqual([
+      "In 1 hour 16:00",
+    ]);
+  });
+});
+
+describe("pickSnoozePreset", () => {
+  it.each([
+    // 20:00 to Thursday 9:00 has daytime only from 8:00.
+    { now: localDate(2026, 4, 8, 19), roll: 0, wake: localDate(2026, 4, 9, 8) },
+    { now: localDate(2026, 4, 8, 19), roll: 0.5, wake: localDate(2026, 4, 9, 8, 30) },
+    // 15:00 to 20:00, then 8:00 to 9:00: an even roll over both days' daytime.
+    { now: localDate(2026, 4, 8, 14), roll: 0.5, wake: localDate(2026, 4, 8, 18) },
+    // 3:00 to 7:00 has no daytime, so the whole window counts.
+    { now: localDate(2026, 4, 8, 2), last: "07:00", roll: 0.5, wake: localDate(2026, 4, 8, 5) },
+  ])("rolls Random over the daytime of its window: $wake", ({ now, last, roll, wake }) => {
+    const presets: ReadonlyArray<SnoozeMenuSetting> = [
+      { kind: "random" },
+      { kind: "after", minutes: 60 },
+      last
+        ? { kind: "at", day: "today", time: last }
+        : { kind: "at", day: "tomorrow", time: "09:00" },
+    ];
+    using _random = vi.spyOn(Math, "random").mockReturnValue(roll);
+    const shown = resolveSnoozePresets(now, { presets });
+    const picked = pickSnoozePreset({ shown, id: "random", now, presets });
+    expect(picked?.snoozedUntil).toBe(wake.toISOString());
   });
 });
 

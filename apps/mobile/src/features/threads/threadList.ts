@@ -5,10 +5,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   resolveSnoozePresets,
+  type SnoozeMenuSetting,
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { mSource, msg, part as gtPart, plural } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -30,14 +30,14 @@ export function isThreadListRowItem(value: { readonly type: string }): value is 
 }
 
 export function resolveThreadListSnoozePresetsByEnvironment(
-  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  presetsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozeMenuSetting> | undefined>,
   now: string,
   resolve: MessageResolver,
   // Keep the memo keyed to the catalog even if its resolver retains its identity.
   _locale: string,
 ): ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePreset>> {
   const bySettings = new Map<
-    ReadonlyArray<SnoozePresetSetting> | undefined,
+    ReadonlyArray<SnoozeMenuSetting> | undefined,
     ReadonlyArray<SnoozePreset>
   >();
   const date = new Date(now);

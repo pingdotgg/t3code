@@ -9,6 +9,7 @@ import {
 import {
   resolveSnoozePreset,
   resolveSnoozePresets,
+  snoozeMenuSettings,
   snoozePresetId,
 } from "@t3tools/client-runtime/state/thread-settled";
 import * as Equal from "effect/Equal";
@@ -35,6 +36,8 @@ import {
 } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { ScopedSwitch } from "./ScopedSwitch";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -231,6 +234,7 @@ export function SnoozePresetsRow() {
     >
       <SnoozePresetList
         presets={presets}
+        randomSnooze={settings.randomSnooze}
         keys={keys}
         timestampFormat={settings.timestampFormat}
         onChange={replaceAt}
@@ -247,8 +251,41 @@ export function SnoozePresetsRow() {
   );
 }
 
+export function RandomSnoozeRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const supported = connectedEnvironments.every(
+    (environment) => environment.serverConfig?.environment.capabilities.randomSnooze === true,
+  );
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["randomSnooze"]}
+      {...searchableSetting("random-snooze")}
+      description={
+        supported
+          ? gt`Put Random first in snooze menus. It wakes a thread at a random time between your first and last snooze options, from 8:00 to 20:00 when it can.`
+          : gt`Update the T3 Code server to use Random.`
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["randomSnooze"]}
+          checked={settings.randomSnooze}
+          disabled={!supported}
+          onCheckedChange={(checked) => updateSettings({ randomSnooze: Boolean(checked) })}
+          aria-label={gt`Random snooze`}
+        />
+      }
+    />
+  );
+}
+
 function SnoozePresetList(props: {
   presets: ReadonlyArray<SnoozePresetSetting>;
+  randomSnooze: boolean;
   keys: ReadonlyArray<number>;
   timestampFormat: Parameters<typeof formatShortTimestamp>[1];
   onChange: (index: number, preset: SnoozePresetSetting) => void;
@@ -279,7 +316,18 @@ function SnoozePresetList(props: {
     return { tone: "menu", label: resolved.label, when: resolved.whenLabel } as const;
   });
 
-  const menuPresets = resolveSnoozePresets(now, { presets: props.presets, formatTime, locale }, m);
+  const menuPresets = resolveSnoozePresets(
+    now,
+    {
+      presets: snoozeMenuSettings({
+        snoozePresets: props.presets,
+        randomSnooze: props.randomSnooze,
+      }),
+      formatTime,
+      locale,
+    },
+    m,
+  );
   const repeatedLabels = new Set(
     menuPresets
       .map((preset) => preset.label)

@@ -12,7 +12,7 @@ import {
   threadGroupPinnable,
   type ThreadGroupDestination,
 } from "@t3tools/client-runtime/state/thread-groups";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { SnoozeMenuSetting } from "@t3tools/client-runtime/state/thread-settled";
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg, plural, part } from "gt-i18n";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
@@ -147,7 +147,7 @@ export function ThreadGroupHeader(props: {
   /** Every machine under the heading supports snoozing and lets this connection triage. */
   readonly canSnooze: boolean;
   /** The snooze presets of the heading's first machine. */
-  readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly snoozePresetSettings: ReadonlyArray<SnoozeMenuSetting> | undefined;
   /** The projects and machines a new thread in the group can start in. */
   readonly newThreadDestinations: ReadonlyArray<ThreadGroupDestination>;
   readonly onToggle: () => void;

@@ -3,7 +3,7 @@ import {
   resolveThreadListSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { BulkThreadActionsPlan } from "@t3tools/client-runtime/state/thread-selection";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { SnoozeMenuSetting } from "@t3tools/client-runtime/state/thread-settled";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Application, Text, View } from "nitro-ui-renderer";
@@ -28,12 +28,12 @@ export function ThreadListSelectionBar(props: {
   readonly allVisibleSelected: boolean;
   readonly busy?: boolean;
   readonly now: string;
-  readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly snoozePresetSettings: ReadonlyArray<SnoozeMenuSetting> | undefined;
   readonly onCancel: () => void;
   readonly onToggleSelectAll: () => void;
   readonly onSettle: () => void;
   readonly onUnsettle: () => void;
-  readonly onSnooze: (snoozedUntil: string) => void;
+  readonly onSnooze: (snoozedUntil: string | (() => string)) => void;
   readonly onUnsnooze: () => void;
   readonly onPin: () => void;
   readonly onUnpin: () => void;
@@ -144,7 +144,7 @@ export function ThreadListSelectionBar(props: {
       resolve: m,
     });
     if (selection._tag === "selected") {
-      props.onSnooze(selection.preset.snoozedUntil);
+      props.onSnooze(selection.preset.reroll ?? selection.preset.snoozedUntil);
     } else if (selection._tag === "expired") {
       alert(
         m(msg("Could not snooze thread")),

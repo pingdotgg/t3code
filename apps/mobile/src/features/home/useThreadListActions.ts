@@ -296,7 +296,8 @@ export function useThreadListActions(): {
   readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly snoozeThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string,
+    /** A function gives each thread its own wake time. */
+    snoozedUntil: string | (() => string),
   ) => Promise<number>;
   readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -415,9 +416,11 @@ export function useThreadListActions(): {
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
     sequence: number,
+    snoozedUntil?: string,
   ) =>
     showThreadUndoNotice({
       action,
+      snoozedUntil,
       sequence,
       claim,
       undo: async () => {
@@ -559,7 +562,7 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, plan, sequence);
+      offerUndo(thread, "Snoozed", claim, plan, sequence, snoozedUntil);
       return true;
     })().finally(() => {
       snoozeInFlightThreadKeys.current.delete(key);
@@ -1118,7 +1121,7 @@ export function useThreadListActions(): {
 
   const snoozeThreads = async (
     inputThreads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string,
+    snoozedUntil: string | (() => string),
   ) => {
     const threads = deduplicateLiveThreads(inputThreads);
     if (threads.length === 0) return 0;
@@ -1174,7 +1177,10 @@ export function useThreadListActions(): {
         return (async () => {
           const result = await snoozeMutation({
             environmentId: thread.environmentId,
-            input: { threadId: thread.id, snoozedUntil },
+            input: {
+              threadId: thread.id,
+              snoozedUntil: typeof snoozedUntil === "string" ? snoozedUntil : snoozedUntil(),
+            },
           });
           if (result._tag === "Failure") {
             claim.finish();

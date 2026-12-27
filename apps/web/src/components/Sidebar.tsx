@@ -2998,7 +2998,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const snoozeThreads = async (
     selectedThreads: readonly EnvironmentThreadShell[],
-    preset: Pick<SnoozePreset, "snoozedUntil">,
+    nextWake: () => string,
   ) => {
     if (!checkThreadOperations(selectedThreads, true, messages)) return;
     const coSnoozingKeys = new Set(selectedThreads.map(threadShellKey));
@@ -3006,7 +3006,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const outcomes = await Promise.all(
       selectedThreads.map(async (thread) => {
         const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-        const outcome = await performSnooze(threadRef, preset, { coSnoozingKeys });
+        const outcome = await performSnooze(
+          threadRef,
+          { snoozedUntil: nextWake() },
+          { coSnoozingKeys },
+        );
         return { outcome, threadRef };
       }),
     );
@@ -3212,7 +3216,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (clicked.value?.startsWith("snooze:")) {
-        const preset =
+        const preset: Pick<SnoozePreset, "snoozedUntil" | "reroll"> | null | undefined =
           clicked.value === "snooze:custom"
             ? await requestCustomSnooze()
             : pickSnoozePreset(
@@ -3223,7 +3227,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 messages,
               );
         if (preset) {
-          await snoozeThreads(selectedThreads, preset);
+          await snoozeThreads(selectedThreads, preset.reroll ?? (() => preset.snoozedUntil));
         }
         return;
       }
@@ -4234,7 +4238,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               optimisticDrop === null
                             }
                             timestampFormat={timestampFormat}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                            onSnooze={(choice) =>
+                              void snoozeThreads(outline.members, () => choice.snoozedUntil)
+                            }
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               for (const member of outline.members)

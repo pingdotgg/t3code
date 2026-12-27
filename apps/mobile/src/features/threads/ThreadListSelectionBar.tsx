@@ -4,7 +4,7 @@ import {
   resolveThreadListSnoozeMenuSelection,
   resolveThreadListSnoozePresets,
 } from "@t3tools/client-runtime/state/thread-list";
-import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { SnoozeMenuSetting, SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   areAllVisibleThreadsSelected,
   beginThreadSelectionDelete,
@@ -20,7 +20,6 @@ import {
   type ThreadSelectionState,
 } from "@t3tools/client-runtime/state/thread-selection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
@@ -52,7 +51,7 @@ export interface BulkThreadListHandlers {
   readonly unsettleThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly snoozeThreads: (
     threads: ReadonlyArray<EnvironmentThreadShell>,
-    snoozedUntil: string,
+    snoozedUntil: string | (() => string),
   ) => Promise<number>;
   readonly unsnoozeThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
   readonly pinThreads: (threads: ReadonlyArray<EnvironmentThreadShell>) => Promise<number>;
@@ -76,7 +75,7 @@ export interface ThreadListSelectionEnvironments {
   readonly titleRegenerationEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly snoozePresetsByEnvironmentId: ReadonlyMap<
     EnvironmentId,
-    ReadonlyArray<SnoozePresetSetting> | undefined
+    ReadonlyArray<SnoozeMenuSetting> | undefined
   >;
 }
 
@@ -218,7 +217,7 @@ export function useThreadListSelection(input: {
     cancelSelection();
     void input.actions.unsettleThreads(plan.unsettle);
   };
-  const handleSnooze = (snoozedUntil: string) => {
+  const handleSnooze = (snoozedUntil: string | (() => string)) => {
     if (deleting || plan.snooze.length === 0) return;
     cancelSelection();
     void input.actions.snoozeThreads(plan.snooze, snoozedUntil);
@@ -309,12 +308,12 @@ function ThreadListSelectionBar(props: {
   readonly allVisibleSelected: boolean;
   readonly busy: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
-  readonly snoozePresetSettings: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly snoozePresetSettings: ReadonlyArray<SnoozeMenuSetting> | undefined;
   readonly onCancel: () => void;
   readonly onToggleSelectAll: () => void;
   readonly onSettle: () => void;
   readonly onUnsettle: () => void;
-  readonly onSnooze: (snoozedUntil: string) => void;
+  readonly onSnooze: (snoozedUntil: string | (() => string)) => void;
   readonly onUnsnooze: () => void;
   readonly onPin: () => void;
   readonly onUnpin: () => void;
@@ -355,7 +354,7 @@ function ThreadListSelectionBar(props: {
       resolve: m,
     });
     if (selection._tag === "selected") {
-      props.onSnooze(selection.preset.snoozedUntil);
+      props.onSnooze(selection.preset.reroll ?? selection.preset.snoozedUntil);
     } else if (selection._tag === "expired") {
       Dialog.alert(
         gt`Could not snooze thread`,

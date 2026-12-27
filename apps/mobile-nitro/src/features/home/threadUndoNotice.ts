@@ -1,3 +1,4 @@
+import { isIndefiniteSnooze, snoozeWhenLabel } from "@t3tools/client-runtime/state/thread-settled";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { msg, part, plural } from "gt-i18n";
 
@@ -12,6 +13,7 @@ export interface ThreadUndoClaim {
 type UndoNotice = {
   readonly action: "Settled" | "Snoozed" | "Unpinned";
   readonly count?: number;
+  readonly snoozedUntil?: string | undefined;
   readonly sequence?: number;
   readonly claim: ThreadUndoClaim;
   readonly undo: () => Promise<void>;
@@ -23,8 +25,12 @@ const MESSAGES: Record<UndoNotice["action"], string> = {
   Unpinned: msg("Unpinned thread"),
 };
 
-function noticeMessage(action: UndoNotice["action"], count: number): string {
-  if (count <= 1) return m(MESSAGES[action]);
+function noticeMessage({ action, count = 1, snoozedUntil }: UndoNotice): string {
+  if (count <= 1) {
+    return snoozedUntil && !isIndefiniteSnooze(snoozedUntil)
+      ? m(msg`Snoozed until ${{ time: snoozeWhenLabel(new Date(snoozedUntil), new Date()) }}`)
+      : m(MESSAGES[action]);
+  }
   if (action === "Settled") {
     return m(
       msg`${plural(
@@ -88,7 +94,7 @@ export function showThreadUndoNotice(options: UndoNotice) {
   dismiss();
   notice = options;
   hideNoticeToast = showToast({
-    message: noticeMessage(options.action, options.count ?? 1),
+    message: noticeMessage(options),
     actionTitle: m(msg("Undo")),
     inSidebar: true,
     onAction: () => {

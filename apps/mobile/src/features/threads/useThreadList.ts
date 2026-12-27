@@ -22,7 +22,7 @@ import {
   type ThreadListProjectFolders,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import type { SnoozeMenuSetting } from "@t3tools/client-runtime/state/thread-settled";
 import { useLocale, useMessages } from "gt-react-native";
 import { useMemo, useState, useSyncExternalStore } from "react";
 
@@ -45,7 +45,7 @@ function useKeySet(newlineSeparatedKeys: string): ReadonlySet<string> {
 }
 
 export function useThreadListSnoozePresets(
-  settings: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozePresetSetting> | undefined>,
+  settings: ReadonlyMap<EnvironmentId, ReadonlyArray<SnoozeMenuSetting> | undefined>,
   now: string,
 ) {
   const resolve = useMessages();

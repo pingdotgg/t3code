@@ -273,9 +273,11 @@ function offerUndo(
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
   sequence: number,
+  snoozedUntil?: string,
 ) {
   showThreadUndoNotice({
     action,
+    snoozedUntil,
     sequence,
     claim,
     undo: async () => {
@@ -483,7 +485,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, plan, sequence);
+    offerUndo(thread, "Snoozed", claim, plan, sequence, snoozedUntil);
     return true;
   } finally {
     snoozesInFlight.delete(key);
@@ -1047,7 +1049,8 @@ export async function unsettleThreads(inputThreads: ReadonlyArray<Thread>): Prom
 
 export async function snoozeThreads(
   inputThreads: ReadonlyArray<Thread>,
-  snoozedUntil: string,
+  /** A function gives each thread its own wake time. */
+  snoozedUntil: string | (() => string),
 ): Promise<number> {
   const threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
@@ -1104,7 +1107,13 @@ export async function snoozeThreads(
         const result = await runAtomCommand(
           appAtomRegistry,
           threadEnvironment.snooze,
-          { environmentId: thread.environmentId, input: { threadId: thread.id, snoozedUntil } },
+          {
+            environmentId: thread.environmentId,
+            input: {
+              threadId: thread.id,
+              snoozedUntil: typeof snoozedUntil === "string" ? snoozedUntil : snoozedUntil(),
+            },
+          },
           { reportFailure: false },
         );
         if (result._tag === "Failure") {

@@ -47,7 +47,7 @@ import {
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import { canSnooze, type SnoozeMenuSetting } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
@@ -58,7 +58,6 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
@@ -389,7 +388,7 @@ export interface ThreadRowContext {
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly settlementSupported: boolean;
   readonly snoozeSupported: boolean;
-  readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
+  readonly snoozePresets: ReadonlyArray<SnoozeMenuSetting> | undefined;
   readonly pinningSupported: boolean;
   readonly autoSettleOptOutSupported: boolean;
   readonly titleRegenerationSupported: boolean;
@@ -422,9 +421,9 @@ function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext)
 
 const TRIAGE_ACTION_IDS = new Set(["select", "settle", "snooze", "unsettle", "unsnooze"]);
 
-const defaultSnoozePresets: ReadonlyArray<SnoozePresetSetting> = [];
+const defaultSnoozePresets: ReadonlyArray<SnoozeMenuSetting> = [];
 const snoozePresetsBySettings = new WeakMap<
-  ReadonlyArray<SnoozePresetSetting>,
+  ReadonlyArray<SnoozeMenuSetting>,
   {
     minute: string;
     resolve: MessageResolver;
@@ -435,7 +434,7 @@ const snoozePresetsBySettings = new WeakMap<
 
 function rowSnoozeMenu(
   minute: string,
-  settings: ReadonlyArray<SnoozePresetSetting> | undefined,
+  settings: ReadonlyArray<SnoozeMenuSetting> | undefined,
   resolve: MessageResolver,
 ) {
   const key = settings ?? defaultSnoozePresets;
