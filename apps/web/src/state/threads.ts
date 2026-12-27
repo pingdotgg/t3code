@@ -14,6 +14,7 @@ import {
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
+  createThreadCatchingUpAtom,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
@@ -94,6 +95,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** True while a thread opening at its end waits, invisible, for the messages it missed. */
+export const threadCatchingUpAtom = createThreadCatchingUpAtom({
+  stateAtom: environmentThreadDetails.stateAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

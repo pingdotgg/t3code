@@ -57,7 +57,7 @@ export function ThreadTimeline({
   );
   const entries = draftEntries ?? serverEntries;
   const displayedEntries = resolveThreadSwitchTimeline({
-    loading: entries.length === 0 && syncing && !catchingUp,
+    loading: entries.length === 0 && syncing,
     activeThreadKey,
     nextEntries: entries,
     rememberedForActive: remembered,
@@ -71,7 +71,12 @@ export function ThreadTimeline({
   }, [activeThreadKey, detailLoading, entries]);
   return (
     <FileLinkOpenerContext value={openFileLinkFromChat}>
-      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+      <MessagesTimeline
+        {...timelineProps}
+        syncing={syncing}
+        catchingUp={catchingUp}
+        timelineEntries={displayedEntries}
+      />
     </FileLinkOpenerContext>
   );
 }

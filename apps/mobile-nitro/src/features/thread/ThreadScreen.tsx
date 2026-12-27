@@ -131,6 +131,7 @@ import {
   environmentThreadDetails,
   environmentThreadShells,
   projectAtomOrNone,
+  threadCatchingUpAtom,
   threadEnvironment,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
@@ -2191,6 +2192,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, canQuoteBase, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
+  const catchingUp = useAtomValue(threadCatchingUpAtom(threadRef));
+  const hidden = catchingUp && !jumpAnchor && !openAnchorKey;
   const timeline = useMemo(
     () => (
       <List
@@ -2210,9 +2213,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           bottom: 12,
         }}
         layout={{ flex: 1 }}
+        style={hidden ? HIDDEN_LIST_STYLE : undefined}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight, hidden],
   );
 
   const showEmptyPlaceholder =
@@ -2250,6 +2254,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     </TimelineContext.Provider>
   );
 });
+
+const HIDDEN_LIST_STYLE = { opacity: 0 } as const;
 
 /** Mounted only when the thread has no messages to show, so reading top safe area never runs during timeline scroll. */
 function ThreadPlaceholder(props: {

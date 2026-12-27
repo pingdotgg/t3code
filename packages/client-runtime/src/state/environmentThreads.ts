@@ -249,18 +249,6 @@ export interface ThreadResumeCache {
   owner: object | undefined;
   /** The sequence its environment deleted the thread at; the reader open then saves nothing older. */
   deletedAt?: number | undefined;
-  /** The time on the thread's list row when its messages last changed. */
-  listedUpdatedAt?: DateTime.Utc | undefined;
-}
-
-function missedMessages({ snapshot, listedUpdatedAt }: ThreadResumeCache): boolean {
-  return (
-    listedUpdatedAt !== undefined &&
-    snapshot !== undefined &&
-    Option.exists(snapshot.state.data, (thread) =>
-      DateTime.isLessThan(thread.updatedAt, listedUpdatedAt),
-    )
-  );
 }
 
 function matchesThreadSnapshot(
@@ -413,8 +401,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     hasMissingPendingQuestionCard(candidate.state.data.value)
       ? undefined
       : candidate;
-  // Not live, so the end of its replay is a state change even when nothing applies.
-  const resumesBehind = resumeCache !== undefined && missedMessages(resumeCache);
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
   const loaded =
@@ -446,11 +432,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     retained?.sequence ??
     Option.match(cached, { onNone: () => 0, onSome: (snapshot) => snapshot.snapshotSequence });
   const initialState: EnvironmentThreadState = retained
-    ? cachedThreadState(
-        resumesBehind && retained.state.status === "live"
-          ? { ...retained.state, status: "synchronizing" }
-          : retained.state,
-      )
+    ? cachedThreadState(retained.state)
     : {
         data: cachedThread,
         status: statusWithoutLiveData(cachedThread),
@@ -1994,23 +1976,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 /**
  * Every open thread's live state, synced once per thread and shared by everyone reading it.
  * The sync starts with the first reader and stops as soon as the last one leaves; its resume
- * snapshot outlives it for the thread snapshot idle TTL, so a warm return that missed nothing
- * paints at once and catches up from its cursor.
+ * snapshot outlives it for the thread snapshot idle TTL, so a warm return paints at once and
+ * catches up from its cursor.
  */
 export class EnvironmentThreads extends Context.Service<
   EnvironmentThreads,
   {
-    /**
-     * The thread's state, then each change, for as long as the stream runs. A thread whose list row
-     * is newer than its resume snapshot stays empty and `catchingUp` until its replay completes or
-     * fails, so it does not open at its old end and then jump to the new one.
-     */
+    /** The thread's state, then each change, for as long as the stream runs. */
     readonly changes: (ref: ScopedThreadRef) => Stream.Stream<EnvironmentThreadState>;
-    /** Notes list rows whose messages may have changed, for the threads that hold a resume snapshot. */
-    readonly noteListed: (
-      environmentId: EnvironmentIdType,
-      rows: Iterable<readonly [ThreadIdType, DateTime.Utc]>,
-    ) => void;
     /**
      * Loads the open thread's earlier history, or with `workAnchorId` that fold's deferred work
      * pages; through `throughEntryId`, loads until that entry. `detach` takes a far-back target's
@@ -2112,13 +2085,10 @@ const make = Effect.gen(function* () {
           activeStateKeys.delete(key);
         }),
       );
-      let holding = missedMessages(resume);
-      const state = yield* SubscriptionRef.make<EnvironmentThreadState>(
-        holding
-          ? { ...EMPTY_ENVIRONMENT_THREAD_STATE, catchingUp: true }
-          : resume.snapshot === undefined
-            ? EMPTY_ENVIRONMENT_THREAD_STATE
-            : cachedThreadState(resume.snapshot.state),
+      const state = yield* SubscriptionRef.make(
+        resume.snapshot === undefined
+          ? EMPTY_ENVIRONMENT_THREAD_STATE
+          : cachedThreadState(resume.snapshot.state),
       );
       yield* followStreamInEnvironment(
         environmentId,
@@ -2135,13 +2105,7 @@ const make = Effect.gen(function* () {
           ),
         },
       ).pipe(
-        Stream.runForEach((next) => {
-          if (holding && next.status === "synchronizing") return Effect.void;
-          // A completed replay is current, even when the row's time stays ahead of it.
-          if (holding && next.status === "live") resume.listedUpdatedAt = undefined;
-          holding = false;
-          return SubscriptionRef.set(state, next);
-        }),
+        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
         Effect.forkScoped,
       );
       return state;
@@ -2152,14 +2116,6 @@ const make = Effect.gen(function* () {
   return EnvironmentThreads.of({
     changes: (ref) =>
       Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
-    noteListed: (environmentId, rows) => {
-      const entries = activeResumes.get(environmentId);
-      if (entries === undefined) return;
-      for (const [threadId, updatedAt] of rows) {
-        const resume = entries.get(threadKey({ environmentId, threadId }));
-        if (resume !== undefined) resume.listedUpdatedAt = updatedAt;
-      }
-    },
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
       return yield* historyController.value.loadEarlier(

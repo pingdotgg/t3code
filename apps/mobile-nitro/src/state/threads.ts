@@ -17,6 +17,7 @@ import {
   startIdleThreadPageSaver,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
+  createThreadCatchingUpAtom,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
@@ -125,6 +126,11 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+/** True while a thread opening at its end waits, invisible, for the messages it missed. */
+export const threadCatchingUpAtom = createThreadCatchingUpAtom({
+  stateAtom: environmentThreadDetails.stateAtom,
+  threadShellAtom: environmentThreadShells.threadShellAtom,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

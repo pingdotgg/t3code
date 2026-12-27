@@ -217,7 +217,6 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               saveLatestPage: () => Effect.void,
               forget: () => Effect.void,
-              noteListed: () => undefined,
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
             }),

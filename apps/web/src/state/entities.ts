@@ -44,7 +44,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadCatchingUpAtom,
+  threadFamilies,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -397,11 +402,8 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   );
 }
 
-/** Whether the thread's kept messages are held back until newer ones arrive. */
 export function useThreadCatchingUp(ref: ScopedThreadRef | null): boolean {
-  return useAtomValue(
-    ref === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(ref),
-  );
+  return useAtomValue(ref === null ? NOT_CATCHING_UP_ATOM : threadCatchingUpAtom(ref));
 }
 
 export function useThreadError(ref: ScopedThreadRef | null): ThreadSyncError | null {
