@@ -458,9 +458,12 @@ describe("iOS key protocol", () => {
       await expectTyped(["+e1"]);
       setKeys(FRENCH_KEYS);
       expect(tap("KeyA", "A", ["Shift"])).toEqual(["+4", "-4"]);
-      await vi.waitFor(() => expect(tap("KeyA", "A", ["Shift"])).toEqual(["+14", "-14"]));
+      key("up", "ShiftLeft", "Shift");
+      // A shortcut follows the layout but is not a character, so repeating it confirms nothing.
+      await vi.waitFor(() => expect(tap("KeyA", "a", ["Control"])).toEqual(["+14", "-14"]));
+      key("up", "ControlLeft", "Control");
       openApp(newerApp);
-      tap("KeyA", "A", ["Shift"]);
+      tap("KeyA", "a");
       await expectTyped(["+14", "-14"]);
     } finally {
       client.stop();

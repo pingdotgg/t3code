@@ -1249,12 +1249,15 @@ export function createDeviceStreamClient(
     iosApp = Option.isSome(foreground)
       ? `${access.httpBase} ${access.query.hostId ?? ""} ${deviceId} ${foreground.value.pid}`
       : null;
+    // A touch can have picked another keyboard since the app's first key, so the setting no longer
+    // says what the app uses.
     unconfirmedIosApp = null;
     let layout = iosApp === null ? undefined : iosAppLayouts.get(iosApp);
     if (layout === undefined) {
       layout = await readIosKeyboardLayout(request.signal);
       if (request.signal.aborted) return;
-      if (iosApp !== null && layout !== undefined) {
+      // With input closed, the key that asked for this does not reach the app.
+      if (iosApp !== null && layout !== undefined && inputOpen()) {
         iosAppLayouts.set(iosApp, layout);
         unconfirmedIosApp = iosApp;
       }
