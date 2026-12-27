@@ -7102,11 +7102,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "Current branch has no upstream configured. Push with upstream first.",
       });
     }
-    const remote = yield* readConfigValue(cwd, `branch.${refName}.remote`);
+    const remote = alreadyFetched ? null : yield* readConfigValue(cwd, `branch.${refName}.remote`);
     // The upstream-only retry leaves other remote-tracking refs stale, so a claimed status
     // fetch must still run after it.
     let fetchedUpstreamOnly = false;
-    if (remote && !alreadyFetched) {
+    if (remote) {
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
       const pending = statusFetches.get(`${gitCommonDir}\0${remote}`);
       // The status wait can finish while its fetch still owns reference locks.
@@ -7146,13 +7146,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
     let args = ["pull", "--ff-only"];
     if (alreadyFetched) {
-      const trackingRef = yield* runGitStdout("GitVcsDriver.pullCurrentBranch.trackingRef", cwd, [
-        "rev-parse",
-        "--symbolic-full-name",
-        "@{upstream}",
-      ]).pipe(Effect.map(trimAsciiWhitespace));
-      // Still `git pull`, not `git merge`: only pull follows `submodule.recurse`.
-      args = ["-c", "fetch.recurseSubmodules=false", "pull", "--ff-only", "--", ".", trackingRef];
+      // Only `git pull` follows `submodule.recurse`.
+      const recurses = (yield* readConfigValue(cwd, "submodule.recurse")) !== null;
+      if (recurses) {
+        const trackingRef = yield* runGitStdout("GitVcsDriver.pullCurrentBranch.trackingRef", cwd, [
+          "rev-parse",
+          "--symbolic-full-name",
+          "@{upstream}",
+        ]).pipe(Effect.map(trimAsciiWhitespace));
+        args = ["-c", "fetch.recurseSubmodules=false", "pull", "--ff-only", "--", ".", trackingRef];
+      } else {
+        args = ["merge", "--ff-only", "@{upstream}"];
+      }
     }
     let result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.pullCurrentBranch.pull",
@@ -11762,7 +11767,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
-    const fetchHeadArgs = input.keepFetchHead ? ["--no-write-fetch-head"] : [];
+    const fetchHeadArgs = input.followsStatusFetch ? ["--no-write-fetch-head"] : [];
     const args = ["fetch", "--quiet", ...fetchHeadArgs, "--", input.remoteName];
     const options = {
       env: yield* upstreamRefreshEnvironment,
@@ -11827,6 +11832,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (input.refName === undefined) {
       yield* fetchAll;
+      if (input.followsStatusFetch) return true;
       yield* resolveGitCommonDir(input.cwd).pipe(
         Effect.flatMap((gitCommonDir) => refreshRemoteHead(gitCommonDir, input.remoteName)),
         Effect.ignore,
@@ -12742,7 +12748,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               : fetchRemote({
                   cwd: input.cwd,
                   remoteName: input.remoteName,
-                  ...(input.keepFetchHead ? { keepFetchHead: true } : {}),
+                  ...(input.followsStatusFetch ? { followsStatusFetch: true } : {}),
                 }).pipe(Effect.asVoid),
           ),
         ),

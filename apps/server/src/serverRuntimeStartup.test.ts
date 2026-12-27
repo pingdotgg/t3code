@@ -932,14 +932,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
 
     assert.deepStrictEqual(pulled, ["/clean"]);
     assert.deepStrictEqual(fetched, ["/clean"]);
-    // Roots are checked concurrently, so the read order is not fixed. A checkout that is pulled is
-    // read again after its fetch.
-    assert.deepStrictEqual(workingTreeReads.toSorted(), [
-      "/clean",
-      "/clean",
-      "/dirty",
-      "/switched",
-    ]);
+    // Roots are checked concurrently, so the read order is not fixed.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

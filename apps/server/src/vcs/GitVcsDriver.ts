@@ -336,8 +336,11 @@ export interface GitFetchRemoteInput {
   cwd: string;
   remoteName: string;
   refName?: string;
-  /** Leaves FETCH_HEAD alone, so the fetch can overlap a pull in the same checkout. */
-  keepFetchHead?: boolean;
+  /**
+   * For a background fetch right after a status fetch: leaves FETCH_HEAD to pulls it may overlap,
+   * and does not ask for the remote's default branch, which the status fetch keeps current.
+   */
+  followsStatusFetch?: boolean;
 }
 
 export interface GitPullCurrentBranchOptions {
