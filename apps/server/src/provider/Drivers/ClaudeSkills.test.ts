@@ -838,6 +838,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           undefined,
         ],
         [
+          "comma-hidden",
+          "---\nname: comma-hidden\nuser-invocable: false\nglobs: ,a # any\nmetadata:\n  paths:\n    - ,b\n---\n",
+          undefined,
+          false,
+        ],
+        [
           "comment-description",
           "---\nname: comment-description\ndescription: # optional description\nargument-hint: [filename] [format]\n---\n",
           undefined,

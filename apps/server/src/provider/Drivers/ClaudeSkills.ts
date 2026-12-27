@@ -56,9 +56,9 @@ function parseSkillFrontmatter(
   try {
     parsed = parse(frontmatter);
   } catch {
-    // Claude counts an indenting tab as two spaces.
+    // Claude counts an indenting tab as two spaces. Deep indents make this YAML parser quadratic.
     const repaired = quoteColonPlainScalars(
-      frontmatter.replace(/^\t+/gm, (tabs) => "  ".repeat(tabs.length)),
+      frontmatter.replace(/^\t+/gm, (tabs) => "  ".repeat(Math.min(tabs.length, 32))),
     );
     try {
       parsed = parse(repaired);

@@ -23,10 +23,18 @@ export function quoteColonPlainScalars(frontmatter: string): string {
 
 /**
  * Quotes single-line `key: value` values with YAML special characters that Claude Code accepts.
- * Leaves comments, tags, anchors, block headers, quotes, and indented lines untouched.
+ * Leaves comments, tags, anchors, block headers, quotes, and indented lines untouched, except that
+ * Claude Code also accepts a leading comma in nested values and list items.
  */
 export function quoteSpecialValues(frontmatter: string): string {
-  return frontmatter.replace(
+  const commasQuoted = frontmatter.replace(
+    /^([ \t]*(?:(?:-|[\w.-]+:)[ \t]+)+)(,[^\r\n]*)/gm,
+    (_line, prefix: string, value: string) => {
+      const scalar = value.replace(/[ \t]#.*$/, "").trimEnd();
+      return `${prefix}${JSON.stringify(scalar)}${value.slice(scalar.length)}`;
+    },
+  );
+  return commasQuoted.replace(
     /^([a-zA-Z_-]+:[ \t]+)(\S[^\r\n]*)/gm,
     (line, prefix: string, value: string) => {
       const trimmed = value.trimEnd();
