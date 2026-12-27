@@ -1250,8 +1250,7 @@ export function PullRequestDetailPanel({
     if (attachTarget !== null && task !== null) {
       releaseClaim();
       writeHandoffToComposer(attachTarget, task);
-      const canFocus = preclaimed ? () => canFocusAfterFetch(attachTarget) : undefined;
-      if (!canFocus || canFocus()) onComposerFocusRequest?.(canFocus);
+      onComposerFocusRequest?.(preclaimed ? () => canFocusAfterFetch(attachTarget) : undefined);
       toastManager.add({
         type: "success",
         title: resolve(msg("Added to the composer")),
