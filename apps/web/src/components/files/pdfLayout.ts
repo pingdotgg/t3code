@@ -207,23 +207,9 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
   });
 }
 
-// A soft hyphen is only a hint where a word may break, so it goes, with the line end it breaks at.
-const SOFT_HYPHEN = /(?<=[^\s\u00ad])(?:\u00ad+\n)+(?=\u00ad*[^\s\u00ad])|\u00ad/gu;
-
-/** Drops the soft hyphens and line ends a pattern matches across runs, keeping run indices even for
- * a standalone <br>. */
-function removeFromPdfRuns(runs: readonly string[], pattern: RegExp) {
-  const removed = new Set<number>();
-  for (const match of runs.join("").matchAll(pattern))
-    for (let unit = 0; unit < match[0].length; unit++) removed.add(match.index + unit);
-  if (removed.size === 0) return runs;
-  let offset = 0;
-  return runs.map((run) => {
-    const start = offset;
-    offset += run.length;
-    return run.replace(/[\u00ad\n]/g, (char, index) => (removed.has(start + index) ? "" : char));
-  });
-}
+// pdf.js already drops a glyph that is only a soft hyphen, so a word wrapped at one reaches here as
+// two words. This covers the ones it keeps, inside a longer glyph mapping, and those in a pasted query.
+const SOFT_HYPHEN = /\u00ad/g;
 
 /**
  * Lowercased search text with each whitespace run, line ends included, read as one space, except a
@@ -292,7 +278,8 @@ export function pdfFindIncludes(foldedText: string, query: string) {
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
-export function pdfFindMatchRuns(runs: readonly string[], query: string) {
+export function pdfFindMatchRuns(textRuns: readonly string[], query: string) {
+  const runs = textRuns.map((run) => run.replace(SOFT_HYPHEN, ""));
   const needle = foldPdfFindQuery(query);
   if (!needle.trim()) return runs.map(() => false);
   const page = runs.join("");
@@ -312,9 +299,18 @@ export function pdfFindMatchRuns(runs: readonly string[], query: string) {
       });
     }
   }
-  const { text, owner } = pdfFindText(
-    removeFromPdfRuns(removeFromPdfRuns(runs, SOFT_HYPHEN), COMPOUND_WRAP),
-  );
+  // Remove only the line breaks, preserving run indices even for a standalone <br>.
+  const breaks = new Set(Array.from(page.matchAll(COMPOUND_WRAP), (match) => match.index));
+  let offset = 0;
+  const joined =
+    breaks.size === 0
+      ? runs
+      : runs.map((run) => {
+          const start = offset;
+          offset += run.length;
+          return run.replace(/\n/g, (newline, index) => (breaks.has(start + index) ? "" : newline));
+        });
+  const { text, owner } = pdfFindText(joined);
   const hits = runs.map(() => false);
   for (
     let match = text.indexOf(needle);
