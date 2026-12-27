@@ -2,7 +2,6 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -14,8 +13,6 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-
-import * as WatchWorker from "./process/WatchWorker.ts";
 
 interface DirectoryWatchHandle {
   on(event: "error", listener: (error: unknown) => void): unknown;
@@ -54,10 +51,7 @@ export const DirectoryWatchBackend = Context.Reference<DirectoryWatchBackendServ
   "t3/watchDirectoryReplacements/DirectoryWatchBackend",
   {
     defaultValue: () => ({
-      watch: (directory, listener) =>
-        HostProcess.Platform.defaultValue() === "win32"
-          ? WatchWorker.watch(directory, {}, listener)
-          : NodeFS.watch(directory, listener),
+      watch: (directory, listener) => NodeFS.watch(directory, listener),
       statIdentity: defaultStatIdentity,
       realPath: defaultRealPath,
     }),

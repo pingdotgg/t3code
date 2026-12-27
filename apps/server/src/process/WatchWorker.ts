@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeWorkerThreads from "node:worker_threads";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +14,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { rawAsset } from "../rawAsset.ts";
+import { DirectoryWatchBackend } from "../watchDirectoryReplacements.ts";
 
 // For each change in a watched folder, libuv on Windows looks the file up on the watching thread,
 // and NTFS holds that lookup while the file is being flushed. The server watches the folders its
@@ -39,8 +41,6 @@ type FromWorker =
       readonly id: number;
       readonly error: { readonly message: string; readonly code?: string };
     };
-
-const workerSource = rawAsset("process/watch.raw.cjs");
 
 type Listener = (event: string, filename: string | null) => void;
 
@@ -77,7 +77,9 @@ class WorkerWatcher extends NodeEvents.EventEmitter {
 }
 
 class WatchWorker {
-  readonly #worker = new NodeWorkerThreads.Worker(workerSource, { eval: true });
+  readonly #worker = new NodeWorkerThreads.Worker(rawAsset("process/watch.raw.cjs"), {
+    eval: true,
+  });
   readonly #watchers = new Map<number, WorkerWatcher>();
   readonly #closing = new Map<number, () => void>();
   #nextId = 0;
@@ -87,14 +89,12 @@ class WatchWorker {
     this.#worker.on("message", (message: FromWorker) => this.#onMessage(message));
     this.#worker.on("error", (error) => this.#fail(error));
     this.#worker.on("exit", (code) => this.#fail(new Error(`Watch worker exited (${code})`)));
-    this.#syncRef();
   }
 
   watch(path: string, recursive: boolean, listener: Listener): WorkerWatcher {
     const id = ++this.#nextId;
     const watcher = new WorkerWatcher(listener, () => this.#close(id));
     this.#watchers.set(id, watcher);
-    this.#syncRef();
     this.#post({ type: "watch", id, path, recursive });
     return watcher;
   }
@@ -116,7 +116,6 @@ class WatchWorker {
     if (message.type === "close") {
       const closed = this.#closing.get(message.id);
       this.#closing.delete(message.id);
-      this.#syncRef();
       closed?.();
       return;
     }
@@ -132,7 +131,6 @@ class WatchWorker {
         break;
       case "error":
         this.#watchers.delete(message.id);
-        this.#syncRef();
         watcher.fail(Object.assign(new Error(message.error.message), message.error));
         break;
     }
@@ -153,26 +151,33 @@ class WatchWorker {
     this.#worker.postMessage(message);
   }
 
-  #syncRef(): void {
-    if (this.#watchers.size + this.#closing.size > 0) this.#worker.ref();
-    else this.#worker.unref();
+  terminate(): void {
+    this.#fail(new Error("The watch worker was stopped."));
+    void this.#worker.terminate();
   }
 }
 
-let shared: WatchWorker | undefined;
+type Watch = (path: string, recursive: boolean, listener: Listener) => WorkerWatcher;
 
-/** `fs.watch` with the native watch on a worker thread. */
-export const watch = (
-  path: string,
-  options: { readonly recursive?: boolean | undefined },
-  listener: Listener,
-): WorkerWatcher => {
-  if (shared === undefined || shared.dead) shared = new WatchWorker();
-  return shared.watch(path, options.recursive ?? false, listener);
-};
+// `fs.watch` with the native watches on one worker, which stops with the scope. It boots here
+// rather than at the first watch, which server startup waits for.
+const makeWatch = Effect.map(
+  Effect.acquireRelease(
+    Effect.sync(() => ({ worker: new WatchWorker() })),
+    (current) => Effect.sync(() => current.worker.terminate()),
+  ),
+  (current): Watch =>
+    (path, recursive, listener) => {
+      if (current.worker.dead) current.worker = new WatchWorker();
+      return current.worker.watch(path, recursive, listener);
+    },
+);
 
 // Maps native events as Effect's own `watch` does.
-const makeBackend = (fileSystem: FileSystem.FileSystem): FileSystem.WatchBackend["Service"] => ({
+const makeBackend = (
+  fileSystem: FileSystem.FileSystem,
+  watch: Watch,
+): FileSystem.WatchBackend["Service"] => ({
   register: (path, info, options) => {
     const directory = info.type === "Directory" ? path : NodePath.dirname(path);
     const watchError = (cause: unknown) =>
@@ -190,7 +195,7 @@ const makeBackend = (fileSystem: FileSystem.FileSystem): FileSystem.WatchBackend
           const runLookup = yield* FiberSet.makeRuntime<never>();
           const watcher = yield* Effect.acquireRelease(
             Effect.sync(() => {
-              const watcher = watch(path, { recursive: options?.recursive }, (event, filename) => {
+              const watcher = watch(path, options?.recursive ?? false, (event, filename) => {
                 if (!filename) return;
                 if (event !== "rename") {
                   Queue.offerUnsafe(queue, { _tag: "Update", path: filename });
@@ -221,19 +226,27 @@ const makeBackend = (fileSystem: FileSystem.FileSystem): FileSystem.WatchBackend
   },
 });
 
-/** Moves the file system's watches to the worker on Windows. */
-export const layer = Layer.effect(
-  FileSystem.FileSystem,
+/** Moves the server's watches to the worker on Windows. */
+export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    if (!(yield* HostProcess.isWindows)) return fileSystem;
-    const backend = makeBackend(fileSystem);
-    return FileSystem.make({
-      ...fileSystem,
-      watch: (path, options) =>
-        fileSystem
-          .watch(path, options)
-          .pipe(Stream.provideService(FileSystem.WatchBackend, backend)),
-    });
+    if (!(yield* HostProcess.isWindows)) return Context.make(FileSystem.FileSystem, fileSystem);
+    const watch = yield* makeWatch;
+    const backend = makeBackend(fileSystem, watch);
+    return Context.make(
+      FileSystem.FileSystem,
+      FileSystem.make({
+        ...fileSystem,
+        watch: (path, options) =>
+          fileSystem
+            .watch(path, options)
+            .pipe(Stream.provideService(FileSystem.WatchBackend, backend)),
+      }),
+    ).pipe(
+      Context.add(DirectoryWatchBackend, {
+        ...(yield* DirectoryWatchBackend),
+        watch: (directory, listener) => watch(directory, false, listener),
+      }),
+    );
   }),
 );
