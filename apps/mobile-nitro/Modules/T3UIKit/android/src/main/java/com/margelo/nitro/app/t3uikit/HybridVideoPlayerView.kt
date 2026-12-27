@@ -6,7 +6,9 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.FocusFinder
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -150,12 +152,14 @@ private constructor(
  * window still opens, with only a key target in it: Back and the time updates depend on that window.
  */
 private class InlineMediaController(context: Context) : MediaController(context) {
+  private var focusBefore: View? = null
+
   init {
     val window = parent as ViewGroup
     window.removeView(this)
     val keyTarget = View(context)
     keyTarget.isFocusableInTouchMode = true
-    keyTarget.setOnKeyListener { _, _, event -> dispatchKeyEvent(event) }
+    keyTarget.setOnKeyListener { _, _, event -> dispatchKeyEvent(event) || moveFocus(event) }
     // A view without a size cannot take focus.
     window.addView(keyTarget, 1, 1)
     keyTarget.requestFocus()
@@ -163,13 +167,35 @@ private class InlineMediaController(context: Context) : MediaController(context)
   }
 
   override fun show(timeout: Int) {
+    if (!isShowing) focusBefore = rootView.findFocus()
+    // Visible first: MediaController focuses its pause button when a keyboard is in use.
+    visibility = View.VISIBLE
     super.show(timeout)
-    if (isShowing) visibility = View.VISIBLE
   }
 
   override fun hide() {
     super.hide()
+    if (hasFocus()) focusBefore?.requestFocus()
+    focusBefore = null
     visibility = View.INVISIBLE
+  }
+
+  // Android looks for the next focus only in the window that got the key, which has no controls in it.
+  private fun moveFocus(event: KeyEvent): Boolean {
+    if (event.action != KeyEvent.ACTION_DOWN) return false
+    val direction =
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) View.FOCUS_BACKWARD else View.FOCUS_FORWARD
+        KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+        KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+        KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+        KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+        else -> return false
+      }
+    // After a tap no control has focus yet, so the first key goes to the first one.
+    if (focusedChild == null) return requestFocusFromTouch()
+    val next = FocusFinder.getInstance().findNextFocus(this, findFocus(), direction)
+    return next?.requestFocus(direction) == true
   }
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
