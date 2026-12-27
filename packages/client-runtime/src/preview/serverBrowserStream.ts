@@ -253,12 +253,18 @@ export interface PreviewStreamClient {
    * False when the server cannot (an older one, or not connected yet): reconnect instead.
    */
   readonly setFrameCap: (maxWidth: number, maxHeight: number) => boolean;
+  /**
+   * Checks the open connection after the app reconnected: a socket that died with the network
+   * may never report a close. One that answers keeps its control, a silent one reconnects.
+   */
+  readonly verify: () => void;
   readonly stop: () => void;
 }
 
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
+const VERIFY_TIMEOUT_MS = 10_000;
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
   events: PreviewStreamEvents,
@@ -280,7 +286,10 @@ export function createPreviewStreamClient(
   };
   let stopped = false;
   let socket: WebSocket | null = null;
+  let opened = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let verifyTimer: ReturnType<typeof setTimeout> | null = null;
+  let verifyOnResume = false;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
@@ -301,6 +310,30 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
+  const endVerify = () => {
+    if (verifyTimer !== null) clearTimeout(verifyTimer);
+    verifyTimer = null;
+  };
+  const detach = () => {
+    socket = null;
+    control = null;
+    pausedFrame = null;
+    verifyOnResume = false;
+    endVerify();
+    withdrawFileChooser();
+    withdrawSelectMenu();
+  };
+  const awaitAnswer = () => {
+    endVerify();
+    verifyTimer = setTimeout(() => {
+      const silent = socket;
+      detach();
+      if (opened) events.onConnectedChange(false);
+      silent?.close();
+      connect();
+    }, VERIFY_TIMEOUT_MS);
+  };
+
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
@@ -308,17 +341,19 @@ export function createPreviewStreamClient(
     const ws = new WebSocket(streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
-    let opened = false;
+    opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
     let unavailable: string | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
+      endVerify();
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
       if (socket !== ws) return;
+      endVerify();
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
@@ -452,11 +487,7 @@ export function createPreviewStreamClient(
     });
     ws.addEventListener("close", (event) => {
       if (socket !== ws) return;
-      socket = null;
-      control = null;
-      pausedFrame = null;
-      withdrawFileChooser();
-      withdrawSelectMenu();
+      detach();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
       if (event.code === 4404) {
@@ -500,6 +531,13 @@ export function createPreviewStreamClient(
       paused = nextPaused;
       if (socket?.readyState === WebSocket.OPEN) {
         socket.send(nextPaused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+        if (nextPaused && verifyTimer !== null) {
+          endVerify();
+          verifyOnResume = true;
+        } else if (!nextPaused && verifyOnResume) {
+          verifyOnResume = false;
+          awaitAnswer();
+        }
       }
       const frame = pausedFrame;
       pausedFrame = null;
@@ -515,15 +553,24 @@ export function createPreviewStreamClient(
       socket.send(JSON.stringify({ type: "frameCap", maxWidth, maxHeight }));
       return true;
     },
+    verify: () => {
+      if (stopped || socket === null) return;
+      if (paused) {
+        verifyOnResume = true;
+        return;
+      }
+      // Every server that can pause answers a resume with a fresh frame, and keeps control.
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.send(PAUSE_MESSAGE);
+        socket.send(RESUME_MESSAGE);
+      }
+      awaitAnswer();
+    },
     stop: () => {
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
-      socket = null;
-      control = null;
-      pausedFrame = null;
-      withdrawFileChooser();
-      withdrawSelectMenu();
+      detach();
       ws?.close();
     },
   };

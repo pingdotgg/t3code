@@ -13,7 +13,8 @@ import { resolveDeviceHubAccess } from "./deviceHubAccess.ts";
 /**
  * Access for an environment's browser streams. New access makes a stream reconnect as a new
  * viewer, which drops the browser control it holds, so an app reconnect to the same address
- * keeps it. The stream has its own socket and asks for new access when the server refuses it.
+ * keeps it. The stream has its own socket: it checks that when the app reconnects, and asks for
+ * new access when the server refuses it.
  */
 export function createPreviewStreamAccessAtoms<R, E>(input: {
   readonly runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>;
@@ -63,20 +64,14 @@ export function createPreviewStreamAccessAtoms<R, E>(input: {
       })
       .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
   );
-  /**
-   * Asks for new access once the app next connects, for a stream that failed and holds nothing
-   * worth keeping. Returns the cancel, to call when that stream ends.
-   */
-  const renewOnReconnect = (
+  /** Runs `listener` each time the app connects, so a stream can check or renew itself. */
+  const onReconnect = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
-  ): (() => void) => {
-    const stop = registry.subscribe(input.preparedConnectionAtom(environmentId), (prepared) => {
-      if (Option.isNone(prepared)) return;
-      stop();
-      registry.refresh(accessAtom(environmentId));
+    listener: () => void,
+  ): (() => void) =>
+    registry.subscribe(input.preparedConnectionAtom(environmentId), (prepared) => {
+      if (Option.isSome(prepared)) listener();
     });
-    return stop;
-  };
-  return { accessAtom, notBeforeAtom, renewOnReconnect };
+  return { accessAtom, notBeforeAtom, onReconnect };
 }

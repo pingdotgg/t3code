@@ -13,7 +13,7 @@ import { environmentSession } from "./session";
 
 const ACCESS_RETRY_INTERVAL_MS = 10_000;
 
-const { accessAtom: previewStreamAccessAtom } = createPreviewStreamAccessAtoms({
+const { accessAtom: previewStreamAccessAtom, onReconnect } = createPreviewStreamAccessAtoms({
   runtime: connectionAtomRuntime,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
 });
@@ -46,6 +46,14 @@ export function usePreviewStreamAccess(
 
 export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
   appAtomRegistry.refresh(previewStreamAccessAtom(environmentId));
+}
+
+/** Runs `listener` each time the app connects; returns the unsubscribe. */
+export function onPreviewStreamReconnect(
+  environmentId: EnvironmentId,
+  listener: () => void,
+): () => void {
+  return onReconnect(appAtomRegistry, environmentId, listener);
 }
 
 export function readPreviewStreamAccess(

@@ -94,7 +94,7 @@ async function offerDownload(download: PreviewStreamDownload) {
 }
 
 export function PreviewStream(props: StreamProps) {
-  const { access, error, refresh, retryAfter, renewOnReconnect } = usePreviewStreamAccess(
+  const { access, error, refresh, retryAfter, onReconnect } = usePreviewStreamAccess(
     props.environmentId,
   );
   const theme = useTheme();
@@ -106,7 +106,7 @@ export function PreviewStream(props: StreamProps) {
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
-        onFailed={renewOnReconnect}
+        onReconnect={onReconnect}
       />
     );
   }
@@ -140,7 +140,7 @@ function AuthorizedPreviewStream(
     readonly access: PreviewStreamConfiguration["access"];
     readonly onUnauthorized: () => void;
     readonly onRefused: (delayMs: number) => void;
-    readonly onFailed: () => () => void;
+    readonly onReconnect: (listener: () => void) => () => void;
   },
 ) {
   const m = useMessages();
@@ -201,8 +201,8 @@ function PreviewStreamDocumentView(
     readonly configuration: string;
     readonly background: string;
     readonly onUnauthorizedMessage: () => boolean;
-    /** Asks for fresh access when the app next connects; returns the cancel. */
-    readonly onFailed: () => () => void;
+    /** Runs the listener each time the app connects; returns the unsubscribe. */
+    readonly onReconnect: (listener: () => void) => () => void;
     readonly onRetry: () => void;
     readonly onStreaming: () => void;
     readonly onRecoverProcess: () => boolean;
@@ -214,7 +214,6 @@ function PreviewStreamDocumentView(
   const run = useRef<RunScript | null>(null);
   const active = useRef(false);
   const failed = useRef(false);
-  const cancelRenewal = useRef<(() => void) | null>(null);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -249,7 +248,6 @@ function PreviewStreamDocumentView(
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
-    cancelRenewal.current = handlers.current.onFailed();
     clearBootstrapTimer();
     run.current?.("window.T3PreviewStream?.stop();");
     handlers.current.onStreamingChange?.(false);
@@ -270,11 +268,15 @@ function PreviewStreamDocumentView(
         failRef.current(resolveNow(msg("Browser viewer could not start. Reconnect to try again."))),
       15_000,
     );
+    const stopReconnect = handlers.current.onReconnect(() => {
+      if (failed.current) handlers.current.onRetry();
+      else run.current?.("window.T3PreviewStream?.verify();");
+    });
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      cancelRenewal.current?.();
+      stopReconnect();
       run.current?.("window.T3PreviewStream?.stop();");
       handlers.current.onStreamingChange?.(false);
       handlers.current.onControl?.(null);

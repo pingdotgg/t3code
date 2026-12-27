@@ -60,8 +60,8 @@ type NativeStreamBridge = {
   readonly onUnauthorized: () => void;
   /** Asks for fresh access after a refusal, once `delayMs` has passed. */
   readonly onRefused: (delayMs: number) => void;
-  /** Asks for fresh access when the app next connects; returns the cancel. */
-  readonly onFailed: () => () => void;
+  /** Runs the listener each time the app connects; returns the unsubscribe. */
+  readonly onReconnect: (listener: () => void) => () => void;
   readonly onGone?: () => void;
   readonly onViewport?: (viewport: { readonly width: number; readonly height: number }) => void;
   /** The direction a drag scrolls the page, every few dozen pixels of it. */
@@ -134,12 +134,12 @@ const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
-    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused" | "onFailed"> & {
+    Omit<NativeStreamBridge, "onUnauthorized" | "onRefused" | "onReconnect"> & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
     },
 ) {
-  const { access, error, refresh, retryAfter, renewOnReconnect } = usePreviewStreamAccess(
+  const { access, error, refresh, retryAfter, onReconnect } = usePreviewStreamAccess(
     props.environmentId,
   );
   const gt = useGT();
@@ -150,7 +150,7 @@ export function PreviewStreamWebView(
         access={access}
         onUnauthorized={refresh}
         onRefused={retryAfter}
-        onFailed={renewOnReconnect}
+        onReconnect={onReconnect}
       />
     );
   }
@@ -256,7 +256,7 @@ function PreviewStreamDocumentView({
   onControl,
   onPictureInPicture,
   onStreamingChange,
-  onFailed,
+  onReconnect,
   onRetry,
   onStreaming,
   onRecoverProcess,
@@ -274,7 +274,6 @@ function PreviewStreamDocumentView({
   const messages = useMessages();
   const active = useRef(false);
   const failed = useRef(false);
-  const cancelRenewal = useRef<(() => void) | null>(null);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -327,7 +326,6 @@ function PreviewStreamDocumentView({
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
-    cancelRenewal.current = onFailed();
     clearBootstrapTimer();
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
     onStreamingChange?.(false);
@@ -345,17 +343,23 @@ function PreviewStreamDocumentView({
     onStreamingChange?.(false);
     onControl?.(null);
   });
+  const reconnected = useEffectEvent(() => {
+    if (failed.current) onRetry();
+    else webView.current?.injectJavaScript("window.T3PreviewStream?.verify(); true;");
+  });
+  const watchReconnect = useEffectEvent(() => onReconnect(() => reconnected()));
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
   useLayoutEffect(() => {
     active.current = true;
     const view = webView.current;
     bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
+    const stopReconnect = watchReconnect();
     return () => {
       if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
       bootstrapTimer.current = null;
       active.current = false;
-      cancelRenewal.current?.();
+      stopReconnect();
       view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
       streamEnded();
     };

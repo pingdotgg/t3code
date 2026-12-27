@@ -47,6 +47,7 @@ function setup() {
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
     setPaused: mocks.setPaused,
     setFrameCap: mocks.setFrameCap,
+    verify: () => undefined,
     stop: mocks.stopClient,
   }));
 }

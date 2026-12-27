@@ -45,6 +45,7 @@ const AGENT_CURSOR_SVG =
 
 interface Viewer {
   readonly stop: () => void;
+  readonly verify: () => void;
   readonly command: (input: PreviewStreamInput) => void;
   readonly togglePictureInPicture: () => void;
 }
@@ -54,6 +55,10 @@ let activeViewer: Viewer | null = null;
 export function stop() {
   activeViewer?.stop();
   activeViewer = null;
+}
+
+export function verify() {
+  activeViewer?.verify();
 }
 
 export function command(input: PreviewStreamInput) {
@@ -710,6 +715,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       track?.stop();
       if (video) video.srcObject = null;
     },
+    verify: () => client?.verify(),
     command: (message) => {
       probe = null;
       send(message);

@@ -43,7 +43,11 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
-import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
+import {
+  onPreviewStreamReconnect,
+  refreshPreviewStreamAccess,
+  usePreviewStreamAccess,
+} from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
 
 export interface ServerBrowserHandle {
@@ -649,7 +653,9 @@ export function ServerBrowserSurface(props: {
       },
     );
     clientRef.current = client;
+    const stopReconnect = onPreviewStreamReconnect(environmentId, client.verify);
     return () => {
+      stopReconnect();
       painter.stop();
       connectedRef.current = false;
       syncNoFrameTimer(true);

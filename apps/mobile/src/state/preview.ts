@@ -192,7 +192,7 @@ export function useThreadServerBrowserTabCount(input: {
 const {
   accessAtom: previewStreamAccessAtom,
   notBeforeAtom: previewStreamNotBeforeAtom,
-  renewOnReconnect,
+  onReconnect,
 } = createPreviewStreamAccessAtoms({
   runtime: connectionAtomRuntime,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
@@ -211,7 +211,7 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
     error: query.error,
     refresh: query.refresh,
     retryAfter: (delayMs: number) => retryPreviewStreamAccess(environmentId, delayMs),
-    /** Resolves fresh stream access when the app next connects; returns the cancel. */
-    renewOnReconnect: () => renewOnReconnect(appAtomRegistry, environmentId),
+    /** Runs `listener` each time the app connects; returns the unsubscribe. */
+    onReconnect: (listener: () => void) => onReconnect(appAtomRegistry, environmentId, listener),
   };
 }
