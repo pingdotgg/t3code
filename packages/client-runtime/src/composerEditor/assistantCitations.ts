@@ -8,6 +8,7 @@ import {
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { threadHandoffClosesComposer } from "../state/peerLinks.ts";
 import { resolveThreadOrigin } from "../threadOrigin.ts";
+import { composerCodeBlockRanges } from "./codeFence.ts";
 import { leadingBoundary } from "./inlineContextReferences.ts";
 
 export function subagentCitationParent(thread: EnvironmentThreadShell | null) {
@@ -39,7 +40,16 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 
 // A selection left behind in another composer must never replace part of that draft.
 export function appendAssistantCitation(draft: string, citation: AssistantCitation) {
+  // Keep an unfinished code block intact and the quote editable outside it.
+  const last =
+    draft.includes("```") || draft.includes("~~~")
+      ? composerCodeBlockRanges(draft).at(-1)
+      : undefined;
+  const at = last?.open ? last.start : draft.length;
   const next =
-    draft + leadingBoundary(draft, draft.length) + serializeAssistantCitation(citation) + " ";
+    draft.slice(0, at) +
+    leadingBoundary(draft, at) +
+    serializeAssistantCitation(citation) +
+    (at === draft.length ? " " : "\n" + draft.slice(at));
   return assistantCitationDraftWithinLimit(next) ? next : null;
 }

@@ -97,9 +97,15 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
 export const citationCardClassName =
   "block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50";
 
-export function CitationCardTitle({ children }: { children: ReactNode }) {
+export function CitationCardTitle({
+  children,
+  dir = "auto",
+}: {
+  children: ReactNode;
+  dir?: "auto" | "ltr" | "rtl" | undefined;
+}) {
   return (
-    <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+    <span className="block truncate text-xs font-medium text-foreground/80" dir={dir}>
       {children}
     </span>
   );
@@ -147,7 +153,7 @@ function ResponseCard({
         // The message's markdown styles colour and underline links; a card is neither.
         className={citationCardClassName}
       >
-        {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
+        {title ? <CitationCardTitle dir={textDirection(title)}>{title}</CitationCardTitle> : null}
         <span className="line-clamp-2" dir={textDirection(citation.text)}>
           {preview}
         </span>

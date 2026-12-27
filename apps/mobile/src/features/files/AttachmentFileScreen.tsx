@@ -28,8 +28,11 @@ import { useParentCitation } from "../threads/useParentCitation";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
 import { useEnvironmentServerConfig, useQuietThreadShell } from "../../state/entities";
 import { useRefreshAssetUrl } from "../../state/assets";
-import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useGlobalVoiceInput, voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import {
+  getQueuedRunEdit,
+  isQueuedRunEditSaving,
   queuedEditDraftKey,
   useQueuedRunEdit,
   useQueuedRunEditSaving,
@@ -295,6 +298,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
           environmentId &&
           threadId &&
           params.citeItemId &&
+          threadKey &&
           citeDraft &&
           (chooseCitation || (!readOnly && !saving && pendingSendOwnerKey !== citeDraft))
             ? (text) => {
@@ -304,6 +308,17 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
                   text,
                 );
                 const citeHere = () => {
+                  // The queued run can start while the destination picker is open.
+                  const editChanged = getQueuedRunEdit(threadKey)?.runId !== edit?.runId;
+                  if (
+                    editChanged ||
+                    isQueuedRunEditSaving(threadKey) ||
+                    appAtomRegistry.get(voiceInputAtom).session.getSnapshot()
+                      .pendingSendOwnerKey === citeDraft
+                  ) {
+                    Dialog.alert(gt`Could not add quote`, gt`Try again in a moment.`);
+                    return false;
+                  }
                   const inserted = insertComposerCitation(citeDraft, citation);
                   if (inserted) handleBack();
                   else

@@ -601,7 +601,10 @@ export function queueComposerDraft(
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
-export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): boolean {
+export async function insertComposerCitation(
+  ref: ScopedThreadRef,
+  citation: AssistantCitation,
+): Promise<boolean> {
   const key = draftKeyOf(ref);
   if (hasQueuedDictationSend(key)) return false;
   const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
@@ -614,40 +617,40 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
       appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
     )
   ) {
-    void showAlert(mNow(msg("Cite selection")), "", [
+    const choice = await showAlert(mNow(msg("Cite selection")), "", [
       { title: mNow(msg("Cancel")), style: "cancel" },
       { title: mNow(msg("Cite in parent chat")) },
       ...(local ? [{ title: mNow(msg("Cite in this chat")) }] : []),
-    ]).then((choice) => {
-      if (choice === 2 && local && !hasQueuedDictationSend(key)) insertLocalCitation(key, citation);
-      if (choice !== 1) return;
-      const target = draftKeyOf(parent);
-      if (
-        !appAtomRegistry.get(composerDraftsReadyAtom) ||
-        hasQueuedDictationSend(target) ||
-        globalVoiceSession.getSnapshot().ownerKey === target ||
-        !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
-        !canReceiveParentCitation(
-          appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
-        )
-      ) {
-        void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
-        return;
-      }
-      const text = appendAssistantCitation(readComposerDraft(target).text, citation);
-      if (text === null) {
-        void showAlert(
-          mNow(msg("Could not add quote")),
-          mNow(
-            msg(
-              "This quote would make the message too long to send. Shorten the draft or select less text.",
-            ),
+    ]);
+    if (choice === 2 && local)
+      return !hasQueuedDictationSend(key) && insertLocalCitation(key, citation);
+    if (choice !== 1) return false;
+    const target = draftKeyOf(parent);
+    if (
+      !appAtomRegistry.get(composerDraftsReadyAtom) ||
+      hasQueuedDictationSend(target) ||
+      globalVoiceSession.getSnapshot().ownerKey === target ||
+      !readEnvironmentScope(parent.environmentId, AuthOrchestrationOperateScope) ||
+      !canReceiveParentCitation(
+        appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(parent)),
+      )
+    ) {
+      void showAlert(mNow(msg("Could not add quote")), mNow(msg("Try again in a moment.")));
+      return false;
+    }
+    const text = appendAssistantCitation(readComposerDraft(target).text, citation);
+    if (text === null) {
+      void showAlert(
+        mNow(msg("Could not add quote")),
+        mNow(
+          msg(
+            "This quote would make the message too long to send. Shorten the draft or select less text.",
           ),
-        );
-        return;
-      }
-      queueComposerDraft(parent, text, "append");
-    });
+        ),
+      );
+      return false;
+    }
+    queueComposerDraft(parent, text, "append");
     return true;
   }
   return local && insertLocalCitation(key, citation);
