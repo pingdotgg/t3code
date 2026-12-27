@@ -118,6 +118,7 @@ const TRANSPORT_ERROR_LINE =
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
+  readonly index: number;
   readonly type: number;
   readonly status: number | null;
   readonly payload: Uint8Array | null;
@@ -180,21 +181,20 @@ const lastStepAfter =
          FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1`,
       )
       .get(MAX_ERROR_PAYLOAD_BYTES, index);
-    if (typeof row?.type !== "number") return undefined;
+    if (typeof row?.type !== "number" || typeof row.idx !== "number") return undefined;
     const status = typeof row.status === "number" ? row.status : null;
     // A DONE planner step with tool calls still expects tool execution, not turn completion.
     let plannerFinal = row.type === PLANNER_RESPONSE_STEP_TYPE && status === DONE_STEP_STATUS;
     // A steer's reply only counts once agy has read the steer.
     if (plannerFinal && steered) {
       plannerFinal =
-        typeof row.idx === "number" &&
         database
           .prepare("SELECT 1 FROM steps WHERE idx > ? AND idx < ? AND step_type = ? LIMIT 1")
           .get(index, row.idx, USER_INPUT_STEP_TYPE) !== undefined;
     }
     let blankReply = false;
     if (plannerFinal && hasFormat) {
-      if (row.format !== 0 || typeof row.idx !== "number") {
+      if (row.format !== 0) {
         plannerFinal = false;
       } else {
         const full = database
@@ -215,6 +215,7 @@ const lastStepAfter =
         .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1")
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
     return {
+      index: row.idx,
       type: row.type,
       status,
       payload: row.payload instanceof Uint8Array ? row.payload : null,
@@ -243,6 +244,9 @@ function statusError(text: string) {
   const match = STATUS_ERROR.exec(text);
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
+
+// A reply that is only the agent's rendering of an error step: "⚠ STATUS (code NNN): message".
+const ERROR_STEP_REPLY = /^⚠\uFE0F?\s+(\S.*)$/su;
 
 function balancedJsonObject(text: string, start: number): string | undefined {
   let depth = 0;
@@ -311,6 +315,10 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly absorbReply?: (reply: {
+        readonly messageId: string;
+        readonly text: string;
+      }) => OrchestrationV2ProviderFailure | undefined;
     }
   | undefined {
   const errorText =
@@ -408,16 +416,36 @@ function turnFailure(
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
-  const failure = makeProviderFailure({
-    class: rateLimited ? "usage_limit" : "provider_error",
-    message: message!.trim(),
-    code: status ?? null,
-    retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
-    resetAt: resetAtFrom(text, now) ?? null,
-  });
-  return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+  const failureWith = (shown: string) =>
+    makeProviderFailure({
+      class: rateLimited ? "usage_limit" : "provider_error",
+      message: shown,
+      code: status ?? null,
+      retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
+      resetAt: resetAtFrom(text, now) ?? null,
+    });
+  const failure = failureWith(message!.trim());
+  const outcome = transientNotFound
+    ? ({ failure, threadDisposition: "reusable", resumeWith: "continue" } as const)
     : reusable(failure);
+  // agy also streams the error step as the reply `step-<idx>`, with its status and HTTP code.
+  // Clients present a usage limit in their own way, so its reply stays.
+  if (rateLimited || step === undefined) return outcome;
+  const native = apiError[0].trimEnd();
+  return {
+    ...outcome,
+    absorbReply: ({ messageId, text: reply }) => {
+      const stated =
+        messageId === `step-${step.index}` ? ERROR_STEP_REPLY.exec(reply.trim())?.[1] : undefined;
+      // A protobuf length byte can precede the status in the step, hence the suffix.
+      if (stated === undefined || !native.endsWith(stated) || statusError(stated)?.[0] !== stated) {
+        return undefined;
+      }
+      const whole = failureWith(stated);
+      // A cut or redacted message would lose what the reply said.
+      return whole.message === stated ? whole : undefined;
+    },
+  };
 }
 
 // agy retries an empty answer itself, but takes one of only whitespace as final.

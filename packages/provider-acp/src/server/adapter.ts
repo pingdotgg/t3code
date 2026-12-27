@@ -471,7 +471,17 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /**
+   * For an agent that also streams this failure as a reply: the failure that says all of
+   * that reply, or undefined when the reply says anything else. The reply is then withdrawn.
+   */
+  readonly absorbReply?: AcpFailureReplyAbsorber;
 }
+
+type AcpFailureReplyAbsorber = (reply: {
+  readonly messageId: string;
+  readonly text: string;
+}) => OrchestrationV2ProviderFailure | undefined;
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
@@ -2011,6 +2021,8 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  /** Clients hide a cancelled reply without text. */
+  withdrawn?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4492,7 +4504,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 parentNodeId: context.input.rootNodeId,
                 rootNodeId: context.input.rootNodeId,
                 kind: kind === "assistant" ? "assistant_message" : "reasoning",
-                status: completed ? "completed" : "running",
+                status: segment.withdrawn ? "cancelled" : completed ? "completed" : "running",
                 countsForRun: false,
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
@@ -4564,7 +4576,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       nativeItemRef,
                       parentItemId: null,
                       ordinal,
-                      status: completed ? "completed" : "running",
+                      status: segment.withdrawn ? "cancelled" : completed ? "completed" : "running",
                       title: null,
                       startedAt: segment.startedAt,
                       completedAt: completed ? now : null,
@@ -4662,6 +4674,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const lastAssistantReply = (context: ActiveAcpTurn): ActiveTextSegment | null =>
           context.assistant.current ?? context.closingAssistantSegments.at(-1) ?? null;
+
+        const absorbFailureReply = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          absorbReply: AcpFailureReplyAbsorber,
+        ) {
+          const segment = lastAssistantReply(context);
+          if (segment === null || segment.sourceMessageId === null) return undefined;
+          const failure = absorbReply({ messageId: segment.sourceMessageId, text: segment.text });
+          if (failure === undefined) return undefined;
+          // Dropping the current segment also makes its pending flush a no-op.
+          if (context.assistant.current === segment) context.assistant.current = null;
+          segment.text = "";
+          segment.withdrawn = true;
+          yield* textEmissionPermit.withPermit(
+            writeTextSegment(context, "assistant", segment, true),
+          );
+          return failure;
+        });
 
         const closeTextStreams = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           yield* closeTextStream(context, "user");
@@ -11108,6 +11138,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
+            readonly absorbReply?: AcpFailureReplyAbsorber | undefined;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11201,6 +11232,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
+          // A stopped turn reports no failure, so its reply stays.
+          if (settledStatus === "failed" && options?.absorbReply !== undefined) {
+            failure = (yield* absorbFailureReply(context, options.absorbReply)) ?? failure;
+          }
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
@@ -11885,7 +11920,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed === undefined
+                  ? undefined
+                  : {
+                      threadDisposition: failed.threadDisposition,
+                      absorbReply: failed.absorbReply,
+                    },
               );
               return "retired" as const;
             }),
@@ -12486,7 +12526,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
+                        : {
+                            threadDisposition: hiddenFailure.threadDisposition,
+                            absorbReply: hiddenFailure.absorbReply,
+                          }),
                     });
                     return;
                   }
