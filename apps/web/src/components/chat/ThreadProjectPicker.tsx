@@ -73,6 +73,7 @@ export function ThreadProjectPicker(props: {
     ),
   );
   const projectItems = buildNewThreadInProjectItems({
+    searchScope: "project",
     // Every project on the thread's machine is its own destination, also when the sidebar groups some.
     entries: groups
       .flatMap(({ memberProjects, pinned }) =>
