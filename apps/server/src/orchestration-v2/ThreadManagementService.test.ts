@@ -1068,6 +1068,73 @@ it.effect(
 );
 
 it.effect(
+  "waitForThread untilOutput returns the result a restart's rerun submitted after a later message",
+  () =>
+    Effect.gen(function* () {
+      const { threads, sink, recovery, now, thread, providerThreadId, awaiting, later } =
+        yield* awaitedCommandBeforeLaterRun;
+      const outputSchema = { required: ["built"] };
+      yield* sink.write({
+        events: [runEvent("run:asked", "run.updated", { ...awaiting, outputSchema })],
+      });
+      yield* recovery.reconcile("startup");
+      const continuation = makeRun(thread.id, RunId.make("continuation"), now, {
+        ordinal: 3,
+        providerThreadId,
+        restartContinuationOfRunId: later.id,
+        outputSchema,
+        status: "running",
+        completedAt: null,
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("continued"),
+        threadId: thread.id,
+        commandType: "message.dispatch",
+        acceptedAt: now,
+        events: [runEvent("run:continuation", "run.created", continuation)],
+        effects: [],
+        cancelUnsettledEffects: {
+          effectTypes: ["provider-runtime.continue"],
+          reason: "The continuation ran.",
+        },
+      });
+
+      const startWait = threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: awaiting.id,
+          untilOutput: true,
+          timeoutMs: 1000,
+        })
+        .pipe(Effect.forkChild);
+      // A workflow step reads an unfinished rerun as a stopped turn, so a timeout names the asked run.
+      const early = yield* startWait;
+      yield* TestClock.adjust(1000);
+      expect(yield* Fiber.join(early)).toMatchObject({ timedOut: true, run: { id: awaiting.id } });
+
+      const waiter = yield* startWait;
+      yield* TestClock.adjust(0);
+      yield* sink.write({
+        events: [
+          runEvent("run:continuation:done", "run.updated", {
+            ...continuation,
+            status: "completed",
+            completedAt: now,
+            output: { value: { built: true }, submittedAt: DateTime.formatIso(now) },
+          }),
+        ],
+      });
+      yield* TestClock.adjust(1000);
+      const waited = yield* Fiber.join(waiter);
+      expect({ timedOut: waited.timedOut, output: waited.run?.output?.value }).toEqual({
+        timedOut: false,
+        output: { built: true },
+      });
+    }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
   "waitForThread answers for a finished run while a restart reruns an earlier run's command",
   () =>
     Effect.gen(function* () {
