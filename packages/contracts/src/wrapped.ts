@@ -99,10 +99,15 @@ export const WrappedHistory = Schema.Struct({
           ]),
         ),
       ),
-      /** Thread, UTC day start, provider and how many of its turns were stored without counts. */
+      /**
+       * Thread, UTC day start, provider and how many of its turns have no usage stored at all, as
+       * before their provider's turns were counted. A stopped or failed turn is not one of them.
+       */
       missed: Schema.optionalKey(
         Schema.Array(Schema.Tuple([WrappedIndex, WrappedMillis, Schema.String, NonNegativeInt])),
       ),
+      /** Set when a turn in the compared days has no complete counts, whatever the reason. */
+      recentUncounted: Schema.optionalKey(Schema.Literal(1)),
       /**
        * Provider, priced turns and their USD. A missed turn weighs that provider's average, which
        * another machine may be the only one to know.

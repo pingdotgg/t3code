@@ -79,9 +79,9 @@ export function wrappedSpendStart(histories: ReadonlyArray<WrappedHistory>): num
   const missed = new Map<string, { readonly dayMs: number; readonly d: string; turns: number }>();
   const counted = new Map<string, { turns: number; usd: number }>();
   for (const { threads, spend } of histories) {
-    if (!spend || spend.items.length === 0) continue;
+    if (!spend) continue;
     // An older server has no days to start a later period from.
-    if (spend.days === undefined) return null;
+    if (spend.items.length > 0 && spend.days === undefined) return null;
     for (const [t, dayMs, usd] of spend.byDay ?? []) {
       const key = `${threads[t]}\n${dayMs}`;
       if (usd > (priced.get(key)?.usd ?? 0)) priced.set(key, { dayMs, usd });

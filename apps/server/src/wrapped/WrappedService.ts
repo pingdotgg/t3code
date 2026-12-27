@@ -228,6 +228,7 @@ const make = Effect.gen(function* () {
     const countedByProvider = new Map<string, { turns: number; usd: number }>();
     const missedTurns = new Map<string, { t: number; dayMs: number; d: string; turns: number }>();
     let earliestAt = Infinity;
+    let recentUncounted = false;
 
     for (const row of turnRows) {
       const endedAt = Date.parse(row.endedAt);
@@ -238,8 +239,11 @@ const make = Effect.gen(function* () {
       const provider = row.ranBy ?? "";
       const dayMs = Math.floor(endedAt / 86_400_000) * 86_400_000;
       if (row.usageStatus !== "complete") {
-        // Its cost is unknown, but the report has to know that the day is not all there.
         if (!Number.isFinite(endedAt)) continue;
+        if (endedAt >= COMPARED_FROM_MS) recentUncounted = true;
+        // A stopped or failed turn has a status. Only one without usage tells of a time before
+        // its provider's turns were counted, which is what moves the start of the period.
+        if (row.usageStatus !== null) continue;
         const t = thread(row.threadId);
         const missedKey = `${t}:${dayMs}:${provider}`;
         const missed = missedTurns.get(missedKey);
@@ -316,6 +320,7 @@ const make = Effect.gen(function* () {
               missedTurns.values(),
               ({ t, dayMs, d, turns: missed }) => [t, dayMs, d, missed] as const,
             ),
+            ...(recentUncounted ? { recentUncounted: 1 as const } : {}),
             counted: Array.from(
               countedByProvider,
               ([d, { turns: priced, usd }]) =>

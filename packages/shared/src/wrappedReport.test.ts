@@ -21,6 +21,7 @@ function machine(
   name: string,
   priced: ReadonlyArray<Priced>,
   missed: ReadonlyArray<{ readonly day: string; readonly turns: number }> = [],
+  hasRecentStoppedTurns = false,
 ): WrappedHistory {
   const threads = [...priced, ...missed].map(({ day }) => `${name}:${day}`);
   const thread = (day: string) => threads.indexOf(`${name}:${day}`);
@@ -48,12 +49,15 @@ function machine(
     turns: [],
     tasks: [],
     spend: {
-      since: Math.min(...priced.map(({ day, hour }) => at(day, hour))),
+      since: priced.length === 0 ? 0 : Math.min(...priced.map(({ day, hour }) => at(day, hour))),
       items: rows.map(({ t, m, d, usd }) => ({ t, m, d, usd })),
       byDay: rows.map(({ t, dayMs, usd }) => [t, dayMs, usd] as const),
       days: rows.map(({ t, dayMs, m, d, usd }) => [t, dayMs, m, d, usd] as const),
       missed: missed.map(({ day, turns }) => [thread(day), at(day, 0), "pi", turns] as const),
       counted: rows.map(({ d, turns, usd }) => [d, turns, usd] as const),
+      ...(hasRecentStoppedTurns || missed.some(({ day }) => day >= "2026-11-22")
+        ? { recentUncounted: 1 as const }
+        : {}),
     },
     namesRetired: 1,
   };
@@ -114,6 +118,36 @@ describe("Wrapped's spend period", () => {
         machine("laptop", [{ day: "2026-12-15", model: "Haiku 4.5", usd: 26 }]),
       ]),
     ).toEqual(CLAUDE_THEN_PI);
+    // A machine that only ran Pi before its turns were counted has nothing priced at all.
+    expect(
+      spendOf([
+        machine("desk", [
+          { day: "2026-10-01", model: "Opus 5.5", usd: 30, turns: 5 },
+          { day: "2026-12-15", model: "Haiku 4.5", usd: 26 },
+        ]),
+        machine(
+          "old",
+          [],
+          [
+            { day: "2026-11-06", turns: 1 },
+            { day: "2026-11-25", turns: 1 },
+          ],
+        ),
+      ]),
+    ).toEqual(CLAUDE_THEN_PI);
+  });
+
+  it("keeps the start when turns were stopped, and only marks the 30 days", () => {
+    const priced = [
+      { day: "2026-10-01", model: "Opus 5.5", usd: 0.5 },
+      { day: "2026-12-10", model: "Opus 5.5", usd: 40 },
+    ] as const;
+    expect(spendOf([machine("desk", priced, [], true)])).toMatchObject({
+      since: "2026-10-01",
+      totalUsd: 40.5,
+      recentUsd: 40,
+      recentMissed: true,
+    });
   });
 
   it("keeps a slide the whole year earned when the period that is left is short", () => {

@@ -218,7 +218,7 @@ export interface WrappedReport {
     readonly restUsd: number;
     /** What the compared days cost, and its place among everyone's T3 Code spend if in the top 10%. */
     readonly recentUsd: number;
-    /** Set when the compared days cost more: turns without token counts, or days before `since`. */
+    /** Set when the compared days cost more: turns without complete counts, or days before `since`. */
     readonly recentMissed?: true;
     /** The UTC day `since` starts on, only when that is after the first priced turn. */
     readonly startAt?: number;
@@ -721,7 +721,7 @@ function mergeHistories(histories: ReadonlyArray<WrappedHistory>) {
           }
         }
       }
-      if (history.spend.missed?.some(([, dayMs]) => dayMs >= COMPARED_FROM_MS)) recentMissed = true;
+      if (history.spend.recentUncounted === 1) recentMissed = true;
       for (const [t, dayMs, usd] of history.spend.byDay ?? []) {
         const key = `${thread(t)}\n${dayMs}`;
         const existing = spendByThreadDay.get(key);
