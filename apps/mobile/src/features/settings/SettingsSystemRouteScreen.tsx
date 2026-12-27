@@ -40,6 +40,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
+import { ProviderLibrary } from "./ProviderLibrary";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
@@ -55,7 +56,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(
     route.params?.environmentId,
   );
-  const [tab, setTab] = useState<"overview" | "storage">("overview");
+  const [tab, setTab] = useState<"overview" | "storage" | "library">("overview");
   const host =
     selected === undefined && hosts.length === 1
       ? hosts[0]
@@ -97,6 +98,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
               options={[
                 { value: "overview", label: gt`Overview` },
                 { value: "storage", label: gt`Storage` },
+                { value: "library", label: gt`AI tools` },
               ]}
               selected={tab}
               onSelect={setTab}
@@ -109,12 +111,20 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
                 }
               />
             )}
-            <HostResources
-              key={host.environmentId}
-              environmentId={host.environmentId}
-              storage={tab === "storage"}
-              detailed
-            />
+            {tab === "library" ? (
+              <ProviderLibrary
+                key={host.environmentId}
+                environmentId={host.environmentId}
+                onOpen={(threadId) => openThread({ environmentId: host.environmentId, threadId })}
+              />
+            ) : (
+              <HostResources
+                key={host.environmentId}
+                environmentId={host.environmentId}
+                storage={tab === "storage"}
+                detailed
+              />
+            )}
           </>
         ) : null}
       </ScreenScrollView>

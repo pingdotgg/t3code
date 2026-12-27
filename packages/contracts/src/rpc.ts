@@ -1,3 +1,5 @@
+import * as AiMemory from "./aiMemory.ts";
+import * as SessionImport from "./sessionImport.ts";
 import { issueAutoFixOperations, IssueAutoFixError } from "./issueAutoFix.ts";
 import {
   Swarm,
@@ -743,6 +745,12 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  sessionImportList: "sessionImport.list",
+  sessionImportImport: "sessionImport.import",
+  aiMemoryList: "aiMemory.list",
+  aiMemoryRead: "aiMemory.read",
+  aiMemoryWrite: "aiMemory.write",
+  aiMemoryDelete: "aiMemory.delete",
   serverScanHostDevCaches: "server.scanHostDevCaches",
   serverCleanHostDevCaches: "server.cleanHostDevCaches",
   serverScanBuildArtifacts: "server.scanBuildArtifacts",
@@ -1420,6 +1428,36 @@ const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDia
   error: EnvironmentAuthorizationError,
 });
 
+const WsSessionImportListRpc = Rpc.make(WS_METHODS.sessionImportList, {
+  payload: SessionImport.SessionImportListInput,
+  success: SessionImport.SessionImportListResult,
+  error: SessionImport.SessionImportError,
+});
+const WsSessionImportImportRpc = Rpc.make(WS_METHODS.sessionImportImport, {
+  payload: SessionImport.SessionImportInput,
+  success: SessionImport.SessionImportResult,
+  error: SessionImport.SessionImportError,
+});
+const WsAiMemoryListRpc = Rpc.make(WS_METHODS.aiMemoryList, {
+  payload: AiMemory.AiMemoryListInput,
+  success: AiMemory.AiMemoryListResult,
+  error: AiMemory.AiMemoryError,
+});
+const WsAiMemoryReadRpc = Rpc.make(WS_METHODS.aiMemoryRead, {
+  payload: AiMemory.AiMemoryReadInput,
+  success: AiMemory.AiMemoryDocument,
+  error: AiMemory.AiMemoryError,
+});
+const WsAiMemoryWriteRpc = Rpc.make(WS_METHODS.aiMemoryWrite, {
+  payload: AiMemory.AiMemoryWriteInput,
+  success: AiMemory.AiMemoryDocument,
+  error: AiMemory.AiMemoryError,
+});
+const WsAiMemoryDeleteRpc = Rpc.make(WS_METHODS.aiMemoryDelete, {
+  payload: AiMemory.AiMemoryDeleteInput,
+  success: AiMemory.AiMemoryDeleteResult,
+  error: AiMemory.AiMemoryError,
+});
 const WsServerScanHostDevCachesRpc = Rpc.make(WS_METHODS.serverScanHostDevCaches, {
   payload: HostScanDevCachesInput,
   success: HostScanDevCachesResult,
@@ -3192,6 +3230,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsSessionImportListRpc,
+  WsSessionImportImportRpc,
+  WsAiMemoryListRpc,
+  WsAiMemoryReadRpc,
+  WsAiMemoryWriteRpc,
+  WsAiMemoryDeleteRpc,
   WsServerScanHostDevCachesRpc,
   WsServerCleanHostDevCachesRpc,
   WsServerScanBuildArtifactsRpc,

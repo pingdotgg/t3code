@@ -1330,6 +1330,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("Legal"), msg("telemetry analytics usage data tracking legal opt out")],
   },
   {
+    id: "session-import",
+    title: msg("Import CLI Session"),
+    to: "/settings/system",
+    searchTerms: [msg("terminal history transcript Claude Codex OpenCode")],
+  },
+  {
+    id: "ai-memory",
+    title: msg("Open AI Memory"),
+    to: "/settings/system",
+    searchTerms: [msg("instructions AGENTS.md CLAUDE.md GEMINI.md memories Antigravity")],
+  },
+  {
     id: "system-overview",
     title: msg("System overview"),
     to: "/settings/system",

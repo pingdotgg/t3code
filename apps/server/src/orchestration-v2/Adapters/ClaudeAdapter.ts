@@ -3354,6 +3354,8 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_issue_autofix_test_match",
   "mcp__t3-code__t3_provider_fallback_read",
   "mcp__t3-code__t3_provider_usage_limits",
+  "mcp__t3-code__t3_sessions_external_list",
+  "mcp__t3-code__t3_ai_memory_list",
   "mcp__t3-code__t3_storage_analyze",
   "mcp__t3-code__t3_storage_dev_caches_scan",
   "mcp__t3-code__t3_storage_scan_build_artifacts",

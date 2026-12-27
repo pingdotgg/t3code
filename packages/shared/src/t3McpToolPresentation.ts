@@ -443,6 +443,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "environment preferences"],
     "environment-read",
   ),
+  t3_ai_memory_list: tool(["List", "Listing", "Listed", "AI memory"], "storage-analyze"),
+  t3_sessions_external_list: tool(["List", "Listing", "Listed", "CLI sessions"], "storage-analyze"),
   t3_storage_dev_caches_scan: tool(
     ["Scan", "Scanning", "Scanned", "host dev caches"],
     "storage-analyze",

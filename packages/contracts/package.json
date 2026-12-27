@@ -7,6 +7,8 @@
   ],
   "type": "module",
   "exports": {
+    "./aiMemory": "./src/aiMemory.ts",
+    "./sessionImport": "./src/sessionImport.ts",
     "./issueAutoFix": "./src/issueAutoFix.ts",
     "./acpRegistry": "./src/acpRegistry.ts",
     "./agentFeedback": "./src/agentFeedback.ts",

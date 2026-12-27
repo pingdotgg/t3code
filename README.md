@@ -251,6 +251,15 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
   </tr>
 </table>
 
+### CLI sessions and AI memory
+
+In **Settings → System**, import a Claude Code, Codex or OpenCode conversation into a project, or review and edit memory files on the selected host. On mobile, choose **AI tools**. See the [import and cleanup guide](./docs/AKCODE.md#cli-sessions-and-ai-memory).
+
+<p align="center">
+  <img src="./docs/screenshots/ak-dark-session-import.png" width="49%" alt="CLI sessions grouped by provider with a destination project picker" />
+  <img src="./docs/screenshots/ak-dark-ai-memory.png" width="49%" alt="Project and global memory files on the selected host" />
+</p>
+
 ## Download & Install
 
 Grab prebuilt binaries from **[GitHub Releases](https://github.com/akshaynexus/akcode/releases/latest)** or install & auto-update on **Arch Linux / CachyOS** in one command:

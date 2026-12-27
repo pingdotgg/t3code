@@ -26,17 +26,23 @@ import {
   SettingsSection,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { ProviderLibrary } from "./ProviderLibrary";
 import { SystemStorage } from "./SystemStorage";
 
+function systemSection(hash: string) {
+  return ["system-storage", "ai-memory", "session-import"].includes(hash)
+    ? hash
+    : "system-overview";
+}
 export function SystemSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
   const hash = useLocation({ select: (location) => location.hash });
   const [previousHash, setPreviousHash] = useState(hash);
-  const [section, setSection] = useState(hash === "system-storage" ? hash : "system-overview");
+  const [section, setSection] = useState(systemSection(hash));
   if (hash !== previousHash) {
     setPreviousHash(hash);
-    if (hash === "system-storage" || hash === "system-overview") setSection(hash);
+    setSection(systemSection(hash));
   }
   return (
     <SettingsPageContainer>
@@ -44,7 +50,7 @@ export function SystemSettingsPanel() {
         <SystemSettingsBody
           key={environment.environmentId}
           environmentId={environment.environmentId}
-          storage={section === "system-storage"}
+          section={section}
           onSelect={setSection}
         />
       ) : (
@@ -56,11 +62,11 @@ export function SystemSettingsPanel() {
 
 function SystemSettingsBody({
   environmentId,
-  storage,
+  section,
   onSelect,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly storage: boolean;
+  readonly section: string;
   readonly onSelect: (value: string) => void;
 }) {
   const gt = useGT();
@@ -72,7 +78,8 @@ function SystemSettingsBody({
   const snapshot = query.data;
   const resources = snapshot && summarizeHostResources(snapshot);
   const summary = resources?.storage;
-  const section = storage ? "system-storage" : "system-overview";
+  const storage = section === "system-storage";
+  const library = section === "session-import" || section === "ai-memory";
 
   const handleIntervalChange = (next: string | null) => {
     const parsed = Number(next);
@@ -96,24 +103,39 @@ function SystemSettingsBody({
         >
           <Toggle value="system-overview">{gt`Performance`}</Toggle>
           <Toggle value="system-storage">{gt`Storage`}</Toggle>
+          <Toggle value="session-import">{gt`CLI sessions`}</Toggle>
+          <Toggle value="ai-memory">{gt`AI memory`}</Toggle>
         </ToggleGroup>
-        <Button
-          variant="default"
-          size="sm"
-          onClick={() =>
-            void navigate({
-              to: "/system",
-              search: { environmentId, tab: storage ? "storage" : "overview" },
-            })
-          }
-        >
-          <ActivityIcon />
-          {gt`Open System Performance`}
-          <ArrowUpRightIcon />
-        </Button>
+        {!library && (
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() =>
+              void navigate({
+                to: "/system",
+                search: { environmentId, tab: storage ? "storage" : "overview" },
+              })
+            }
+          >
+            <ActivityIcon />
+            {gt`Open System Performance`}
+            <ArrowUpRightIcon />
+          </Button>
+        )}
       </div>
 
-      {storage ? (
+      {library ? (
+        <SettingsSection
+          {...setting(section === "session-import" ? "session-import" : "ai-memory")}
+          variant="plain"
+        >
+          <ProviderLibrary
+            key={section}
+            environmentId={environmentId}
+            mode={section === "session-import" ? "sessions" : "memory"}
+          />
+        </SettingsSection>
+      ) : storage ? (
         <SettingsSection {...setting("system-storage")}>
           {query.error ? (
             <p role="alert" className="wrap-anywhere px-4 py-3 text-sm text-destructive-foreground">
@@ -190,7 +212,9 @@ function SystemSettingsBody({
         </>
       )}
 
-      <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
+      {!library && (
+        <AkCodeMigrationSection environmentId={environmentId} disks={summary?.disks ?? []} />
+      )}
     </>
   );
 }

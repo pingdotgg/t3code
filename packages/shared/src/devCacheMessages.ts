@@ -7,6 +7,30 @@ export const dockerContextChanged = msg(
 );
 export const cacheDirectoryChanged = msg("Directory changed since scan; rescan before cleaning.");
 export const devCacheMessages = {
+  "codex-tmp": [msg("Codex temporary files"), msg("Close Codex before removing temporary files.")],
+  "codex-log": [msg("Codex logs"), msg("Removes local diagnostics.")],
+  "codex-archives": [
+    msg("Codex session archives"),
+    msg("Deletes conversations more than 30 days old. Native resume will no longer work."),
+  ],
+  "claude-debug": [msg("Claude Code debug logs"), msg("Removes local diagnostics.")],
+  "claude-snapshots": [msg("Claude shell snapshots"), msg("Claude regenerates shell snapshots.")],
+  "claude-history": [
+    msg("Claude file history"),
+    msg("Removes previous file versions and undo history."),
+  ],
+  "claude-worktrees": [
+    msg("Claude orphaned worktrees"),
+    msg("Only empty, unregistered worktree folders are eligible."),
+  ],
+  "antigravity-logs": [msg("Antigravity logs"), msg("Removes inactive logs older than 30 days.")],
+  "antigravity-scratch": [
+    msg("Antigravity scratch"),
+    msg("Review inactive scratch folders for unsaved work."),
+  ],
+  "opencode-cache": [msg("OpenCode cache"), packages],
+  "opencode-log": [msg("OpenCode logs"), msg("Removes local diagnostics.")],
+
   "xcode-derived-data": [
     msg("Xcode DerivedData"),
     msg("Close Xcode first. It rebuilds project indexes and build products on demand."),

@@ -1728,6 +1728,30 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,
     }),
+    sessionImportList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:sessionImport:list",
+      tag: WS_METHODS.sessionImportList,
+    }),
+    sessionImportImport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:sessionImport:import",
+      tag: WS_METHODS.sessionImportImport,
+    }),
+    aiMemoryList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:aiMemory:list",
+      tag: WS_METHODS.aiMemoryList,
+    }),
+    aiMemoryRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:aiMemory:read",
+      tag: WS_METHODS.aiMemoryRead,
+    }),
+    aiMemoryWrite: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:aiMemory:write",
+      tag: WS_METHODS.aiMemoryWrite,
+    }),
+    aiMemoryDelete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:aiMemory:delete",
+      tag: WS_METHODS.aiMemoryDelete,
+    }),
     scanHostDevCaches: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scan-host-dev-caches",
       tag: WS_METHODS.serverScanHostDevCaches,

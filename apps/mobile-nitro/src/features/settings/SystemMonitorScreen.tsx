@@ -38,6 +38,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
+import { ProviderLibrary } from "./ProviderLibrary.tsx";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
@@ -49,7 +50,7 @@ export function SystemMonitorScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
-  const [tab, setTab] = useState<"overview" | "storage">("overview");
+  const [tab, setTab] = useState<"overview" | "storage" | "library">("overview");
   const host =
     selected === undefined && hosts.length === 1 ? hosts[0] : hosts.find(([id]) => id === selected);
   return (
@@ -83,6 +84,7 @@ export function SystemMonitorScreen() {
               options={[
                 { value: "overview", label: m(msg("Overview")) },
                 { value: "storage", label: m(msg("Storage")) },
+                { value: "library", label: m(msg("AI tools")) },
               ]}
               selected={tab}
               onSelect={setTab}
@@ -100,12 +102,27 @@ export function SystemMonitorScreen() {
                 }
               />
             )}
-            <HostResources
-              key={host[0]}
-              environmentId={host[0]}
-              storage={tab === "storage"}
-              detailed
-            />
+            {tab === "library" ? (
+              <ProviderLibrary
+                key={host[0]}
+                environmentId={host[0]}
+                onOpen={(threadId) =>
+                  navigation.push("Thread", {
+                    environmentId: host[0],
+                    threadId,
+                    title: "",
+                    subtitle: "",
+                  })
+                }
+              />
+            ) : (
+              <HostResources
+                key={host[0]}
+                environmentId={host[0]}
+                storage={tab === "storage"}
+                detailed
+              />
+            )}
           </>
         ) : null}
       </ScrollPage>

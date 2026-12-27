@@ -1,3 +1,5 @@
+import * as AiMemoryService from "../../../aiMemory/AiMemoryService.ts";
+import * as SessionImportService from "../../../sessionImport/SessionImportService.ts";
 import { graphemePrefixByCodePoints } from "@t3tools/shared/graphemes";
 
 import type {
@@ -388,6 +390,28 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         preferences: preferences(current),
         machine: yield* machine(includeGpu === true),
       };
+    }),
+  ),
+  t3_sessions_external_list: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      const service = yield* SessionImportService.SessionImportService;
+      const result = yield* service
+        .list(input)
+        .pipe(Effect.mapError((error) => invalid(error.message)));
+      yield* recheck;
+      return result;
+    }),
+  ),
+  t3_ai_memory_list: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const recheck = yield* authorizeStorage(check);
+      const service = yield* AiMemoryService.AiMemoryService;
+      const result = yield* service
+        .list(input)
+        .pipe(Effect.mapError((error) => invalid(error.message)));
+      yield* recheck;
+      return result;
     }),
   ),
   t3_storage_dev_caches_scan: McpToolAccess.writesEnvironment((input, check) =>

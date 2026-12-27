@@ -1,3 +1,5 @@
+import * as AiMemoryService from "../aiMemory/AiMemoryService.ts";
+import * as SessionImportService from "../sessionImport/SessionImportService.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as ProviderFallbackService from "./ProviderFallbackService.ts";
@@ -456,6 +458,17 @@ export const layerProduction = Layer.mergeAll(
   layerCore,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
+  SessionImportService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerProjectService,
+        layerThreadManagementProvided,
+        layerThreadImportProvided,
+        layerAgentSessionImporterProvided,
+      ),
+    ),
+  ),
+  AiMemoryService.layer.pipe(Layer.provide(layerProjectService)),
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
