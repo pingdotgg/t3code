@@ -164,6 +164,12 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
             expect(Option.isNone(auth)).toBe(true);
           }),
         ),
+
+        // Cloudflare keeps the tunnel of a running machine in use. Its owner can still remove it.
+        Story.Cloudflare.clearFailures(),
+        Story.Cloudflare.setConnections(coworkerBox, 1),
+        Story.User.unlink(coworker, coworkerBox),
+        Story.ok({ ok: true }),
       );
     },
   );

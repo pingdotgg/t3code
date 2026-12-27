@@ -522,7 +522,6 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly userId: string;
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
-    readonly forceDisconnect?: boolean;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -562,12 +561,13 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       );
     }
     // Deprovision after revocation commits; retry even if already revoked to finish failed Cloudflare cleanup.
-    const forceDisconnect = input.forceDisconnect === true;
+    // A running host is still connected, and Cloudflare keeps a tunnel in use. Dropping it also
+    // makes the host ask the relay, which tells it that it was removed.
     const deprovisioned = yield* managedEndpointProvider.deprovision({
       userId: input.userId,
       environmentId: input.environmentId,
       target: deprovisionTarget,
-      forceDisconnect,
+      forceDisconnect: true,
     });
     if (!deprovisioned) {
       const key = { userId: input.userId, environmentId: input.environmentId };
@@ -576,7 +576,7 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
         yield* managedEndpointProvider.deprovision({
           ...key,
           target: retryTarget,
-          forceDisconnect,
+          forceDisconnect: true,
         });
       }
     }
