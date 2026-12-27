@@ -52,6 +52,7 @@ const layerRejectedBeforeSession = Layer.succeed(
     clearCookies: () => Effect.die("clearCookies must not be reached"),
     cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
     clearCache: () => Effect.die("clearCache must not be reached"),
+    usesCaptureDevice: () => false,
   }),
 );
 
@@ -155,6 +156,7 @@ describe("BrowserImport.importCookies", () => {
                   clearCookies: () => Effect.die("clearCookies must not be reached"),
                   cookiesCleared: () => Effect.die("cookiesCleared must not be reached"),
                   clearCache: () => Effect.die("clearCache must not be reached"),
+                  usesCaptureDevice: () => false,
                 }),
               ),
               Layer.provide(DesktopManagedPolicy.layerTest()),

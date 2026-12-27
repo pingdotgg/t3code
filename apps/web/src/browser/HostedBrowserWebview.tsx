@@ -35,6 +35,7 @@ import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
+import { trackInactiveBrowserTab } from "./inactiveBrowserTabs";
 import { usePreviewWebviewConfig } from "./previewWebviewConfigState";
 import { useBrowserLayoutZoomFactor } from "./useBrowserLayoutZoomFactor";
 import { useBrowserViewportResize } from "./useBrowserViewportResize";
@@ -64,6 +65,10 @@ export function HostedBrowserWebview(props: {
   readonly tabId: string;
   readonly runtimeTabId: string;
   readonly initialUrl: string | null;
+  /** When the server last changed or asked for the tab. */
+  readonly updatedAt: string;
+  /** The tab's page loaded before this window knew the tab, so it loads again only once it is used. */
+  readonly alreadyLoaded: boolean;
   readonly viewport: PreviewViewportSetting;
   readonly pictureInPicture: boolean;
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
@@ -80,6 +85,8 @@ export function HostedBrowserWebview(props: {
     tabId,
     runtimeTabId,
     initialUrl,
+    updatedAt,
+    alreadyLoaded,
     viewport,
     pictureInPicture,
     zoomFactor,
@@ -107,6 +114,7 @@ export function HostedBrowserWebview(props: {
         cornerRadius: current?.cornerRadius ?? 0,
         fitSourceContent: current?.fitSourceContent ?? false,
         fittedSourceContent: current?.fittedSourceContent ?? null,
+        placed: current?.owner != null,
         rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
         visible: current?.visible ?? false,
         zIndex: current?.zIndex ?? 30,
@@ -153,13 +161,36 @@ export function HostedBrowserWebview(props: {
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
+  const [unloadedAt, setUnloadedAt] = useState(alreadyLoaded ? updatedAt : null);
+  // The panel waits for a page before it shows one, so a placed tab counts as used.
+  const inUse = presentation.placed || backgroundActivity || pictureInPicture || recordingActive;
+  // The server announces a tab again when an agent or another device needs its page.
+  const requested = serverDriven && updatedAt !== unloadedAt;
+  const unloaded = unloadedAt !== null && !inUse && !requested;
+  if (unloadedAt !== null && !unloaded) setUnloadedAt(null);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
-  const reportedShown = useEffectEvent(() => serverDriven && shown);
+  const reportedShown = useEffectEvent(() => shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(lostUrlRef.current ?? initialUrl ?? initialSrc);
     setWebviewGeneration((generation) => generation + 1);
   });
+
+  const unloadPage = useEffectEvent(async () => {
+    const restoreSrc = await previewBridge?.unloadTab(runtimeTabId).catch(() => null);
+    if (!restoreSrc) return;
+    setRecoverySrc(restoreSrc);
+    setWebviewGeneration((generation) => generation + 1);
+    setUnloadedAt(updatedAt);
+  });
+  // A blank tab has no surface even while it is on screen, and typing a URL into it needs its page.
+  const inactive =
+    clientSettingsHydrated && config !== null && initialUrl !== null && !unloaded && !inUse;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times how long the page goes unused, to free its renderer process
+  useEffect(() => {
+    if (!inactive) return;
+    return trackInactiveBrowserTab(runtimeTabId, () => unloadPage());
+  }, [inactive, runtimeTabId]);
 
   const setWebviewRef = (node: HTMLElement | null) => {
     webviewRef.current = node as ElectronWebview | null;
@@ -264,8 +295,9 @@ export function HostedBrowserWebview(props: {
     clientSettingsHydrated,
     config,
     runtimeTabId,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery or an unload replaces the webview, so the listeners attach to the new element.
     webviewGeneration,
+    unloaded,
   ]);
 
   const lastRect = presentation.rect;
@@ -357,12 +389,12 @@ export function HostedBrowserWebview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Report the mounted webview's visibility to the desktop host.
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;
-    if (!clientSettingsHydrated || !bridge || !serverDriven) return;
+    if (!clientSettingsHydrated || !bridge) return;
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
     // Registration can already have reported the new visibility before the old effect cleans up.
     if (!shown) return;
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
-  }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+  }, [clientSettingsHydrated, runtimeTabId, shown]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
   useEffect(() => {
@@ -380,6 +412,7 @@ export function HostedBrowserWebview(props: {
     config,
     active,
     webviewGeneration,
+    unloaded,
   ]);
 
   // Captures copy the guest's raster, which a scaled guest only keeps at full detail on request.
@@ -399,7 +432,7 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
-  if (!clientSettingsHydrated || !config) return null;
+  if (!clientSettingsHydrated || !config || unloaded) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
   const navigateThumb = (direction: "back" | "forward") => {

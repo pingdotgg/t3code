@@ -210,6 +210,8 @@ interface AttachedTab {
   focusReleasing: boolean;
   /** The sessions sharing the guest's one Chromium screencast; it stops with the last of them. */
   readonly screencasts: Map<string | undefined, { started: boolean; pending: number }>;
+  /** Attached viewers and recordings, paused ones included; the agent's own sessions never stream. */
+  readonly streamingOwners: Set<string>;
   readonly onMessage: (
     event: Electron.Event,
     method: string,
@@ -244,6 +246,10 @@ export class DesktopBrowserHost extends Context.Service<
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
+    /** Whether an agent, a streamed viewer, a capture or a download still needs the page. */
+    readonly isBusy: (webContents: Electron.WebContents) => boolean;
+    /** Captures the page, which stays busy until Chromium answers, however long the caller waits. */
+    readonly capturePage: (webContents: Electron.WebContents) => Promise<Electron.NativeImage>;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     readonly setRecording: (key: DesktopBrowserTabKey, recording: boolean) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
@@ -302,6 +308,8 @@ export const make = Effect.gen(function* () {
   const recordingTabs = new Set<string>();
   const isShown = (key: DesktopBrowserTabKey) => shownTabs.get(keyOf(key)) === true;
   const drawnTabs = new Set<string>();
+  /** By guest, since opening DevTools drops the attachment while a download runs on. */
+  const activeDownloads = new WeakMap<Electron.WebContents, Set<Electron.DownloadItem>>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
   const announcement = (key: DesktopBrowserTabKey): ReadonlyArray<DesktopBrowserEventType> => {
@@ -449,6 +457,16 @@ export const make = Effect.gen(function* () {
 
   /** By guest rather than attachment, since reopening DevTools reattaches the same guest. */
   const nativeCaptures = new WeakMap<Electron.WebContents, number>();
+  const capturePage = (webContents: Electron.WebContents) => {
+    const image = webContents.capturePage();
+    nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 0) + 1);
+    const settled = () => {
+      nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+    };
+    image.then(settled, settled);
+    return image;
+  };
+
   const startNudging = (tab: AttachedTab) => {
     tab.nudging ??= runFork(nudgePaint(tab, PAINT_NUDGE_FIRST_MS));
   };
@@ -483,14 +501,8 @@ export const make = Effect.gen(function* () {
             tab.frameStalled = true;
             syncPainting(tab);
           }
-          const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
-            nativeCaptures.set(webContents, inFlight + 1);
-            const settled = () => {
-              nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
-            };
-            webContents.capturePage().then(settled, settled);
-          }
+          if ((nativeCaptures.get(webContents) ?? 0) < PAINT_NUDGE_IN_FLIGHT)
+            void capturePage(webContents);
           return nudgePaint(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
         }),
       ),
@@ -581,6 +593,7 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
+    tab.streamingOwners.clear();
     tab.agentUsed = false;
     setViewerSize(tab, null);
     dropFocusHolds(tab);
@@ -722,10 +735,8 @@ export const make = Effect.gen(function* () {
       return result;
     };
     const detachedOwners = new Set<string>();
-    /** Viewers and recordings stream; the agent's own sessions never do. */
-    const streamingOwners = new Set<string>();
     const fromAgent = (owner: string | undefined) =>
-      owner === undefined || !streamingOwners.has(owner);
+      owner === undefined || !tab.streamingOwners.has(owner);
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: (method, params, sessionId, owner, received) => {
@@ -737,9 +748,11 @@ export const make = Effect.gen(function* () {
           if (stream) {
             stream.pending += 1;
             tab.screencasts.set(owner, stream);
-            if (owner !== undefined) streamingOwners.add(owner);
+            if (owner !== undefined) tab.streamingOwners.add(owner);
             syncPainting(tab);
           } else if (sessionId === undefined && method === "Page.stopScreencast") {
+            // A viewer that attaches paused stops before it ever starts.
+            if (owner !== undefined) tab.streamingOwners.add(owner);
             tab.screencasts.delete(owner);
             syncPainting(tab);
             if (tab.screencasts.size > 0) return Promise.resolve({});
@@ -750,6 +763,7 @@ export const make = Effect.gen(function* () {
             if (fromAgent(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
+              releaseFocusWhenIdle(tab);
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
               tab.agentOwnsPage = false;
@@ -815,6 +829,7 @@ export const make = Effect.gen(function* () {
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
+          tab.streamingOwners.delete(owner);
           dropSessionHolds(tab, owner);
         },
         receivesScreencast: (owner) => tab.screencasts.has(owner),
@@ -874,6 +889,16 @@ export const make = Effect.gen(function* () {
     if (!tab?.downloadDirectory || !guid) return false;
     item.setSavePath(NodePath.join(tab.downloadDirectory, guid));
     tab.pendingDownloadGuid = null;
+    const downloads = activeDownloads.get(source) ?? new Set();
+    activeDownloads.set(source, downloads.add(item));
+    // Electron is done with the file before the copies out of it are.
+    item.once("done", () =>
+      runFork(
+        Effect.sleep(DOWNLOAD_COPY_TIMEOUT).pipe(
+          Effect.andThen(Effect.sync(() => downloads.delete(item))),
+        ),
+      ),
+    );
     if (copy) {
       tab.downloadCompletions.set(guid, null);
       const release = () => {
@@ -960,6 +985,7 @@ export const make = Effect.gen(function* () {
       agentUsed: false,
       focusReleasing: false,
       screencasts: new Map(),
+      streamingOwners: new Set(),
       onMessage: (_event, method, params, sessionId) => {
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
@@ -1074,6 +1100,23 @@ export const make = Effect.gen(function* () {
     webContents.on("dom-ready", ready);
     webContents.on("did-stop-loading", ready);
     webContents.on("did-fail-load", onFailLoad);
+  };
+
+  const isBusy = (webContents: Electron.WebContents) => {
+    const tab = [...tabs.values()].find(
+      (candidate) => candidate.debuggee.webContents === webContents,
+    );
+    return (
+      // Closing a guest during a copy can crash the app; see `takeScreenshot`.
+      (nativeCaptures.get(webContents) ?? 0) > 0 ||
+      (activeDownloads.get(webContents)?.size ?? 0) > 0 ||
+      (tab !== undefined &&
+        (tab.screenshotTurn !== null ||
+          tab.agentUsed ||
+          tab.streamingOwners.size > 0 ||
+          // Someone still has to answer whether to leave the page.
+          tab.leave?.state === "blocked"))
+    );
   };
 
   const setShown = (key: DesktopBrowserTabKey, shown: boolean | undefined) => {
@@ -1197,6 +1240,8 @@ export const make = Effect.gen(function* () {
     detach,
     loadFailed,
     isShown,
+    isBusy,
+    capturePage,
     setShown,
     setRecording,
     setCaptureDrawn,

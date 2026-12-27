@@ -21,3 +21,17 @@ export const PASSKEY_BRIDGE_ARGUMENT = "--t3code-preview-passkey-bridge";
 export const ANNOTATION_VOICE_EVENT_CHANNEL = "preview:annotation-voice-event";
 export const ANNOTATION_VOICE_STATE_CHANNEL = "preview:annotation-voice-state";
 export const PRIMARY_PASTE_DISABLED_ARGUMENT = "--t3code-preview-primary-paste-disabled";
+// Search fields are retyped in a moment, and most sites leave the last query in one.
+const NON_TEXT_INPUT_TYPES =
+  "hidden checkbox radio range color submit button reset image search".split(" ");
+export const TEXT_FIELD_SELECTOR = `textarea, input:not(${NON_TEXT_INPUT_TYPES.map(
+  (type) => `[type="${type}"]`,
+).join(", ")}, [role="searchbox"], [role="combobox"])`;
+// Marks a guest that brings back an unloaded page, whose session storage went with the old guest.
+export const RESTORES_PAGE_ARGUMENT = "--t3code-preview-restores-page";
+export const SAVE_SESSION_STORAGE_CHANNEL = "preview:save-session-storage";
+export const RESTORE_SESSION_STORAGE_CHANNEL = "preview:restore-session-storage";
+export type SavedSessionStorage = readonly [origin: string, entries: Array<[string, string]>];
+// The main process calls these in the preload's isolated world, which page script cannot reach.
+export const KEEPS_PAGE_LOADED_GLOBAL = "__t3KeepsPageLoaded";
+export const PREPARE_UNLOAD_GLOBAL = "__t3PrepareUnload";

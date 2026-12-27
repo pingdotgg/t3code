@@ -47,7 +47,7 @@ export class PreviewManager extends Context.Service<
     readonly markHeadless: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
-    /** Publishes the tab's unchanged snapshot again, for clients that dropped the tab. */
+    /** Publishes the tab again as just updated, so a client that unloaded or dropped it loads it. */
     readonly announce: (
       input: PreviewCloseInput & { readonly tabId: string },
     ) => Effect.Effect<void, PreviewError>;
@@ -306,14 +306,18 @@ export const make = Effect.gen(function* PreviewManagerMake() {
         input.threadId,
         input.tabId,
         Effect.fn("PreviewManager.announceSession")(function* (session) {
+          const snapshot: PreviewSessionSnapshot = {
+            ...session,
+            updatedAt: yield* currentIsoTimestamp,
+          };
           return {
-            next: session,
+            next: snapshot,
             emit: {
               type: "resized",
               threadId: session.threadId,
               tabId: session.tabId,
-              createdAt: yield* currentIsoTimestamp,
-              snapshot: session,
+              createdAt: snapshot.updatedAt,
+              snapshot,
             },
             result: undefined,
           };
