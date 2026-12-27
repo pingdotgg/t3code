@@ -416,6 +416,7 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   const searchMatchActiveBackground =
     solidOver(canvas, "editor.findMatchBackground") ?? derived.searchMatchActiveBackground;
 
+  const textHex = readableOn(canvasHex, derived.text, "editor.foreground", "foreground");
   const sidebarForegroundHex = readableOn(
     sidebarHex,
     derived.sidebarForeground,
@@ -425,22 +426,29 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
   // that hides it, such as Nord's light blue, gives way to a tint of that text.
   const rowBackground = (
     base: VsCodeRgb,
-    textHex: string,
+    foreground: string,
     tint: number,
     fallback: string,
     ...keys: ReadonlyArray<string>
   ): string => {
     const specified = solidOver(base, ...keys);
     if (!specified) return fallback;
-    const text = hexToRgb(textHex);
-    return contrastRatio(text, hexToRgb(specified)) >= 3
-      ? specified
-      : themeRgbToHexColor(mixThemeRgbColors(base, text, tint));
+    const isReadable = (background: string, text: string) =>
+      contrastRatio(hexToRgb(text), hexToRgb(background)) >= 3;
+    if (isReadable(specified, foreground)) return specified;
+    // Settled thread titles use the canvas text, which can be dark on a dark sidebar (Slack Ochin).
+    const tints = [0, 0.1, 0.2, 0.3, 0.4].map((step) =>
+      themeRgbToHexColor(mixThemeRgbColors(base, hexToRgb(foreground), tint + step)),
+    );
+    return (
+      tints.find((color) => isReadable(color, foreground) && isReadable(color, textHex)) ??
+      (isReadable(specified, textHex) ? specified : tints[0]!)
+    );
   };
 
   const overrides: Partial<Record<ThemeColorRole, string>> = {
     canvas: canvasHex,
-    text: readableOn(canvasHex, derived.text, "editor.foreground", "foreground"),
+    text: textHex,
     textMuted: readableOn(
       canvasHex,
       derived.textMuted,
