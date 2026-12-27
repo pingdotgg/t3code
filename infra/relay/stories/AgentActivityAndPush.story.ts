@@ -138,6 +138,24 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.Host.publishActivity(box, "thread-1"),
         Story.status(429),
         Story.External.setRateLimit("allowAgentActivityPublish", () => true),
+        Story.do("an incident pauses agent activity", ({ ctx }) => {
+          Object.assign(ctx.config, { agentActivityPublishMode: "paused" });
+        }),
+        // An unknown credential gets the pause, not a 401, so no lookup reached Postgres.
+        Story.do("a host publishes while paused", (state) =>
+          state.http("POST", `/v1/environments/${box.id}/threads/thread-1/agent-activity`, {
+            headers: { authorization: "Bearer unknown", "content-type": "application/json" },
+            body: "{}",
+          }),
+        ),
+        Story.status(429, {
+          _tag: "RelayAgentActivityPublishRateLimitedError",
+          code: "agent_activity_publish_rate_limited",
+          retryAfterSeconds: 300,
+        }),
+        Story.do("the incident ends", ({ ctx }) => {
+          Object.assign(ctx.config, { agentActivityPublishMode: "enabled" });
+        }),
         Story.expect("rejected publishes write no activity rows and enqueue no pushes", ({ ctx }) =>
           Effect.promise(() => ctx.db.select().from(RelaySchema.relayAgentActivityRows)).pipe(
             Effect.map((rows) => {

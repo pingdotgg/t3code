@@ -40,6 +40,21 @@ export const legacyTunnelGraceMinutesConfig = Config.option(
   ),
 );
 
+/** Incident switch: `paused` turns agent activity publishes away before they reach Postgres. */
+export const AgentActivityPublishMode = Schema.Literals(["enabled", "paused"]);
+export type AgentActivityPublishMode = typeof AgentActivityPublishMode.Type;
+const decodeAgentActivityPublishMode = Schema.decodeUnknownEffect(AgentActivityPublishMode);
+
+export const agentActivityPublishModeConfig = Config.String("RELAY_AGENT_ACTIVITY_MODE").pipe(
+  Config.withDefault("enabled"),
+  Config.map((value) => value.trim() || "enabled"),
+  Config.mapEffect((value) =>
+    decodeAgentActivityPublishMode(value).pipe(
+      Effect.mapError((error) => new Config.ConfigError(error)),
+    ),
+  ),
+);
+
 export interface ApnsCredentials {
   readonly teamId: string;
   readonly keyId: string;
@@ -73,6 +88,7 @@ export class RelayConfiguration extends Context.Service<
     readonly managedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyManagedEndpointCleanupMode?: ManagedEndpointCleanupMode;
     readonly legacyTunnelGraceMinutes?: number;
+    readonly agentActivityPublishMode?: AgentActivityPublishMode;
     /** Seals cached connector tokens. */
     readonly managedEndpointConnectorTokenKey: Redacted.Redacted<string>;
     readonly t3Chat?: T3ChatSettings;

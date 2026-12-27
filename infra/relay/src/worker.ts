@@ -170,6 +170,7 @@ export const layer = Api.make(
     const legacyTunnelGraceMinutes = Option.getOrUndefined(
       yield* RelayConfiguration.legacyTunnelGraceMinutesConfig,
     );
+    const agentActivityPublishMode = yield* RelayConfiguration.agentActivityPublishModeConfig;
     // Endpoint keys and their hashes differ by stage, including in shared accounts.
     const hookRateLimit = yield* Cloudflare.RateLimit("HOOK_RATE_LIMIT", {
       namespaceId: 1001,
@@ -255,6 +256,7 @@ export const layer = Api.make(
         managedEndpointNamespace: stage,
         managedEndpointCleanupMode,
         legacyManagedEndpointCleanupMode,
+        agentActivityPublishMode,
         ...(legacyTunnelGraceMinutes === undefined ? {} : { legacyTunnelGraceMinutes }),
         managedEndpointConnectorTokenKey: yield* connectorTokenKey,
         ...(t3ChatLinkSecret

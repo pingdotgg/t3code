@@ -353,15 +353,42 @@ export const layerClientAuth = Layer.effect(
   }),
 );
 
+// Hosts hold every publish for this long, then send each thread's latest state once.
+const AGENT_ACTIVITY_PAUSED_RETRY_SECONDS = 300;
+
+const agentActivityPausedResponse = Effect.gen(function* () {
+  yield* Effect.annotateCurrentSpan({ "relay.agent_activity.paused": true });
+  const traceId = yield* currentTraceId;
+  return yield* HttpServerResponse.schemaJson(RelayAgentActivityPublishRateLimitedError)(
+    new RelayAgentActivityPublishRateLimitedError({
+      code: "agent_activity_publish_rate_limited",
+      retryAfterSeconds: AGENT_ACTIVITY_PAUSED_RETRY_SECONDS,
+      traceId,
+    }),
+    {
+      status: 429,
+      headers: { "retry-after": String(AGENT_ACTIVITY_PAUSED_RETRY_SECONDS) },
+    },
+  ).pipe(Effect.orDie);
+});
+
 export const layerEnvironmentAuth = Layer.effect(
   RelayEnvironmentAuth,
   Effect.gen(function* () {
+    const config = yield* RelayConfiguration.RelayConfiguration;
     const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
     return {
       environmentBearer: Effect.fn("relay.auth.environment.bearer")(function* (
         httpEffect,
-        { credential },
+        { credential, endpoint },
       ) {
+        // Answered before the credential lookup, which is already a query.
+        if (
+          config.agentActivityPublishMode === "paused" &&
+          endpoint.identifier === "publishAgentActivity"
+        ) {
+          return yield* agentActivityPausedResponse;
+        }
         const token = readHttpAuthorizationCredential(credential);
         const principal = yield* credentials.authenticate(token).pipe(
           Effect.catchTags({
