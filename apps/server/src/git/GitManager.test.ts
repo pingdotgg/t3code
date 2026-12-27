@@ -4058,31 +4058,31 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
       expect(created(ahead.providerCalls)).toHaveLength(1);
 
-      // A branch level with a differently named upstream is published under its own name, also
-      // when it was renamed after a checkout of a same-repository PR.
+      // A branch cut from a differently named upstream is published even while level with it.
+      const openLevel = (branch: string, providerScenario: FakeProviderScenario) =>
+        Effect.gen(function* () {
+          const { manager, providerCalls } = yield* makeManager({ providerScenario });
+          const result = yield* manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            headBranch: branch,
+            baseBranch: "main",
+            title: "Level",
+            body: "Body",
+          });
+          return { result, created: created(providerCalls) };
+        });
       const selected = "release-fix";
       yield* runGit(repoDir, ["checkout", "--track", "-b", selected, "origin/feature/unpushed"]);
-      yield* runGit(repoDir, [
-        "config",
-        `branch.${selected}.t3-pull-request`,
-        "https://github.com/pingdotgg/codething-mvp/pull/90",
-      ]);
       // Git refuses to overwrite duplicate entries, so recording the new remote fails.
       yield* runGit(repoDir, ["config", "--add", `branch.${selected}.remote`, "origin"]);
-      const tracked = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
-      yield* tracked.manager.createPullRequest({
-        cwd: repoDir,
-        projectId: ProjectId.make("project-1"),
-        title: "Release fix",
-        body: "Body",
-      });
-      expect(created(tracked.providerCalls)).toMatchObject([{ headSelector: selected }]);
+      const tracked = yield* openLevel(selected, { prListSequence: [[], []] });
+      expect(tracked.created).toMatchObject([{ headSelector: selected }]);
       expect(yield* remoteHead(selected)).toBe(yield* localHead());
       expect(
         (yield* runGit(repoDir, ["config", "--get", `branch.${selected}.merge`], true)).exitCode,
       ).toBe(1);
 
-      // A fork PR's checkout is level with the PR's own head, so its local name stays local.
       const forkDir = yield* createBareRemote();
       yield* runGit(repoDir, ["remote", "add", "fork", forkDir]);
       yield* runGit(repoDir, ["push", "fork", "HEAD:refs/heads/topic"]);
@@ -4092,31 +4092,53 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         "git@github.com:contributor/codething-mvp.git",
         forkDir,
       );
-      const forkPr = {
+      const backport = "backport/topic";
+      yield* runGit(repoDir, ["checkout", "--track", "-b", backport, "fork/topic"]);
+      const backported = yield* openLevel(backport, { prListSequence: [[], []] });
+      expect(backported.created).toMatchObject([{ headSelector: backport }]);
+      expect(yield* remoteHead(backport)).toBe(yield* localHead());
+
+      // An upstream that is the branch's own head keeps its PR, and the local name stays local.
+      const ownPr = {
         number: 91,
-        title: "Fork PR",
+        title: "Open PR",
         url: "https://github.com/pingdotgg/codething-mvp/pull/91",
         baseRefName: "main",
-        headRefName: "topic",
+        headRefName: "feature/unpushed",
         state: "open" as const,
+      };
+      const forkPr = {
+        ...ownPr,
+        headRefName: "topic",
         isCrossRepository: true,
         headRepositoryNameWithOwner: "contributor/codething-mvp",
         headRepositoryOwnerLogin: "contributor",
       };
-      for (const alias of ["t3code/pr-91/topic", "contributor/topic"]) {
-        yield* runGit(repoDir, ["checkout", "--track", "-b", alias, "fork/topic"]);
-        const fork = yield* makeManager({
-          providerScenario: { prListByHeadSelector: { topic: [forkPr] } },
+      for (const { branch, upstream, pr, config } of [
+        { branch: "t3code/pr-91/topic", upstream: "fork/topic", pr: forkPr },
+        { branch: "contributor/topic", upstream: "fork/topic", pr: forkPr },
+        // Forgejo's name for a checkout of a same-repository PR.
+        {
+          branch: "pulls/91",
+          upstream: "origin/feature/unpushed",
+          pr: ownPr,
+          config: ["t3-pull-request", ownPr.url],
+        },
+        // A T3 branch cut from main and pushed under another name.
+        {
+          branch: "t3code/a123",
+          upstream: "origin/feature/unpushed",
+          pr: ownPr,
+          config: ["t3-merge-base", "main"],
+        },
+      ]) {
+        yield* runGit(repoDir, ["checkout", "--track", "-b", branch, upstream]);
+        if (config) yield* runGit(repoDir, ["config", `branch.${branch}.${config[0]}`, config[1]!]);
+        const level = yield* openLevel(branch, {
+          prListByHeadSelector: { [pr.headRefName]: [pr] },
         });
-        expect(
-          yield* fork.manager.createPullRequest({
-            cwd: repoDir,
-            projectId: ProjectId.make("project-1"),
-            title: "Fork PR",
-            body: "Body",
-          }),
-        ).toMatchObject({ status: "opened_existing", number: 91 });
-        expect(yield* remoteHead(alias)).toBe("");
+        expect(level.result).toMatchObject({ status: "opened_existing", number: 91 });
+        expect(yield* remoteHead(branch)).toBe("");
       }
       yield* runGit(repoDir, ["remote", "remove", "fork"]);
       yield* runGit(repoDir, ["checkout", "feature/unpushed"]);

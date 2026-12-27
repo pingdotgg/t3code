@@ -261,7 +261,7 @@ export interface GitPushResult {
 export interface GitPushTarget {
   remoteName: string;
   branchName: string;
-  /** This target can lack HEAD even while the tracked upstream is current. */
+  /** HEAD matches the tracked upstream, yet this target can lack it. */
   needsPushWhenCurrent: boolean;
 }
 
@@ -520,7 +520,12 @@ export class GitVcsDriver extends Context.Service<
     /** Where `pushCurrentBranch` would push the checked-out branch; null with no remote or when Git picks. */
     readonly resolvePushTarget: (
       cwd: string,
-      current: { readonly branch: string; readonly hasUpstream: boolean },
+      current: {
+        readonly branch: string;
+        readonly hasUpstream: boolean;
+        /** Also looks up whether that upstream is only the branch's base. */
+        readonly matchesUpstream?: boolean;
+      },
     ) => Effect.Effect<GitPushTarget | null, GitCommandError>;
     readonly readRangeContext: (
       cwd: string,

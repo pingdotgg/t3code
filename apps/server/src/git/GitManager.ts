@@ -1140,7 +1140,7 @@ export const make = Effect.gen(function* () {
     if (!status.hasUpstream || status.aheadCount > 0) return true;
     // A current upstream says nothing about a separate push remote or a branch that tracks its base.
     const target = yield* gitCore
-      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true })
+      .resolvePushTarget(cwd, { branch: status.branch, hasUpstream: true, matchesUpstream: true })
       .pipe(Effect.orElseSucceed(() => null));
     return target?.needsPushWhenCurrent === true;
   });
