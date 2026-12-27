@@ -1011,7 +1011,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "skills-in-slash-menu",
     title: msg("Show skills in slash menu"),
     to: "/settings/chat",
-    searchTerms: [msg("command menu dollar $ slash /")],
+    searchTerms: [msg("Composer"), msg("command menu dollar $ slash /")],
   },
   {
     id: "composer-rich-text",
