@@ -1958,7 +1958,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "darwin",
       environment: {},
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: false },
     },
     {
       name: "a proxy variable with a lowercase list",
@@ -1971,7 +1971,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "linux",
       environment: { HTTP_PROXY: "http://proxy:8080", NO_PROXY: "*" },
       added: { NO_PROXY: `*,${loopback}` },
-      restored: { name: "NO_PROXY", value: "*" },
+      restored: { name: "NO_PROXY", value: "*", ignoreCase: false },
     },
     { name: "no proxy on Linux", platform: "linux", environment: {}, added: {} },
     {
@@ -1979,7 +1979,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       platform: "win32",
       environment: { HTTP_PROXY: "http://proxy:8080" },
       added: { NO_PROXY: loopback },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
     },
     {
       name: "a Windows system proxy, keeping its exceptions",
@@ -1987,7 +1987,13 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       environment: {},
       windowsExceptions: "*.corp.test;<local>",
       added: { NO_PROXY: `corp.test,<local>,${loopback}` },
-      restored: { name: "NO_PROXY", value: "" },
+      restored: { name: "NO_PROXY", value: "", ignoreCase: true },
+    },
+    {
+      name: "mixed-case Windows variables",
+      platform: "win32",
+      environment: { Http_Proxy: "http://proxy:8080", No_Proxy: "internal.corp" },
+      added: { No_Proxy: `internal.corp,${loopback}` },
     },
     { name: "no proxy on Windows", platform: "win32", environment: {}, added: {} },
   ])("keeps local MCP requests out of the proxy: $name", (row) => {
@@ -2001,14 +2007,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   });
 
   it.effect.each([
-    { policy: undefined, expected: "" },
+    { policy: undefined, expected: undefined },
     { policy: { inherit: "all" }, expected: "" },
-    { policy: { set: { NO_PROXY: "internal" } }, expected: undefined },
+    { policy: { set: { no_proxy: "internal" } }, expected: undefined },
     { policy: { exclude: ["no_*"] }, expected: undefined },
   ])("restores the shells' proxy bypass unless the config decides it: $policy", (row) =>
     Effect.gen(function* () {
       const { controller } = yield* openCodexHarness({
-        shellProxyBypass: { name: "NO_PROXY", value: "" },
+        shellProxyBypass: { name: "NO_PROXY", value: "", ignoreCase: true },
         client: {
           onRequest: (method, _params, _ctrl, fallback) =>
             method !== "config/read"

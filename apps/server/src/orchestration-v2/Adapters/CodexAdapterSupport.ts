@@ -144,8 +144,10 @@ export interface CodexAppServerClientOpenInput {
 
 /** A bypass variable as it was before the launch added the loopback hosts to it. */
 export interface CodexShellProxyBypass {
-  readonly name: "NO_PROXY" | "no_proxy";
+  readonly name: string;
   readonly value: string;
+  /** Windows reads variable names without regard to case. */
+  readonly ignoreCase: boolean;
 }
 
 export interface CodexAppServerClientFactoryShape {
