@@ -118,6 +118,15 @@ export function movedThreadCopyKeys(
   return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
 }
 
+// An archived parent leaves the lists, and one that moved away continues under another id that its
+// tasks do not name. Either way its tasks are listed on their own.
+const holdsDelegatedTasks = (
+  parent:
+    | Pick<OrchestrationV2ThreadShell | EnvironmentThreadShell, "archivedAt" | "handoff">
+    | undefined,
+): boolean =>
+  parent !== undefined && parent.archivedAt === null && parent.handoff?.state !== "departed";
+
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.
@@ -125,7 +134,7 @@ export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
   threads: readonly Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "handoff"
   >[],
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
@@ -145,8 +154,7 @@ export function resolveListedAncestorThreadRef(
         environmentId: thread.delegatedFrom.environmentId,
         threadId: thread.delegatedFrom.threadId,
       };
-      // Mirrors delegatedUnderParent: a task whose parent is not listed keeps its own row.
-      if (findThread(parent)?.archivedAt !== null) return current;
+      if (!holdsDelegatedTasks(findThread(parent))) return current;
     } else {
       return current;
     }
@@ -1305,9 +1313,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (
           parent !== undefined &&
           environmentIds.has(parent.environmentId) &&
-          // An archived parent leaves navigation; its task there stays listed on its own.
-          get(environmentThreadIndexAtom(parent.environmentId)).get(parent.threadId)?.archivedAt ===
-            null
+          holdsDelegatedTasks(
+            get(environmentThreadIndexAtom(parent.environmentId)).get(parent.threadId),
+          )
         ) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
         }

@@ -31,6 +31,7 @@ import {
   childThreadInputsTitle,
   createEnvironmentThreadShellAtoms,
   quietThreadShellList,
+  resolveListedAncestorThreadRef,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -981,6 +982,11 @@ describe("v2 thread shell lists", () => {
       .map((thread) => thread.id);
     expect(listed).toContain(continuation.id);
     expect([...listed, ...underContinuation]).toContain(task.id);
+    // The open task selects its own row, not the hidden copy its parent left behind.
+    const taskRef = { environmentId: remoteEnvironmentId, threadId: task.id };
+    expect(
+      resolveListedAncestorThreadRef(taskRef, registry.get(threads.quietThreadShellsAtom)),
+    ).toEqual(taskRef);
     dispose();
     registry.dispose();
   });
