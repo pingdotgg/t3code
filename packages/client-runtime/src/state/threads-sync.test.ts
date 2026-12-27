@@ -2299,43 +2299,54 @@ describe("EnvironmentThreads", () => {
 
   it.effect("a kept thread behind its list row opens once its missed events arrive (#67330)", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      // The harness's own reader would take the service's items from the shared queue.
+      const ownReader = yield* Scope.make();
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true }).pipe(
+        Scope.provide(ownReader),
+      );
       yield* awaitSubscriptionCount(harness, 1);
+      yield* Scope.close(ownReader, Exit.void);
+      const connected: SupervisorConnectionState = {
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connected",
+      };
+      yield* SubscriptionRef.set(harness.supervisorState, connected);
       const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
       const threads = yield* harness.threads;
-      const firstOpen = yield* threads.changes(ref).pipe(
-        Stream.filter((value) => value.status === "live"),
+      const open = threads.changes(ref).pipe(
+        Stream.filter((value) => value.catchingUp !== true && Option.isSome(value.data)),
         Stream.runHead,
-        Effect.forkChild({ startImmediately: true }),
+        Effect.map((value) => Option.getOrThrow(Option.getOrThrow(value).data).thread.title),
       );
-      yield* awaitSubscriptionCount(harness, 2);
-      yield* Queue.offer(harness.inputs, synchronized());
-      yield* Fiber.join(firstOpen);
-      const open = (listedUpdatedAt: DateTime.Utc) =>
-        threads.changes(ref, listedUpdatedAt).pipe(
-          Stream.filter((value) => value.catchingUp !== true),
-          Stream.runHead,
-          Effect.map((value) => Option.getOrThrow(Option.getOrThrow(value).data).thread.title),
-        );
-      const newer = DateTime.add(BASE_PROJECTION.updatedAt, { seconds: 1 });
+      const list = (seconds: number) =>
+        threads.noteListed(ref.environmentId, [
+          [ref.threadId, DateTime.add(BASE_PROJECTION.updatedAt, { seconds })],
+        ]);
+      expect(yield* open).toBe("Cached thread");
 
-      // Nothing was missed, so the kept messages show at once.
-      expect(yield* open(BASE_PROJECTION.updatedAt)).toBe(BASE_PROJECTION.thread.title);
+      // Nothing was missed, so the kept messages show without the server.
+      list(0);
+      expect(yield* open).toBe("Cached thread");
 
-      const slow = yield* open(newer).pipe(Effect.forkChild({ startImmediately: true }));
-      yield* TestClock.adjust("499 millis");
-      expect(slow.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust("1 millis");
-      expect(yield* Fiber.join(slow)).toBe(BASE_PROJECTION.thread.title);
-
+      list(1);
       const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
-      const behind = yield* open(newer).pipe(Effect.forkChild({ startImmediately: true }));
+      const behind = yield* open.pipe(Effect.forkChild({ startImmediately: true }));
       yield* awaitSubscriptionCount(harness, subscriptions + 1);
+      yield* TestClock.adjust("900 millis");
+      expect(behind.pollUnsafe()).toBeUndefined();
       yield* Queue.offerAll(harness.inputs, [
         titleUpdated("Missed", CACHED_SNAPSHOT_SEQUENCE + 1),
         synchronized(),
       ]);
       expect(yield* Fiber.join(behind)).toBe("Missed");
+
+      // With no connection there is nothing to wait for.
+      list(1_000_000_000);
+      const offline = yield* open.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("900 millis");
+      expect(offline.pollUnsafe()).toBeUndefined();
+      yield* SubscriptionRef.set(harness.supervisorState, AVAILABLE_CONNECTION_STATE);
+      yield* Fiber.join(offline);
     }),
   );
 

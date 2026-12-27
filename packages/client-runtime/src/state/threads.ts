@@ -3,37 +3,22 @@ import type {
   ThreadId as ThreadIdType,
 } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Atom from "effect/reactivity/Atom";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
-import * as EnvironmentShells from "./environmentShells.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 
 export function createEnvironmentThreadStateAtoms<R, E>(
-  runtime: Atom.AtomRuntime<
-    EnvironmentShells.EnvironmentShells | EnvironmentThreads.EnvironmentThreads | R,
-    E
-  >,
+  runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
 ) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return runtime
       .atom(
         Stream.unwrap(
-          Effect.gen(function* () {
-            const threads = yield* EnvironmentThreads.EnvironmentThreads;
-            const shells = yield* EnvironmentShells.EnvironmentShells;
-            const shell = yield* Stream.runHead(shells.changes(ref.environmentId));
-            const row = Option.filter(shell, ({ status }) => status === "live").pipe(
-              Option.flatMap(({ snapshot }) => snapshot),
-              Option.map(({ threads }) => threads.find(({ id }) => id === ref.threadId)),
-              Option.getOrUndefined,
-            );
-            return threads.changes(ref, row?.updatedAt);
-          }),
+          Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.changes(ref)),
         ),
         { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
       )

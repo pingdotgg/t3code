@@ -78,7 +78,7 @@ active connections stay manageable without extending the credential's lifetime.
 - [Thread detail](../../packages/client-runtime/src/state/threads.ts) separates subscription
   lifetime from cache lifetime: mounted consumers share one live stream (stopping when the last
   unmounts), while a short-lived cache retains state and its replay cursor for fast back navigation.
-  A cached state older than the thread's live list row waits briefly for its catch-up, and a client
+  A cached state older than the thread's list row stays hidden until its replay ends, and a client
   must not paint an old copy of its own meanwhile: the timeline would open at its old end and jump.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's

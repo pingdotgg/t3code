@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellPatch,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
@@ -108,6 +109,12 @@ export function shellCommandHistoryInvalidated(
       current.synchronizedSession !== session)
   );
 }
+
+/** Streamed text moves only `updatedAt`; a rename or a pin moves it along with its own field. */
+const patchesMessages = (patch: OrchestrationV2ThreadShellPatch): boolean =>
+  patch.visibleItemCount !== undefined ||
+  patch.status !== undefined ||
+  Object.keys(patch).length === 1;
 
 const EMPTY_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
 // Shared by every shell state, so a rebuilt one never reuses a generation another already used.
@@ -554,6 +561,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
     const deletedThreads = new Map<ThreadId, number>();
+    const changedRows = new Map<ThreadId, DateTime.Utc>();
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -574,6 +582,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               removedAt.set(delta.threadId, delta.sequence);
               break;
             case "thread.updated":
+              changedRows.set(delta.thread.id, delta.thread.updatedAt);
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -584,6 +593,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               }
               break;
             case "thread.patched":
+              if (delta.patch.updatedAt !== undefined && patchesMessages(delta.patch)) {
+                changedRows.set(delta.threadId, delta.patch.updatedAt);
+              }
               if (!waiting && delta.patch.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
@@ -750,6 +762,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         ([threadId, sequence]) => threads.forget({ environmentId, threadId }, sequence),
         { discard: true },
       ).pipe(Effect.forkIn(stateScope));
+    }
+    if (receivedAuthoritativeSnapshot && Option.isSome(next.snapshot)) {
+      threads.noteListed(
+        environmentId,
+        next.snapshot.value.threads.map((thread) => [thread.id, thread.updatedAt] as const),
+      );
+    } else if (changedRows.size > 0) {
+      threads.noteListed(environmentId, changedRows);
     }
     if (next === initial) return receivedAuthoritativeSnapshot;
     if (pendingLinkIds !== undefined && Option.isSome(next.snapshot)) {
