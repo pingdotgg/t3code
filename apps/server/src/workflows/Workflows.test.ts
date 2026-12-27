@@ -74,7 +74,7 @@ interface Latch {
   readonly entered: Deferred.Deferred<void>;
   readonly release: Deferred.Deferred<void>;
   readonly cleaned: Deferred.Deferred<void>;
-  /** Holds the `bad` step of a `sibling` run until the test lets it go. */
+  /** Holds the `bad` step of a `sibling` or `beside` run until the test lets it go. */
   readonly bad: Deferred.Deferred<void>;
 }
 
@@ -88,6 +88,17 @@ const definitions = (
     Ref.updateAndGet(counts, (all) => ({ ...all, [name]: (all[name] ?? 0) + 1 })).pipe(
       Effect.map((all) => all[name]!),
     );
+  const bad = step(
+    "bad",
+    { returns: Schema.Number, ...once },
+    Effect.andThen(
+      Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
+      Effect.flatMap(
+        Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
+        (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
+      ),
+    ),
+  );
   return [
     workflow(
       "owned",
@@ -165,23 +176,7 @@ const definitions = (
     /** Fails `bad` beside an open wait, as long as `failures` says. */
     workflow("sibling", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
       Effect.map(
-        Effect.all(
-          [
-            step(
-              "bad",
-              { returns: Schema.Number, ...once },
-              Effect.andThen(
-                Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
-                Effect.flatMap(
-                  Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
-                  (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
-                ),
-              ),
-            ),
-            wait("sib", { returns: Schema.String }),
-          ],
-          { concurrency: 2 },
-        ),
+        Effect.all([bad, wait("sib", { returns: Schema.String })], { concurrency: 2 }),
         ([bad, sib]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
       ),
     ),
@@ -190,17 +185,7 @@ const definitions = (
       Effect.map(
         Effect.all(
           [
-            step(
-              "bad",
-              { returns: Schema.Number, ...once },
-              Effect.andThen(
-                Effect.andThen(Deferred.await(latch.bad), count("bad tries")),
-                Effect.flatMap(
-                  Ref.getAndUpdate(failures, (left) => Math.max(0, left - 1)),
-                  (left) => (left > 0 ? Effect.fail("the dependency is down") : count("bad")),
-                ),
-              ),
-            ),
+            bad,
             step(
               "long",
               { returns: Schema.Number, ...once },
