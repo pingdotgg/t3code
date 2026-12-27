@@ -46,7 +46,9 @@ function migratePersistedTerminalUiStateStoreState(
   return { terminalUiStateByThreadKey };
 }
 
-const terminalUiStateStorage = createTabMergedStorage();
+const terminalUiStateStorage = createTabMergedStorage({
+  pairedFields: [["terminalUiStateByThreadKey", "serverObservationsByThreadKey"]],
+});
 
 function normalizeTerminalIds(terminalIds: string[]): string[] {
   const normalizedIds: string[] = [];

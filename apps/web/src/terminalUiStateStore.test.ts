@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createMemoryStorage } from "./lib/storage";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
-import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
+import { DEFAULT_THREAD_TERMINAL_HEIGHT, DEFAULT_THREAD_TERMINAL_ID } from "./types";
 
 const THREAD_ID = ThreadId.make("thread-1");
 const THREAD_REF = scopeThreadRef("environment-a" as never, THREAD_ID);
@@ -193,9 +193,9 @@ describe("terminalUiStateStore actions", () => {
         throw new Error("Storage temporarily unavailable");
       });
       second.getState().setTerminalHeight(refB, 450);
-      expect(
-        (await openTab()).getState().terminalUiStateByThreadKey[keyB]?.terminalHeight,
-      ).not.toBe(450);
+      expect((await openTab()).getState().terminalUiStateByThreadKey[keyB]?.terminalHeight).toBe(
+        DEFAULT_THREAD_TERMINAL_HEIGHT,
+      );
 
       // Only the first tab ever held thread A's drawer.
       second.getState().removeTerminalUiState(refA);
@@ -205,6 +205,38 @@ describe("terminalUiStateStore actions", () => {
       expect(after.serverObservationsByThreadKey).not.toHaveProperty(keyA);
       expect(after.terminalUiStateByThreadKey[keyB]?.terminalHeight).toBe(450);
       expect(after.terminalUiStateByThreadKey[keyC]?.terminalOpen).toBe(false);
+
+      // A failed removal write must not erase a drawer recreated before the next successful write.
+      using _failedRemoveWrite = vi.spyOn(localStorage, "setItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
+      second.getState().removeTerminalUiState(refB);
+      second.getState().setTerminalOpen(refB, true);
+      second.getState().setTerminalHeight(refB, 480);
+      expect((await openTab()).getState().terminalUiStateByThreadKey[keyB]).toMatchObject({
+        terminalOpen: true,
+        terminalHeight: 480,
+      });
+
+      // Saving a changed drawer keeps its matching server observation so reconciliation can still
+      // drop terminals the server stopped reporting.
+      const seed = await openTab();
+      seed.getState().setTerminalOpen(refA, true);
+      seed.getState().splitTerminal(refA, "terminal-2");
+      seed
+        .getState()
+        .reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID, "terminal-2"], "snapshot-2");
+      const tab1 = await openTab();
+      const tab2 = await openTab();
+      tab1.getState().reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-2");
+      tab2.getState().setTerminalHeight(refA, 510);
+      const reloadedAfterRace = await openTab();
+      reloadedAfterRace
+        .getState()
+        .reconcileTerminalIds(refA, [DEFAULT_THREAD_TERMINAL_ID], "snapshot-2");
+      expect(reloadedAfterRace.getState().terminalUiStateByThreadKey[keyA]?.terminalIds).toEqual([
+        DEFAULT_THREAD_TERMINAL_ID,
+      ]);
     } finally {
       vi.unstubAllGlobals();
       vi.resetModules();

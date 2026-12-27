@@ -137,7 +137,10 @@ export function mergeTabRecord<V>(
 type RecordFields = Record<string, Record<string, unknown>>;
 
 /** Local storage for a store of keyed records that keeps the entries other tabs saved. */
-export function createTabMergedStorage(): PersistStorage<RecordFields> & {
+export function createTabMergedStorage(options?: {
+  /** Keeps a companion field from this tab for any key changed in the source field. */
+  readonly pairedFields?: ReadonlyArray<readonly [sourceField: string, companionField: string]>;
+}): PersistStorage<RecordFields> & {
   /** Also drops an entry that only another tab saved, with the next write. */
   forget: (key: string) => void;
 } {
@@ -177,7 +180,26 @@ export function createTabMergedStorage(): PersistStorage<RecordFields> & {
         if (stored && stored.version === value.version) {
           for (const [field, local] of Object.entries(value.state)) {
             state[field] = mergeTabRecord(stored.state[field], local, baseline?.state[field] ?? {});
-            for (const key of forgotten) delete state[field][key];
+            for (const key of forgotten) {
+              if (!(key in local)) delete state[field][key];
+            }
+          }
+          for (const [sourceField, companionField] of options?.pairedFields ?? []) {
+            const localSource = value.state[sourceField];
+            const localCompanion = value.state[companionField];
+            if (!localSource || !localCompanion) continue;
+            const baselineSource = baseline?.state[sourceField] ?? {};
+            const mergedCompanion = { ...state[companionField] };
+            for (const key of new Set([
+              ...Object.keys(localSource),
+              ...Object.keys(baselineSource),
+            ])) {
+              if (Equal.equals(localSource[key], baselineSource[key])) continue;
+              const companionValue = localCompanion[key];
+              if (companionValue === undefined) delete mergedCompanion[key];
+              else mergedCompanion[key] = companionValue;
+            }
+            state[companionField] = mergedCompanion;
           }
         }
         const merged = { ...value, state };
