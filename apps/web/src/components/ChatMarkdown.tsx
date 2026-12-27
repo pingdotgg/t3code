@@ -2075,12 +2075,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const { className, style: _style, width, height, ...imageProps } = props;
     const authoredSizeStyle = authoredImageSizeStyle(width, height);
     const attachedImages = use(AttachedImagesContext);
-    if (srcString.startsWith("attachment:")) {
+    if (attachedImages && srcString.startsWith("attachment:")) {
       const authoredName = srcString.slice("attachment:".length);
-      const name = attachedImages?.has(authoredName)
+      const name = attachedImages.has(authoredName)
         ? authoredName
         : safeDecodeURIComponent(authoredName);
-      const attachedSrc = attachedImages?.get(name);
+      const attachedSrc = attachedImages.get(name);
       if (!attachedSrc) return altText;
       return (
         <ChatMarkdownImage

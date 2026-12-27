@@ -1873,7 +1873,10 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
-/** Links become their text, linked images their alt text, inline code plain text, Mermaid plain code. */
+/**
+ * Links become their text, images their alt text unless the file holds them, inline code plain
+ * text, Mermaid plain code.
+ */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
   let expanded: ReturnType<typeof expandChildren> | undefined;
