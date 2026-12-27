@@ -59,7 +59,7 @@ final class T3EarlySockets {
     guard let request = T3SavedConnection.upgradeRequest(url: url, environmentId: environmentId) else { return }
     let task = lock.withLock { () -> URLSessionWebSocketTask? in
       // JS dialed first, or another route to this environment answered first.
-      guard !dialed.contains(url.absoluteString), openedEnvironments.insert(environmentId).inserted
+      guard openedEnvironments.insert(environmentId).inserted, !dialed.contains(url.absoluteString)
       else { return nil }
       let task = T3SocketSession.shared.makeTask(with: request)
       pending.append(
