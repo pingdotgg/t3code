@@ -37,7 +37,12 @@ export const ServerBrowserEvent = UiSchema.TaggedEnum({
     canOperate: Schema.Boolean,
     controller: Schema.Literals(["agent", "you", "another-viewer", "unclaimed"]),
     dialog: Schema.NullOr(
-      Schema.Struct({ type: Schema.String, message: Schema.String, defaultValue: Schema.String }),
+      Schema.Struct({
+        dialogId: Schema.optionalKey(Schema.String),
+        type: Schema.String,
+        message: Schema.String,
+        defaultValue: Schema.String,
+      }),
     ),
   },
   LostControl: {},
@@ -79,7 +84,12 @@ const toStreamInput = (action: BrowserAction): PreviewStreamInput => {
     case "ReleaseControl":
       return { type: "releaseControl" };
     case "AnswerDialog":
-      return { type: "dialog", accept: action.accept, promptText: action.promptText };
+      return {
+        type: "dialog",
+        dialogId: action.dialogId,
+        accept: action.accept,
+        promptText: action.promptText,
+      };
   }
 };
 
