@@ -9434,7 +9434,7 @@
   "200ff55eaf23c2f1": [["provider"], " n’est pas disponible."],
   "97c143e17621f8a1": "Modèle par défaut non enregistré",
   "c64ab020a8d1c210": "Modèle",
-  "f644a73f0a47810d": "Les nouveaux fils utilisent le modèle du fil actuel ou votre dernier choix. À défaut, ils utilisent le modèle affiché ici. Les projets peuvent remplacer ce réglage.",
+  "7fdd7dc2322ac708": "Utilisé en l’absence de fil actuel et de dernier choix.",
   "7e128bf076790e29": "Les valeurs automatiques diffèrent. Sélectionnez un environnement ou choisissez un modèle commun pour modifier l’effort.",
   "fccf8a01b9edab46": "Les valeurs par défaut diffèrent. Sélectionnez un environnement ou choisissez un modèle commun pour modifier l’effort.",
   "e3423ee388bf3849": "Réinitialiser le modèle par défaut à la valeur par défaut",

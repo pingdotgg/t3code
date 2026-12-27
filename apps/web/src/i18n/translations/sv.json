@@ -9123,7 +9123,7 @@
   "200ff55eaf23c2f1": [["provider"], " är inte tillgänglig."],
   "97c143e17621f8a1": "Standardmodellen sparades inte",
   "c64ab020a8d1c210": "Modell",
-  "f644a73f0a47810d": "Nya trådar använder modellen från den aktuella tråden eller ditt senaste val. Annars används modellen som visas här. Projekt kan åsidosätta inställningen.",
+  "7fdd7dc2322ac708": "Används när det varken finns en aktuell tråd eller ett senaste val.",
   "7e128bf076790e29": "De automatiska standardvärdena skiljer sig åt. Välj en miljö eller en gemensam modell för att redigera ansträngning.",
   "fccf8a01b9edab46": "Standardvärdena skiljer sig åt. Välj en miljö eller en gemensam modell för att redigera ansträngning.",
   "e3423ee388bf3849": "Återställ standardmodell till standard",

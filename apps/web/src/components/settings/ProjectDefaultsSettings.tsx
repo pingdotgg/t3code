@@ -161,7 +161,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         isProjectScope
           ? undefined
           : !unavailable && modelSource !== "project" && automaticModel && !mixedModel && selection
-            ? gt`New threads use the current thread’s model or your last pick, then the model shown here. Projects can override this.`
+            ? gt`Used when there is no current thread or last pick to follow.`
             : undefined
       }
       status={
