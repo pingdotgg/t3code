@@ -273,11 +273,9 @@ function offerUndo(
   claim: ReturnType<typeof ThreadUndo.begin>,
   plan: ThreadUndo.ThreadUndoPlan,
   sequence: number,
-  snoozedUntil?: string,
 ) {
   showThreadUndoNotice({
     action,
-    snoozedUntil,
     sequence,
     claim,
     undo: async () => {
@@ -485,7 +483,7 @@ export async function snoozeThread(input: Thread, snoozedUntil: string) {
       alert(title, failureText(result.cause, m(msg("The thread could not be snoozed."))));
       return false;
     }
-    offerUndo(thread, "Snoozed", claim, plan, sequence, snoozedUntil);
+    offerUndo(thread, "Snoozed", claim, plan, sequence);
     return true;
   } finally {
     snoozesInFlight.delete(key);

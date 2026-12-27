@@ -3,7 +3,6 @@ import { type ReactNode, use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
-import { isIndefiniteSnooze, snoozeWhenLabel } from "@t3tools/client-runtime/state/thread-settled";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Toast } from "../../components/ui/Toast";
 import {
@@ -12,7 +11,6 @@ import {
   useNativeLayoutMetrics,
   useNativeColumnLayoutMetrics,
 } from "../../native/native-layout-metrics";
-import { useNowMinuteMs } from "../../lib/clock";
 import { workspaceSearchBottomClearance } from "../layout/workspace/workspace-tabs-state";
 import {
   useWorkspaceTabControls,
@@ -64,7 +62,6 @@ export function ThreadUndoNotice(props: {
         ? Math.min(32, insets.bottom)
         : 16
       : 8;
-  const nowMinuteMs = useNowMinuteMs(notice !== null);
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
   // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
@@ -140,9 +137,7 @@ export function ThreadUndoNotice(props: {
         : notice.action === "Settled"
           ? gt`Settled thread`
           : notice.action === "Snoozed"
-            ? notice.snoozedUntil && !isIndefiniteSnooze(notice.snoozedUntil)
-              ? gt`Snoozed until ${{ time: snoozeWhenLabel(new Date(notice.snoozedUntil), new Date(nowMinuteMs)) }}`
-              : gt`Snoozed thread`
+            ? gt`Snoozed thread`
             : gt`Unpinned thread`;
   return (
     <View
