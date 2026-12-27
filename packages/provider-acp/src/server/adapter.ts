@@ -53,7 +53,7 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import { isShortInterimNarration, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -11218,7 +11218,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             reply !== null &&
             hasReplyAfterTool(reply) &&
-            !looksLikeInterimNarration(reply.text)
+            !isShortInterimNarration(reply.text.trim())
           ) {
             yield* finalizeAssistantReply(context, reply);
           } else {

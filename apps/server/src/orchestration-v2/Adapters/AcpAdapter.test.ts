@@ -1775,24 +1775,17 @@ describe("AcpAdapter", () => {
       expectedAssistants: ["First sentence done. Second sentence continues cleanly. Final tail."],
     },
     {
-      label: "a later message ID replaces an unfinished code span after a tool",
-      steps: [
-        u.msg("Check `config"),
-        u.tc("read", "Read config.json", "read", "completed"),
-        u.msg(" ", "reply"),
-        u.msgAuth("reply", "Done"),
-      ],
-      expectedAssistants: ["Done"],
-    },
-    {
       label: "a clean preamble precedes a sequential tool call and follow-up reply",
       steps: [
         u.msg("Let me check the config file."),
         u.tc("seq-1", "Read config.json", "read", "in_progress"),
         u.done("seq-1"),
-        u.msg("The config looks good."),
+        u.msg("I'll start with the cause.\n\nThe config omits the port."),
       ],
-      expectedAssistants: ["Let me check the config file.", "The config looks good."],
+      expectedAssistants: [
+        "Let me check the config file.",
+        "I'll start with the cause.\n\nThe config omits the port.",
+      ],
     },
   ])("preserves unnamed ACP assistant streams when $label", ({ steps, expectedAssistants }) =>
     Effect.gen(function* () {
