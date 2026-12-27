@@ -1278,20 +1278,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         tasks: ReadonlyArray<CopilotTask>,
         known: ReadonlyMap<string, unknown>,
       ) => {
-        const running = new Set(
-          tasks.flatMap(({ id, status }) => (status === "running" ? id : [])),
-        );
-        const cancelled = new Set(
-          tasks.flatMap(({ id, status }) => (status === "cancelled" ? id : [])),
-        );
+        const statuses = new Map(tasks.map(({ id, status }) => [id, status]));
         return Effect.forEach(
-          new Set([...known.keys(), ...tasks.map(({ id }) => id)]),
+          new Set([...known.keys(), ...statuses.keys()]),
           (id) =>
-            running.has(id) || projection.backgroundCommandItem(id) === undefined
+            statuses.get(id) === "running" || projection.backgroundCommandItem(id) === undefined
               ? Effect.void
               : permit
                   .withPermit(
-                    projection.settleBackgroundCommand(id, { interrupted: cancelled.has(id) }),
+                    projection.settleBackgroundCommand(id, {
+                      interrupted: statuses.get(id) === "cancelled",
+                      failed: statuses.get(id) === "failed",
+                    }),
                   )
                   .pipe(Effect.delay(COMMAND_SETTLE_DELAY), Effect.forkIn(scope), Effect.asVoid),
           { discard: true },

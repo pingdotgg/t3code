@@ -416,7 +416,11 @@ export function makeCopilotProjection(options: {
 
   const settleBackgroundCommand = Effect.fnUntraced(function* (
     shell: string,
-    end: { readonly exitCode?: number | undefined; readonly interrupted?: boolean },
+    end: {
+      readonly exitCode?: number | undefined;
+      readonly interrupted?: boolean;
+      readonly failed?: boolean;
+    },
   ) {
     const command = backgroundCommands.get(shell);
     if (command === undefined) return;
@@ -424,7 +428,7 @@ export function makeCopilotProjection(options: {
     const { lane, tool } = command;
     const complete = {
       toolCallId: tool.start.toolCallId,
-      success: true,
+      success: end.failed !== true,
       ...(end.exitCode === undefined ? {} : { shellExecution: { exitCode: end.exitCode } }),
     };
     yield* writeTool(
