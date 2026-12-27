@@ -40,6 +40,7 @@ import {
   NO_HIDDEN_THREADS,
 } from "@t3tools/client-runtime/state/thread-tag-filter";
 import { pendingSubagentRequestsByThread } from "@t3tools/client-runtime/state/threads";
+import { hasUnseenPermissionDenial } from "@t3tools/client-runtime/state/thread-settled";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   backgroundWorkHoldsCompletion,
@@ -204,6 +205,8 @@ export const ThreadItem = Schema.Struct({
   awaitsAdoption: Schema.optional(Schema.Boolean),
   /** The latest run was a scheduled check that said nothing, so it never reads as unread. */
   latestRunQuiet: Schema.optional(Schema.Boolean),
+  /** The latest run ended on tool calls the provider blocked. */
+  latestRunPermissionDenied: Schema.optional(Schema.Boolean),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -729,6 +732,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
       }),
   ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   ...(thread.latestRunQuiet === true ? { latestRunQuiet: true } : {}),
+  ...(thread.latestRunPermissionDenied === true ? { latestRunPermissionDenied: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
   ...(thread.latestUserAuthoredMessageAt === undefined
@@ -788,7 +792,16 @@ const shellThreadCanMoveNow = (thread: ShellThread) =>
 const shellStatus = (thread: ShellThread): string => {
   if (
     backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) &&
-    thread.status !== "failed"
+    // These need the user now, whatever still runs.
+    thread.status !== "failed" &&
+    !hasUnseenPermissionDenial({
+      source: thread,
+      latestRun: {
+        completedAt:
+          thread.latestRunCompletedAt != null ? formatIso(thread.latestRunCompletedAt) : null,
+      },
+      lastVisitedAt: thread.lastVisitedAt != null ? formatIso(thread.lastVisitedAt) : null,
+    })
   )
     return "waiting";
   return thread.status === "running" && thread.blockedOnThreadWait === true

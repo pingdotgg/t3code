@@ -74,6 +74,53 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
   }),
 );
 
+it.effect("a run that ended on blocked tool calls asks for the user, as apps/web (#64565)", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "input" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: null,
+      scopedProjects: null,
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
+    s.loaded("shells", env, {
+      ...SHELL_STATE,
+      threads: [
+        {
+          ...base,
+          latestRunCompletedAt: "2026-11-25T22:05:00.000Z",
+          latestRunPermissionDenied: true,
+        },
+      ],
+    }).expectExact(CheckPageInView);
+    // It is announced as asking for input, not as a finished thread.
+    assert.deepStrictEqual(s.pending[0]?.command.args, { notification });
+    s.resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `input|${threadKey(thread)}`,
+        variant: "warning",
+        title: "Input needed",
+        description: base.title,
+      }),
+    );
+  }),
+);
+
 it.effect("opening a side chat closes its finished notification, as apps/web (#65851)", () =>
   Effect.gen(function* () {
     const env = { environmentId: LOCAL_ENVIRONMENT_ID };

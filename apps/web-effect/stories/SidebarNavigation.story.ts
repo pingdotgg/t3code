@@ -458,6 +458,51 @@ it.effect("a woken thread's snooze menu dismisses its Woke notification first", 
   ),
 );
 
+it.effect(
+  "a run that ended on blocked tool calls asks for you until it is opened, then shows its running work, as apps/web (#64565, #66848)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(row("Blocked, not opened, Needs you")).toExist();
+      // Opened, it waits on its running work again, on the Working shelf.
+      yield* play.click(HtmlLocator.role("button", { name: /^Working/ }));
+      yield* play.expect(row("Blocked and opened, Waiting")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              shell: {
+                threads: [
+                  threeThreads[0]!,
+                  ...[
+                    { id: "thread-2", title: "Blocked, not opened", visited: "20:00" },
+                    { id: "thread-3", title: "Blocked and opened", visited: "22:00" },
+                  ].map(({ id, title, visited }) =>
+                    thread({
+                      id,
+                      projectId: "proj-1",
+                      title,
+                      latestRunId: `run-${id}`,
+                      latestRunCompletedAt: at("2025-12-31T21:00:00.000Z"),
+                      latestRunPermissionDenied: true,
+                      // Awaited work still runs, which a block the user hasn't seen outranks.
+                      pendingBackgroundTasks: [{ taskId: "watch", kind: "command", awaited: true }],
+                      updatedAt: at("2025-12-31T21:00:00.000Z"),
+                      lastVisitedAt: at(`2025-12-31T${visited}:00.000Z`),
+                    }),
+                  ),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
 it.effect("General hides a navigation entry from the sidebar until it is shown again", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
