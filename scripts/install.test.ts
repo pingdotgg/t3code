@@ -189,7 +189,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
         env: { HOME: root, SHELL: undefined, PATH: "/usr/bin:/bin" },
       });
       expect(noShell.code, noShell.output).toBe(0);
-      expect(noShell.output).toContain(`Add ${binDir} to your PATH`);
+      // When sh is bash, it sets a missing SHELL to the account's login shell.
+      expect([`Add ${binDir} to your PATH`, `${binDir} is not on your PATH yet`]).toSatisfy(
+        (hints: string[]) => hints.some((hint) => noShell.output.includes(hint)),
+      );
 
       // Its folder on PATH with a trailing slash is still this t3, not another one.
       const slashed = await installOver({
