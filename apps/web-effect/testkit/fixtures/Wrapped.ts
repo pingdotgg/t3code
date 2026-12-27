@@ -154,3 +154,37 @@ export const WRAPPED_AWAY_THREADS = [
   thread({ id: "thread-wrapped", projectId: "proj-1", title: "Port the importer" }),
   thread({ id: "thread-away", projectId: "proj-1", title: "Fix the flaky test" }),
 ];
+
+const SEPTEMBER_20 = Date.parse("2026-09-20T10:00:00.000Z");
+const OPUS_5_5_TRIED = Date.parse("2026-09-22T16:30:00.000Z");
+const FABLE_5_2_TRIED = Date.parse("2026-11-10T19:00:00.000Z");
+
+/**
+ * WRAPPED_HISTORY with two models tried soon after their launch, so the story has its launches;
+ * 60 tasks handed between three models, so it has its handoffs; and three agents at once on its
+ * first morning, so it has its agents slide.
+ */
+export const WRAPPED_POINTED_HISTORY: WrappedHistory = {
+  ...WRAPPED_HISTORY,
+  models: [
+    { name: "Claude Opus 5", family: "claude" },
+    { name: "Opus 5.5", family: "claude" },
+    { name: "Fable 5.2", family: "claude" },
+  ],
+  prompts: [
+    // A prompt before the launches, so the launches are known to have been waited for.
+    { t: 0, at: SEPTEMBER_20, f: "claude", m: 0 },
+    { t: 0, at: OPUS_5_5_TRIED, f: "claude", m: 1 },
+    { t: 0, at: FABLE_5_2_TRIED, f: "claude", m: 2 },
+    ...WRAPPED_HISTORY.prompts,
+  ],
+  turns: [
+    [0, at(10), at(10, 20)],
+    [0, at(10, 5), at(10, 25)],
+    [0, at(10, 10), at(10, 30)],
+  ],
+  tasks: [
+    ...Array.from({ length: 50 }, (_, index) => ({ t: 0, at: at(11, index), from: 0, to: 1 })),
+    ...Array.from({ length: 10 }, (_, index) => ({ t: 0, at: at(12, index), from: 1, to: 2 })),
+  ],
+};
