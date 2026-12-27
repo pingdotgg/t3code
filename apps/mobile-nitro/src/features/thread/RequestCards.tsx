@@ -1,3 +1,4 @@
+import { SecuritySurface, useSecurityColors } from "../../components/SecuritySurface.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
 import {
@@ -192,7 +193,7 @@ export function PendingApprovalCard(props: {
   readonly approval: ThreadPendingApproval;
   readonly canOperate: boolean;
 }) {
-  const theme = useTheme();
+  const theme = useSecurityColors();
   const m = useMessages();
   const locale = useFormattingLocale();
   const { approval } = props;
@@ -217,20 +218,12 @@ export function PendingApprovalCard(props: {
   const detail = !pushHooks && approval.detail ? approvalTextParts(approval.detail) : null;
   const tones = {
     primary: { background: theme.prominentAction, color: theme.prominentActionForeground },
-    danger: { background: colorWithAlpha(theme.foreground, 0.08), color: theme.foreground },
-    secondary: { background: theme.screenClear, color: colorWithAlpha(theme.foreground, 0.7) },
+    danger: { background: theme.inputBackground, color: theme.danger },
+    secondary: { background: "transparent", color: colorWithAlpha(theme.foreground, 0.7) },
   };
   const ios = Platform.OS === "ios";
   return (
-    <View
-      layout={{ gap: 12, padding: 16, borderWidth: ios ? 1 : 0 }}
-      style={{
-        background: theme.groupedCard,
-        cornerRadius: 24,
-        cornerCurve: "continuous",
-        borderColor: colorWithAlpha(theme.foreground, 0.1),
-      }}
-    >
+    <SecuritySurface>
       <View layout={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
         <View
           layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
@@ -348,7 +341,7 @@ export function PendingApprovalCard(props: {
                 {index > 0 && row[0]?.tone === "secondary" && tone === "secondary" ? (
                   <View
                     layout={{ width: 3, height: 3, alignSelf: "center" }}
-                    style={{ background: theme.dotSeparator, cornerRadius: 2 }}
+                    style={{ background: theme.border, cornerRadius: 2 }}
                   />
                 ) : null}
                 <Pressable
@@ -390,7 +383,7 @@ export function PendingApprovalCard(props: {
           {m(msg("This connection cannot respond to approvals."))}
         </Text>
       )}
-    </View>
+    </SecuritySurface>
   );
 }
 
@@ -399,7 +392,7 @@ function ApprovalTextScroll(props: {
   readonly command?: boolean;
   readonly ending?: boolean;
 }) {
-  const theme = useTheme();
+  const theme = useSecurityColors();
   const m = useMessages();
   return (
     <View
@@ -433,7 +426,7 @@ function ApprovalTextScroll(props: {
       <CopyButton
         text={props.text}
         size={44}
-        color={theme.iconMuted}
+        color={theme.muted}
         title={props.ending ? m(msg("Copy ending")) : m(msg("Copy details"))}
       />
     </View>

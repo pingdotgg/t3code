@@ -32,7 +32,8 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Spinner } from "../ui/spinner";
+import { DeferredSpinner } from "../ui/DeferredSpinner";
+import { ListeningPortsPanel } from "./ListeningPortsPanel";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { DiskUsageRow, LiveBtopOverview } from "./SystemMonitorPanels";
 
@@ -47,8 +48,8 @@ export function SystemMonitorPage() {
   const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(
     (search.environmentId as EnvironmentId | undefined) ?? null,
   );
-  const [tab, setTab] = useState<"overview" | "storage">(
-    search.tab === "storage" ? "storage" : "overview",
+  const [tab, setTab] = useState<"overview" | "storage" | "ports">(
+    search.tab === "ports" ? "ports" : search.tab === "storage" ? "storage" : "overview",
   );
 
   const activeEnv =
@@ -133,17 +134,18 @@ function SystemMonitorBody({
   onTabChange,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly tab: "overview" | "storage";
-  readonly onTabChange: (tab: "overview" | "storage") => void;
+  readonly tab: "overview" | "storage" | "ports";
+  readonly onTabChange: (tab: "overview" | "storage" | "ports") => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const storage = tab === "storage";
+  const ports = tab === "ports";
   const [paused, setPaused] = useState(false);
   const refreshSeconds = useSystemMonitorRefreshSeconds(environmentId);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
 
-  const live = useLiveSystemMonitor(environmentId, !storage && !paused);
+  const live = useLiveSystemMonitor(environmentId, !storage && !ports && !paused);
   const volumes = useEnvironmentQuery(
     storage ? serverEnvironment.hostResources({ environmentId, input: {} }) : null,
   );
@@ -172,20 +174,32 @@ function SystemMonitorBody({
     }
   };
 
+  const tabs = (
+    <ToggleGroup
+      aria-label={gt`System performance view`}
+      value={[tab]}
+      onValueChange={([selected]) => {
+        if (selected === "overview" || selected === "storage" || selected === "ports")
+          onTabChange(selected);
+      }}
+    >
+      <Toggle value="overview">{gt`Overview`}</Toggle>
+      <Toggle value="storage">{gt`Storage`}</Toggle>
+      <Toggle value="ports">{gt`Ports`}</Toggle>
+    </ToggleGroup>
+  );
+  if (ports)
+    return (
+      <>
+        {tabs}
+        <ListeningPortsPanel environmentId={environmentId} />
+      </>
+    );
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup
-            aria-label={gt`System performance view`}
-            value={[tab]}
-            onValueChange={([selected]) => {
-              if (selected === "overview" || selected === "storage") onTabChange(selected);
-            }}
-          >
-            <Toggle value="overview">{gt`Overview`}</Toggle>
-            <Toggle value="storage">{gt`Storage`}</Toggle>
-          </ToggleGroup>
+          {tabs}
           {!storage && (loadAverage || uptime !== undefined) ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-1 font-mono text-xs tabular-nums text-muted-foreground">
               {loadAverage ? (
@@ -237,7 +251,7 @@ function SystemMonitorBody({
             disabled={query.isPending}
             onClick={() => query.refresh()}
           >
-            {query.isPending && !snapshot ? <Spinner /> : <RefreshCwIcon />}
+            {query.isPending && !snapshot ? <DeferredSpinner /> : <RefreshCwIcon />}
             {gt`Refresh`}
           </Button>
         </div>

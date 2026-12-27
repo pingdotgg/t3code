@@ -107,6 +107,13 @@ export function ThreadHeader(props: {
       icon: "info.circle",
       onPress: () => navigation.navigate("ThreadDetails", { environmentId, threadId: details.id }),
     });
+    titleMenu.push({
+      id: "ports",
+      title: gt`Listening ports`,
+      icon: "globe",
+      onPress: () =>
+        navigation.navigate("SettingsSystem", { environmentId, threadId: details.id, ports: true }),
+    });
   }
   if (thread && menu && serverConfig) {
     titleMenu.push({

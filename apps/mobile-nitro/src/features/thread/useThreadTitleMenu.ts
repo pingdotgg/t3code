@@ -39,8 +39,15 @@ export function useThreadTitleMenu(
   const details = { id: "details", title: m(msg("Thread details")), group: "thread", on: false };
   const openDetails = () =>
     navigation.push("ThreadDetails", { environmentId, threadId: thread.id });
+  const ports = { id: "ports", title: m(msg("Listening ports")), group: "thread", on: false };
+  const openPorts = () =>
+    navigation.push("SystemMonitor", { environmentId, threadId: thread.id, ports: true });
   const menu = threadTitleActions(thread, now);
-  if (!menu || denied || !config) return { items: [details], onSelect: openDetails };
+  if (!menu || denied || !config)
+    return {
+      items: [details, ports],
+      onSelect: (id: string) => (id === ports.id ? openPorts() : openDetails()),
+    };
   const pin = {
     id: menu.pin,
     title:
@@ -61,8 +68,13 @@ export function useThreadTitleMenu(
   const reference = { id: "reference", title: m(msg("Reference in message")) };
   const items = menu.snooze ? [reference, pin, snooze, primary] : [reference, pin, primary];
   return {
-    items: [details, ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false }))],
+    items: [
+      details,
+      ports,
+      ...items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
+    ],
     onSelect: async (id: string) => {
+      if (id === ports.id) return openPorts();
       if (id === details.id) return openDetails();
       if (id === reference.id) {
         const ref = { environmentId, threadId: thread.id };

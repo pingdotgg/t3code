@@ -2134,6 +2134,23 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
+    value: "action:listening-ports",
+    searchTerms: ["ports", "servers", "localhost", "preview", "system"],
+    title: gt`Open listening ports`,
+    icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({
+        to: "/system",
+        search: {
+          tab: "ports",
+          ...(activeThread ? { environmentId: activeThread.environmentId } : {}),
+        },
+      });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
     value: "action:wrapped",
     searchTerms: ["wrapped", "year", "recap", "review", "2026", "stats", "share"],
     title: gt`Open Wrapped 2026`,

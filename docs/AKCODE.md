@@ -188,6 +188,16 @@ Use `akcode doctor --category mobile` to check just the mobile toolchain, or `ak
 
 ---
 
+### Listening ports
+
+Choose **Listening ports** from the thread menu or command palette, or open **System → Ports**. The list refreshes while open and groups servers by worktree and project. **Open preview** uses the connected environment. **Copy URL** copies a localhost address for use on that host.
+
+**Kill** stops the process after confirmation. This can close more than one port. Agents can inspect listeners with the read-only `t3_ports_list` tool.
+
+![Live listening ports on a development machine](./screenshots/ak-dark-live-ports.png)
+
+The panel, fixed-contrast trust prompts and delayed spinners were inspired by [stablyai/orca](https://github.com/stablyai/orca), licensed under MIT.
+
 ## 13. Unified Storage Footprint, Build Artifact Cleaner (`npkill` · `flutterkill` · AOSP) & Host Dev Caches
 
 <p align="center">

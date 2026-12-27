@@ -18,14 +18,18 @@ export function useSystemMonitorRefreshSeconds(environmentId: EnvironmentId | nu
   );
 }
 
-export function useLiveHostResources(environmentId: EnvironmentId, active = true) {
+export function useHostMonitorInView() {
   const view = useOwnerWindow();
-  const refreshSeconds = useSystemMonitorRefreshSeconds(environmentId);
-  const inView = useSyncExternalStore(
+  return useSyncExternalStore(
     (listener) => subscribePageInView(listener, view),
     () => isPageInView(view),
     readServerPageInView,
   );
+}
+
+export function useLiveHostResources(environmentId: EnvironmentId, active = true) {
+  const refreshSeconds = useSystemMonitorRefreshSeconds(environmentId);
+  const inView = useHostMonitorInView();
   return useEnvironmentQuery(
     active && inView
       ? serverEnvironment.liveHostResources({
@@ -41,13 +45,8 @@ export function useLiveHostResources(environmentId: EnvironmentId, active = true
 }
 
 export function useLiveSystemMonitor(environmentId: EnvironmentId, active = true) {
-  const view = useOwnerWindow();
   const refreshSeconds = useSystemMonitorRefreshSeconds(environmentId);
-  const inView = useSyncExternalStore(
-    (listener) => subscribePageInView(listener, view),
-    () => isPageInView(view),
-    readServerPageInView,
-  );
+  const inView = useHostMonitorInView();
   return useEnvironmentQuery(
     active && inView
       ? serverEnvironment.liveSystemMonitor({

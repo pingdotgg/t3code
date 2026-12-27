@@ -258,6 +258,7 @@ import * as HistoryReads from "./diagnostics/HistoryReads.ts";
 import * as MigrationService from "./migration/MigrationService.ts";
 import * as ProgressReporterService from "./progress/ProgressReporterService.ts";
 import * as Doctor from "./doctor/EnvironmentDoctorService.ts";
+import * as ListeningPorts from "./ports/ListeningPortsService.ts";
 import * as HostStorage from "./resourceTelemetry/HostStorage.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -913,6 +914,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.mergeAll(
       WorktreeManagement.layer,
       Doctor.layer.pipe(Layer.provide(ProcessRunner.layer)),
+      ListeningPorts.layer.pipe(Layer.provide(ProcessRunner.layer)),
       HostStorage.layer.pipe(Layer.provide(ProcessRunner.layer)),
       MigrationService.layer,
       ProgressReporterService.layer,

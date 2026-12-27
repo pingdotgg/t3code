@@ -86,6 +86,7 @@ import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReview
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as Doctor from "../doctor/EnvironmentDoctorService.ts";
+import * as ListeningPorts from "../ports/ListeningPortsService.ts";
 import * as HostStorage from "../resourceTelemetry/HostStorage.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -320,6 +321,7 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
   Layer.provide(Doctor.layer),
+  Layer.provide(ListeningPorts.layer),
   Layer.provide(HostStorage.layer),
   Layer.provide(IssueAutoFixService.layer.pipe(Layer.provide(PullRequestWatchService.layer))),
   Layer.provide(Swarms.layer),

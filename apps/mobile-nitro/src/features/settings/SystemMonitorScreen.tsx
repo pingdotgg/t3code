@@ -39,6 +39,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ThreadProgressCard } from "../thread/ThreadProgressCard.tsx";
 import { EnvironmentDoctor } from "./EnvironmentDoctor.tsx";
+import { ListeningPorts } from "./ListeningPorts.tsx";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis.tsx";
 import { Note, TextBlock } from "./controls.tsx";
 
@@ -50,7 +51,9 @@ export function SystemMonitorScreen() {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const hosts = [...presentations].filter(([, host]) => host.connection.phase === "connected");
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(params.environmentId);
-  const [tab, setTab] = useState<"overview" | "storage" | "doctor">("overview");
+  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor">(
+    params.ports ? "ports" : "overview",
+  );
   const host =
     selected === undefined && hosts.length === 1 ? hosts[0] : hosts.find(([id]) => id === selected);
   return (
@@ -84,6 +87,7 @@ export function SystemMonitorScreen() {
               options={[
                 { value: "overview", label: m(msg("Overview")) },
                 { value: "storage", label: m(msg("Storage")) },
+                { value: "ports", label: m(msg("Ports")) },
                 { value: "doctor", label: m(msg("Doctor")) },
               ]}
               selected={tab}
@@ -104,6 +108,12 @@ export function SystemMonitorScreen() {
             )}
             {tab === "doctor" ? (
               <EnvironmentDoctor key={host[0]} environmentId={host[0]} />
+            ) : tab === "ports" ? (
+              <ListeningPorts
+                key={host[0]}
+                environmentId={host[0]}
+                threadId={params.environmentId === host[0] ? (params.threadId ?? null) : null}
+              />
             ) : (
               <HostResources
                 key={host[0]}
@@ -151,7 +161,7 @@ export function ThreadDetailsScreen() {
           <GroupedRow
             icon="chart.bar.xaxis"
             title={m(msg("System monitor"))}
-            subtitle={m(msg("Overview and storage"))}
+            subtitle={m(msg("Overview, storage and ports"))}
             chevron
             onPress={() => navigation.push("SystemMonitor", { environmentId })}
           />

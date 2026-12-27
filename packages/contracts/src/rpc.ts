@@ -4,6 +4,12 @@ import {
   DoctorApplyFixInput,
   DoctorFixError,
 } from "./environmentDoctor.ts";
+import {
+  ListeningPortEntry,
+  ListListeningPortsInput,
+  KillPortInput,
+  ListeningPortsError,
+} from "./listeningPorts.ts";
 import { issueAutoFixOperations, IssueAutoFixError } from "./issueAutoFix.ts";
 import {
   Swarm,
@@ -756,6 +762,8 @@ export const WS_METHODS = {
   doctorRun: "doctor.run",
   doctorApplyFix: "doctor.applyFix",
   serverAnalyzeStorage: "server.analyzeStorage",
+  portsList: "ports.list",
+  portsKill: "ports.kill",
   serverManageStorage: "server.manageStorage",
   serverGetMigrationStatus: "server.getMigrationStatus",
   serverMigrateTrack: "server.migrateTrack",
@@ -1467,6 +1475,17 @@ const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
   payload: HostStorageAnalyzeInput,
   success: HostStorageAnalysis,
   error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsPortsListRpc = Rpc.make(WS_METHODS.portsList, {
+  payload: ListListeningPortsInput,
+  success: Schema.Array(ListeningPortEntry),
+  error: Schema.Union([ListeningPortsError, EnvironmentAuthorizationError]),
+});
+
+const WsPortsKillRpc = Rpc.make(WS_METHODS.portsKill, {
+  payload: KillPortInput,
+  error: Schema.Union([ListeningPortsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerManageStorageRpc = Rpc.make(WS_METHODS.serverManageStorage, {
@@ -3218,6 +3237,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsDoctorRunRpc,
   WsDoctorApplyFixRpc,
   WsServerAnalyzeStorageRpc,
+  WsPortsListRpc,
+  WsPortsKillRpc,
   WsServerManageStorageRpc,
   WsServerGetMigrationStatusRpc,
   WsServerMigrateTrackRpc,

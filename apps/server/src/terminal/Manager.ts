@@ -1175,6 +1175,8 @@ const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot"
   return parsePosixProcessTable(result.stdout);
 });
 
+export { windowsProcessTableSnapshot };
+
 const windowsProcessTableSnapshot = Effect.fn("terminal.windowsProcessTableSnapshot")(function* (
   timeout: Duration.Input,
 ): Effect.fn.Return<

@@ -41,11 +41,19 @@ import { useEnvironmentScope } from "../../state/session";
 import { useOpenLinkedThread } from "../threads/useOpenLinkedThread";
 import { ThreadProgressCard } from "../threads/ThreadProgressCard";
 import { EnvironmentDoctor } from "./EnvironmentDoctor";
+import { ListeningPorts } from "./ListeningPorts";
 import { StorageAnalysis, StorageFootprint } from "./StorageAnalysis";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { pushSettingsPage } from "./settings-navigation";
 
-type SystemProps = StaticScreenProps<{ readonly environmentId: EnvironmentId } | undefined>;
+type SystemProps = StaticScreenProps<
+  | {
+      readonly environmentId?: EnvironmentId;
+      readonly ports?: boolean;
+      readonly threadId?: ThreadId;
+    }
+  | undefined
+>;
 
 export function SettingsSystemRouteScreen({ route }: SystemProps) {
   const gt = useGT();
@@ -56,7 +64,9 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
   const [selected, setSelected] = useState<EnvironmentId | null | undefined>(
     route.params?.environmentId,
   );
-  const [tab, setTab] = useState<"overview" | "storage" | "doctor">("overview");
+  const [tab, setTab] = useState<"overview" | "storage" | "ports" | "doctor">(
+    route.params?.ports ? "ports" : "overview",
+  );
   const host =
     selected === undefined && hosts.length === 1
       ? hosts[0]
@@ -98,6 +108,7 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
               options={[
                 { value: "overview", label: gt`Overview` },
                 { value: "storage", label: gt`Storage` },
+                { value: "ports", label: gt`Ports` },
                 { value: "doctor", label: gt`Doctor` },
               ]}
               selected={tab}
@@ -113,6 +124,16 @@ export function SettingsSystemRouteScreen({ route }: SystemProps) {
             )}
             {tab === "doctor" ? (
               <EnvironmentDoctor key={host.environmentId} environmentId={host.environmentId} />
+            ) : tab === "ports" ? (
+              <ListeningPorts
+                key={host.environmentId}
+                environmentId={host.environmentId}
+                threadId={
+                  route.params?.environmentId === host.environmentId
+                    ? (route.params?.threadId ?? null)
+                    : null
+                }
+              />
             ) : (
               <HostResources
                 key={host.environmentId}
@@ -164,7 +185,7 @@ export function ThreadDetailsSheet({
         <ListRow
           icon="chart.bar.xaxis"
           label={gt`System monitor`}
-          description={gt`Overview and storage`}
+          description={gt`Overview, storage and ports`}
           onPress={() => pushSettingsPage(navigation, "SettingsSystem", { environmentId })}
         />
       </ListSection>

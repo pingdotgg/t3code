@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { Pressable } from "react-native";
-import { AppActivityIndicator } from "./AppActivityIndicator";
+import { DeferredSpinner } from "./DeferredSpinner";
 import { AppText } from "./AppText";
 import { cn } from "../../lib/cn";
 
@@ -48,7 +48,7 @@ export function Button(props: ButtonProps) {
       )}
     >
       {props.loading ? (
-        <AppActivityIndicator colorClassName="accent-foreground-muted" />
+        <DeferredSpinner colorClassName="accent-foreground-muted" />
       ) : props.leading ? (
         props.leading
       ) : props.icon ? (

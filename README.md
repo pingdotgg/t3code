@@ -181,6 +181,12 @@ Open **Settings → System → Doctor** or run `akcode doctor` to check agent si
   </tr>
 </table>
 
+### Live listening ports
+
+Open **Listening ports** from a thread or choose **System → Ports** to find dev servers on the selected machine. Open a preview, copy a localhost URL, or confirm before stopping a process.
+
+![Live dev servers grouped by worktree and project](./docs/screenshots/ak-dark-live-ports.png)
+
 ### Issue Auto-Fix Automations & Unified Storage Cleanup
 
 <table>
@@ -343,6 +349,7 @@ AK Code is built on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools, 
 
 Additional features are adapted under the MIT License with attribution from:
 
+- **[Orca](https://github.com/stablyai/orca)** (MIT License) inspired the listening ports panel, high-contrast approval surfaces and delayed loading indicators.
 - **[Synara](https://github.com/Emanuele-web04/synara)** by Emanuele Di Pietro (`/swarm`, PR Auto-Fix CI, Zero-Token Watch Gates, AK Code Infinity, Bubble Storage Graph, macOS Notch Island, Quick Chat, Keep Awake, Hyprland window controls & blur, stdio MCP multiplexer, draft pre-warming, adaptive transport probe budgets, terminal subprocess activity, and composer ergonomics).
 - **[Better T3](https://github.com/paolo-auletta/better-t3)** by Paolo Auletta (pooled usage forecasts & even-pace bars, custom usage date ranges, Point & Comment region annotations, unified drag-and-drop composer references, one-answer timeline folding, voice cancel confirmation, and collapsed sidebar attention badge).
 - **[npkill](https://github.com/voidcosmos/npkill)** (Estefanía García Gallardo & Juan Torres Gómez), **[flutterkill](https://github.com/akshaynexus/flutterkill)**, **[XcodesCleanupKit](https://github.com/XcodesOrg/XcodesCleanupKit)**, and **[dev-cleaner](https://github.com/jemishavasoya/dev-cleaner)** (MIT-licensed cache catalogs and cleanup safety classifications for Node.js, Flutter, Android ROM/AOSP, Xcode, Simulators, Docker, and host developer caches).

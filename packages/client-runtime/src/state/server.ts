@@ -1756,6 +1756,17 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:analyze-storage",
       tag: WS_METHODS.serverAnalyzeStorage,
     }),
+    listeningPorts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:listening-ports",
+      tag: WS_METHODS.portsList,
+      idleTtlMs: 0,
+      staleTimeMs: 2_000,
+      refreshIntervalMs: 5_000,
+    }),
+    killPort: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:kill-port",
+      tag: WS_METHODS.portsKill,
+    }),
     manageStorage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:manage-storage",
       tag: WS_METHODS.serverManageStorage,
