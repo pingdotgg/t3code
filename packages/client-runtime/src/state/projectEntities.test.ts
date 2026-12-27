@@ -79,7 +79,7 @@ it("names a repository without the path its own server is mounted below", () => 
         },
       ],
     });
-    const label = registry.get(projects.repositoryLabelAtom);
+    const label = registry.get(projects.repositoryLabelAtom(environmentId));
     expect(label("code.example.test", "gitlab/team/app")).toBe("team/app");
     expect(label("code.example.test", "gitlab/gitlab/app")).toBe("gitlab/app");
     // `gitlab/app` is a group called like the path: no web address there is that short.
@@ -87,10 +87,18 @@ it("names a repository without the path its own server is mounted below", () => 
     expect(label("gitlab.com", "gitlab/team/app")).toBe("gitlab/team/app");
 
     // A repository tracked in another folder is on a host that no project's identity names.
-    registry.set(repliedServerPathsAtom, new Map([["folder.example.test", "gitlab"]]));
-    const labelWithReplies = registry.get(projects.repositoryLabelAtom);
+    registry.set(
+      repliedServerPathsAtom(environmentId),
+      new Map([["folder.example.test", "gitlab"]]),
+    );
+    const labelWithReplies = registry.get(projects.repositoryLabelAtom(environmentId));
     expect(labelWithReplies("folder.example.test", "gitlab/team/app")).toBe("team/app");
     expect(labelWithReplies("code.example.test", "gitlab/team/app")).toBe("team/app");
+
+    // Another network's server can have the same hostname and a group called like the path.
+    const remoteLabel = registry.get(projects.repositoryLabelAtom(remoteEnvironmentId));
+    expect(remoteLabel("code.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
+    expect(remoteLabel("folder.example.test", "gitlab/team/app")).toBe("gitlab/team/app");
   } finally {
     registry.dispose();
   }

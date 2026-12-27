@@ -81,8 +81,8 @@ export function PullRequestReviewSheet({
   const params = route.params;
   const gt = useGT();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const target = pullRequestTarget(params);
+  const repositoryLabel = useRepositoryLabel(target.environmentId);
   const result = useEnvironmentQuery(composerPullRequests.detail(target));
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);

@@ -2275,7 +2275,7 @@ const make = Effect.gen(function* () {
           const scope = listed?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
-            previewFields({ ...entry, ...(listed && serverPathOf(listed)) }),
+            previewFields(entry, listed?.project.repositoryIdentity?.serverPath),
           ] as const;
         })
         .toReversed();
@@ -2617,10 +2617,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const previewFields = (value: PullRequestPreview): PullRequestPreview => ({
+  const previewFields = (
+    value: PullRequestPreview,
+    serverPath = value.serverPath,
+  ): PullRequestPreview => ({
     projectId: value.projectId,
     repository: value.repository,
-    ...(value.serverPath === undefined ? {} : { serverPath: value.serverPath }),
+    ...(serverPath === undefined ? {} : { serverPath }),
     number: value.number,
     title: value.title,
     url: value.url,

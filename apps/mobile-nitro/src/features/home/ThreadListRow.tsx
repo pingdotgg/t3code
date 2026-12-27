@@ -1620,7 +1620,7 @@ function ThreadListRowView(props: ThreadRowData) {
             thread.title,
             issueChoiceLabels(
               issues,
-              appAtomRegistry.get(environmentProjects.repositoryLabelAtom),
+              appAtomRegistry.get(environmentProjects.repositoryLabelAtom(thread.environmentId)),
             ).map((title) => ({ title, selected: false })),
           ).then((index) => {
             const issue = issues[index];

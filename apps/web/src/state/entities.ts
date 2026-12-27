@@ -219,8 +219,8 @@ export function useDelegatedUnderParent(): ReadonlySet<string> {
 }
 
 /** Names a repository for people: without the path its server is mounted below. */
-export function useRepositoryLabel() {
-  return useAtomValue(environmentProjects.repositoryLabelAtom);
+export function useRepositoryLabel(environmentId: EnvironmentId | null) {
+  return useAtomValue(environmentProjects.repositoryLabelAtom(environmentId));
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {

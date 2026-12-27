@@ -387,7 +387,7 @@ export function useComposerCommandMenu({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const repositoryLabel = useAtomValue(environmentProjects.repositoryLabelAtom);
+  const repositoryLabel = useAtomValue(environmentProjects.repositoryLabelAtom(environmentId));
   const [localSelection, setLocalSelection] = useState(() => ({
     ownerKey,
     ...composerSelectionAtEnd(draftMessage),

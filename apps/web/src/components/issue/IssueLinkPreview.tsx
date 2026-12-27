@@ -53,7 +53,7 @@ export function IssueLinkPreview({
       {detail === null ? null : (
         <PreviewCardPopup align="center" className="w-80 max-w-[calc(100vw-2rem)]">
           <div className="p-3">
-            <IssuePreviewCardBody detail={detail} />
+            <IssuePreviewCardBody environmentId={target.environmentId} detail={detail} />
           </div>
         </PreviewCardPopup>
       )}
@@ -73,12 +73,18 @@ export function IssueLinkPreviewFallback({
   return detail === null ? (
     <p className="break-all text-xs text-muted-foreground">{originalUrl}</p>
   ) : (
-    <IssuePreviewCardBody detail={detail} />
+    <IssuePreviewCardBody environmentId={target.environmentId} detail={detail} />
   );
 }
 
-function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
-  const repositoryLabel = useRepositoryLabel();
+function IssuePreviewCardBody({
+  environmentId,
+  detail,
+}: {
+  environmentId: EnvironmentId;
+  detail: IssueDetail;
+}) {
+  const repositoryLabel = useRepositoryLabel(environmentId);
   const state = issueStatePresentation(detail.state);
   const createdAt = <RelativeTime timestamp={detail.createdAt} />;
   const author = detail.author;

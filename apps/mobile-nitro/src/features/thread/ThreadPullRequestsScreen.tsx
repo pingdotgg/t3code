@@ -21,6 +21,7 @@ import {
   threadPullRequestKeyOf,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { msg, select } from "gt-i18n";
@@ -66,6 +67,7 @@ async function report(title: string, pending: Promise<AtomCommandResult<unknown,
 }
 
 function LinkedPullRequestRow(props: {
+  readonly environmentId: EnvironmentId;
   readonly line: PullRequestListLine;
   readonly menu: ReadonlyArray<MenuEntry>;
   readonly onOpen: (link: ThreadPullRequestLink) => void;
@@ -74,7 +76,7 @@ function LinkedPullRequestRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const { link, depth, stack } = props.line;
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(props.environmentId)(link.host, link.repository);
   const snapshot = link.snapshot;
   const status = snapshot === null ? null : pullRequestStatus(snapshot);
   const row = (
@@ -357,6 +359,7 @@ export function ThreadPullRequestsScreen() {
             {lines.map((line) => (
               <LinkedPullRequestRow
                 key={threadPullRequestKeyOf(line.link)}
+                environmentId={threadRef.environmentId}
                 line={line}
                 menu={menu(line.link)}
                 onOpen={open}

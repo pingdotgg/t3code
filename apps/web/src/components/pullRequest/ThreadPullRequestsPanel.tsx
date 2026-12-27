@@ -171,7 +171,7 @@ function LinkRowImpl({
     ? { getBoundingClientRect: () => new DOMRect(menuPosition.x, menuPosition.y, 0, 0) }
     : undefined;
   const { link, depth, stack } = line;
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(threadRef.environmentId)(link.host, link.repository);
   const snapshot = link.snapshot;
   const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, {
     restoreDetail: true,
@@ -559,7 +559,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const thread = useQuietThreadShell(threadRef);
   const issues = thread?.issues ?? [];
   const projects = useProjects();
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(threadRef.environmentId);
   const [sort, setSort] = useLocalStorage(SORT_STORAGE_KEY, "updated", SortSchema);
   const rawLinks = thread?.pullRequests ?? [];
   const links = visibleThreadPullRequests(rawLinks);

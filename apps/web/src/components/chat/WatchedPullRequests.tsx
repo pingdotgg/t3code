@@ -84,7 +84,7 @@ function WatchedPullRequest({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const repository = useRepositoryLabel()(link.host, link.repository);
+  const repository = useRepositoryLabel(threadRef.environmentId)(link.host, link.repository);
   const title = pr.title ?? `${repository} #${link.number}`;
   const state = resolvePullRequestState(pr, m);
   const checksState = pr.state === "open" ? pr.checksState : null;

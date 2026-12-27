@@ -41,9 +41,9 @@ const VERDICTS = [
 export function PullRequestReviewScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const repositoryLabel = useRepositoryLabel();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestReview"];
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const target = pullRequestTarget(params);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const pr = AsyncResult.getOrElse(detailResult, () => null);

@@ -37,7 +37,7 @@ export function LabelDot(props: { readonly color: string | null }) {
 export function IssueLabelsScreen() {
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["IssueLabels"];
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const [query, setQuery] = useState("");
   const picker = useIssuePicker({
     params,
@@ -89,7 +89,7 @@ export function IssueAssigneesScreen() {
   const m = useMessages();
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["IssueAssignees"];
-  const repositoryLabel = useRepositoryLabel();
+  const repositoryLabel = useRepositoryLabel(params.environmentId);
   const [query, setQuery] = useState("");
   const picker = useIssuePicker({
     params,
