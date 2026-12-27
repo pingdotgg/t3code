@@ -122,7 +122,12 @@ function acquireLock(): boolean {
 async function download(folder: string, name: string, timeoutMs: number) {
   const base = readConfig("RELEASES");
   if (!base) throw new Error("No RELEASES address in the config");
-  const response = await fetch(new URL(`${folder}/${name}`, `${base}/`), {
+  const url = new URL(`${folder}/${name}`, `${base}/`);
+  // GitHub can cache a redirect to the previous descriptor even with no-store.
+  if (name === DESCRIPTOR && url.hostname === "github.com") {
+    url.searchParams.set("check", String(Date.now()));
+  }
+  const response = await fetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
     cache: "no-store",
   });
