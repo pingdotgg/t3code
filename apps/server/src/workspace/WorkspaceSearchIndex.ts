@@ -897,6 +897,8 @@ interface ScannedDirectory {
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
   readonly isRepository: boolean;
   readonly ignoreFile: string | undefined;
+  /** Whether the folder's own path or any name in it holds a "?". */
+  readonly hasQuestionMark: boolean;
   /**
    * The folder's identity and change times, taken before it was read. A later scan reuses this
    * read while the stamp still matches. Undefined when no scan could rely on it.
@@ -948,7 +950,9 @@ const scanDirectory = Effect.fnUntraced(function* (
   const linkPaths: string[] = [];
   let isRepository = false;
   let ignoreFile: string | undefined;
+  let hasQuestionMark = directory.includes("?");
   for (const child of children ?? []) {
+    hasQuestionMark ||= child.name.includes("?");
     if (child.name === ".git") isRepository = true;
     if (child.name === ".ignore" && child.isFile()) {
       ignoreFile = yield* fileSystem
@@ -983,6 +987,7 @@ const scanDirectory = Effect.fnUntraced(function* (
     linkPaths,
     isRepository,
     ignoreFile,
+    hasQuestionMark,
     stamp: readable ? stamp : undefined,
   } satisfies ScannedDirectory;
 });
@@ -1033,10 +1038,6 @@ function parseGlobQuery(query: string) {
     if (word.startsWith("!") && word.length > 3) {
       const excluded = exclusionMatcher(word.slice(1));
       filters.push((path) => !excluded(path));
-      continue;
-    }
-    if (word === QUESTION_MARK_GLOB) {
-      filters.push((path) => path.includes("?"));
       continue;
     }
     const extension = EXTENSION_GLOB.exec(word)?.[1];
@@ -2383,8 +2384,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     });
     const candidates = scanned.flatMap((directory) => directory.links);
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
+    const hasQuestionMark = scanned.some((directory) => directory.hasQuestionMark);
     if (candidates.length === 0) {
-      return { entries: candidates, linkPaths, indexComplete, scannedByDirectory };
+      return { entries: candidates, linkPaths, hasQuestionMark, indexComplete, scannedByDirectory };
     }
 
     const ignoreFiles = scanned
@@ -2422,6 +2424,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           : decisions.get(entry.path) === "included",
       ),
       linkPaths,
+      hasQuestionMark,
       indexComplete,
       scannedByDirectory,
     };
@@ -2549,6 +2552,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         (entry) => !isIgnoredPath(ignoredPaths, entry.path, hostIsWindows),
       ),
       linkPaths: result.linkPaths,
+      hasQuestionMark: result.hasQuestionMark,
     };
   });
 
@@ -2559,6 +2563,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     operation: "directorySearch" | "fileSearch" | "mixedSearch",
     execute: (pageSize: number) => Promise<Result<SearchPage<I> & Metadata>>,
     pathOf: (item: I) => string,
+    questionMarkOnly = false,
   ): Effect.fn.Return<SearchPage<I> & Metadata, WorkspaceSearchIndexSearchFailed> {
     yield* reloadIgnoredPaths(true);
     let size = pageSize;
@@ -2566,7 +2571,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
       const items = result.items.filter(
-        (item) => !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows),
+        (item) =>
+          !isIgnoredPath(ignoredPaths, pathOf(item), hostIsWindows) &&
+          (!questionMarkOnly || pathOf(item).includes("?")),
       );
       if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
       if (
@@ -2668,22 +2675,31 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   );
 
   const searchNames = Effect.fn("WorkspaceSearchIndex.searchNames")(function* (
-    query: string,
+    nameQuery: string,
     limit: number,
     kind: ProjectEntryKind | undefined,
     imageOnly: boolean | undefined,
+    preferQuestionMarks = false,
   ) {
-    const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
-    const symlinks = allSymlinks.filter((entry) =>
-      imageOnly
-        ? entry.kind === "file" && isProjectFaviconPath(entry.path)
-        : kind === undefined || entry.kind === kind,
+    const { entries: allSymlinks, linkPaths, hasQuestionMark } = yield* listSymlinkEntries();
+    // The glob is slow on a large index, so only a project that has such a path pays for it.
+    const questionMarkOnly = preferQuestionMarks && hasQuestionMark;
+    const symlinks = allSymlinks.filter(
+      (entry) =>
+        (!questionMarkOnly || entry.path.includes("?")) &&
+        (imageOnly
+          ? entry.kind === "file" && isProjectFaviconPath(entry.path)
+          : kind === undefined || entry.kind === kind),
     );
+    // A second word changes how fff parses a lone path, so that page is filtered here instead.
+    const filterPage = questionMarkOnly && isLoneFuzzyPath(nameQuery);
+    const query =
+      questionMarkOnly && !filterPage ? `${nameQuery} ${QUESTION_MARK_GLOB}` : nameQuery;
     // Index results that are filtered-out links get dropped in the merge, so fetch past them.
     const indexLimit = limit + linkPaths.size - symlinks.length;
-    const pageSize = Math.max(1, indexLimit + 1);
+    const pageSize = filterPage ? WORKSPACE_INDEX_PAGE_SIZE : Math.max(1, indexLimit + 1);
     const merge = (indexed: ProjectSearchEntriesResult) =>
-      mergeSymlinkMatches(indexed, linkPaths, symlinks, query, limit);
+      mergeSymlinkMatches(indexed, linkPaths, symlinks, nameQuery, limit);
     if (kind === "file" || imageOnly) {
       const searchFiles = (fileQuery: string, size: number) =>
         searchVisible(
@@ -2692,6 +2708,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           "fileSearch",
           (fetchSize) => finder.fileSearchAsync(fileQuery, { pageSize: fetchSize }),
           (item: FileItem) => item.relativePath,
+          questionMarkOnly,
         );
       // Adding a constraint changes fff's lone-path parse; offset pages can skip tied matches.
       if (imageOnly && isLoneFuzzyPath(query)) {
@@ -2724,6 +2741,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         "directorySearch",
         (size) => finder.directorySearchAsync(query, { pageSize: size }),
         (item) => item.relativePath,
+        questionMarkOnly,
       );
       return merge(mapDirectorySearchResult(result, indexLimit, hostIsWindows));
     }
@@ -2733,6 +2751,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       "mixedSearch",
       (size) => finder.mixedSearchAsync(query, { pageSize: size }),
       mixedItemPath,
+      questionMarkOnly,
     );
     return merge(mapMixedSearchResult(result, indexLimit, hostIsWindows));
   });
@@ -2753,8 +2772,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       // fff reads a word with "?" as a glob for the whole path. A "?" also ends a question
       // ("@src/main.ts?"), so only paths that hold one count.
       const fuzzyQuery = lowercasePlainWords(query.replaceAll("?", ""));
-      // Filter before paging so ordinary names cannot crowd out the literal match.
-      mapped = yield* searchNames(`${fuzzyQuery} ${QUESTION_MARK_GLOB}`, limit, kind, imageOnly);
+      const { entries, truncated } = yield* searchNames(fuzzyQuery, limit, kind, imageOnly, true);
+      const named = entries.filter((entry) => entry.path.includes("?"));
+      mapped = { entries: named, truncated: truncated && named.length > 0 };
     }
     return { ...mapped, truncated: incompleteBeforeQuery || mapped.truncated };
   });
