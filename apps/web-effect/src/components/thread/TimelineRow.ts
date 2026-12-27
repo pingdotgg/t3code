@@ -1812,8 +1812,9 @@ function renderUserMessage(
         h.p.class("me-1 text-2xs text-muted-foreground/70").children(m(msg("Sent by T3 Code"))),
       // apps/web GuestMessageName, where "Sent by T3 Code" sits for server messages.
       row.guest !== null &&
+        // Keeps the absolute sr-only label inside the timeline, so it cannot extend the chat column.
         h.p
-          .class("me-1 text-2xs text-guest-foreground")
+          .class("relative me-1 text-2xs text-guest-foreground")
           .children(
             row.guest,
             h.span

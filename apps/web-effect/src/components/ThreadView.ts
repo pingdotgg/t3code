@@ -6970,8 +6970,9 @@ function renderGuestPendingMessages(
           .key(message.id)
           .class("flex flex-col items-end gap-1")
           .children(
+            // Keeps the absolute sr-only label inside the timeline, so it cannot extend the chat column.
             h.p
-              .class("me-1 text-2xs text-guest-foreground")
+              .class("relative me-1 text-2xs text-guest-foreground")
               .children(
                 guestName,
                 h.span
