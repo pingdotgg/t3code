@@ -11660,6 +11660,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           `+${input.ref}:${fetchedRef}`,
         ],
         {
+          ...((yield* GitVcsDriver.BackgroundGitWork)
+            ? { env: yield* upstreamRefreshEnvironment }
+            : {}),
           fallbackErrorDetail: "git fetch ref failed",
         },
       );
@@ -12765,6 +12768,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
       return yield* withListRefsInvalidation(cwd, withPullLock(cwd, pullCurrentBranch(cwd)));
+    }),
+    fastForward: Effect.fn("GitVcsDriver.fastForward")(function* (cwd, commit) {
+      // A slow checkout (e.g. LFS smudge) must finish once it starts writing files.
+      yield* withListRefsInvalidation(
+        cwd,
+        executeGit(
+          "GitVcsDriver.fastForward.merge",
+          cwd,
+          ["merge", "--ff-only", "--no-stat", "--", commit],
+          {
+            timeoutMs: null,
+            appendTruncationMarker: true,
+          },
+        ),
+      );
     }),
     readRangeContext,
     getReviewBranchCommits,

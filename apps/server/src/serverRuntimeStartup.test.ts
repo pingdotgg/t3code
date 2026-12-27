@@ -879,10 +879,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             hasWorkingTreeChanges: cwd === "/dirty",
           });
         }),
-      pullCurrentBranch: (cwd) =>
+      readConfigValue: (_, key) =>
+        Effect.succeed(key.endsWith(".remote") ? "origin" : "refs/heads/main"),
+      fetchRefCommit: () => Effect.succeed({ commitSha: "tip" }),
+      resolveCommit: () => Effect.succeed({ commitSha: "tip" }),
+      fastForward: (cwd) =>
         Effect.sync(() => {
           pulled.push(cwd);
-          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
         }),
     });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
@@ -928,8 +931,13 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    // Roots are checked concurrently, so the read order is not fixed.
-    assert.deepStrictEqual(workingTreeReads.toSorted(), ["/clean", "/dirty", "/switched"]);
+    // Only the clean candidate needs a second scan after fetching. Roots run concurrently.
+    assert.deepStrictEqual(workingTreeReads.toSorted(), [
+      "/clean",
+      "/clean",
+      "/dirty",
+      "/switched",
+    ]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(

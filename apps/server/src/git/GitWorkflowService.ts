@@ -477,26 +477,58 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       );
     }),
     autoPullDefaultBranch: Effect.fn("GitWorkflowService.autoPullDefaultBranch")(
-      function (cwd, expectedBranch) {
-        return withPullCheckoutLease(
+      function* (cwd, expectedBranch) {
+        const { repository } = yield* ensureGitCommand(
           "GitWorkflowService.autoPullDefaultBranch",
           cwd,
+        );
+        const readCandidate = Effect.gen(function* () {
+          const local = yield* git.statusDetailsLocal(cwd, {
+            includeNumstat: false,
+            fullStatCheck: true,
+          });
+          if (
+            !local.isRepo ||
+            local.branch !== expectedBranch ||
+            !local.upstreamRef ||
+            local.aheadCount > 0 ||
+            local.behindCount <= 0
+          )
+            return "checkout-changed" as const;
+          if (!local.isDefaultBranch) return "not-on-default-branch" as const;
+          if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
+          return local;
+        });
+        const before = yield* readCandidate;
+        if (typeof before === "string") return before;
+
+        // Status may have used stale refs. Fetch without holding up turn starts or writing FETCH_HEAD.
+        const [remoteName, ref] = yield* Effect.all([
+          git.readConfigValue(cwd, `branch.${expectedBranch}.remote`),
+          git.readConfigValue(cwd, `branch.${expectedBranch}.merge`),
+        ]);
+        if (!remoteName || !ref) return "checkout-changed" as const;
+        const { commitSha } = yield* git
+          .fetchRefCommit({ cwd, remoteName, ref })
+          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true));
+
+        return yield* withCheckoutLease(
+          repository.rootPath,
           Effect.gen(function* () {
-            const local = yield* git.statusDetailsLocal(cwd, {
-              includeNumstat: false,
-              fullStatCheck: true,
-            });
+            const current = yield* readCandidate;
+            if (typeof current === "string") return current;
             if (
-              !local.isRepo ||
-              local.branch !== expectedBranch ||
-              !local.hasUpstream ||
-              local.aheadCount > 0 ||
-              local.behindCount <= 0
+              current.headSha !== before.headSha ||
+              current.upstreamRef !== before.upstreamRef ||
+              (yield* git.resolveCommit({ cwd, revision: "@{upstream}" })).commitSha !== commitSha
             )
               return "checkout-changed" as const;
-            if (!local.isDefaultBranch) return "not-on-default-branch" as const;
-            if (local.hasWorkingTreeChanges) return "working-tree-changes" as const;
-            return yield* git.pullCurrentBranch(cwd);
+            yield* git.fastForward(cwd, commitSha);
+            return {
+              status: "pulled" as const,
+              refName: expectedBranch,
+              upstreamRef: current.upstreamRef,
+            };
           }),
         );
       },
