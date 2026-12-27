@@ -3198,6 +3198,74 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect.each([
+    { server: "exited", awaited: true },
+    { server: "exited", awaited: false },
+    { server: "dropped", awaited: false },
+  ] as const)(
+    "reports a background command lost with the OpenCode server only if it exited: $server, awaited=$awaited",
+    ({ server, awaited }) =>
+      Effect.gen(function* () {
+        const id = "sh_lost";
+        const gate = makeProviderReplayGate(["server-gone"]);
+        const { harness, thread, session } = yield* openResumed(
+          [
+            ...promptSeq(),
+            execStart(),
+            ...toolOk(
+              "call-shell",
+              "shell",
+              { command: "sleep 600", background: true },
+              [{ type: "text", text: "Launched" }],
+              { shellID: id },
+            ),
+            ...shellOut("", 0),
+            execOk(),
+            ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "server-gone"),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...emptyShells,
+            ...req(
+              "shell.get",
+              { id },
+              { status: 404, body: { _tag: "ShellNotFoundError", id, message: "Not found" } },
+            ),
+            ...(server === "exited" ? activeSeq() : []),
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...promptSeq(),
+            execOk(),
+          ],
+          {
+            version: "2.2.1",
+            replayGate: gate,
+            ...(server === "dropped" ? { processExit: Effect.never } : {}),
+          },
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        if (awaited) {
+          yield* session.awaitBackgroundTasks!({
+            providerThread: thread.currentProviderThread(),
+            taskIds: [id],
+            awaited: true,
+          });
+        }
+        gate.release("server-gone");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "interrupted",
+        );
+        assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+        assert.deepEqual(
+          harness
+            .eventsOf("background_work.lost")
+            .flatMap((e) =>
+              e.tasks.map((task) => [e.threadId, task.taskId, task.awaited === true]),
+            ),
+          server === "exited" ? [[threadId, id, awaited]] : [],
+        );
+      }),
+  );
+
   it.effect("reports no lost subagent when only the event stream dropped", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed(
