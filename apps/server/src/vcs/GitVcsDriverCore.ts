@@ -6869,13 +6869,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       firstRename === undefined
         ? branch
         : /^Branch: renamed refs\/heads\/(.+) to refs\/heads\//u.exec(firstRename)?.[1];
-    // A fast-forward to the upstream brings commits that were already published there.
+    // A fast-forward to the upstream brings commits that were already published there. One from
+    // any other source, a local branch included, can be the branch's own work.
     const followsUpstream = (entry: string) => {
-      const merged = /^(pull|merge) ?(.*): Fast-forward$/u.exec(entry);
+      const merged = /^(pull|merge)(?: (.*))?: Fast-forward$/u.exec(entry);
+      if (merged === null) return false;
+      const source = merged[2] ?? "";
+      if (merged[1] === "merge") {
+        return ["@{u}", "@{upstream}", upstream.upstreamRef].includes(source);
+      }
+      const [remote, ref, ...rest] = source.split(" ").filter((arg) => !arg.startsWith("-"));
       return (
-        merged !== null &&
-        (merged[1] === "pull" ||
-          ["@{u}", "@{upstream}", upstream.upstreamRef].includes(merged[2] ?? ""))
+        remote === undefined ||
+        (remote === upstream.remoteName &&
+          rest.length === 0 &&
+          (ref === upstream.branchName || ref === `refs/heads/${upstream.branchName}`))
       );
     };
     return (

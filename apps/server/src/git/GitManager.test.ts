@@ -4135,6 +4135,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ],
           publishes: false,
         },
+        // A fast-forward from anywhere but the upstream can be the branch's own work.
+        {
+          branch: "review",
+          setup: [
+            cut("review"),
+            ["checkout", "-b", "review-fix"],
+            ["commit", "--allow-empty", "-m", "Review fix"],
+            ["checkout", "review"],
+            ["pull", "--ff-only", ".", "review-fix"],
+            ["push", "origin", "HEAD:feature/unpushed"],
+          ],
+          publishes: false,
+        },
         {
           branch: "pushed-there",
           setup: [
