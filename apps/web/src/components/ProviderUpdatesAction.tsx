@@ -153,19 +153,18 @@ export function useProviderUpdates() {
   return { machines, uncheckedNote, updateAll };
 }
 
+/** Names the machines whose provider versions could not be checked. */
+export function UncheckedProvidersNote() {
+  const { uncheckedNote } = useProviderUpdates();
+  return uncheckedNote === null ? null : <span className="wrap-anywhere">{uncheckedNote}</span>;
+}
+
 export function ProviderUpdatesAction() {
-  const { machines, uncheckedNote, updateAll } = useProviderUpdates();
+  const { machines, updateAll } = useProviderUpdates();
   const pending = useRef(false);
   const [isPending, setIsPending] = useState(false);
   if (machines.length === 0 && !isPending) {
-    return uncheckedNote === null ? null : (
-      <SharedTooltipTrigger
-        render={
-          <span className="min-w-0 truncate text-xs text-muted-foreground">{uncheckedNote}</span>
-        }
-        label={uncheckedNote}
-      />
-    );
+    return null;
   }
 
   const handleUpdate = async () => {
@@ -189,19 +188,14 @@ export function ProviderUpdatesAction() {
           {isPending ? <T>Updating…</T> : <T>Update all</T>}
         </Button>
       }
-      label={
-        <>
-          {machines.map((machine) => (
-            <div key={machine.environmentId}>
-              {machine.label}:{" "}
-              {machine.candidates
-                .map((candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver)
-                .join(", ")}
-            </div>
-          ))}
-          {uncheckedNote === null ? null : <div>{uncheckedNote}</div>}
-        </>
-      }
+      label={machines.map((machine) => (
+        <div key={machine.environmentId}>
+          {machine.label}:{" "}
+          {machine.candidates
+            .map((candidate) => PROVIDER_DISPLAY_NAMES[candidate.driver] ?? candidate.driver)
+            .join(", ")}
+        </div>
+      ))}
     />
   );
 }
