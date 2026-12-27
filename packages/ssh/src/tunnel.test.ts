@@ -1090,7 +1090,10 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       Effect.orElseSucceed(() => false),
     );
 
-  const prepare = (staleId: (typeof staleIds)[number]) =>
+  const prepare = (
+    staleId: (typeof staleIds)[number],
+    remoteEnv: Readonly<Record<string, string>> = {},
+  ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1114,7 +1117,7 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, ...remoteEnv },
             extendEnv: false,
           }),
         );
@@ -1223,6 +1226,45 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       assert.equal(result.remoteServerKind, "external");
       assert.equal(result.remotePort, externalPort);
       assert.equal(result.remoteHost, "::1");
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("adopts the running server of a host with a custom T3CODE_HOME", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const customHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-home-" });
+      const { home, fakeServer, sshAsLocalShell } = yield* prepare("an unrelated process", {
+        T3CODE_HOME: customHome,
+      });
+      const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const external = yield* realSpawner.spawn(
+        ChildProcess.make("node", [fakeServer, "--port", "0", "--base-dir", customHome]),
+      );
+      const externalPort = Number(
+        Option.getOrThrow(
+          yield* external.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead),
+        ),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            process.kill(
+              Number(
+                JSON.parse(NodeFS.readFileSync(`${home}/.t3/userdata/server-runtime.json`, "utf8"))
+                  .pid,
+              ),
+              "SIGKILL",
+            );
+          } catch {}
+        }),
+      );
+
+      const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+        nodeScriptPath: fakeServer,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, sshAsLocalShell));
+
+      assert.equal(result.remoteServerKind, "external");
+      assert.equal(result.remotePort, externalPort);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
