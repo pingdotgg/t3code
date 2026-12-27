@@ -17098,6 +17098,54 @@
     ],
     " isn't installed"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Peak ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "Disk I/O ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Procs ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Threads ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Connect to this server to check releases.",
   "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
   "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
@@ -20107,6 +20155,7 @@
     ]
   ],
   "1d697363bcb20fdf": "Active progress",
+  "23199986c111d044": "Active Builds & Lanes",
   "a66b999aad7ffc17": [
     "ETA ",
     [
@@ -20114,6 +20163,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Dismiss progress",
+  "a693e5023dd45ff4": [
+    "Open thread for ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "All Active Builds & Lanes",
   "d9923c1b9b9b32f5": "Move",
   "46a1f59b084a6fbe": "Starting",
   "9d5919ee08628e3e": "Running",
@@ -35988,6 +36044,46 @@
   "5351d8c32e601f49": "Sidebar selection",
   "4206a8260db40259": "Terminal background",
   "921e608e5fef7ef6": "Error",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " build"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " builds"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " lane"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " lanes"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "“",
     [

@@ -17097,6 +17097,54 @@
     ],
     " não está instalado"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Pico ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "E/S de disco ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Processos ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Threads ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
   "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
   "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
@@ -20087,6 +20135,7 @@
     ]
   ],
   "1d697363bcb20fdf": "Progresso atual",
+  "23199986c111d044": "Builds e faixas ativos",
   "a66b999aad7ffc17": [
     "Tempo restante: ",
     [
@@ -20094,6 +20143,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Ocultar progresso",
+  "a693e5023dd45ff4": [
+    "Abrir thread de ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "Todos os builds e faixas ativos",
   "d9923c1b9b9b32f5": "Mover",
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "Executando",
@@ -35938,6 +35994,46 @@
   "5351d8c32e601f49": "Seleção da barra lateral",
   "4206a8260db40259": "Fundo do terminal",
   "921e608e5fef7ef6": "Erro",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " build"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " builds"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " faixa"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " faixas"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "“",
     [

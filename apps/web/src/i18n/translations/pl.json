@@ -21835,6 +21835,54 @@
     ],
     " nie jest zainstalowany"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Szczyt ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "We/Wy dysku ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Procesy ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Wątki ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
   "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
   "5d381e48fec89417": "Nie udało się sprawdzić rejestru npm tego środowiska. Sprawdź połączenie i ustawienia rejestru.",
@@ -25154,6 +25202,7 @@
     ]
   ],
   "1d697363bcb20fdf": "Bieżący postęp",
+  "23199986c111d044": "Aktywne kompilacje i ścieżki",
   "a66b999aad7ffc17": [
     "Pozostały czas: ",
     [
@@ -25161,6 +25210,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Ukryj postęp",
+  "a693e5023dd45ff4": [
+    "Otwórz wątek dla ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "Wszystkie aktywne kompilacje i ścieżki",
   "d9923c1b9b9b32f5": "Przenieś",
   "46a1f59b084a6fbe": "Rozpoczynanie",
   "9d5919ee08628e3e": "W toku",
@@ -42857,6 +42913,70 @@
   "5351d8c32e601f49": "Zaznaczenie paska bocznego",
   "4206a8260db40259": "Tło terminala",
   "921e608e5fef7ef6": "Błąd",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " kompilacja"
+        ],
+        "few": [
+          [
+            "count"
+          ],
+          " kompilacje"
+        ],
+        "many": [
+          [
+            "count"
+          ],
+          " kompilacji"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " kompilacji"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " ścieżka"
+        ],
+        "few": [
+          [
+            "lanes"
+          ],
+          " ścieżki"
+        ],
+        "many": [
+          [
+            "lanes"
+          ],
+          " ścieżek"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " ścieżek"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "„",
     [

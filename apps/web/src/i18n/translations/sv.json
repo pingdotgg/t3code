@@ -17083,6 +17083,54 @@
     ],
     " är inte installerat"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Topp ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "Disk-I/O ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Processer ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Trådar ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
   "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
   "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",
@@ -20082,6 +20130,7 @@
     ]
   ],
   "1d697363bcb20fdf": "Pågående arbete",
+  "23199986c111d044": "Aktiva byggen och spår",
   "a66b999aad7ffc17": [
     "Beräknad tid kvar: ",
     [
@@ -20089,6 +20138,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Dölj förlopp",
+  "a693e5023dd45ff4": [
+    "Öppna tråd för ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "Alla aktiva byggen och spår",
   "d9923c1b9b9b32f5": "Flytta",
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
@@ -35933,6 +35989,46 @@
   "5351d8c32e601f49": "Sidofältets markering",
   "4206a8260db40259": "Terminalens bakgrund",
   "921e608e5fef7ef6": "Fel",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " bygge"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " byggen"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " spår"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " spår"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "”",
     [

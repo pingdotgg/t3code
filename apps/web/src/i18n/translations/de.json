@@ -17080,6 +17080,54 @@
     ],
     " ist nicht installiert"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Spitze ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "Datenträger-E/A ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Prozesse ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Threads ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Verbinde dich mit diesem Server, um nach Releases zu suchen.",
   "14cba9a2080ebbc9": "Dieser Server unterstützt keine Registry-Abfragen. Aktualisiere ihn, bevor du den Kanal wechselst.",
   "5d381e48fec89417": "Die npm-Registry dieser Umgebung konnte nicht geprüft werden. Prüfe die Verbindung und die Registry-Einstellungen.",
@@ -20121,6 +20169,7 @@
     " öffnen"
   ],
   "1d697363bcb20fdf": "Laufende Vorgänge",
+  "23199986c111d044": "Aktive Builds & Lanes",
   "a66b999aad7ffc17": [
     "Restzeit: ",
     [
@@ -20128,6 +20177,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Fortschritt ausblenden",
+  "a693e5023dd45ff4": [
+    "Thread öffnen für ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "Alle aktiven Builds & Lanes",
   "d9923c1b9b9b32f5": "Verschieben",
   "46a1f59b084a6fbe": "Startet",
   "9d5919ee08628e3e": "Läuft",
@@ -35976,6 +36032,46 @@
   "5351d8c32e601f49": "Auswahl in der Seitenleiste",
   "4206a8260db40259": "Terminal-Hintergrund",
   "921e608e5fef7ef6": "Fehler",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " Build"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " Builds"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " Lane"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " Lanes"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "„",
     [

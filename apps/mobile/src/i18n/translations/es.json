@@ -8678,6 +8678,54 @@
     ],
     " no está instalado"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Pico ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "E/S disco ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Procesos ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Hilos ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "a4656c0da1840e7b": [
     "Usar ",
     [
@@ -23808,7 +23856,6 @@
   "4a837115df4980bb": "Reactivando...",
   "6f1c7414253a4eeb": "Quitando de resueltos...",
   "172c38e93cdcebc6": "Descartando...",
-  "95d8bc0f592c4d6c": "Tiempo restante",
   "f65f3bee24798a3c": "No responde a Detener",
   "5274e0fdc6fa45c5": "Deteniendo…",
   "382039fd6af12147": "Forzando la detención...",
@@ -23977,6 +24024,7 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Ocultar progreso",
+  "23199986c111d044": "Compilaciones y carriles activos",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
   "5d10a3131a8d5949": "Automatización",
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
@@ -25868,6 +25916,47 @@
   "ee5965c6551e270b": "Ir a la posición actual",
   "da71f3e542e592d1": "Preparando la lectura",
   "93efe2d31392f93f": "En pausa",
+  "921e608e5fef7ef6": "Error",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " compilación"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " compilaciones"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " carril"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " carriles"
+        ]
+      }
+    ]
+  ],
   "1651b2b4470b3502": "Leyendo en voz alta",
   "49c5e715b09877f2": [
     "Velocidad de reproducción: ",

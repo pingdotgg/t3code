@@ -8666,6 +8666,54 @@
     ],
     " n’est pas installé"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Pic ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "E/S disque ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Processus ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Threads ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "a4656c0da1840e7b": [
     [
       "names"
@@ -23674,7 +23722,6 @@
   "4a837115df4980bb": "Réveil...",
   "6f1c7414253a4eeb": "Réouverture...",
   "172c38e93cdcebc6": "Fermeture...",
-  "95d8bc0f592c4d6c": "Temps restant",
   "f65f3bee24798a3c": "Ne répond pas à Arrêter",
   "5274e0fdc6fa45c5": "Arrêt…",
   "382039fd6af12147": "Arrêt forcé...",
@@ -23843,6 +23890,7 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Masquer la progression",
+  "23199986c111d044": "Builds et voies actifs",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "5d10a3131a8d5949": "Automatisation",
   "4fb2612d7b539d95": "Impossible de reprendre la file d’attente",
@@ -25731,6 +25779,47 @@
   "ee5965c6551e270b": "Aller au passage lu",
   "da71f3e542e592d1": "Préparation de la lecture",
   "93efe2d31392f93f": "En pause",
+  "921e608e5fef7ef6": "Erreur",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " build"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " builds"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " voie"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " voies"
+        ]
+      }
+    ]
+  ],
   "1651b2b4470b3502": "Lecture à voix haute",
   "49c5e715b09877f2": [
     "Vitesse de lecture : ",

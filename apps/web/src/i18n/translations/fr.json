@@ -16955,6 +16955,54 @@
     ],
     " n’est pas installé"
   ],
+  "6cdb7b93722e228f": [
+    [
+      "value"
+    ],
+    " CPU"
+  ],
+  "0f1706bfbf75fcf2": [
+    [
+      "value"
+    ],
+    " RAM"
+  ],
+  "27dfe4f9902185a2": [
+    "Pic ",
+    [
+      "value"
+    ]
+  ],
+  "0ce8d5cce7cef9ad": [
+    "E/S disque ",
+    [
+      "disk"
+    ]
+  ],
+  "391a1aa620a6c689": [
+    "Processus ",
+    [
+      "count"
+    ]
+  ],
+  "7a070ad2018c10f8": [
+    "Threads ",
+    [
+      "count"
+    ]
+  ],
+  "ad8c46fa0f25ad3b": [
+    [
+      "value"
+    ],
+    " GPU"
+  ],
+  "bc2ec35b780c04f4": [
+    [
+      "value"
+    ],
+    " VRAM"
+  ],
   "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
   "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
   "5d381e48fec89417": "Impossible de vérifier le registre npm de cet environnement. Vérifiez la connexion et les paramètres du registre.",
@@ -19949,6 +19997,7 @@
     ]
   ],
   "1d697363bcb20fdf": "Progression en cours",
+  "23199986c111d044": "Builds et voies actifs",
   "a66b999aad7ffc17": [
     "Temps restant : ",
     [
@@ -19956,6 +20005,13 @@
     ]
   ],
   "1b6e1300ac4d6db6": "Masquer la progression",
+  "a693e5023dd45ff4": [
+    "Ouvrir le fil pour ",
+    [
+      "build"
+    ]
+  ],
+  "98d56014a015534b": "Tous les builds et voies actifs",
   "d9923c1b9b9b32f5": "Déplacer",
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
@@ -35779,6 +35835,46 @@
   "5351d8c32e601f49": "Sélection de la barre latérale",
   "4206a8260db40259": "Arrière-plan du terminal",
   "921e608e5fef7ef6": "Erreur",
+  "d6bbcd7cb82fb7fb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "count"
+          ],
+          " build"
+        ],
+        "other": [
+          [
+            "count"
+          ],
+          " builds"
+        ]
+      }
+    ]
+  ],
+  "03b986b4c7935eeb": [
+    [
+      "lanes",
+      "plural",
+      {
+        "one": [
+          [
+            "lanes"
+          ],
+          " voie"
+        ],
+        "other": [
+          [
+            "lanes"
+          ],
+          " voies"
+        ]
+      }
+    ]
+  ],
   "f9dacebb4b0c056b": [
     "« ",
     [
