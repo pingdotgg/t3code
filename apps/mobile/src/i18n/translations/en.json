@@ -2990,6 +2990,7 @@
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
+  "e692e031f82cd6d3": "Editor",
   "c3190af064a382a4": "Stopped by user",
   "0d152217ba893473": "Stopped by the provider",
   "f8f6f073d678ce29": "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
