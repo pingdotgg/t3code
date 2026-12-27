@@ -55,7 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
-import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -10186,6 +10186,100 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             assert.isTrue(fs.existsSync(pathService.join(worktreePath, file)), file);
           assert.deepEqual(fs.readdirSync(pathService.dirname(worktreePath)), ["busy"]);
         }),
+    );
+
+    it.effect("finishes a cut-short delete of an install on a full disk", () =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = yield* makeTmpDir("git-worktrees-");
+        const install = pathService.join(worktreePath, "node_modules");
+        for (const file of [".package-lock.json", "CACHEDIR.TAG", "a/index.js", "b/index.js"])
+          yield* writeTextFile(install, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        fs.symlinkSync(worktreePath, pathService.join(install, "linked"), "junction");
+        yield* writeTextFile(worktreePath, "notes.txt", "mine\n");
+        const mkdtemp = vi.spyOn(fs, "mkdtempSync").mockImplementation(() => {
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        });
+        const { rmSync } = fs;
+        const rm = vi.spyOn(fs, "rmSync").mockImplementation((path, options) => {
+          if (String(path).endsWith("b"))
+            throw Object.assign(new Error("EBUSY: file in use"), { code: "EBUSY" });
+          return rmSync(path, options);
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            mkdtemp.mockRestore();
+            rm.mockRestore();
+          }),
+        );
+
+        assert.throws(() => removeRebuildableFolders([install]), /EBUSY/);
+        // Storage cleanup only comes back for a small rest when it finds this name.
+        assert.isTrue(fs.readdirSync(install).some((name) => name.startsWith(".removing-")));
+        rm.mockRestore();
+        removeRebuildableFolders([install]);
+
+        assert.deepEqual(fs.readdirSync(worktreePath), ["notes.txt"]);
+      }),
+    );
+
+    it.effect.each([
+      { obstacle: "repository", error: /Git repository/ },
+      { obstacle: "mount point", error: /is a mount point/ },
+    ])("keeps every install whole when the disk fills and one holds a $obstacle", (row) =>
+      Effect.gen(function* () {
+        const pathService = yield* Path.Path;
+        const worktreePath = yield* makeTmpDir("git-worktrees-");
+        const files = ["app/node_modules/a.js", "node_modules/a.js", "node_modules/b/.git/HEAD"];
+        if (row.obstacle === "mount point") files[2] = "node_modules/b/data.txt";
+        for (const file of files) yield* writeTextFile(worktreePath, file, "content\n");
+        const fs = process.getBuiltinModule("node:fs");
+        const mounts = "/proc/self/mountinfo";
+        const { existsSync, readFileSync, renameSync } = fs;
+        const rename = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+          if (pathService.basename(String(from)) === "b")
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+          return renameSync(from, to);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => rename.mockRestore()));
+        if (row.obstacle === "mount point") {
+          const exists = vi
+            .spyOn(fs, "existsSync")
+            .mockImplementation((path) => path === mounts || existsSync(path));
+          const mounted = pathService.join(worktreePath, "node_modules", "b");
+          const read = vi
+            .spyOn(fs, "readFileSync")
+            .mockImplementation((path, options) =>
+              path === mounts
+                ? `42 1 0:42 / ${mounted} rw - ext4 disk rw\n`
+                : readFileSync(path, options),
+            );
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              exists.mockRestore();
+              read.mockRestore();
+            }),
+          );
+        }
+
+        assert.throws(
+          () =>
+            removeRebuildableFolders(
+              ["app/node_modules", "node_modules"].map((name) =>
+                pathService.join(worktreePath, name),
+              ),
+            ),
+          row.error,
+        );
+
+        for (const file of files)
+          assert.isTrue(existsSync(pathService.join(worktreePath, file)), file);
+        assert.deepEqual(fs.readdirSync(pathService.join(worktreePath, "node_modules")), [
+          "a.js",
+          "b",
+        ]);
+      }),
     );
 
     it.effect("removes a worktree when called from inside it", () =>
