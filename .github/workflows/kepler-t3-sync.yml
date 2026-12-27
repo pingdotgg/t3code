@@ -4,7 +4,7 @@ on:
   schedule:
     - cron: "23 4 * * *"
   push:
-    branches: [main]
+    branches: [main, claude/gallant-darwin-kg7u7c]
     paths: [".github/workflows/kepler-t3-sync.yml"]
 permissions:
   contents: read
