@@ -3312,6 +3312,50 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.getCopyText()).toContain(text);
 });
 
+it("hides bold markers in collapsed thought labels without dropping their text", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const labels = (text: string) => {
+    const thought: OrchestrationV2TurnItem = {
+      ...base("thought", at, 1),
+      type: "reasoning",
+      text,
+      streaming: false,
+    };
+    const steer = {
+      ...userMessage(at),
+      id: TurnItemId.make("steer"),
+      inputIntent: "steer" as const,
+    };
+    const feed = buildThreadFeed([thought, steer].map((item, index) => projected(item, index)));
+    const rows = deriveThreadFeedPresentation(
+      feed,
+      { runId, status: "running", startedAt: at, completedAt: null },
+      new Set(),
+      new Set(),
+      at,
+    );
+    const header = rows.find((row) => row.type === "work-toggle");
+    const activity = feed.flatMap((row) =>
+      row.type === "activity-group" ? row.activities : [],
+    )[0]!;
+    expect(activity.detail).toBe(text);
+    return [header?.summary, workEntryRowLabel(activity.workEntry)];
+  };
+  const heading = "Exploring apps/web/ I need to look at the rows.";
+  expect(labels("**Exploring apps/web/**\n\nI need to look at the rows.")).toEqual([
+    heading,
+    heading,
+  ]);
+  const literal = "Run `a**b` over src/**/*.ts and 2**3";
+  expect(labels(literal)).toEqual([literal, literal]);
+  expect(labels(`Inspect${" ".repeat(1024)}the build`)).toEqual([
+    "Inspect the build",
+    "Inspect the build",
+  ]);
+  const long = `**Plan** ${"word ".repeat(400)}`;
+  expect(labels(long)[1]).toBe(`Plan ${"word ".repeat(39).trimEnd()}...`);
+});
+
 it("keeps live streaming subscriptions when a reasoning or assistant preview starts formatting-only", () => {
   const at = "2026-06-20T00:00:02.000Z";
   const latestRun: ThreadFeedLatestRun = {

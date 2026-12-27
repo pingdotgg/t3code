@@ -1285,6 +1285,15 @@ function stripBoldMarkers(text: string): string {
   return stripped + text.slice(from);
 }
 
+// A collapsed label shows only the start of a thought, so bold is read from a bounded head and the
+// rest is passed through: a long thought costs no more to label than a short one.
+const thoughtLabelHeadPattern = /^(?:\s*\S){0,1024}/;
+
+export function stripThoughtLabelBoldMarkers(markdown: string): string {
+  const head = thoughtLabelHeadPattern.exec(markdown)?.[0] ?? "";
+  return head.includes("**") ? stripBoldMarkers(head) + markdown.slice(head.length) : markdown;
+}
+
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
 // retrying from each one is quadratic.
 const unlinkedText = (markdown: string) =>
