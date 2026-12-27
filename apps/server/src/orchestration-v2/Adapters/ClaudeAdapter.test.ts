@@ -5801,25 +5801,25 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   );
 });
 
-const MCP_APP_CAPABILITIES = [
-  "mcp_tool_ui_meta_v1",
-  "mcp_read_resource_v1",
-  "mcp_call_result_not_for_model_v1",
-];
-const PROBE_SERVER_STATUS = {
-  name: "probe.server",
-  status: "connected",
-  tools: [
-    { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
-    {
-      name: "refresh_weather",
-      annotations: { readOnly: true, destructive: false },
-      _meta: { ui: { visibility: ["app"] } },
-    },
-  ],
-} satisfies ClaudeSdk.McpServerStatus;
-
 describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
+  const MCP_APP_CAPABILITIES = [
+    "mcp_tool_ui_meta_v1",
+    "mcp_read_resource_v1",
+    "mcp_call_result_not_for_model_v1",
+  ];
+  const PROBE_SERVER_STATUS = {
+    name: "probe.server",
+    status: "connected",
+    tools: [
+      { name: "show_weather", _meta: { ui: { resourceUri: "ui://probe/weather.html" } } },
+      {
+        name: "refresh_weather",
+        annotations: { readOnly: true, destructive: false },
+        _meta: { ui: { visibility: ["app"] } },
+      },
+    ],
+  } satisfies ClaudeSdk.McpServerStatus;
+
   const runMcpAppTurn = Effect.fnUntraced(function* (
     overrides?: FakeClaudeQueryOptions["mcp"],
     toolName = "mcp__probe_server__show_weather",
@@ -9663,7 +9663,18 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       const h = yield* makeClaudeHarness({
         query: {
           mcp: {
-            mcpServerStatus: Effect.succeed([PROBE_SERVER_STATUS]),
+            mcpServerStatus: Effect.succeed([
+              {
+                name: "probe.server",
+                status: "connected",
+                tools: [
+                  {
+                    name: "show_weather",
+                    _meta: { ui: { resourceUri: "ui://probe/weather.html" } },
+                  },
+                ],
+              },
+            ]),
             readMcpResource: () =>
               Deferred.succeed(reading, undefined).pipe(
                 Effect.andThen(Deferred.await(release)),
@@ -9673,7 +9684,15 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         },
       });
       yield* h.startTurn("Run tests and show the weather.");
-      yield* h.claude.emitAndWait(F.init({ capabilities: MCP_APP_CAPABILITIES }));
+      yield* h.claude.emitAndWait(
+        F.init({
+          capabilities: [
+            "mcp_tool_ui_meta_v1",
+            "mcp_read_resource_v1",
+            "mcp_call_result_not_for_model_v1",
+          ],
+        }),
+      );
       yield* h.claude.emitAndWait(
         F.bgTasksChanged([
           { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "Run tests" },
@@ -9696,9 +9715,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         awaited: true,
       }).pipe(Effect.timeoutOption("15 seconds"), Effect.forkScoped);
       yield* TestClock.adjust("15 seconds");
-      assert.deepStrictEqual(yield* Fiber.join(waiting), Option.some({ matched: [WAKE_TASK_ID] }));
-
+      const answer = yield* Fiber.join(waiting);
       yield* Deferred.succeed(release, undefined);
+      assert.deepStrictEqual(answer, Option.some({ matched: [WAKE_TASK_ID] }));
+
       yield* h.harness.awaitMatchingEvent(() =>
         rosterEvents(h).some((event) =>
           event.providerThread.pendingBackgroundTasks?.some((task) => task.awaited === true),
