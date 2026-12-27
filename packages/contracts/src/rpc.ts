@@ -466,6 +466,10 @@ import {
   ServerUpsertKeybindingResult,
 } from "./server.ts";
 import {
+  HostScanBuildArtifactsInput,
+  HostScanBuildArtifactsResult,
+  HostCleanBuildArtifactsInput,
+  HostCleanBuildArtifactsResult,
   HostStorageAnalysis,
   HostStorageAnalyzeInput,
   HostStorageManageInput,
@@ -734,6 +738,8 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  serverScanBuildArtifacts: "server.scanBuildArtifacts",
+  serverCleanBuildArtifacts: "server.cleanBuildArtifacts",
   serverAnalyzeStorage: "server.analyzeStorage",
   serverManageStorage: "server.manageStorage",
   serverGetMigrationStatus: "server.getMigrationStatus",
@@ -1404,6 +1410,18 @@ const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDia
   payload: Schema.Struct({}),
   success: ServerProcessDiagnosticsResult,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerScanBuildArtifactsRpc = Rpc.make(WS_METHODS.serverScanBuildArtifacts, {
+  payload: HostScanBuildArtifactsInput,
+  success: HostScanBuildArtifactsResult,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
+});
+
+const WsServerCleanBuildArtifactsRpc = Rpc.make(WS_METHODS.serverCleanBuildArtifacts, {
+  payload: HostCleanBuildArtifactsInput,
+  success: HostCleanBuildArtifactsResult,
+  error: Schema.Union([HostStorageError, EnvironmentAuthorizationError]),
 });
 
 const WsServerAnalyzeStorageRpc = Rpc.make(WS_METHODS.serverAnalyzeStorage, {
@@ -3147,6 +3165,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsServerScanBuildArtifactsRpc,
+  WsServerCleanBuildArtifactsRpc,
   WsServerAnalyzeStorageRpc,
   WsServerManageStorageRpc,
   WsServerGetMigrationStatusRpc,

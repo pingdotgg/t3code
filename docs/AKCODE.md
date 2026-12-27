@@ -187,6 +187,14 @@ This document summarizes everything AK Code adds on top of upstream T3 Code, how
 - **WizTree/TreeSize-style folder scanning:** Inspect mounted drives and recursively calculate folder sizes using native OS utilities (`fast-folder-size` on POSIX, Node FS on Windows), excluding nested mount points and private T3 internals.
 - **In-app file actions:** Browse directories, rename or move items, and perform **Trash-backed recoverable deletion** with confirmation and clear error reporting on headless mounts.
 
+In **Settings → System → Storage**, select **Scan caches** to find Node.js and Flutter caches in registered projects. You can also include Rust, Android and Python, or scan the selected disk. On the system disk, the cleaner stays inside your home folder. The age shortcut uses the project folder’s modification date. Review the paths before cleaning because older projects may still be in use.
+
+Trash is the default. Empty Trash on the host to free space. Permanent deletion skips Trash and cannot be undone. You may need to reinstall dependencies or rebuild the project.
+
+![Build and dependency caches with projects older than 30 days selected](./screenshots/ak-dark-artifact-cleaner.png)
+
+The Node.js and Flutter profiles draw on [npkill](https://github.com/voidcosmos/npkill) and [flutterkill](https://github.com/akshaynexus/flutterkill), both MIT licensed.
+
 ---
 
 ## 14. All-in-One Migration Wizard, GNOME Launcher, Data Dir Mover & One-Scan Mobile QR

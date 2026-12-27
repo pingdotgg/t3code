@@ -1,5 +1,9 @@
 import {
   HostStorageError,
+  type HostScanBuildArtifactsInput,
+  type HostScanBuildArtifactsResult,
+  type HostCleanBuildArtifactsInput,
+  type HostCleanBuildArtifactsResult,
   type HostStorageAnalysis,
   type HostStorageAnalyzeInput,
   type HostStorageManageInput,
@@ -18,12 +22,20 @@ import * as Config from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as Artifacts from "./buildArtifacts.ts";
 import * as HostResources from "./HostResources.ts";
 import { analyzeStoragePath, planStorageChange, type Volume } from "./storageFiles.ts";
 
 export class HostStorage extends Context.Service<
   HostStorage,
   {
+    readonly scanBuildArtifacts: (
+      input: HostScanBuildArtifactsInput,
+    ) => Effect.Effect<HostScanBuildArtifactsResult, HostStorageError>;
+    readonly cleanBuildArtifacts: (
+      input: HostCleanBuildArtifactsInput,
+      beforeChange?: Effect.Effect<void, HostStorageError>,
+    ) => Effect.Effect<HostCleanBuildArtifactsResult, HostStorageError>;
     readonly analyze: (
       input: HostStorageAnalyzeInput,
     ) => Effect.Effect<HostStorageAnalysis, HostStorageError>;
@@ -73,20 +85,19 @@ const make = Effect.gen(function* () {
   const scans = yield* Semaphore.make(1);
   const edits = yield* Semaphore.make(1);
 
-  const volume = Effect.fnUntraced(function* (mount: string) {
-    const disks = (yield* host.read).disks ?? [];
-    if (isNetworkPath(mount) || !disks.some((disk) => disk.mount === mount)) {
+  const storage = Effect.fnUntraced(function* (selected?: string) {
+    const allDisks = (yield* host.read).disks ?? [];
+    const disks = allDisks.filter(
+      (disk) => !isNetworkPath(disk.mount) && (selected === undefined || selected === disk.mount),
+    );
+    if (selected !== undefined && !disks.length) {
       return yield* new HostStorageError({ message: "This disk is no longer available." });
     }
-    const [shells, bindings, mounts] = yield* Effect.all(
+    const [shells, bindings, mountInfo] = yield* Effect.all(
       [
         projects.listShells(),
         threads.getThreadWorktreePaths({ includeArchived: true }),
-        platform === "linux"
-          ? fs
-              .readFileString("/proc/self/mountinfo")
-              .pipe(Effect.map((text) => mountBoundaries(text, mount)))
-          : Effect.succeed(disks.map((disk) => disk.mount)),
+        platform === "linux" ? fs.readFileString("/proc/self/mountinfo") : Effect.succeed(null),
       ],
       { concurrency: 3 },
     ).pipe(Effect.mapError(failed("Could not verify the protected folders on this disk.")));
@@ -94,11 +105,12 @@ const make = Effect.gen(function* () {
       isNetworkPath(target)
         ? Effect.succeed(target)
         : fs.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    const projectRoots = shells.flatMap((project) => [
+      project.workspaceRoot,
+      ...(project.trackedFolders ?? []).map((folder) => folder.path),
+    ]);
     const roots = new Set([
-      ...shells.flatMap((project) => [
-        project.workspaceRoot,
-        ...(project.trackedFolders ?? []).map((folder) => folder.path),
-      ]),
+      ...projectRoots,
       ...bindings.map((binding) => binding.worktreePath),
       config.baseDir,
       home,
@@ -106,23 +118,41 @@ const make = Effect.gen(function* () {
     ]);
     const protectedRoots = yield* Effect.forEach(roots, real, { concurrency: 4 });
     const privatePaths = yield* Effect.forEach(
-      [config.baseDir, config.stateDir, config.secretsDir, path.join(home, ".t3")],
+      [
+        config.baseDir,
+        config.stateDir,
+        config.secretsDir,
+        path.join(home, ".t3"),
+        ...(selected === undefined && platform === "linux"
+          ? [path.join(environment.XDG_DATA_HOME || path.join(home, ".local", "share"), "Trash")]
+          : []),
+      ],
       real,
     );
-    return {
-      mount,
-      platform,
-      home: yield* real(home),
-      privatePaths,
-      protectedRoots,
-      mounts,
-    } satisfies Volume;
+    const realHome = yield* real(home);
+    const volumes = disks
+      .sort((a, b) => b.mount.length - a.mount.length)
+      .map(
+        ({ mount }) =>
+          ({
+            mount,
+            platform,
+            home: realHome,
+            privatePaths,
+            protectedRoots,
+            mounts:
+              mountInfo === null
+                ? allDisks.map((disk) => disk.mount)
+                : mountBoundaries(mountInfo, mount),
+          }) satisfies Volume,
+      );
+    return { volumes, projectRoots };
   });
 
   const analyze: HostStorage["Service"]["analyze"] = Effect.fn("HostStorage.analyze")(function* (
     input,
   ) {
-    const selected = yield* volume(input.mount);
+    const selected = (yield* storage(input.mount)).volumes[0]!;
     return yield* Effect.tryPromise({
       try: (signal) => analyzeStoragePath(selected, input.path ?? input.mount, config, signal),
       catch: failed("Could not scan the selected folder. Check access and try again."),
@@ -174,7 +204,7 @@ const make = Effect.gen(function* () {
 
   const manage: HostStorage["Service"]["manage"] = Effect.fn("HostStorage.manage")(
     function* (input, beforeChange) {
-      const selected = yield* volume(input.mount);
+      const selected = (yield* storage(input.mount)).volumes[0]!;
       if (beforeChange) yield* beforeChange;
       const plan = yield* Effect.tryPromise({
         try: () => planStorageChange(selected, input),
@@ -195,7 +225,27 @@ const make = Effect.gen(function* () {
     Effect.uninterruptible,
     edits.withPermits(1),
   );
-  return HostStorage.of({ analyze, manage });
+  const scanBuildArtifacts: HostStorage["Service"]["scanBuildArtifacts"] = Effect.fn(
+    "HostStorage.scanBuildArtifacts",
+  )(function* (input) {
+    const { volumes, projectRoots } = yield* storage();
+    return yield* Effect.tryPromise({
+      try: (signal) =>
+        Artifacts.scanBuildArtifacts(
+          volumes,
+          { ...input, roots: input.roots ?? projectRoots },
+          signal,
+        ),
+      catch: failed("Could not scan build artifacts."),
+    });
+  }, scans.withPermits(1));
+  const cleanBuildArtifacts: HostStorage["Service"]["cleanBuildArtifacts"] = Effect.fn(
+    "HostStorage.cleanBuildArtifacts",
+  )(function* (input, beforeChange) {
+    const { volumes } = yield* storage();
+    return yield* Artifacts.cleanBuildArtifacts(volumes, input, recycle, beforeChange);
+  }, edits.withPermits(1));
+  return HostStorage.of({ analyze, manage, scanBuildArtifacts, cleanBuildArtifacts });
 });
 
 export const layer = Layer.effect(HostStorage, make);

@@ -1,5 +1,16 @@
 // Adapted from Synara (https://github.com/Emanuele-web04/synara), MIT License. Copyright (c) 2026 Emanuele Di Pietro
 import { useAtomValue } from "@effect/atom-react";
+import {
+  artifactAge,
+  artifactFeedback,
+  artifactLabels,
+  artifactProfiles,
+  artifactRows,
+  artifactTarget,
+  artifactTitle,
+  createArtifactCleaner,
+  mobileArtifactReview,
+} from "@t3tools/client-runtime/buildArtifacts";
 import type { HostStorageSummary } from "@t3tools/client-runtime/host-storage";
 import {
   selectEnvironmentQueryData,
@@ -39,6 +50,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
+import { ButtonChip } from "../../ui/MenuChips.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -66,6 +78,9 @@ export function StorageAnalysis({
   const [limit, setLimit] = useState(50);
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const canScanArtifacts = useAtomValue(
+    serverEnvironment.scanBuildArtifacts.permissionAtom(environmentId),
+  );
   const permission = serverEnvironment.manageStorage.permissionAtom(environmentId);
   const canManage = useAtomValue(permission);
   const host =
@@ -198,6 +213,14 @@ export function StorageAnalysis({
           onPress={() => open(path)}
         />
       </GroupedSection>
+      {canScanArtifacts && (
+        <ArtifactSection
+          key={JSON.stringify([environmentId, mount])}
+          environmentId={environmentId}
+          mount={mount}
+          host={host}
+        />
+      )}
       {folder ? (
         <GroupedSection title={m(msg("Files and folders"))}>
           {folder.entries.length === 0 ? <TextBlock lines={[m(msg("No entries found"))]} /> : null}
@@ -480,5 +503,150 @@ export function BulkCleanup({
       disabled={disabled || cleaning !== null}
       onPress={() => void remove()}
     />
+  );
+}
+
+function ArtifactSection({
+  environmentId,
+  mount,
+  host,
+}: {
+  environmentId: EnvironmentId;
+  mount: string;
+  host: string;
+}) {
+  const m = useMessages();
+  const canClean = useAtomValue(
+    serverEnvironment.cleanBuildArtifacts.permissionAtom(environmentId),
+  );
+  const [cleaner] = useState(() =>
+    createArtifactCleaner(appAtomRegistry, environmentId, mount, serverEnvironment),
+  );
+  const state = useSyncExternalStore(cleaner.subscribe, cleaner.getSnapshot);
+  const { scanning, cleaning, result, selected } = state;
+  const busy = scanning || cleaning;
+  const [permanentSelection, setPermanentSelection] = useState<ReadonlySet<string> | null>(null);
+  const permanent = permanentSelection === selected;
+  const [limit, setLimit] = useState(20);
+  const rows = artifactRows(result?.entries ?? [], "size");
+  const review = mobileArtifactReview(state, host, permanent, m);
+  const submit = async () => {
+    setPermanentSelection(null);
+    const response = await cleaner.clean(selected, permanent ? "permanent" : "trash", m);
+    if (!response) return;
+    const { title, problem } = artifactFeedback(response, permanent, m, formatBytes);
+
+    alert(title, problem ?? "");
+  };
+  const confirm = async () => {
+    if (
+      await confirmAlert({
+        title: review.title,
+        message: review.message,
+        confirmTitle: review.title,
+        destructive: true,
+      })
+    )
+      await submit();
+  };
+  const theme = useTheme();
+  return (
+    <GroupedSection title={m(artifactTitle)} problem={review.problem}>
+      <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+        {artifactProfiles.map((profile) => (
+          <ButtonChip
+            key={profile}
+            chip={{
+              id: profile,
+              label: m(artifactLabels[profile]),
+              active: state.profiles.includes(profile),
+              icon: state.profiles.includes(profile) ? "checkmark" : "circle",
+              onPress: () => cleaner.toggleProfile(profile),
+            }}
+          />
+        ))}
+      </View>
+      <View
+        layout={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 8,
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingBottom: 8,
+        }}
+      >
+        <ButtonChip
+          chip={{
+            id: "projects",
+            label: m(msg("Registered projects")),
+            active: !state.disk,
+            icon: "folder",
+            onPress: () => cleaner.setDisk(false),
+          }}
+        />
+        <ButtonChip
+          chip={{
+            id: "disk",
+            label: m(msg("Selected disk")),
+            active: state.disk,
+            icon: "internaldrive",
+            onPress: () => cleaner.setDisk(true),
+          }}
+        />
+      </View>
+      {state.disk && <TextBlock lines={[mount]} />}
+      <GroupedRow
+        title={scanning ? m(msg("Cancel scan")) : m(msg("Scan caches"))}
+        {...(review.summary ? { detail: review.summary } : {})}
+        disabled={cleaning || !state.profiles.length}
+        onPress={() => (scanning ? cleaner.cancel() : void cleaner.scan(m))}
+      />
+      {result && !rows.length && <TextBlock lines={[m(msg("No matching caches found."))]} />}
+      {rows.slice(0, limit).map((entry) => (
+        <GroupedRow
+          key={entry.path}
+          title={entry.projectName + " · " + artifactTarget(entry)}
+          subtitle={entry.projectPath}
+          detail={formatBytes(entry.sizeBytes) + " · " + artifactAge(entry, state.measuredAt, m)}
+          icon={selected.has(entry.path) ? "checkmark.circle.fill" : "circle"}
+          disabled={busy || !canClean}
+          onPress={() => cleaner.toggle(entry.path)}
+        />
+      ))}
+      {rows.length > limit && (
+        <GroupedRow title={m(msg("Show more"))} onPress={() => setLimit(limit + 20)} />
+      )}
+      {canClean && selected.size > 0 && (
+        <>
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 12 }}>
+            <ButtonChip
+              chip={{
+                id: "trash",
+                label: m(msg("Move to Trash")),
+                active: !permanent,
+                icon: "trash",
+                onPress: () => setPermanentSelection(null),
+              }}
+            />
+            <ButtonChip
+              chip={{
+                id: "permanent",
+                label: m(msg("Delete permanently")),
+                active: permanent,
+                icon: "exclamationmark.triangle",
+                onPress: () => setPermanentSelection(selected),
+              }}
+            />
+          </View>
+          <GroupedRow
+            title={cleaning ? m(msg("Cleaning…")) : review.label}
+            tint={theme.danger}
+            disabled={busy}
+            onPress={() => void confirm()}
+          />
+        </>
+      )}
+    </GroupedSection>
   );
 }

@@ -214,6 +214,12 @@ See **[docs/AKCODE.md](./docs/AKCODE.md)** for the full breakdown, CLI commands,
       <br /><sub>Safe Git worktree inspection &amp; cleanup</sub>
     </td>
   </tr>
+  <tr>
+    <td colspan="2">
+      <img src="./docs/screenshots/ak-dark-artifact-cleaner.png" alt="Build and dependency caches by project, with older caches selected" />
+      <br /><sub>Scan Node.js, Flutter, Rust, Android and Python projects, then review caches before cleanup.</sub>
+    </td>
+  </tr>
 </table>
 
 ## Download & Install

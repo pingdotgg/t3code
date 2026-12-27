@@ -1728,6 +1728,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:process-diagnostics",
       tag: WS_METHODS.serverGetProcessDiagnostics,
     }),
+    scanBuildArtifacts: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:scan-build-artifacts",
+      tag: WS_METHODS.serverScanBuildArtifacts,
+    }),
+    cleanBuildArtifacts: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:clean-build-artifacts",
+      tag: WS_METHODS.serverCleanBuildArtifacts,
+    }),
     analyzeStorage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:analyze-storage",
       tag: WS_METHODS.serverAnalyzeStorage,

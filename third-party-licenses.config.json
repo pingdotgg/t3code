@@ -3,6 +3,30 @@
     {
       "bundles": ["desktop", "mobile", "web"],
       "license": "MIT",
+      "name": "npkill",
+      "sourceUrl": "https://github.com/voidcosmos/npkill",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2025 Estefanía García Gallardo and Juan Torres Gómez"]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "name": "flutterkill",
+      "sourceUrl": "https://github.com/akshaynexus/flutterkill",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2025 Estefanía García Gallardo and Juan Torres Gómez"]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
       "name": "Synara (Emanuele Di Pietro, MIT License)",
       "sourceUrl": "https://github.com/Emanuele-web04/synara",
       "noticeFile": "native/notch-island/LICENSE"

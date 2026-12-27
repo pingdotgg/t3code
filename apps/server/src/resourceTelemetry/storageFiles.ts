@@ -23,7 +23,7 @@ export interface Volume {
 const MAX_ENTRIES = 4096;
 const MAX_RESULTS = 200;
 
-function within(parent: string, child: string) {
+export function within(parent: string, child: string) {
   const relative = NodePath.relative(parent, child);
   return (
     !relative ||
@@ -41,7 +41,7 @@ function revision(info: NodeFS.BigIntStats) {
   return [info.dev, info.ino, info.ctimeNs, info.size].join("-");
 }
 
-async function metadata(file: string) {
+export async function metadata(file: string) {
   return NodeFSP.lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return null;
     throw error;
@@ -61,7 +61,7 @@ function insideVolume(volume: Volume, file: string) {
   );
 }
 
-async function directory(volume: Volume, value: string) {
+export async function directory(volume: Volume, value: string) {
   if (!insideVolume(volume, value) || NodePath.resolve(value) !== value)
     refuse("Choose a folder on the selected disk.");
   const root = await NodeFSP.realpath(value);
@@ -70,7 +70,7 @@ async function directory(volume: Volume, value: string) {
   return root;
 }
 
-function editable(volume: Volume, file: string) {
+export function editable(volume: Volume, file: string) {
   const systemDrive = NodePath.parse(volume.home).root === volume.mount;
   return (
     insideVolume(volume, file) &&
@@ -86,11 +86,11 @@ function editable(volume: Volume, file: string) {
   );
 }
 
-async function canChange(volume: Volume, file: string, info: NodeFS.BigIntStats) {
+export async function canChange(volume: Volume, file: string, info: NodeFS.BigIntStats) {
   if (!editable(volume, file) || info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()))
     return false;
-  if (info.isDirectory() && (await metadata(NodePath.join(file, ".git")))) return false;
-  return (await NodeFSP.realpath(file)) === file;
+  if ((await NodeFSP.realpath(file)) !== file) return false;
+  return !info.isDirectory() || !(await metadata(NodePath.join(file, ".git")));
 }
 
 // A native recursive size query crosses mount boundaries. Walk in process at those
@@ -115,7 +115,7 @@ async function walk(volume: Volume, dir: string, signal: AbortSignal) {
   return { bytes, partial: false };
 }
 
-async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
+export async function folderSize(volume: Volume, dir: string, signal: AbortSignal) {
   if (
     volume.platform === "win32" ||
     volume.mounts.some((mount) => within(dir, mount)) ||

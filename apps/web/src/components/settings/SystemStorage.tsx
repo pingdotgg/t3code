@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { BuildArtifactCleaner } from "./BuildArtifactCleaner";
 import { StorageGraph } from "./StorageGraph";
 import { StorageItemActions } from "./StorageItemActions";
 import { useSettingsCommandError } from "./useSettingsCommandError";
@@ -85,6 +86,13 @@ export function SystemStorage({
           </>
         )}
       </div>
+      {allowed && volume && (
+        <BuildArtifactCleaner
+          key={JSON.stringify([environmentId, volume.mount])}
+          mount={volume.mount}
+          environmentId={environmentId}
+        />
+      )}
       {allowed && volume && (
         <StorageScan key={volume.mount} mount={volume.mount} environmentId={environmentId} />
       )}

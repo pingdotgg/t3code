@@ -222,6 +222,19 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     let nextRun = false;
     let activeRunId = runId;
     const storage = HostStorage.HostStorage.of({
+      scanBuildArtifacts: () =>
+        Effect.succeed({
+          entries: [],
+          totalBytes: 0,
+          scannedRoots: [],
+          truncated: false,
+          skippedCount: 0,
+        }),
+      cleanBuildArtifacts: (_, beforeChange) =>
+        Effect.gen(function* () {
+          yield* beforeChange ?? Effect.die("Missing live authorization check");
+          return { deletedPaths: [], reclaimedBytes: 0, failed: [] };
+        }),
       analyze: ({ mount }) =>
         Effect.sync(() => {
           scanned++;
@@ -275,6 +288,14 @@ it.effect("only a local full-access thread can scan or change storage, even afte
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provide(services),
       );
+    const clean = (scope = local, confirm = true) =>
+      toolkit.handle("t3_storage_clean_build_artifacts", { paths: ["/data/build"], confirm }).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.result),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provide(services),
+      );
     const client = (access: "read-only" | "full-access") => ({
       ...local,
       thread: undefined,
@@ -288,6 +309,7 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     ]) {
       expect(yield* scan(scope)).toMatchObject(denied);
       expect(yield* manage(scope)).toMatchObject(denied);
+      expect(yield* clean(scope)).toMatchObject(denied);
     }
     linked = true;
     expect(yield* scan()).toMatchObject(denied);
@@ -295,6 +317,8 @@ it.effect("only a local full-access thread can scan or change storage, even afte
     expect(scanned).toBe(0);
     linked = false;
     expect(yield* scan()).toMatchObject({ analysis: { mount: "/data" } });
+    expect(yield* clean(local, false)).toMatchObject({ code: "invalid_request" });
+    expect(yield* clean()).toMatchObject({ failed: [] });
     expect(yield* manage(local, false)).toMatchObject({ code: "invalid_request" });
     expect(changed).toBe(0);
     expect(yield* manage()).toEqual({ path: item.path, action: item.action });

@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -132,6 +133,51 @@ it("requires operate permission for tool updates even alongside a read-only chec
   );
   expect(requiredScopeForDeviceList({ updateTool: "hub" })).toBe(AuthOrchestrationOperateScope);
 });
+
+it.effect(
+  "lets readers scan caches but requires all host file management scopes to clean them",
+  () =>
+    Effect.gen(function* () {
+      const scan = WS_METHODS.serverScanBuildArtifacts;
+      const clean = WS_METHODS.serverCleanBuildArtifacts;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof scan | typeof clean> =>
+            tag !== scan && tag !== clean,
+        ),
+      );
+      const handlers = Layer.merge(
+        group.toLayerHandler(scan, () =>
+          Effect.succeed({
+            entries: [],
+            scannedRoots: [],
+            totalBytes: 0,
+            truncated: false,
+            skippedCount: 0,
+          }),
+        ),
+        group.toLayerHandler(clean, () => Effect.die("Unauthorized cleanup reached the handler")),
+      );
+      const scopes = [AuthTerminalOperateScope, AuthFilesystemWriteScope, AuthFilesystemReadScope];
+      for (const missing of scopes) {
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(
+              handlers,
+              RpcAuthorization.layer(scopes.filter((scope) => scope !== missing)),
+            ),
+          ),
+        );
+        const read = client[scan]({ profiles: ["node"] });
+        if (missing === AuthFilesystemReadScope)
+          expect(yield* Effect.flip(read)).toMatchObject({ requiredPermission: missing });
+        else expect((yield* read).entries).toEqual([]);
+        expect(
+          yield* client[clean]({ paths: ["/app/build"], mode: "permanent" }).pipe(Effect.flip),
+        ).toMatchObject({ requiredPermission: missing });
+      }
+    }).pipe(Effect.scoped),
+);
 
 describe("RPC scope middleware", () => {
   const tested = [WS_METHODS.serverProbe, WS_METHODS.serverRetryResourceTelemetry] as const;
