@@ -11,6 +11,23 @@ const remoteChild = {
   label: "Box",
 };
 
+const askQuestion = (thread: Parameters<typeof Provider.userInputRequest>[0], id: string) => {
+  const request = Provider.userInputRequest(thread, { id, responseMode: "message" });
+  const questions = [{ id, header: id, question: `Which ${id}?`, options: [] }];
+  return Story.emit({
+    ...request,
+    build: (turn, ctx) =>
+      Effect.map(request.build(turn, ctx), (built) => ({
+        ...built,
+        events: built.events.map((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
+            ? { ...event, turnItem: { ...event.turnItem, questions } }
+            : event,
+        ),
+      })),
+  });
+};
+
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
@@ -586,11 +603,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         properties: { color: { type: "string" } },
         required: ["color"],
       };
-      const request = Provider.userInputRequest(child, {
-        id: "ask-color",
-        responseMode: "message",
-      });
-      const questions = [{ id: "color", header: "Color", question: "Which color?", options: [] }];
       return noContinueStory(
         Story.runningTurn(parent, "delegate the choice"),
         Story.when(Thread.delegate(parent, "get ready", { as: child, completionWake: "always" })),
@@ -603,26 +615,21 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         Story.when(Thread.send(child, "ask for a color", { outputSchema })),
         Story.turnStarts(child, /ask for a color/),
-        Story.emit({
-          ...request,
-          build: (turn, ctx) =>
-            Effect.map(request.build(turn, ctx), (built) => ({
-              ...built,
-              events: built.events.map((event) =>
-                event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
-                  ? { ...event, turnItem: { ...event.turnItem, questions } }
-                  : event,
-              ),
-            })),
-        }),
+        askQuestion(child, "color"),
+        askQuestion(child, "size"),
 
         Story.reconcile("startup"),
         Story.runs(child, ["completed", "cancelled"]),
-        Story.when(Thread.respond(child, "ask-color", { answers: { color: "Teal" } })),
+        Story.when(Thread.respond(child, "color", { answers: { color: "Teal" } })),
         Story.turnStarts(child, /Which color\?\nTeal/),
         Story.projection(child, (p) => {
           assert.deepEqual(p.runs[2]?.outputSchema, outputSchema);
         }),
+        // The turn that owes the result takes the other answer too.
+        Story.when(Thread.respond(child, "size", { answers: { size: "Large" } })),
+        Story.call(Provider.steerTurn, { threadId: child }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(child, ["completed", "cancelled", "running"]),
       );
     },
   );
@@ -630,28 +637,15 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   it.effect("[#66954] an answer joins the restart continuation that owes the result", () => {
     const thread = Thread.ref("continued-question");
     const outputSchema = { type: "object" };
-    const questions = [{ id: "color", header: "Color", question: "Which color?", options: [] }];
-    const request = Provider.userInputRequest(thread, { id: "ask", responseMode: "message" });
     return autoContinueStory(
       Story.runningTurn(thread, "get ready"),
       Story.emit(Provider.turnCompleted(thread)),
       Story.when(Thread.send(thread, "ask for a color", { outputSchema })),
       Story.turnStarts(thread, /ask for a color/),
-      Story.emit({
-        ...request,
-        build: (turn, ctx) =>
-          Effect.map(request.build(turn, ctx), (built) => ({
-            ...built,
-            events: built.events.map((event) =>
-              event.type === "turn_item.updated" && event.turnItem.type === "user_input_request"
-                ? { ...event, turnItem: { ...event.turnItem, questions } }
-                : event,
-            ),
-          })),
-      }),
+      askQuestion(thread, "color"),
       Story.reconcile("startup"),
       Story.turnStarts(thread, /./),
-      Story.when(Thread.respond(thread, "ask", { answers: { color: "Teal" } })),
+      Story.when(Thread.respond(thread, "color", { answers: { color: "Teal" } })),
       Story.call(Provider.steerTurn, { threadId: thread }),
       Story.succeed(Provider.steerTurn),
       Story.projection(thread, (p) => {
