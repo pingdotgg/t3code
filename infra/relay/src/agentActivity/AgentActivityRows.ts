@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
+import { commitWithoutWaiting } from "../persistence/commitWithoutWaiting.ts";
 import { relayAgentActivityRows, relayEnvironmentLinks } from "../persistence/schema.ts";
 import { MAX_AGENT_ACTIVITY_ROW_TTL_MS } from "./agentActivityPayloads.ts";
 
@@ -145,7 +146,8 @@ const make = Effect.gen(function* () {
             },
             setWhere: sql`not coalesce(${row.proofJtis} @> excluded.proof_jtis, false) and not coalesce(${row.previousProofJtis} @> excluded.proof_jtis, false)`,
           })
-          .returning({ threadId: row.threadId })
+          // Hosts republish working threads every few minutes, which restores a lost row.
+          .returning({ threadId: row.threadId, commit: commitWithoutWaiting })
           .pipe(Effect.mapError(persistenceError))
       );
       return written.length > 0;

@@ -16,6 +16,7 @@ import * as Schema from "effect/Schema";
 import { and, eq, gte, isNotNull, lt, or, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
+import { commitWithoutWaiting } from "../persistence/commitWithoutWaiting.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import {
   relayEnvironmentLinks,
@@ -459,6 +460,7 @@ const make = Effect.gen(function* () {
                 Effect.map(Function.cast<unknown, RelayAgentActivityAggregateState>),
               );
 
+        // Losing this resends the card with the next publish, or at worst repeats an alert.
         yield* db
           .insert(relayLiveActivities)
           .values({
@@ -492,7 +494,8 @@ const make = Effect.gen(function* () {
               lastLiveActivityDeliveryAt: input.deliveredAt,
               updatedAt: input.deliveredAt,
             },
-          });
+          })
+          .returning({ commit: commitWithoutWaiting });
       }).pipe(
         Effect.mapError(
           (cause) =>
