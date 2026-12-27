@@ -257,10 +257,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
       let localURL: URL
       var cleanupURL: URL?
+      var savesBackgroundDownload = false
+      defer {
+        if savesBackgroundDownload { Task { await T3MediaDownload.shared.endProcessing() } }
+      }
       if target.isFileURL {
         localURL = target
       } else {
-        let (downloaded, response) = try await URLSession.shared.download(from: target)
+        // A large video outlasts the time iOS gives a backgrounded app; this download does not stop then.
+        let inBackground = isVideo && ["http", "https"].contains(target.scheme?.lowercased())
+        let downloaded: URL
+        let response: URLResponse
+        if inBackground {
+          (downloaded, response) = try await T3MediaDownload.shared.download(target)
+          savesBackgroundDownload = true
+        } else {
+          (downloaded, response) = try await URLSession.shared.download(from: target)
+        }
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
           try? FileManager.default.removeItem(at: downloaded)
           throw RuntimeError("Could not download media (\(http.statusCode)).")

@@ -161,7 +161,7 @@ export function useMediaActions(
   const localMediaFile = async (
     source: MediaActionsSource,
     signal: AbortSignal,
-    allowInlineImage = false,
+    options: { readonly allowInlineImage?: boolean; readonly background?: boolean } = {},
   ) => {
     if ("attachment" in source) return loadLocalAttachmentPreview(source.attachment, signal);
     const uri = await hostUri(source, signal);
@@ -171,7 +171,7 @@ export function useMediaActions(
       url: uri,
       attachment: { name: source.name, mimeType: source.mimeType },
       signal,
-      allowInlineImage,
+      ...options,
     });
   };
 
@@ -182,7 +182,7 @@ export function useMediaActions(
         savedTimer.current = null;
       }
       setSaved(false);
-      const file = await localMediaFile(source, signal);
+      const file = await localMediaFile(source, signal, { background: libraryKind === "video" });
       if (!file) return;
       const result = signal.aborted
         ? null
@@ -223,7 +223,9 @@ export function useMediaActions(
                   run: () =>
                     run("attach-file", (source) =>
                       onAttachFile(async (signal) => {
-                        const file = await localMediaFile(source, signal, true);
+                        const file = await localMediaFile(source, signal, {
+                          allowInlineImage: true,
+                        });
                         return file && { ...file, name: source.name, mimeType: source.mimeType };
                       }),
                     ),
