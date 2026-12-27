@@ -1449,84 +1449,66 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("reports an identical bot save when a retry finished during the read", () =>
+  it.effect("reports an identical bot save when a retry succeeds during the activity read", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const { threadId, key, watch } = yield* createWatchedThread("bot-save-race");
-      const at = (seconds: number) =>
-        DateTime.formatIso(DateTime.makeUnsafe(Date.parse(watch.remarksThrough) + seconds * 1_000));
+      const { threadId, key, watch } = yield* createWatchedThread("bot-retry");
       const projectId = ProjectId.make(`${threadId}-project`);
       const detail = watchedPullRequestDetail({
         projectId,
         number: key.number,
         at: watch.startedAt,
       });
-      let editedAt: string | null = null;
+      const comment: PullRequestComment = {
+        id: "status",
+        kind: "issue-comment",
+        author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+        body: "Review complete",
+        createdAt: watch.startedAt,
+        url: null,
+        path: null,
+        reviewState: null,
+      };
       let attemptId = "first";
-      let retryFinishes = false;
+      let editedAt: string | null = null;
+      const source = layerWatchSource({
+        watchFingerprint: () => Effect.succeed({ status: attemptId, remarks: editedAt ?? "" }),
+        detail: () =>
+          Effect.sync(() => ({
+            ...detail,
+            reviewDecision: "approved" as const,
+            checks: [{ ...detail.checks[0]!, status: "success" as const, attemptId }],
+          })),
+        activity: (ref) =>
+          Effect.gen(function* () {
+            yield* Effect.yieldNow;
+            if (ref.projectId === projectId && editedAt !== null) attemptId = "retry";
+            return {
+              comments: [{ ...comment, editedAt }],
+              commentCount: 1,
+              commentsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            };
+          }),
+      });
       const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            layerWatchSource({
-              watchFingerprint: () =>
-                Effect.succeed({ status: detail.headSha, remarks: editedAt ?? "" }),
-              detail: (ref) =>
-                Effect.sync(() => {
-                  const read = {
-                    ...detail,
-                    reviewDecision: "approved" as const,
-                    checks: [
-                      {
-                        name: "lint",
-                        status: "success" as const,
-                        description: null,
-                        url: null,
-                        attemptId,
-                      },
-                    ],
-                  };
-                  if (retryFinishes && ref.projectId === projectId) attemptId = "retry";
-                  return read;
-                }),
-              activity: () =>
-                Effect.sync(() => ({
-                  comments: [
-                    {
-                      id: "status",
-                      kind: "issue-comment" as const,
-                      author: { login: "automation", name: null, avatarUrl: null, isBot: true },
-                      body: "Review complete",
-                      createdAt: at(1),
-                      editedAt,
-                      url: null,
-                      path: null,
-                      reviewState: null,
-                    },
-                  ],
-                  commentCount: 1,
-                  commentsTruncated: false,
-                  reviewThreads: [],
-                  commits: [],
-                })),
-            }),
-          ),
-        ),
-      );
-      const savedWatch = Effect.map(
-        orchestrator.getThreadShell(threadId),
-        (thread) => thread?.pullRequests?.[0]?.watch,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, source)),
       );
       yield* reactor.sweep;
-      assert.equal((yield* savedWatch)?.wakes, 1);
-      editedAt = at(2);
+      yield* TestClock.adjust("1 second");
+      editedAt = DateTime.formatIso(yield* DateTime.now);
       yield* reactor.sweep;
-      assert.include(yield* savedWatch, { remarksThrough: at(2), wakes: 1 });
-      editedAt = at(3);
-      retryFinishes = true;
+      const records = orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.lengthOf((yield* records).runs, 2);
+
+      // Only the retry's status fingerprint has caught up. This detail-only poll must
+      // preserve the comparison for the next save on that same attempt.
       yield* reactor.sweep;
-      assert.include(yield* savedWatch, { remarksThrough: at(3), wakes: 2 });
+      yield* TestClock.adjust("1 second");
+      editedAt = DateTime.formatIso(yield* DateTime.now);
+      yield* reactor.sweep;
+      assert.lengthOf((yield* records).runs, 2);
     }),
   );
 

@@ -894,6 +894,7 @@ describe("evaluatePullRequestWatch", () => {
     const skipped = { ...check("deploy", "skipped"), attemptId: "job-102" };
     const green = { ...detail({ checks: [job, skipped] }), reviewDecision: "approved" as const };
     const first = evaluatePullRequestWatch(watch(), green, [status]);
+    assert.deepEqual(first.changes.find((change) => change.kind === "remarks")?.remarks, [status]);
     const saved = { ...status, editedAt: "2026-10-02T12:06:00Z" };
     const repeat = evaluatePullRequestWatch(first.next, green, [saved]);
     assert.deepEqual(repeat.changes, []);

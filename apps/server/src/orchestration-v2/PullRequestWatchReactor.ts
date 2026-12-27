@@ -907,9 +907,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       // The detail was read alongside the remarks, so a retry could have finished before the save
       // without showing in it. Only this rare case pays for a second read.
       const latest = yield* detailAfterRemarks;
-      return Option.isSome(latest) &&
-        evaluatePullRequestWatch(watch, latest.value, remarks, now).repeatedSave
-        ? report
+      return Option.isSome(latest)
+        ? evaluatePullRequestWatch(watch, latest.value, remarks, now)
         : evaluatePullRequestWatch({ ...watch, botUpdate: undefined }, detail, remarks, now);
     });
     const apply = Effect.fnUntraced(function* (target: WatchTarget) {
