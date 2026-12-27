@@ -4126,8 +4126,8 @@
   "f7d8ba2f9ab16c15": "Копировать отчёт",
   "3ec5fb24a1d31358": "Очистить",
   "22a794ad59e5820b": "Автоисправление",
-  "5e4b21cca5fe342b": "Project defaults",
-  "7c4c0b8fe1ec7d1c": "Saved rule",
+  "5e4b21cca5fe342b": "Настройки проекта по умолчанию",
+  "7c4c0b8fe1ec7d1c": "Сохранённое правило",
   "2175b734b4bd7172": "Отчёт",
   "8250168b4848d840": "Нужен доступ к камере",
   "48a6fa34da982072": "Чтобы записывать видео со звуком, разрешите доступ к микрофону в настройках.",
@@ -6115,8 +6115,8 @@
     ],
     " не найден."
   ],
-  "4eb7caf95e20a964": "Host cache cleaner",
-  "410319982e260b13": "Build cache scanner",
+  "4eb7caf95e20a964": "Очистка кешей хоста",
+  "410319982e260b13": "Сканер кешей сборки",
   "4af602f201c5d500": "адаптированные функции",
   "eef2e73fa6620cea": "закреплено форком markdown",
   "5da8957fc626070a": [
@@ -6931,19 +6931,19 @@
     ]
   ],
   "c2f751897201c423": "Удалить всё, что можно безопасно убрать",
-  "9ae79459e4433708": "Registered projects",
-  "e41ff14bbe0d11fa": "Selected disk",
-  "65dff2b27c64dfbc": "Scan caches",
-  "6f8e88af990f5c45": "No matching caches found.",
-  "ae51229185d4513f": "Delete permanently",
-  "883ab1486e41c929": "Cleaning…",
-  "85a00fc6b5735c38": "Scan host caches",
-  "1b844d13f63aa244": "Select safe",
-  "b149fb469599d6d0": "Clear selection",
-  "80eea8bf570080ab": "Review",
-  "52ee652d9d5dec9f": "Safe",
-  "b1caecc856ebd2fd": "Move files to Trash",
-  "f6e328d01343a436": "Delete files permanently",
+  "9ae79459e4433708": "Зарегистрированные проекты",
+  "e41ff14bbe0d11fa": "Выбранный диск",
+  "65dff2b27c64dfbc": "Сканировать кеши",
+  "6f8e88af990f5c45": "Подходящие кеши не найдены.",
+  "ae51229185d4513f": "Удалить безвозвратно",
+  "883ab1486e41c929": "Очистка…",
+  "85a00fc6b5735c38": "Сканировать кеши хоста",
+  "1b844d13f63aa244": "Выбрать безопасные",
+  "b149fb469599d6d0": "Снять выделение",
+  "80eea8bf570080ab": "Нужна проверка",
+  "52ee652d9d5dec9f": "Безопасно",
+  "b1caecc856ebd2fd": "Переместить файлы в корзину",
+  "f6e328d01343a436": "Удалить файлы безвозвратно",
   "c2c58c0234355f79": "Субагент",
   "19706e06b349f9c3": "Более ранние шаги не показаны.",
   "31534e5a9b2104e4": "Расшифровки пока нет.",
@@ -7052,7 +7052,7 @@
     " Текст заканчивается так:"
   ],
   "1da0581ed9634ac7": "Это подключение не может отвечать на запросы подтверждения.",
-  "a788123e424cc5d5": "Copy ending",
+  "a788123e424cc5d5": "Скопировать конец текста",
   "a42873ec14e92426": [
     [
       "count",
@@ -7667,8 +7667,8 @@
   "46f608cd8fa95054": "Рабочее дерево готово, скрипт настройки завершился с ошибкой",
   "817181fac980f349": "Отменить настройку",
   "4566e8a4ab1dd088": "Работать локально",
-  "a1bf6d612ebc74ab": "Run command",
-  "0218a54b58e3e94e": "Edit files",
+  "a1bf6d612ebc74ab": "Выполнить команду",
+  "0218a54b58e3e94e": "Изменить файлы",
   "730db67b8fa5c1ac": [
     [
       "label"
@@ -8732,45 +8732,45 @@
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
   "74407e829d39b869": "Python",
-  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
+  "d48ea33b0bcabaf8": "Кеши сборки и зависимостей (npkill · flutterkill)",
   "9775810a912ece0a": [
     [
       "days"
     ],
-    "d ago"
+    " дн. назад"
   ],
-  "449d7c48b8113f6a": "Today",
+  "449d7c48b8113f6a": "Сегодня",
   "9bfb06fb47f757bb": [
-    "and ",
+    "и ещё ",
     [
       "count"
     ],
-    " more"
+    " шт."
   ],
   "4d81a88a68e936d8": [
-    "Permanently delete ",
+    "Безвозвратно удалить ",
     [
       "size"
     ],
-    " on ",
+    " на хосте ",
     [
       "host"
     ],
-    "? This cannot be undone."
+    "? Это действие нельзя отменить."
   ],
   "b5f190d56205e4dc": [
-    "Move ",
+    "Переместить ",
     [
       "size"
     ],
-    " to Trash on ",
+    " в корзину на хосте ",
     [
       "host"
     ],
-    "? Empty Trash on that machine to free space."
+    "? Чтобы освободить место, очистите корзину на том компьютере."
   ],
   "9f60f965b6d733e7": [
-    "Clean selected (",
+    "Очистить выбранное (",
     [
       "count"
     ],
@@ -9362,62 +9362,62 @@
     ]
   ],
   "9438f05ee269d191": "Отклонено",
-  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
-  "cc61c0e08d01bcfe": "All",
+  "6b81716d79ea8919": "Кеши средств разработки на хосте, Xcode и Docker",
+  "cc61c0e08d01bcfe": "Все",
   "a1fdbf665cdd2259": "Xcode",
-  "8c17dca2ebf5a65a": "Simulators",
+  "8c17dca2ebf5a65a": "Симуляторы",
   "d44eac39ba0cb745": "Node",
-  "7c89b3f59b44ee24": "Languages",
-  "6d0d0a9df2f73f14": "AI CLIs",
+  "7c89b3f59b44ee24": "Языки программирования",
+  "6d0d0a9df2f73f14": "CLI для ИИ",
   "80dc3a632b9bf98a": "Docker",
   "41b3a386382104f1": [
-    "Last used ",
+    "Последнее использование: ",
     [
       "date"
     ]
   ],
   "775f3c3dd76ddc8c": [
-    "Modified ",
+    "Изменено: ",
     [
       "date"
     ]
   ],
   "3bbbe83cbbfe8c8d": [
-    "At least ",
+    "Не менее ",
     [
       "size"
     ]
   ],
-  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "cbeebf9cfaa1e4b5": "Не удалось очистить один элемент.",
   "420581ff163f8a81": [
-    "Could not clean ",
+    "Не удалось очистить: ",
     [
       "count"
     ],
-    " items."
+    " шт."
   ],
-  "5b23bf7d550f9fef": "Cleaned one item.",
+  "5b23bf7d550f9fef": "Очищен один элемент.",
   "e6bb730d4c9cee34": [
-    "Cleaned ",
+    "Очищено элементов: ",
     [
       "count"
     ],
-    " items."
+    "."
   ],
   "d7dbd22b542a4fa0": [
-    "Clean ",
+    "Очистить ",
     [
       "size"
     ],
-    " on ",
+    " на хосте ",
     [
       "host"
     ],
     "?"
   ],
-  "4241afb00d776941": "Selected files will be deleted permanently.",
-  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
-  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
+  "4241afb00d776941": "Выбранные файлы будут удалены безвозвратно.",
+  "6ef413583cb2d069": "Файлы будут перемещены в корзину. Чтобы освободить место, очистите корзину на хосте.",
+  "f8073557ffeca4f8": "Даже при перемещении файлов в корзину Docker prune и simctl безвозвратно удаляют объекты, которыми управляют.",
   "d507ee6caf81d7fd": "Закрыто",
   "fd0bab34a6f7af7a": [
     "Префиксы: ",
@@ -9468,7 +9468,7 @@
   "2be6991168ebf1bc": "Автослияние выключено",
   "f2c6ecaea83c56eb": "Удалить рабочее дерево после слияния",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "Запустить автоисправление (",
     [
       "count"
     ],
@@ -18978,26 +18978,26 @@
     ],
     " можно освободить"
   ],
-  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "a13d0828dd9c33ac": "Результаты неполные. Некоторые элементы не удалось просканировать.",
   "99ee1e8820fab1ec": [
-    "Reclaimed ",
+    "Освобождено: ",
     [
       "size"
     ]
   ],
   "55c44d4bc7d0e236": [
-    "Moved ",
+    "Перемещено в корзину: ",
     [
       "size"
     ],
-    " to Trash"
+    " данных"
   ],
   "95437eff286a2843": [
-    "Could not clean ",
+    "Не удалось очистить: ",
     [
       "count"
     ],
-    " items. ",
+    " шт. ",
     [
       "reason"
     ]
@@ -24066,8 +24066,8 @@
   ],
   "e9425ec49c42b470": "Размышление",
   "547f96861c267f10": "Прочитан файл",
-  "7763028168f20f4f": "MCP request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "7763028168f20f4f": "Запрос MCP",
+  "77dfbefcf82a7a2e": "Запрос разрешения",
   "7e2c9d593ebbeb07": [
     [
       "path"
@@ -24390,64 +24390,64 @@
   "099eef32a2cf82a1": "Шаблон изображения",
   "26916b8f5cd2d44b": "Шаблон письма",
   "06b52c7c27f85367": "Шаблон Slack",
-  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
-  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
-  "e59457b01db9a4eb": "Xcode DerivedData",
-  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
-  "8f2133b6403b34d6": "Xcode caches",
-  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
-  "db5d4c2afe2cd697": "Xcode previews",
-  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
-  "f509a4c8fd13d2cd": "Xcode documentation",
-  "596556002b8133b0": "Offline documentation may need to download again.",
-  "531b151253eba267": "XCTest devices",
-  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
-  "9f7865c78adca80e": "CoreSimulator caches",
-  "6ee7df229aff3eda": "The next simulator launch may take longer.",
-  "67dd482cc5dff74f": "CocoaPods cache",
-  "5a72bdb103c390d2": "Swift Package Manager cache",
-  "ebeac53d94811d38": "iOS device support",
-  "e8acb07ab732d3a6": "watchOS device support",
-  "2a056a4f8df39f51": "tvOS device support",
-  "776ebaa8d138f4ec": "visionOS device support",
-  "eac6d632ab565674": "iOS device logs",
-  "66251ee963928287": "Keep crash reports you still need for debugging.",
-  "67103897b725c550": "Xcode archives",
-  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
-  "dd129aac0c9dbfaa": "iPhone or iPad backup",
-  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
-  "07d5cab7c0708ec2": "Gradle caches",
-  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
-  "e65f3aa2af40b885": "Android build cache",
-  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
-  "6131ba5bce6afe2f": "Android system image",
-  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
-  "da551d9fe2077b9e": "Flutter and Dart pub cache",
-  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
-  "c94262fe5dcb2ec5": "npm cache",
-  "0c0f5f5fa80edbc3": "Yarn cache",
-  "fc08b170b75b082d": "Bun install cache",
-  "b69500d68fb98426": "pnpm store",
-  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
-  "8c5e1bca48d918bf": "Cargo registry cache",
-  "6fb3dd776bdf0c15": "Go build cache",
-  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
-  "6aca63ddc0afa6aa": "pip cache",
-  "bb2de7f7a49b3dcf": "uv cache",
-  "dba66a01424f74c6": "Old Claude CLI version",
-  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
-  "1f2eccab97915d15": "Simulator runtime",
-  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
-  "a828456c8574d34b": "Simulator device",
-  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
-  "8415a1c61c3711ca": "Prune unavailable simulators",
-  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
-  "224d6ed4abc66f0e": "Docker build cache",
-  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
-  "8c7a57360baa0a3f": "Unused images and stopped containers",
-  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
-  "3ac6c69d33008d85": "Unused Docker volumes",
-  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
+  "d129dfc48b8d5045": "При следующей установке недостающие пакеты загрузятся заново.",
+  "163d778831999bac": "При повторном подключении подходящего устройства Xcode восстановит отладочные символы.",
+  "e59457b01db9a4eb": "Папка DerivedData в Xcode",
+  "2e37b5c637d1802e": "Сначала закройте Xcode. При необходимости он заново создаст индексы проектов и результаты сборки.",
+  "8f2133b6403b34d6": "Кеши Xcode",
+  "fe5c70e663cd4b57": "При следующем запуске Xcode заново создаст временные файлы.",
+  "db5d4c2afe2cd697": "Предпросмотры Xcode",
+  "16dd57d34013a0ed": "Когда вы снова откроете холст, SwiftUI заново создаст предпросмотры.",
+  "f509a4c8fd13d2cd": "Документация Xcode",
+  "596556002b8133b0": "Возможно, офлайн-документацию придётся загрузить заново.",
+  "531b151253eba267": "Устройства XCTest",
+  "c86d393cba1463ea": "Сначала остановите запущенные тесты. XCTest заново создаст временные устройства.",
+  "9f7865c78adca80e": "Кеши CoreSimulator",
+  "6ee7df229aff3eda": "Следующий запуск симулятора может занять больше времени.",
+  "67dd482cc5dff74f": "Кеш CocoaPods",
+  "5a72bdb103c390d2": "Кеш Swift Package Manager",
+  "ebeac53d94811d38": "Файлы поддержки устройств iOS",
+  "e8acb07ab732d3a6": "Файлы поддержки устройств watchOS",
+  "2a056a4f8df39f51": "Файлы поддержки устройств tvOS",
+  "776ebaa8d138f4ec": "Файлы поддержки устройств visionOS",
+  "eac6d632ab565674": "Журналы устройств iOS",
+  "66251ee963928287": "Сохраните отчёты о сбоях, которые ещё нужны для отладки.",
+  "67103897b725c550": "Архивы Xcode",
+  "3e11d3f99ae97c02": "Чтобы расшифровывать отчёты о сбоях, сохраните архивы и файлы dSYM для версий, которые ещё используются в рабочей среде.",
+  "dd129aac0c9dbfaa": "Резервная копия iPhone или iPad",
+  "89a712cf5d670cd2": "Удалив эту резервную копию, вы можете потерять единственную копию данных устройства.",
+  "07d5cab7c0708ec2": "Кеши Gradle",
+  "df50e7a19dea3b58": "При следующей сборке Gradle загрузит зависимости и заново создаст локальные кеши.",
+  "e65f3aa2af40b885": "Кеш сборки Android",
+  "f5f13d1ad93a1abf": "Эти файлы будут созданы заново при следующей сборке Android.",
+  "6131ba5bce6afe2f": "Системный образ Android",
+  "23ec39abba99e4df": "Эмуляторы с этим образом не запустятся, пока вы не установите его заново.",
+  "da551d9fe2077b9e": "Кеш pub для Flutter и Dart",
+  "0e9feb0de0213f30": "Возможно, придётся заново установить пакеты и глобально активированные инструменты.",
+  "c94262fe5dcb2ec5": "Кеш npm",
+  "0c0f5f5fa80edbc3": "Кеш Yarn",
+  "fc08b170b75b082d": "Кеш установки Bun",
+  "b69500d68fb98426": "Хранилище pnpm",
+  "6ddb137f6b974348": "Это хранилище общее для нескольких проектов. Установка без сети может завершиться ошибкой, а файлы, на которые остались ссылки, могут по-прежнему занимать место.",
+  "8c5e1bca48d918bf": "Кеш реестра Cargo",
+  "6fb3dd776bdf0c15": "Кеш сборки Go",
+  "e70d5f24aa833b2b": "При следующей сборке Go заново скомпилирует пакеты из кеша.",
+  "6aca63ddc0afa6aa": "Кеш pip",
+  "bb2de7f7a49b3dcf": "Кеш uv",
+  "dba66a01424f74c6": "Старая версия Claude CLI",
+  "19288187d6ba98c9": "Будет удалён неиспользуемый исполняемый файл. Настройки и переписка сохранятся.",
+  "1f2eccab97915d15": "Среда выполнения симулятора",
+  "e3d3935cbdc8ab49": "Устройства с этой средой выполнения будут недоступны, пока вы не загрузите её заново.",
+  "a828456c8574d34b": "Устройство симулятора",
+  "a0de556147dfc68c": "Симулятор и все его приложения и данные будут удалены безвозвратно.",
+  "8415a1c61c3711ca": "Удалить недоступные симуляторы",
+  "c8e19ea7df06075f": "Все недоступные устройства будут безвозвратно удалены вместе с их приложениями и данными.",
+  "224d6ed4abc66f0e": "Кеш сборки Docker",
+  "a3addfb0de1564f0": "Повторная сборка может занять больше времени. Docker безвозвратно удалит неиспользуемый кеш сборки.",
+  "8c7a57360baa0a3f": "Неиспользуемые образы и остановленные контейнеры",
+  "c1961ea89b962d2a": "Будут безвозвратно удалены остановленные контейнеры и их данные, а также неиспользуемые образы, сети и кеш сборки.",
+  "3ac6c69d33008d85": "Неиспользуемые тома Docker",
+  "ac1b0a29c0571fd1": "При удалении неиспользуемых анонимных томов можно безвозвратно потерять базы данных и другие данные. В оценку Docker могут входить и именованные тома.",
   "1fa5fc7da32a345d": "Open VSX вернул некорректные данные темы.",
   "c2e3c3c3b63ea680": "Open VSX слишком долго не отвечал.",
   "027f403ccd41459f": "Поиск Open VSX сейчас недоступен.",

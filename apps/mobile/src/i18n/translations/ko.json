@@ -3346,8 +3346,8 @@
   "f7d8ba2f9ab16c15": "보고서 복사",
   "3ec5fb24a1d31358": "지우기",
   "22a794ad59e5820b": "자동 수정",
-  "5e4b21cca5fe342b": "Project defaults",
-  "7c4c0b8fe1ec7d1c": "Saved rule",
+  "5e4b21cca5fe342b": "프로젝트 기본 설정",
+  "7c4c0b8fe1ec7d1c": "저장된 규칙",
   "2175b734b4bd7172": "보고서",
   "8250168b4848d840": "카메라 액세스 필요",
   "48a6fa34da982072": "소리와 함께 동영상을 녹화하려면 설정에서 마이크 접근을 허용하세요.",
@@ -5247,8 +5247,8 @@
     ],
     " 릴리스가 없습니다."
   ],
-  "4eb7caf95e20a964": "Host cache cleaner",
-  "410319982e260b13": "Build cache scanner",
+  "4eb7caf95e20a964": "호스트 캐시 정리 도구",
+  "410319982e260b13": "빌드 캐시 스캐너",
   "4af602f201c5d500": "일부 기능 수정 후 사용",
   "eef2e73fa6620cea": "markdown 포크에서 고정",
   "5da8957fc626070a": [
@@ -5921,19 +5921,19 @@
     ]
   ],
   "c2f751897201c423": "안전하게 삭제할 수 있는 항목 모두 정리",
-  "9ae79459e4433708": "Registered projects",
-  "e41ff14bbe0d11fa": "Selected disk",
-  "65dff2b27c64dfbc": "Scan caches",
-  "6f8e88af990f5c45": "No matching caches found.",
-  "ae51229185d4513f": "Delete permanently",
-  "883ab1486e41c929": "Cleaning…",
-  "85a00fc6b5735c38": "Scan host caches",
-  "1b844d13f63aa244": "Select safe",
-  "b149fb469599d6d0": "Clear selection",
-  "80eea8bf570080ab": "Review",
-  "52ee652d9d5dec9f": "Safe",
-  "b1caecc856ebd2fd": "Move files to Trash",
-  "f6e328d01343a436": "Delete files permanently",
+  "9ae79459e4433708": "등록된 프로젝트",
+  "e41ff14bbe0d11fa": "선택한 디스크",
+  "65dff2b27c64dfbc": "캐시 스캔",
+  "6f8e88af990f5c45": "조건에 맞는 캐시를 찾지 못했습니다.",
+  "ae51229185d4513f": "영구 삭제",
+  "883ab1486e41c929": "정리 중…",
+  "85a00fc6b5735c38": "호스트 캐시 스캔",
+  "1b844d13f63aa244": "안전한 항목 선택",
+  "b149fb469599d6d0": "선택 해제",
+  "80eea8bf570080ab": "검토 필요",
+  "52ee652d9d5dec9f": "안전",
+  "b1caecc856ebd2fd": "파일을 휴지통으로 이동",
+  "f6e328d01343a436": "파일 영구 삭제",
   "c2c58c0234355f79": "서브에이전트",
   "19706e06b349f9c3": "이전 단계는 표시되지 않습니다.",
   "31534e5a9b2104e4": "아직 기록이 없습니다.",
@@ -6004,7 +6004,7 @@
     " 텍스트의 끝부분:"
   ],
   "1da0581ed9634ac7": "이 연결로는 승인에 응답할 수 없습니다.",
-  "a788123e424cc5d5": "Copy ending",
+  "a788123e424cc5d5": "끝부분 복사",
   "a42873ec14e92426": [
     [
       "count",
@@ -6517,8 +6517,8 @@
   "46f608cd8fa95054": "워크트리 준비됨, 설정 스크립트 실패",
   "817181fac980f349": "설정 취소",
   "4566e8a4ab1dd088": "로컬에서 작업",
-  "a1bf6d612ebc74ab": "Run command",
-  "0218a54b58e3e94e": "Edit files",
+  "a1bf6d612ebc74ab": "명령 실행",
+  "0218a54b58e3e94e": "파일 편집",
   "730db67b8fa5c1ac": [
     [
       "label"
@@ -7388,49 +7388,49 @@
   "2929ec5a750895d2": "Rust",
   "4eae2feb68210602": "Android",
   "74407e829d39b869": "Python",
-  "d48ea33b0bcabaf8": "Build & dependency caches (npkill · flutterkill)",
+  "d48ea33b0bcabaf8": "빌드 및 종속 항목 캐시(npkill · flutterkill)",
   "9775810a912ece0a": [
     [
       "days"
     ],
-    "d ago"
+    "일 전"
   ],
-  "449d7c48b8113f6a": "Today",
+  "449d7c48b8113f6a": "오늘",
   "9bfb06fb47f757bb": [
-    "and ",
+    "외 ",
     [
       "count"
     ],
-    " more"
+    "개"
   ],
   "4d81a88a68e936d8": [
-    "Permanently delete ",
+    "선택한 ",
     [
       "size"
     ],
-    " on ",
+    "의 데이터를 ",
     [
       "host"
     ],
-    "? This cannot be undone."
+    "에서 영구적으로 삭제할까요? 이 작업은 되돌릴 수 없습니다."
   ],
   "b5f190d56205e4dc": [
-    "Move ",
+    "선택한 ",
     [
       "size"
     ],
-    " to Trash on ",
+    "의 데이터를 ",
     [
       "host"
     ],
-    "? Empty Trash on that machine to free space."
+    "의 휴지통으로 이동할까요? 공간을 확보하려면 해당 컴퓨터의 휴지통을 비우세요."
   ],
   "9f60f965b6d733e7": [
-    "Clean selected (",
+    "선택 항목 정리(",
     [
       "count"
     ],
-    " · ",
+    "개 · ",
     [
       "size"
     ],
@@ -7914,62 +7914,62 @@
     "(으)로 이동 수락됨"
   ],
   "9438f05ee269d191": "거부됨",
-  "6b81716d79ea8919": "Host dev caches, Xcode & Docker",
-  "cc61c0e08d01bcfe": "All",
+  "6b81716d79ea8919": "호스트 개발 캐시, Xcode 및 Docker",
+  "cc61c0e08d01bcfe": "전체",
   "a1fdbf665cdd2259": "Xcode",
-  "8c17dca2ebf5a65a": "Simulators",
+  "8c17dca2ebf5a65a": "시뮬레이터",
   "d44eac39ba0cb745": "Node",
-  "7c89b3f59b44ee24": "Languages",
-  "6d0d0a9df2f73f14": "AI CLIs",
+  "7c89b3f59b44ee24": "프로그래밍 언어",
+  "6d0d0a9df2f73f14": "AI용 CLI",
   "80dc3a632b9bf98a": "Docker",
   "41b3a386382104f1": [
-    "Last used ",
+    "마지막 사용일 ",
     [
       "date"
     ]
   ],
   "775f3c3dd76ddc8c": [
-    "Modified ",
+    "수정일 ",
     [
       "date"
     ]
   ],
   "3bbbe83cbbfe8c8d": [
-    "At least ",
+    "최소 ",
     [
       "size"
     ]
   ],
-  "cbeebf9cfaa1e4b5": "Could not clean one item.",
+  "cbeebf9cfaa1e4b5": "항목 1개를 정리하지 못했습니다.",
   "420581ff163f8a81": [
-    "Could not clean ",
+    "항목 ",
     [
       "count"
     ],
-    " items."
+    "개를 정리하지 못했습니다."
   ],
-  "5b23bf7d550f9fef": "Cleaned one item.",
+  "5b23bf7d550f9fef": "항목 1개를 정리했습니다.",
   "e6bb730d4c9cee34": [
-    "Cleaned ",
+    "항목 ",
     [
       "count"
     ],
-    " items."
+    "개를 정리했습니다."
   ],
   "d7dbd22b542a4fa0": [
-    "Clean ",
+    "선택한 ",
     [
       "size"
     ],
-    " on ",
+    "의 데이터를 ",
     [
       "host"
     ],
-    "?"
+    "에서 정리할까요?"
   ],
-  "4241afb00d776941": "Selected files will be deleted permanently.",
-  "6ef413583cb2d069": "Files go to Trash. Empty Trash on the host to free space.",
-  "f8073557ffeca4f8": "Docker prune and simctl permanently delete managed items, even when files go to Trash.",
+  "4241afb00d776941": "선택한 파일이 영구적으로 삭제됩니다.",
+  "6ef413583cb2d069": "파일은 휴지통으로 이동합니다. 공간을 확보하려면 호스트의 휴지통을 비우세요.",
+  "f8073557ffeca4f8": "파일을 휴지통으로 이동하더라도 Docker prune과 simctl이 관리하는 항목은 영구적으로 삭제됩니다.",
   "d507ee6caf81d7fd": "닫힘",
   "fd0bab34a6f7af7a": [
     "접두사: ",
@@ -8020,11 +8020,11 @@
   "2be6991168ebf1bc": "자동 병합 꺼짐",
   "f2c6ecaea83c56eb": "병합 후 워크트리 삭제",
   "6a9fb998a59ea676": [
-    "Start Auto-Fix (",
+    "자동 수정 시작(",
     [
       "count"
     ],
-    ")"
+    "개)"
   ],
   "becfcab8deea2c6d": "병합 후 워크트리 유지",
   "42a1e5d1e2e6eff3": "이슈 자동 수정을 관리하려면 환경에 연결하세요.",
@@ -12475,26 +12475,26 @@
     ],
     " 확보 가능"
   ],
-  "a13d0828dd9c33ac": "Partial results. Some items could not be scanned.",
+  "a13d0828dd9c33ac": "일부 항목을 스캔할 수 없어 결과가 일부만 표시됩니다.",
   "99ee1e8820fab1ec": [
-    "Reclaimed ",
+    "확보한 공간: ",
     [
       "size"
     ]
   ],
   "55c44d4bc7d0e236": [
-    "Moved ",
+    "총 ",
     [
       "size"
     ],
-    " to Trash"
+    " 분량을 휴지통으로 이동했습니다"
   ],
   "95437eff286a2843": [
-    "Could not clean ",
+    "항목 ",
     [
       "count"
     ],
-    " items. ",
+    "개를 정리하지 못했습니다. ",
     [
       "reason"
     ]
@@ -16931,8 +16931,8 @@
   ],
   "e9425ec49c42b470": "생각",
   "547f96861c267f10": "파일 읽음",
-  "7763028168f20f4f": "MCP request",
-  "77dfbefcf82a7a2e": "Permission request",
+  "7763028168f20f4f": "MCP 요청",
+  "77dfbefcf82a7a2e": "권한 요청",
   "7e2c9d593ebbeb07": [
     [
       "path"
@@ -17193,64 +17193,64 @@
   "099eef32a2cf82a1": "이미지 템플릿",
   "26916b8f5cd2d44b": "이메일 템플릿",
   "06b52c7c27f85367": "Slack 템플릿",
-  "d129dfc48b8d5045": "Missing packages will download again on the next install.",
-  "163d778831999bac": "Xcode restores debugging symbols when you reconnect a matching device.",
-  "e59457b01db9a4eb": "Xcode DerivedData",
-  "2e37b5c637d1802e": "Close Xcode first. It rebuilds project indexes and build products on demand.",
-  "8f2133b6403b34d6": "Xcode caches",
-  "fe5c70e663cd4b57": "Xcode recreates temporary files when you reopen it.",
-  "db5d4c2afe2cd697": "Xcode previews",
-  "16dd57d34013a0ed": "SwiftUI regenerates previews the next time you open the canvas.",
-  "f509a4c8fd13d2cd": "Xcode documentation",
-  "596556002b8133b0": "Offline documentation may need to download again.",
-  "531b151253eba267": "XCTest devices",
-  "c86d393cba1463ea": "Quit test runs first. XCTest recreates its temporary devices.",
-  "9f7865c78adca80e": "CoreSimulator caches",
-  "6ee7df229aff3eda": "The next simulator launch may take longer.",
-  "67dd482cc5dff74f": "CocoaPods cache",
-  "5a72bdb103c390d2": "Swift Package Manager cache",
-  "ebeac53d94811d38": "iOS device support",
-  "e8acb07ab732d3a6": "watchOS device support",
-  "2a056a4f8df39f51": "tvOS device support",
-  "776ebaa8d138f4ec": "visionOS device support",
-  "eac6d632ab565674": "iOS device logs",
-  "66251ee963928287": "Keep crash reports you still need for debugging.",
-  "67103897b725c550": "Xcode archives",
-  "3e11d3f99ae97c02": "Keep archives and dSYMs for active production releases to read crash reports.",
-  "dd129aac0c9dbfaa": "iPhone or iPad backup",
-  "89a712cf5d670cd2": "Removing this backup may erase your only copy of device data.",
-  "07d5cab7c0708ec2": "Gradle caches",
-  "df50e7a19dea3b58": "Gradle downloads dependencies and rebuilds local caches on the next build.",
-  "e65f3aa2af40b885": "Android build cache",
-  "f5f13d1ad93a1abf": "The next Android build regenerates these files.",
-  "6131ba5bce6afe2f": "Android system image",
-  "23ec39abba99e4df": "Emulators using this image cannot start until you reinstall it.",
-  "da551d9fe2077b9e": "Flutter and Dart pub cache",
-  "0e9feb0de0213f30": "Packages and globally activated tools may need to be installed again.",
-  "c94262fe5dcb2ec5": "npm cache",
-  "0c0f5f5fa80edbc3": "Yarn cache",
-  "fc08b170b75b082d": "Bun install cache",
-  "b69500d68fb98426": "pnpm store",
-  "6ddb137f6b974348": "Projects share this store. Offline installs may fail and linked files may still occupy space.",
-  "8c5e1bca48d918bf": "Cargo registry cache",
-  "6fb3dd776bdf0c15": "Go build cache",
-  "e70d5f24aa833b2b": "Go recompiles cached packages on the next build.",
-  "6aca63ddc0afa6aa": "pip cache",
-  "bb2de7f7a49b3dcf": "uv cache",
-  "dba66a01424f74c6": "Old Claude CLI version",
-  "19288187d6ba98c9": "Removes an unused binary. Settings and conversations stay intact.",
-  "1f2eccab97915d15": "Simulator runtime",
-  "e3d3935cbdc8ab49": "Devices using this runtime will be unavailable until you download it again.",
-  "a828456c8574d34b": "Simulator device",
-  "a0de556147dfc68c": "Deletes the simulator and all of its apps and data permanently.",
-  "8415a1c61c3711ca": "Prune unavailable simulators",
-  "c8e19ea7df06075f": "Permanently deletes every unavailable device, including its apps and data.",
-  "224d6ed4abc66f0e": "Docker build cache",
-  "a3addfb0de1564f0": "Rebuilds may take longer. Docker permanently prunes unused build cache.",
-  "8c7a57360baa0a3f": "Unused images and stopped containers",
-  "c1961ea89b962d2a": "Permanently deletes stopped containers and their data, unused images, networks and build cache.",
-  "3ac6c69d33008d85": "Unused Docker volumes",
-  "ac1b0a29c0571fd1": "Pruning unused anonymous volumes can permanently destroy databases and other data. Docker’s estimate can include named volumes.",
+  "d129dfc48b8d5045": "누락된 패키지는 다음 설치 시 다시 다운로드됩니다.",
+  "163d778831999bac": "해당 기기를 다시 연결하면 Xcode가 디버그 심볼을 복원합니다.",
+  "e59457b01db9a4eb": "Xcode의 DerivedData",
+  "2e37b5c637d1802e": "먼저 Xcode를 종료하세요. 필요할 때 프로젝트 인덱스와 빌드 결과물이 다시 생성됩니다.",
+  "8f2133b6403b34d6": "Xcode 캐시",
+  "fe5c70e663cd4b57": "Xcode를 다시 열면 임시 파일이 다시 생성됩니다.",
+  "db5d4c2afe2cd697": "Xcode 미리보기",
+  "16dd57d34013a0ed": "다음에 캔버스를 열면 SwiftUI가 미리보기를 다시 생성합니다.",
+  "f509a4c8fd13d2cd": "Xcode 문서",
+  "596556002b8133b0": "오프라인 문서를 다시 다운로드해야 할 수 있습니다.",
+  "531b151253eba267": "XCTest 기기",
+  "c86d393cba1463ea": "먼저 실행 중인 테스트를 종료하세요. XCTest가 임시 기기를 다시 생성합니다.",
+  "9f7865c78adca80e": "CoreSimulator 캐시",
+  "6ee7df229aff3eda": "다음에 시뮬레이터를 시작할 때 시간이 더 걸릴 수 있습니다.",
+  "67dd482cc5dff74f": "CocoaPods 캐시",
+  "5a72bdb103c390d2": "Swift Package Manager 캐시",
+  "ebeac53d94811d38": "iOS 기기 지원 파일",
+  "e8acb07ab732d3a6": "watchOS 기기 지원 파일",
+  "2a056a4f8df39f51": "tvOS 기기 지원 파일",
+  "776ebaa8d138f4ec": "visionOS 기기 지원 파일",
+  "eac6d632ab565674": "iOS 기기 로그",
+  "66251ee963928287": "디버깅에 아직 필요한 충돌 보고서는 보관하세요.",
+  "67103897b725c550": "Xcode 아카이브",
+  "3e11d3f99ae97c02": "충돌 보고서를 분석할 수 있도록 현재 운영 중인 릴리스의 아카이브와 dSYM 파일을 보관하세요.",
+  "dd129aac0c9dbfaa": "iPhone 또는 iPad 백업",
+  "89a712cf5d670cd2": "이 백업을 삭제하면 기기 데이터의 유일한 사본이 사라질 수 있습니다.",
+  "07d5cab7c0708ec2": "Gradle 캐시",
+  "df50e7a19dea3b58": "다음 빌드 시 Gradle이 종속 항목을 다운로드하고 로컬 캐시를 다시 만듭니다.",
+  "e65f3aa2af40b885": "Android 빌드 캐시",
+  "f5f13d1ad93a1abf": "다음 Android 빌드 시 이 파일들이 다시 생성됩니다.",
+  "6131ba5bce6afe2f": "Android 시스템 이미지",
+  "23ec39abba99e4df": "이 이미지를 다시 설치할 때까지 해당 이미지를 사용하는 에뮬레이터를 시작할 수 없습니다.",
+  "da551d9fe2077b9e": "Flutter 및 Dart pub 캐시",
+  "0e9feb0de0213f30": "패키지와 전역으로 활성화한 도구를 다시 설치해야 할 수 있습니다.",
+  "c94262fe5dcb2ec5": "npm 캐시",
+  "0c0f5f5fa80edbc3": "Yarn 캐시",
+  "fc08b170b75b082d": "Bun 설치 캐시",
+  "b69500d68fb98426": "pnpm 저장소",
+  "6ddb137f6b974348": "여러 프로젝트가 이 저장소를 공유합니다. 오프라인 설치가 실패하거나 연결된 파일이 계속 공간을 차지할 수 있습니다.",
+  "8c5e1bca48d918bf": "Cargo 레지스트리 캐시",
+  "6fb3dd776bdf0c15": "Go 빌드 캐시",
+  "e70d5f24aa833b2b": "다음 빌드 시 Go가 캐시된 패키지를 다시 컴파일합니다.",
+  "6aca63ddc0afa6aa": "pip 캐시",
+  "bb2de7f7a49b3dcf": "uv 캐시",
+  "dba66a01424f74c6": "이전 버전의 Claude CLI",
+  "19288187d6ba98c9": "사용하지 않는 실행 파일을 삭제합니다. 설정과 대화는 그대로 유지됩니다.",
+  "1f2eccab97915d15": "시뮬레이터 런타임",
+  "e3d3935cbdc8ab49": "이 런타임을 다시 다운로드할 때까지 해당 런타임을 사용하는 기기를 이용할 수 없습니다.",
+  "a828456c8574d34b": "시뮬레이터 기기",
+  "a0de556147dfc68c": "시뮬레이터와 그 안의 모든 앱 및 데이터를 영구적으로 삭제합니다.",
+  "8415a1c61c3711ca": "사용할 수 없는 시뮬레이터 삭제",
+  "c8e19ea7df06075f": "사용할 수 없는 모든 기기와 그 안의 앱 및 데이터를 영구적으로 삭제합니다.",
+  "224d6ed4abc66f0e": "Docker 빌드 캐시",
+  "a3addfb0de1564f0": "다시 빌드할 때 시간이 더 걸릴 수 있습니다. Docker는 사용하지 않는 빌드 캐시를 영구적으로 삭제합니다.",
+  "8c7a57360baa0a3f": "사용하지 않는 이미지 및 중지된 컨테이너",
+  "c1961ea89b962d2a": "중지된 컨테이너와 그 데이터, 사용하지 않는 이미지, 네트워크 및 빌드 캐시를 영구적으로 삭제합니다.",
+  "3ac6c69d33008d85": "사용하지 않는 Docker 볼륨",
+  "ac1b0a29c0571fd1": "사용하지 않는 익명 볼륨을 삭제하면 데이터베이스와 기타 데이터가 영구적으로 손실될 수 있습니다. Docker의 예상 용량에는 이름이 지정된 볼륨이 포함될 수 있습니다.",
   "1fa5fc7da32a345d": "Open VSX에서 잘못된 형식의 테마 정보를 반환했습니다.",
   "c2e3c3c3b63ea680": "Open VSX의 응답이 너무 오래 걸렸습니다.",
   "027f403ccd41459f": "지금은 Open VSX 검색을 사용할 수 없습니다.",
