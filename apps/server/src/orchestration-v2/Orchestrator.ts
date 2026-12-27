@@ -1309,6 +1309,18 @@ function worktreeSetupPending(
   );
 }
 
+/** Claude refuses to change modes while background work runs, so such a thread stays in Plan. */
+function canLeavePlan(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerThreads">,
+): boolean {
+  return (
+    projection.thread.interactionMode === "plan" &&
+    !projection.providerThreads.some(
+      (providerThread) => (providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+    )
+  );
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
@@ -4032,9 +4044,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const detachReason = freshContext
         ? FRESH_CONTEXT_DETACH_REASON
         : "Provider or model selection changed.";
+      const leavesPlan = queuedRun.leavesPlan === true && canLeavePlan(projection);
+      if (leavesPlan) {
+        projection = {
+          ...projection,
+          thread: { ...projection.thread, interactionMode: "default", updatedAt: now },
+        };
+      }
       const thread = yield* threadWithLastResult(projection, queuedMessage);
       yield* writeSystemEvents(
         [
+          ...(leavesPlan
+            ? [
+                {
+                  type: "thread.interaction-mode-updated" as const,
+                  threadId,
+                  providerInstanceId: projection.thread.providerInstanceId,
+                  occurredAt: now,
+                  payload: projection.thread,
+                },
+              ]
+            : []),
           ...(thread === projection.thread
             ? []
             : [
@@ -9884,7 +9914,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
+    const leavePlan = Effect.gen(function* () {
+      if (command.leavesPlan !== true || !canLeavePlan(projection)) return;
+      const now = yield* DateTime.now;
+      const event = yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.interaction-mode-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: { ...projection.thread, interactionMode: "default", updatedAt: now },
+      });
+      projection = applyToProjection(projection, event);
+    });
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      if (dispatchMode.type === "restart_active") yield* leavePlan;
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
         command,
@@ -10207,6 +10253,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(command.leavesPlan === true ? { leavesPlan: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
@@ -10463,6 +10510,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return;
     }
+    yield* leavePlan;
     // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
     const supersedesForkTransfer = freshContext && command.scheduledTaskId === undefined;
     const pendingForkTransfer = supersedesForkTransfer

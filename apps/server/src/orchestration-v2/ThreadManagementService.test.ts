@@ -12,6 +12,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -55,6 +56,7 @@ import {
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -387,6 +389,141 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each([
+  { label: "leaves Plan for the turn it starts", sent: "default" },
+  {
+    label: "queued behind the Plan turn leaves Plan when it starts",
+    active: "running",
+    mode: "queue",
+    sent: "plan",
+    started: "default",
+  },
+  {
+    label: "sent before the Plan turn starts leaves Plan when it starts",
+    active: "unstarted",
+    sent: "plan",
+    started: "default",
+  },
+  {
+    label: "stays in Plan when it joins the Plan turn",
+    active: "running",
+    mode: "steer",
+    sent: "plan",
+  },
+  { label: "stays in Plan beside background work", active: "background", sent: "plan" },
+  { label: "stays in Plan for a Plan caller", limit: "plan", sent: "plan" },
+  { label: "stays in Plan for a scheduled task", scheduled: true, sent: "plan" },
+] as ReadonlyArray<{
+  readonly label: string;
+  readonly active?: "running" | "unstarted" | "background";
+  readonly mode?: "queue" | "steer";
+  readonly limit?: "plan";
+  readonly scheduled?: true;
+  readonly sent: "default" | "plan";
+  readonly started?: "default";
+}>)(
+  "an agent's send to a Plan thread $label",
+  ({ active, mode, limit, scheduled, ...expected }) => {
+    const projectId = ProjectId.make("project:plan-send");
+    const threadId = ThreadId.make("thread:plan-send");
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId,
+        title: "Plan",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const send = (key: string) =>
+        threads.sendToThread({
+          projectId,
+          threadId,
+          commandId: CommandId.make(`${threadId}:${key}`),
+          messageId: MessageId.make(`${threadId}:${key}`),
+          text: "The plan is approved, please implement it.",
+          attachments: [],
+          mode: mode ?? "auto",
+          ...(scheduled ? { scheduledTaskId: ScheduledTaskId.make("task:plan-send") } : {}),
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      if (active === "running") yield* startRunningTurn(threadId);
+      if (active === "unstarted") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Plan this",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      }
+      if (active === "background") {
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            providerThreadUpdatedEvent(
+              "plan-background",
+              makeProviderThread(threadId, ProviderThreadId.make(`${threadId}:pt`), now, {
+                pendingBackgroundTasks: [{ taskId: "agent-1", kind: "subagent" }],
+              }),
+            ),
+          ],
+        });
+      }
+
+      const result = yield* send("approve").pipe(
+        Effect.provideService(
+          DispatchModeLimit,
+          limit === undefined ? undefined : { runtimeMode: "full-access", interactionMode: limit },
+        ),
+        Effect.exit,
+      );
+      // The stub has no live session to take a steer; the mode is decided before that.
+      if (mode !== "steer") expect(result._tag).toBe("Success");
+
+      const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+      expect(thread.interactionMode).toBe(expected.sent);
+      if (expected.started === undefined) return;
+
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:plan-ended`),
+            type: "run.updated",
+            threadId,
+            runId: runs[0]!.id,
+            occurredAt: now,
+            payload: { ...runs[0]!, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}:resume`),
+        threadId,
+      });
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      expect(after.runs[1]?.status).toBe("starting");
+      expect(after.thread.interactionMode).toBe(expected.started);
+    }).pipe(Effect.provide(makeLayer()));
+  },
+);
 
 it.effect("sendToThread steer starts one turn when no turn is running", () => {
   const projectId = ProjectId.make("project:steer-idle");
