@@ -4,6 +4,7 @@ import {
   LayoutDashboardIcon,
   MenuIcon,
   MonitorIcon,
+  MessagesSquareIcon,
   ScrollTextIcon,
   UsersIcon,
 } from "lucide-react";
@@ -21,6 +22,12 @@ const NAVIGATION = [
   { to: "/", label: "Overview", icon: LayoutDashboardIcon, superadminOnly: false },
   { to: "/organizations", label: "Organizations", icon: Building2Icon, superadminOnly: false },
   { to: "/environments", label: "Environments", icon: MonitorIcon, superadminOnly: false },
+  {
+    to: "/shared-threads",
+    label: "Shared threads",
+    icon: MessagesSquareIcon,
+    superadminOnly: false,
+  },
   { to: "/users", label: "Users", icon: UsersIcon, superadminOnly: true },
   { to: "/audit-logs", label: "Audit logs", icon: ScrollTextIcon, superadminOnly: false },
 ] as const;

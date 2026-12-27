@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as Atom from "effect/reactivity/Atom";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -24,6 +26,7 @@ import {
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
+import { otherMessageAuthorAtom } from "../../state/threads";
 import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
@@ -703,6 +706,8 @@ export function FoldedMessageHeader(props: {
   );
 }
 
+const NO_OTHER_AUTHOR = Atom.make(undefined);
+
 function UserTimelineRow({
   row,
   note,
@@ -747,7 +752,17 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   const ownerAuthor =
     use(OwnerMessageAuthorContext) ?? gt({ context: "author of the user's own message" })`You`;
-  const author = userMessage.attribution === "t3code" ? "CabriCode" : ownerAuthor;
+  const otherAuthor = useAtomValue(
+    ctx.threadRef === null || userMessage.attribution !== null
+      ? NO_OTHER_AUTHOR
+      : otherMessageAuthorAtom({ ...ctx.threadRef, messageId: row.message.id }),
+  );
+  const otherAuthorName =
+    otherAuthor === null
+      ? gt({ context: "another person whose name is unknown" })`Teammate`
+      : otherAuthor;
+  const author =
+    userMessage.attribution === "t3code" ? "CabriCode" : (otherAuthorName ?? ownerAuthor);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
@@ -1205,6 +1220,15 @@ function UserTimelineRow({
         <div aria-hidden>
           <GuestMessageName name={userMessage.guestName} />
         </div>
+      ) : null}
+      {otherAuthorName !== undefined ? (
+        <p
+          aria-hidden
+          className="me-1 max-w-[80%] truncate text-2xs text-muted-foreground"
+          data-user-message-author=""
+        >
+          {otherAuthorName}
+        </p>
       ) : null}
       <UserMessageDeliveryMarker row={row} />
       {mediaAboveText ? (

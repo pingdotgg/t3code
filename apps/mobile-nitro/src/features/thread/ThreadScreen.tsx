@@ -98,6 +98,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { canShareSnapshotAtom } from "../../cloud/cabricodeSharedThreads.ts";
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
@@ -706,6 +707,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : {}),
   });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
+  const canShareSnapshot = useAtomValue(canShareSnapshotAtom(environmentId));
   const { totalCount: linkedPullRequests, hasOverflow: hasLinkedPullRequestOverflow } =
     gitMenu.linkedPullRequests;
   const hasSubagents = useThreadHasSubagents(threadRef);
@@ -846,6 +848,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             title: m(msg("Share with guest")),
             icon: "person.badge.plus",
             onPress: () => navigation.push("ThreadGuestShare", threadRef),
+          },
+        ]
+      : []),
+    ...(canShareSnapshot
+      ? [
+          {
+            id: "thread-share-snapshot",
+            title: m(msg("Share snapshot")),
+            icon: "square.and.arrow.up",
+            onPress: () => navigation.push("ThreadShareSnapshot", threadRef),
           },
         ]
       : []),

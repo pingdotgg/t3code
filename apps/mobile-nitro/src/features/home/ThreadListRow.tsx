@@ -70,6 +70,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
+import { canShareSnapshotAtom } from "../../cloud/cabricodeSharedThreads.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
@@ -1399,6 +1400,12 @@ function ThreadListRowView(props: ThreadRowData) {
           threadId: thread.id,
         });
         return;
+      case "share-snapshot":
+        navigation.push("ThreadShareSnapshot", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
       case "move-workspace":
         navigation.push("ThreadWorkspace", {
           environmentId: thread.environmentId,
@@ -1506,6 +1513,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canMoveUp: item.canMoveUp,
       canMoveDown: item.canMoveDown,
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
+      canShareSnapshot: appAtomRegistry.get(canShareSnapshotAtom(thread.environmentId)),
       canMoveWorkspace,
       canContinueElsewhere,
       canTurnIntoProject:
@@ -1999,6 +2007,7 @@ function threadRowMenu(input: {
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
   readonly canShareWithGuest: boolean;
+  readonly canShareSnapshot: boolean;
   readonly canMoveWorkspace: boolean;
   readonly canContinueElsewhere: boolean;
   readonly canTurnIntoProject: boolean;
@@ -2180,6 +2189,9 @@ function threadRowMenu(input: {
       : []),
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
+      : []),
+    ...(input.canShareSnapshot
+      ? [{ id: "share-snapshot", title: m(msg("Share snapshot")), image: "square.and.arrow.up" }]
       : []),
   ];
   const copy: RowMenuAction[] = [

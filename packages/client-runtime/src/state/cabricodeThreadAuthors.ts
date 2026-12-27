@@ -3,10 +3,13 @@ import type {
   CabriCodeThreadAuthorsEvent,
   CabriCodeThreadAuthorsSnapshot,
 } from "@t3tools/contracts/cabricodeEnvironment";
-import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import type * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "./runtime.ts";
@@ -28,7 +31,7 @@ function applyThreadAuthorsEvent(
   };
 }
 
-export function threadMessageAuthor(
+function threadMessageAuthor(
   authors: CabriCodeThreadAuthorsSnapshot,
   messageId: MessageId,
 ): CabriCodeThreadAuthor | undefined {
@@ -36,10 +39,7 @@ export function threadMessageAuthor(
   return userId === undefined ? undefined : authors.authorsByUserId[userId];
 }
 
-/** Subscribe only where the environment has the `cabricodeThreadAuthors` capability. */
-export const createThreadAuthorsAtoms = <R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
-) =>
+const createThreadAuthorsAtoms = <R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) =>
   createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:cabricode:thread-authors",
     tag: WS_METHODS.cabricodeSubscribeThreadAuthors,
@@ -50,3 +50,33 @@ export const createThreadAuthorsAtoms = <R, E>(
         Stream.filter((authors) => authors !== NO_THREAD_AUTHORS),
       ),
   });
+
+/**
+ * Set when another account wrote the message: its name, or null when the cloud sent none. A string
+ * rather than the author, so that a new message re-renders no other row.
+ */
+export const createOtherMessageAuthorAtom = <R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  configValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>,
+) => {
+  const threadAuthors = createThreadAuthorsAtoms(runtime);
+  return Atom.family(
+    (target: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+    }) =>
+      Atom.make((get) => {
+        const { environmentId, threadId, messageId } = target;
+        const config = get(configValueAtom(environmentId));
+        if (config?.environment.capabilities.cabricodeThreadAuthors !== true) return undefined;
+        const authors = AsyncResult.value(
+          get(threadAuthors({ environmentId, input: { threadId } })),
+        );
+        const author = Option.isSome(authors)
+          ? threadMessageAuthor(authors.value, messageId)
+          : undefined;
+        return author === undefined || author.self ? undefined : author.displayName;
+      }),
+  );
+};

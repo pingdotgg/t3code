@@ -1,5 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
+import { otherMessageAuthorAtom } from "../../state/threads.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 // Web's 14% fuchsia mix over the bubble color, without needing a per-theme token.
@@ -20,6 +26,35 @@ export function GuestMessageName(props: { readonly name: string }) {
       layout={{ marginRight: 4 }}
     >
       {props.name}
+    </Text>
+  );
+}
+
+/** Another account's name above its message; nothing on the user's own. */
+export function OtherAuthorName(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: MessageId;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const author = useAtomValue(
+    otherMessageAuthorAtom({
+      environmentId: props.threadRef.environmentId,
+      threadId: props.threadRef.threadId,
+      messageId: props.messageId,
+    }),
+  );
+  if (author === undefined) return null;
+  return (
+    <Text
+      fontSize={11}
+      fontWeight="medium"
+      color={theme.muted}
+      numberOfLines={1}
+      iosRenderer="label"
+      layout={{ marginRight: 4 }}
+    >
+      {author ?? m(msg({ context: "another person whose name is unknown" })`Teammate`)}
     </Text>
   );
 }

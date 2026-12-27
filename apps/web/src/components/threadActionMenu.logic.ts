@@ -29,6 +29,7 @@ export type ThreadActionMenuId =
   | "organize"
   | "hand-off"
   | "share-guest"
+  | "share-snapshot"
   | "move-workspace"
   | "continue-elsewhere"
   | "copy"
@@ -137,6 +138,8 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
+  /** A copy in the cloud needs a signed-in account and a readable thread, not `canOperate`. */
+  readonly canShareSnapshot?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
   readonly canMoveWorkspace?: boolean;
@@ -173,6 +176,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "project-settings",
     "mark-unread",
     "share-guest",
+    "share-snapshot",
     "copy",
     "copy-path",
     "copy-branch",
@@ -463,6 +467,9 @@ export function buildSidebarThreadMenuItems(
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
       : []),
+    ...(state.canShareSnapshot
+      ? [{ id: "share-snapshot" as const, label: resolve(msg("Share snapshot…")) }]
+      : []),
   ];
   const groupedItems = joinMenuGroups([
     status,
@@ -629,6 +636,9 @@ export function buildThreadActionMenuItems(
       : []),
     ...(state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
+      : []),
+    ...(state.canShareSnapshot
+      ? [{ id: "share-snapshot" as const, label: resolve(msg("Share snapshot")), icon: "share-2" }]
       : []),
     ...(state.canMoveWorkspace
       ? [

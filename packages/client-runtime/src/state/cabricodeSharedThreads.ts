@@ -3,6 +3,13 @@
  * the allowlist and the cleaning here, so nothing else may build a create request.
  */
 import {
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  CabriCodeAuthError,
   CabriCodeCloudApi,
   type CabriCodeOrgId,
   type CabriCodeRepoKey,
@@ -10,6 +17,7 @@ import {
   type CabriCodeSharedThreadCreateInput,
   type CabriCodeSharedThreadItem,
   type CabriCodeSharedThreadListQuery,
+  type CabriCodeSharedThreadVisibility,
   SHARED_THREAD_MAX_BYTES,
   SHARED_THREAD_TITLE_MAX_LENGTH,
 } from "@t3tools/contracts/cabricodeCloud";
@@ -17,17 +25,26 @@ import type {
   OrchestrationV2ThreadTranscript,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { sanitizeSharedText } from "@t3tools/shared/cabricodeSharedText";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { type M, type Msg, msg } from "gt-i18n";
 
+import { managedCapabilityDenial } from "../contractLabels.ts";
 import { ManagedRelayUrlInvalidError } from "../relay/managedRelay.ts";
+import { type ManagedRelaySession, managedRelaySessionAtom } from "../relay/managedRelayState.ts";
 import { resolveUserMessagePresentation } from "../userMessage.ts";
+import { createRuntimeCommand } from "./runtime.ts";
 
 /** Room in a create request for the ids and titles beside the content. */
 const ENVELOPE_BYTES = 16 * 1024;
@@ -145,7 +162,7 @@ export const createSharedThreadSnapshot = Effect.fn("sharedThreads.create")(func
   });
 });
 
-export const listSharedThreadSnapshots = Effect.fn("sharedThreads.list")(function* (
+const listSharedThreadSnapshots = Effect.fn("sharedThreads.list")(function* (
   target: SharedThreadsTarget,
   query: CabriCodeSharedThreadListQuery = {},
 ) {
@@ -153,7 +170,7 @@ export const listSharedThreadSnapshots = Effect.fn("sharedThreads.list")(functio
   return yield* client.sharedThreads.list({ params: { orgId: target.orgId }, query });
 });
 
-export const revokeSharedThreadSnapshot = Effect.fn("sharedThreads.revoke")(function* (
+const revokeSharedThreadSnapshot = Effect.fn("sharedThreads.revoke")(function* (
   target: SharedThreadsTarget,
   snapshotId: string,
 ) {
@@ -173,3 +190,142 @@ export const fetchSharedThreadSnapshot = Effect.fn("sharedThreads.read")(functio
     headers: {},
   });
 });
+
+const signedInTarget = Effect.fnUntraced(function* (
+  relayUrl: string,
+  session: ManagedRelaySession | null,
+) {
+  const token = session && (yield* session.readClerkToken());
+  if (!token) return yield* new CabriCodeAuthError({ detail: "Sign in to CabriCode Cloud." });
+  return { relayUrl, sessionJwt: token };
+});
+
+/** What the signed-in user can share with, what is shared there, and the ways to change it. */
+export function createSharedThreadAtoms<R, E>(
+  runtime: Atom.AtomRuntime<HttpClient.HttpClient | R, E>,
+  options: { readonly label: string; readonly relayUrl: () => string },
+) {
+  const { label, relayUrl } = options;
+
+  const loadOrganizations = Effect.fn("sharedThreads.organizations")(function* (
+    session: ManagedRelaySession | null,
+  ) {
+    const target = yield* signedInTarget(relayUrl(), session);
+    const client = yield* makeClient(target.relayUrl, target.sessionJwt);
+    return (yield* client.orgs.list()).orgs;
+  });
+  const organizationsAtom = runtime
+    .atom((get) => loadOrganizations(get(managedRelaySessionAtom)))
+    .pipe(Atom.withLabel(`${label}:sharing-organizations`));
+
+  /** Newest first. Writing to it loads the next page. */
+  const snapshotsAtom = Atom.family((orgId: CabriCodeOrgId) =>
+    runtime
+      .pull((get) => {
+        const session = get(managedRelaySessionAtom);
+        return Stream.paginate(undefined as string | undefined, (cursor) =>
+          signedInTarget(relayUrl(), session).pipe(
+            Effect.flatMap((target) =>
+              listSharedThreadSnapshots(
+                { ...target, orgId },
+                { limit: 50, ...(cursor ? { cursor } : {}) },
+              ),
+            ),
+            Effect.map((page) => [page.items, Option.fromNullishOr(page.nextCursor)] as const),
+          ),
+        );
+      })
+      .pipe(Atom.withLabel(`${label}:shared-snapshots:${orgId}`)),
+  );
+
+  const targetFrom = (registry: AtomRegistry.AtomRegistry, orgId: CabriCodeOrgId) =>
+    signedInTarget(relayUrl(), registry.get(managedRelaySessionAtom)).pipe(
+      Effect.map((target) => ({ ...target, orgId })),
+    );
+
+  const publish = createRuntimeCommand(runtime, {
+    label: `${label}:publish-shared-thread`,
+    execute: (
+      input: {
+        readonly orgId: CabriCodeOrgId;
+        readonly snapshot: CabriCodeSharedThreadCreateInput;
+      },
+      registry,
+    ) =>
+      targetFrom(registry, input.orgId).pipe(
+        Effect.flatMap((target) => createSharedThreadSnapshot(target, input.snapshot)),
+        Effect.tap(() => Effect.sync(() => registry.refresh(snapshotsAtom(input.orgId)))),
+      ),
+  });
+
+  const revoke = createRuntimeCommand(runtime, {
+    label: `${label}:revoke-shared-thread`,
+    execute: (input: { readonly orgId: CabriCodeOrgId; readonly snapshotId: string }, registry) =>
+      targetFrom(registry, input.orgId).pipe(
+        Effect.flatMap((target) => revokeSharedThreadSnapshot(target, input.snapshotId)),
+        Effect.tap(() => Effect.sync(() => registry.refresh(snapshotsAtom(input.orgId)))),
+      ),
+  });
+
+  return { loadOrganizations, organizationsAtom, snapshotsAtom, publish, revoke };
+}
+
+/** Reading the thread is enough: a copy never touches the machine again. */
+export const createCanShareSnapshotAtom = (input: {
+  readonly label: string;
+  readonly relayUrl: () => string;
+  readonly serverConfigsAtom: Atom.Atom<
+    ReadonlyMap<EnvironmentId, Pick<ServerConfig, "managedPolicy">>
+  >;
+  readonly sessionStateValueAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AuthSessionState | null>;
+}) =>
+  Atom.family((environmentId: EnvironmentId | null) =>
+    Atom.make((get) => {
+      if (
+        environmentId === null ||
+        input.relayUrl() === "" ||
+        get(managedRelaySessionAtom) === null
+      ) {
+        return false;
+      }
+      const config = get(input.serverConfigsAtom).get(environmentId);
+      const session = get(input.sessionStateValueAtom(environmentId));
+      return (
+        config !== undefined &&
+        session !== null &&
+        sessionGrantsScope(session, AuthOrchestrationReadScope) &&
+        managedCapabilityDenial(config.managedPolicy, "connect") === undefined
+      );
+    }).pipe(Atom.withLabel(`${input.label}:can-share-snapshot:${environmentId}`)),
+  );
+
+export const SHARED_VISIBILITY_LABELS: Record<CabriCodeSharedThreadVisibility, string> = {
+  org: msg("Organization members"),
+  link: msg("Anyone with the link"),
+};
+
+export const SHARED_ITEM_LABELS: Record<CabriCodeSharedThreadItem["kind"], string | Msg> = {
+  user: msg({ context: "author of a message in a shared conversation" })`User`,
+  guest: msg({ context: "author of a message in a shared conversation" })`Guest`,
+  agent: msg({ context: "author of a message in a shared conversation" })`Automated prompt`,
+  assistant: msg({ context: "author of a message in a shared conversation" })`Assistant`,
+  reasoning: msg({ context: "part of a shared conversation" })`Reasoning`,
+  plan: msg({ context: "part of a shared conversation" })`Plan`,
+};
+
+export function sharedThreadErrorMessage(error: unknown, m: M): string {
+  const tag = typeof error === "object" && error !== null && "_tag" in error ? error._tag : null;
+  switch (tag) {
+    case "CabriCodeAuthError":
+      return m(msg("Sign in to CabriCode Cloud again, then try again."));
+    case "CabriCodeForbiddenError":
+    case "CabriCodeNotFoundError":
+    case "CabriCodeConflictError":
+    case "CabriCodeValidationError":
+      return (error as Error).message;
+    default:
+      return m(msg("Could not reach the server. Check your connection, then try again."));
+  }
+}

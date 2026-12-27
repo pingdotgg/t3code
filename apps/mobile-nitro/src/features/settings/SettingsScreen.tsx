@@ -254,6 +254,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`authorized clients`,
             msg({ context: "settings search keyword" })`devices`,
             msg({ context: "settings search keyword" })`revoke`,
+            msg({ context: "settings search keyword" })`shared snapshots`,
             msg({ context: "settings search keyword" })`permissions`,
           ],
           open: openPage("Access"),

@@ -20,6 +20,7 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  Share2Icon,
   SquareArrowDownLeftIcon,
   SquareArrowOutUpRightIcon,
   TimerIcon,
@@ -53,6 +54,7 @@ const ICONS: Record<string, LucideIcon> = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  "share-2": Share2Icon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
@@ -68,6 +70,7 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
+  "share-snapshot": ["share", "snapshot", "publish", "link", "organization", "teammate"],
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */

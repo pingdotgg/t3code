@@ -22,6 +22,7 @@ import { auditLogsQuery } from "../lib/queries";
 import { AuditLogsPage } from "./AuditLogs";
 import { EnvironmentsPage } from "./Environments";
 import { Members } from "./Organizations";
+import { revokeSharedThread, SharedThreadsPage } from "./SharedThreads";
 import { UsersPage } from "./Users";
 
 const orgId = CabriCodeOrgId.make("org_acme");
@@ -106,7 +107,8 @@ it("grants access, replaces nothing it was not told to, and revokes it", async (
   });
   const page = await openPage("/environments", () => <GrantsPanel environment={environment} />);
   expect(await page.html()).toContain("Only its owner can reach it.");
-  expect(await page.html()).toContain("can stay active for up to 1 hour");
+  expect(await page.html()).toContain("Connect is read-only");
+  expect(await page.html()).toContain("ends open connections immediately");
 
   const input = { subjectType: "user", subjectId: "user_grace", accessLevel: "operate" } as const;
   await page.mutate(() => createGrant(environment, input));
@@ -148,6 +150,43 @@ it("offers no action on a revoked environment", async () => {
   expect(buttonTag(html, "Force unlink live")).toBeDefined();
   expect(buttonTag(html, "Force unlink gone")).toBeUndefined();
   expect(buttonTag(html, "Access grants of gone")).toBeUndefined();
+});
+
+it("lists an org's shared threads and revokes one", async () => {
+  const snapshot = (id: string, visibility: string) => ({
+    id,
+    orgId,
+    environmentId: "env_1",
+    threadId: "thread_1",
+    title: `Thread ${id}`,
+    projectTitle: "CabriCode",
+    visibility,
+    createdByUserId: ADA.id,
+    createdByName: "Ada",
+    createdAt: AT,
+    expiresAt: visibility === "link" ? "2027-01-03T10:00:00.000Z" : null,
+    revokedAt: null,
+  });
+  let items = [snapshot("s1", "link"), snapshot("s2", "org")];
+  const cloud = fakeCloud({
+    ...asOrgAdmin,
+    "GET /v1/admin/shared-threads": () => Response.json({ items, nextCursor: null }),
+    "DELETE /v1/admin/shared-threads/s1": () => {
+      items = items.filter(({ id }) => id !== "s1");
+      return new Response(null, { status: 204 });
+    },
+  });
+  const page = await openPage("/shared-threads?org=org_acme", SharedThreadsPage);
+  const html = await page.html();
+  expect(cloud.to("GET /v1/admin/shared-threads")[0]?.query).toEqual({ orgId, limit: "50" });
+  expect(html).toContain("Anyone with the link");
+  expect(html).toContain("Never");
+  expect(buttonTag(html, "Revoke Thread s1")).toBeDefined();
+
+  await page.mutate(() => revokeSharedThread("s1"));
+  const after = await page.html();
+  expect(buttonTag(after, "Revoke Thread s1")).toBeUndefined();
+  expect(buttonTag(after, "Revoke Thread s2")).toBeDefined();
 });
 
 describe("members", () => {

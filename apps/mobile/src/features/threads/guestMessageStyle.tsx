@@ -1,7 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { otherMessageAuthorAtom } from "../../state/threads";
 
 /** The guest's name above their message, where "Sent by T3 Code" sits for server messages. */
 export function GuestMessageName(props: { readonly name: string }) {
@@ -13,6 +17,27 @@ export function GuestMessageName(props: { readonly name: string }) {
       numberOfLines={1}
     >
       {props.name}
+    </Text>
+  );
+}
+
+/** Another account's name above its message; nothing on the user's own. */
+export function OtherAuthorName(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly messageId: MessageId;
+}) {
+  const gt = useGT();
+  const author = useAtomValue(
+    otherMessageAuthorAtom({
+      environmentId: props.threadRef.environmentId,
+      threadId: props.threadRef.threadId,
+      messageId: props.messageId,
+    }),
+  );
+  if (author === undefined) return null;
+  return (
+    <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted" numberOfLines={1}>
+      {author ?? gt({ context: "another person whose name is unknown" })`Teammate`}
     </Text>
   );
 }

@@ -142,6 +142,7 @@ import {
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
+import { CabriCodeSharedSnapshots, SHARED_SNAPSHOTS_SECTION_ID } from "./CabriCodeSharedSnapshots";
 import {
   AccessClientsSettings,
   ALL_CLIENTS_SECTION_ID,
@@ -233,7 +234,8 @@ function AccessSettings() {
     target !== "" &&
     !everyClient &&
     target !== AUTHORIZED_CLIENTS_TARGET &&
-    target !== ACCESS_SETTINGS_SECTION_ID;
+    target !== ACCESS_SETTINGS_SECTION_ID &&
+    target !== SHARED_SNAPSHOTS_SECTION_ID;
   if (several && environment !== null && (machine === null ? needsEnvironment : everyClient)) {
     return (
       <Navigate
@@ -289,6 +291,7 @@ function AccessSettings() {
           createsLink={target === CREATE_LINK_TARGET}
         />
       )}
+      <CabriCodeSharedSnapshots />
     </SettingsPageContainer>
   );
 }
