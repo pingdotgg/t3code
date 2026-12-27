@@ -51,6 +51,21 @@ const characterKeys = (
   return isLetter || (!key.option && key.shift === event.shiftKey) ? keys : [];
 };
 
+/** Whether the layout sends the event's own key and modifiers, as an unknown layout would. */
+export const isTypedByPosition = (
+  event: KeyboardEvent,
+  usage: number | null,
+  layout: KeyboardLayout,
+) => {
+  const [key, ...others] = characterKeys(event, event.key, layout);
+  if (!key) return true;
+  if (others.length > 0 || key.usage !== usage) return false;
+  return (
+    isKeyChord(event) ||
+    (key.shift === event.shiftKey && key.option === (event.altKey || isAltGraph(event)))
+  );
+};
+
 /** Turns browser key events into the HID key presses of the simulator's hardware keyboard. */
 export function createIosKeyboard(
   send: (type: "down" | "up", usage: number) => void,

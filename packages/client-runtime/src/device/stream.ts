@@ -10,7 +10,13 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
 import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
-import { createIosKeyboard, isKeyChord, isModifierUsage, isTypedText } from "./iosKeyboard.ts";
+import {
+  createIosKeyboard,
+  isKeyChord,
+  isModifierUsage,
+  isTypedByPosition,
+  isTypedText,
+} from "./iosKeyboard.ts";
 import { createKeyboardLayout, type KeyboardLayout } from "./keyboardLayout.ts";
 import { DeviceKeyboardLayout, type DevicePlatform } from "@t3tools/contracts/device";
 import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
@@ -482,11 +488,19 @@ export function createDeviceStreamClient(
   let iosConfirmation: AbortController | null = null;
   let iosKeySent = false;
   let iosLookupFailed = false;
-  let iosBackgroundLookup: AbortController | null = null;
-  let iosKeyboardRequest: AbortController | null = null;
+  let iosLookupRetry: AbortController | null = null;
+  let iosLookup: { cancel: AbortController; done: Promise<void>; hasSentKey: boolean } | null =
+    null;
+  let typingWaitsFor: Promise<void> | null = null;
   // Typing waits here when its layout must be looked up first. Input that comes after it waits too,
   // so text does not end up in a field the user taps next.
-  type Input = { run: () => void; kind: "typing" | "touch" | "release" | "other"; at: number };
+  type Input = {
+    run: () => void;
+    kind: "typing" | "touch" | "release" | "other";
+    at: number;
+    /** The key that typing sends, unless that depends on an accent. */
+    key?: KeyboardEvent | undefined;
+  };
   const waitingInput: Array<Input> = [];
   let lastInput = { kind: "other", at: -Infinity, ranAt: -Infinity };
   let inputTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1298,7 +1312,7 @@ export function createDeviceStreamClient(
     return layouts.size > 1;
   };
 
-  /** Read when input connects, so the first key rarely waits for it. */
+  /** Read at the first touch, which usually comes before the first key, so typing rarely waits. */
   const readFirstIosLayout = () =>
     (firstIosLayout ??= readIosKeyboardLayout(new AbortController().signal, 4_000).then(
       (layout) => {
@@ -1325,35 +1339,47 @@ export function createDeviceStreamClient(
     iosLookupFailed = layout === undefined;
   };
 
-  const findIosKeyboardLayout = async () => {
-    // A lookup for the app that was in front would overwrite this one's answer.
-    iosBackgroundLookup?.abort();
-    const request = new AbortController();
-    iosKeyboardRequest = request;
-    // Typing and taps wait for this, so a stuck host must not hold them back for long.
-    if (iosKeyboardLayout === undefined) await readFirstIosLayout();
-    else {
-      iosAppMayHaveChanged = false;
-      await findIosAppLayout(request.signal, 4_000);
-    }
-    if (request.signal.aborted) return;
-    iosKeyboardRequest = null;
-    runWaitingInput();
+  const rememberUnconfirmedIosApp = () => {
+    if (unconfirmedIosApp !== null && iosKeyboardLayout !== undefined)
+      rememberIosAppLayout(unconfirmedIosApp, iosKeyboardLayout);
   };
 
-  const lookUpIosAppInBackground = async () => {
-    iosBackgroundLookup?.abort();
-    const lookup = new AbortController();
-    iosBackgroundLookup = lookup;
-    await findIosAppLayout(lookup.signal);
-    return !lookup.signal.aborted;
+  /** Finds the layout of the app in front. */
+  const startIosLookup = () => {
+    // A retry for the app that was in front would overwrite this one's answer.
+    iosLookupRetry?.abort();
+    iosAppMayHaveChanged = false;
+    const cancel = new AbortController();
+    // Typing and taps can wait for this, so a stuck host must not hold them back for long.
+    const done = findIosAppLayout(cancel.signal, 4_000).then(() => {
+      if (iosLookup !== lookup) return;
+      iosLookup = null;
+      if (lookup.hasSentKey) rememberUnconfirmedIosApp();
+    });
+    const lookup = { cancel, done, hasSentKey: false };
+    iosLookup = lookup;
+  };
+
+  const waitForIosLayout = (ready: Promise<void>) => {
+    // iOS repeats a key that stays down, so no release waits for the lookup. Each one also runs
+    // again in its turn, for a press that still waits.
+    for (const { kind, run } of waitingInput) if (kind === "release") run();
+    typingWaitsFor = ready;
+    void ready.then(() => {
+      if (typingWaitsFor !== ready) return;
+      typingWaitsFor = null;
+      runWaitingInput();
+    });
   };
 
   /** Once per lookup, so a host that never answers is not asked again for every character. */
   const retryIosLookup = async () => {
     if (!iosLookupFailed || !iosKeySent) return;
     iosLookupFailed = false;
-    if (await lookUpIosAppInBackground()) iosLookupFailed = false;
+    const retry = new AbortController();
+    iosLookupRetry = retry;
+    await findIosAppLayout(retry.signal);
+    if (!retry.signal.aborted) iosLookupFailed = false;
   };
 
   // iOS saves a newly picked keyboard after 2 seconds, or as soon as it gets a character. So the
@@ -1375,7 +1401,9 @@ export function createDeviceStreamClient(
     unconfirmedIosApp = null;
     iosLookupFailed = false;
     iosConfirmation?.abort();
-    iosBackgroundLookup?.abort();
+    iosLookup?.cancel.abort();
+    iosLookup = null;
+    iosLookupRetry?.abort();
   };
   /** For input that can also open another app. */
   const forgetIosApp = () => {
@@ -1408,7 +1436,6 @@ export function createDeviceStreamClient(
       if (socket !== ws || stopped || bytes.length < 1) return;
       if (bytes[0] === IOS_TAG_INPUT_ADMITTED) {
         iosInputAdmitted = true;
-        if (canReadIosLayout) void readFirstIosLayout();
         if (inputOpen()) iosKeyboard.reopen();
         events.onInputConnected(!iosInputUnavailable);
         return;
@@ -1640,25 +1667,30 @@ export function createDeviceStreamClient(
     (!avcc || (iosInputAdmitted && !iosInputUnavailable)) &&
     socket?.readyState === WebSocket.OPEN;
 
-  // Apps share a layout unless the user switched keyboards, so typing goes on with the last one.
-  const mustWaitForIosLayout = () =>
-    iosAppMayHaveChanged && (iosKeyboardLayout === undefined || iosAppsDiffer());
+  /**
+   * What typing must wait for, if anything. A key that the last layout types by position goes out at
+   * once, because that is also what an unknown layout sends. So people whose keyboard matches the
+   * simulator's do not wait when they open another app.
+   */
+  const findIosLayoutFor = ({ key }: Input) => {
+    const usage = key ? hidUsageForCode(key.code) : null;
+    if (iosKeyboardLayout === undefined)
+      return key && !isTypedText(key.key) ? null : readFirstIosLayout();
+    if (iosAppMayHaveChanged) startIosLookup();
+    if (!iosLookup) return null;
+    const isSame =
+      iosKeyboardLayout === null ||
+      (key !== undefined && isTypedByPosition(key, usage, iosKeyboardLayout));
+    return isSame && !iosAppsDiffer() ? null : iosLookup.done;
+  };
 
   const runWaitingInput = (now = performance.now()) => {
-    while (iosKeyboardRequest === null && inputTimer === null) {
+    while (typingWaitsFor === null && inputTimer === null) {
       const [next] = waitingInput;
       if (!next) return;
-      if (next.kind === "typing" && mustWaitForIosLayout() && inputOpen()) {
-        // iOS repeats a key that stays down, so no release waits for the lookup. Each one also runs
-        // again in its turn, for a press that still waits.
-        for (const { kind, run } of waitingInput) if (kind === "release") run();
-        void findIosKeyboardLayout();
-        return;
-      }
-      if (next.kind === "typing" && iosAppMayHaveChanged && inputOpen()) {
-        iosAppMayHaveChanged = false;
-        unconfirmedIosApp = null;
-        void lookUpIosAppInBackground();
+      if (next.kind === "typing" && canReadIosLayout && inputOpen()) {
+        const ready = findIosLayoutFor(next);
+        if (ready) return waitForIosLayout(ready);
       }
       // Input that waited keeps the time the user left around a touch.
       const nearTouch = next.kind === "touch" || lastInput.kind === "touch";
@@ -1679,16 +1711,15 @@ export function createDeviceStreamClient(
       now = performance.now();
     }
   };
-  const runInOrder = (run: () => void, kind: Input["kind"] = "other") => {
+  const runInOrder = (run: () => void, kind: Input["kind"] = "other", key?: KeyboardEvent) => {
     // One time for both, or slow code between them would count as a wait.
     const now = performance.now();
-    waitingInput.push({ run, kind, at: now });
+    waitingInput.push({ run, kind, at: now, key });
     runWaitingInput(now);
   };
   /** Runs while input is closed, so this sends nothing and only tracks which keys are held. */
   const dropWaitingInput = () => {
-    iosKeyboardRequest?.abort();
-    iosKeyboardRequest = null;
+    typingWaitsFor = null;
     if (inputTimer !== null) clearTimeout(inputTimer);
     inputTimer = null;
     for (const { run } of waitingInput.splice(0)) run();
@@ -1701,12 +1732,13 @@ export function createDeviceStreamClient(
     runInOrder(() => {
       forgetIosApp();
       sendNow(payload);
+      if (kind === "touch" && canReadIosLayout) void readFirstIosLayout();
     }, kind);
 
   const iosKeyboard = createIosKeyboard((type, usage) => {
     // The app gets its layout with its first key, not when a key that sends nothing asks for it.
-    if (type === "down" && unconfirmedIosApp !== null && iosKeyboardLayout !== undefined)
-      rememberIosAppLayout(unconfirmedIosApp, iosKeyboardLayout);
+    if (type === "down" && iosLookup) iosLookup.hasSentKey = true;
+    else if (type === "down") rememberUnconfirmedIosApp();
     if (!isModifierUsage(usage)) iosKeySent = true;
     sendNow(taggedJson(IOS_MSG_KEY, { type, usage }));
   }, inputOpen);
@@ -1878,7 +1910,9 @@ export function createDeviceStreamClient(
         }, "typing");
         return true;
       }
-      const isLookupDue = mustWaitForIosLayout() || waitingInput.length > 0;
+      const isLookupDue =
+        ((iosAppMayHaveChanged || iosLookup !== null) && iosAppsDiffer()) ||
+        waitingInput.length > 0;
       const sendsCharacters =
         platform === "ios" ? iosKeyboardLayout !== null || isLookupDue || deadKey !== null : !avcc;
       if (sendsCharacters && waitsForAccent(event, usage)) {
@@ -1889,7 +1923,7 @@ export function createDeviceStreamClient(
         }, "typing");
         return false;
       }
-      runInOrder(() => sendKeyDown(event, event.key), "typing");
+      runInOrder(() => sendKeyDown(event, event.key), "typing", event);
       return true;
     },
     typeText: (text) => {

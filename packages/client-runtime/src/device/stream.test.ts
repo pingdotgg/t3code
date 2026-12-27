@@ -307,15 +307,15 @@ describe("iOS key protocol", () => {
     };
     client.sendTouch("begin", 0, 0);
     expect(readPackets()).toEqual(["touch"]);
-    expect(key("down", "Enter", "Enter")).toEqual([]);
+    expect(key("down", "KeyB", "b")).toEqual([]);
     vi.advanceTimersByTime(100);
-    expect(key("up", "Enter", "Enter")).toEqual([]);
+    expect(key("up", "KeyB", "b")).toEqual([]);
     client.sendTouch("end", 0, 0);
     expect(readPackets()).toEqual([]);
     answerLayout();
-    await expectPackets(["+28", "-28"]);
+    await expectPackets(["+5", "-5"]);
     vi.advanceTimersByTime(100);
-    expect(readPackets()).toEqual(["+28", "-28", "touch"]);
+    expect(readPackets()).toEqual(["+5", "-5", "touch"]);
     vi.advanceTimersByTime(200);
     // The touch could have opened another app, which is looked up without holding the key back.
     expect(tap("Tab", "Tab")).toEqual(["+2b", "-2b"]);
@@ -452,7 +452,7 @@ describe("iOS key protocol", () => {
   });
 
   it("types on the keys of the simulator's own layout", async () => {
-    const { client, key, tap, readPackets, expectPackets } = await connectKeyboard(FRENCH_KEYS);
+    const { client, key, tap, readPackets } = await connectKeyboard(FRENCH_KEYS);
     try {
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
       expect(tap("Digit1", "1")).toEqual(["+e1", "+1e", "-1e", "-e1"]);
@@ -486,8 +486,8 @@ describe("iOS key protocol", () => {
       // Losing focus drops the accent.
       tap("BracketLeft", "Dead");
       client.releaseKeys();
-      tap("KeyE", "e");
-      await expectPackets(["+8", "-8"]);
+      expect(tap("KeyE", "e")).toEqual(["+8", "-8"]);
+      await vi.advanceTimersByTimeAsync(0);
       tap("BracketLeft", "Dead");
       expect(tap("KeyB", "^b")).toEqual([]);
       // A Korean input method: its keys go out, and the text it makes of them does not.
@@ -525,12 +525,12 @@ describe("iOS key protocol", () => {
     };
     try {
       expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
-      // Until a second layout shows up, typing does not wait for the app in front.
       setKeys(US_KEYS);
       openApp(newApp);
-      expect(tap("KeyA", "a")).toEqual(["+14", "-14"]);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(tap("KeyA", "a")).toEqual(["+4", "-4"]);
+      // Both layouts have B in the same place, so only A waits for the new app's layout.
+      expect(tap("KeyB", "b")).toEqual(["+5", "-5"]);
+      expect(tap("KeyA", "a")).toEqual([]);
+      await expectPackets(["+4", "-4"]);
       openApp(pid);
       tap("KeyA", "a");
       await expectTyped(["+14", "-14"]);
