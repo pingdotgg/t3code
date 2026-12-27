@@ -73,6 +73,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import {
   isLinkedWorktree,
+  isLockedByOthers,
   linkedAdminDir,
   REMOVAL_MARK,
   removeLinkedWorktree,
@@ -2324,7 +2325,7 @@ const make = Effect.gen(function* () {
             return (
               (yield* worktreePathReason(checkoutPath)) !== null ||
               // A lock asks Git to leave the worktree alone, and removal honors it.
-              (yield* fs.exists(path.join(yield* worktreeAdminDir(checkoutPath), "locked"))) ||
+              (yield* isLockedByOthers(yield* worktreeAdminDir(checkoutPath))) ||
               (yield* blockedSinceCheck(fresh)) !== null ||
               (yield* settingsChangedSinceCheck)
             );

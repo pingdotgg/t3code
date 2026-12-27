@@ -80,6 +80,8 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache, runPostCheckoutHook } from "./worktreeCheckoutCache.ts";
 import {
+  keepWorktreeLocked,
+  KEPT_WORKTREE_LOCK_REASON,
   linkedAdminDir,
   removeLinkedWorktree,
   WORKTREE_REMOVE_TIMEOUT_MS,
@@ -11119,6 +11121,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // so the cleanup below never deletes a branch this call did not create.
     let createdBranch = false;
     let claimed = false;
+    let claimedPath: string | undefined;
     const onWorktreeClaimed = progress?.onWorktreeClaimed;
     const { worktreePath, cloned } = yield* withWorktreeCreationLock(
       `${yield* resolveCommonDir}\0${targetBranch}`,
@@ -11183,6 +11186,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (onWorktreeClaimed) {
                 yield* onWorktreeClaimed(worktreePath);
                 claimed = true;
+                claimedPath = worktreePath;
               }
               return true;
             }),
@@ -11281,6 +11285,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     Effect.andThen(
                       Effect.sync(() => {
                         claimed = true;
+                        claimedPath = worktreePath;
                       }),
                     ),
                   ),
@@ -11310,15 +11315,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               )
             : Effect.void,
         ),
-        Effect.onExit(() =>
-          lockReason
-            ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
+        Effect.onExit((exit) => {
+          // A thread owns the worktree from its claim on, even when the launch is then cancelled.
+          const kept = Exit.isSuccess(exit) ? exit.value.worktreePath : claimedPath;
+          // Git refuses to move a locked worktree, so one made ahead is locked by the thread it goes to.
+          return kept !== undefined && !input.ahead
+            ? keepWorktreeLocked(kept, lockReason).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
                 Effect.catch((cause) =>
-                  Effect.logWarning("could not unlock a created worktree", { cause }),
+                  Effect.logWarning("could not keep a created worktree locked", { cause }),
                 ),
               )
-            : Effect.void,
-        ),
+            : lockReason
+              ? releaseWorktreeRegistration(input.cwd, resolveCommonDir, lockReason, false).pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("could not unlock a created worktree", { cause }),
+                  ),
+                )
+              : Effect.void;
+        }),
       ),
     );
 
@@ -11460,7 +11476,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: folder };
+      const detached = { cwd, refName: commitSha, path: folder, ahead: true };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
@@ -12050,15 +12066,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return empty && (yield* removeEmptyDirectory(target));
   });
 
-  const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(
-    "removeWorktree",
-  )(function* (input) {
-    // Git also matches a worktree by its short name, which can name a different
-    // folder than this path. Resolving it once keeps Git, the folder deletion
-    // in removeLinkedWorktree, and the leftover cleanup below on one directory.
-    const target = path.resolve(input.cwd, input.path);
-    yield* FiberMap.remove(indexRefreshes, target);
-    const result = yield* removeLinkedWorktree({
+  const removeRegisteredWorktree = (
+    input: Parameters<GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"]>[0],
+    target: string,
+  ) =>
+    removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
       worktreePath: target,
@@ -12076,6 +12088,41 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.provideService(Path.Path, path),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, commandSpawner),
     );
+
+  // Git refuses a locked registration before it looks at the folder, and T3's own lock only
+  // guards a checkout that is still there.
+  const unlockMissingKeptWorktree = Effect.fnUntraced(function* (
+    cwd: string,
+    target: string,
+    stderr: string,
+  ) {
+    if (
+      !stderr.includes(`lock reason: ${KEPT_WORKTREE_LOCK_REASON}`) ||
+      (yield* fileSystem.exists(path.join(target, ".git")).pipe(Effect.orElseSucceed(() => true)))
+    ) {
+      return false;
+    }
+    const unlocked = yield* executeGit(
+      "GitVcsDriver.unlockMissingKeptWorktree",
+      cwd,
+      ["worktree", "unlock", "--", target],
+      { timeoutMs: 15_000, allowNonZeroExit: true },
+    );
+    return unlocked.exitCode === 0;
+  });
+
+  const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(
+    "removeWorktree",
+  )(function* (input) {
+    // Git also matches a worktree by its short name, which can name a different
+    // folder than this path. Resolving it once keeps Git, the folder deletion
+    // in removeLinkedWorktree, and the leftover cleanup below on one directory.
+    const target = path.resolve(input.cwd, input.path);
+    yield* FiberMap.remove(indexRefreshes, target);
+    const refused = yield* removeRegisteredWorktree(input, target);
+    const result = (yield* unlockMissingKeptWorktree(input.cwd, target, refused.stderr))
+      ? yield* removeRegisteredWorktree(input, target)
+      : refused;
     if (result.exitCode === 0) {
       // Git for Windows reports success without removing NTFS junctions or their parent directories.
       // Log leftover cleanup failures: Git already unregistered the worktree, so removal cannot be retried.
@@ -12156,13 +12203,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   )(function* (input) {
     // `git worktree prune` would also forget worktrees on a drive that is away. The invalid value
     // fails the status check Git makes only when the folder exists, so Git never deletes one.
-    const forget = (target: string) =>
+    const remove = (target: string) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.pruneWorktrees",
         input.cwd,
         ["-c", "status.showUntrackedFiles=refuse", "worktree", "remove", "--", target],
         { timeoutMs: 15_000, allowNonZeroExit: true },
       );
+    const forget = Effect.fnUntraced(function* (target: string) {
+      const refused = yield* remove(target);
+      return (yield* unlockMissingKeptWorktree(input.cwd, target, refused.stderr))
+        ? yield* remove(target)
+        : refused;
+    });
     const target = path.resolve(input.cwd, input.path);
     const reason = `t3-forget ${target}`;
     const { stderr } = yield* forget(target);

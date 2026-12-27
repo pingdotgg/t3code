@@ -77,6 +77,43 @@ export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(functi
   );
 });
 
+/**
+ * The lock T3 keeps on a worktree it made until T3 removes it. `git worktree prune` forgets every
+ * unlocked worktree whose folder it cannot see, and an agent's sandbox can hide sibling worktrees
+ * while the Git directory they share stays writable.
+ */
+export const KEPT_WORKTREE_LOCK_REASON = "in use by T3 Code";
+
+/** Takes T3's lock, over `creationReason` if that still holds it. Any other lock stays its owner's. */
+export const keepWorktreeLocked = Effect.fn("WorktreeRemoval.keepWorktreeLocked")(function* (
+  worktreePath: string,
+  creationReason?: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const adminDir = Option.getOrUndefined(yield* linkedAdminDir(worktreePath));
+  if (adminDir === undefined || path.basename(path.dirname(adminDir)) !== "worktrees") return;
+  const lockFile = path.join(adminDir, "locked");
+  const held = yield* fileSystem.readFileString(lockFile).pipe(
+    Effect.map((reason) => reason.trim()),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+  );
+  if (held === null || held === creationReason)
+    yield* fileSystem.writeFileString(lockFile, `${KEPT_WORKTREE_LOCK_REASON}\n`);
+});
+
+/** Whether someone other than T3 locked the worktree. Unreadable counts as locked. */
+export const isLockedByOthers = Effect.fn("WorktreeRemoval.isLockedByOthers")(function* (
+  adminDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem.readFileString(path.join(adminDir, "locked")).pipe(
+    Effect.map((reason) => reason.trim() !== KEPT_WORKTREE_LOCK_REASON),
+    Effect.catch((error) => Effect.succeed(error.reason._tag !== "NotFound")),
+  );
+});
+
 /** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
 const putBack = Effect.fnUntraced(function* (
   from: string,
@@ -355,11 +392,13 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : Effect.fail(refuse(`cannot inspect the lock of '${worktreePath}'`, error)),
     ),
   );
-  if (locked) {
-    const reason = (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
-      Option.map((text) => text.trim()),
-      Option.getOrElse(() => ""),
-    );
+  const reason = locked
+    ? (yield* fileSystem.readFileString(lockFile).pipe(Effect.option)).pipe(
+        Option.map((text) => text.trim()),
+        Option.getOrElse(() => ""),
+      )
+    : null;
+  if (reason !== null && reason !== KEPT_WORKTREE_LOCK_REASON) {
     // Storage cleanup reports only the first line. The reason alone cannot prove the lock is stale.
     if (CREATION_LOCK_REASON.test(reason)) {
       return yield* refuse(
@@ -425,6 +464,9 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
   if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  // T3's own lock goes only now, so a removal that was refused or failed leaves the worktree kept.
+  if (locked)
+    yield* fileSystem.remove(lockFile, { force: true }).pipe(Effect.mapError(failedToDelete));
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

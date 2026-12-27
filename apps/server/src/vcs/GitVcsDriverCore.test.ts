@@ -56,6 +56,7 @@ import {
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { removeWorktreeContents } from "./worktreeContentsWorker.ts";
+import { KEPT_WORKTREE_LOCK_REASON } from "./worktreeRemoval.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -8938,7 +8939,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* Deferred.await(claimed);
           yield* Fiber.interrupt(retry);
           assert.include(yield* worktrees, worktreePath);
-          assert.notInclude(yield* worktrees, "locked");
+          assert.include(yield* worktrees, `locked ${KEPT_WORKTREE_LOCK_REASON}`);
           assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/cancel");
         }),
     );
@@ -8983,7 +8984,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           baseRefName: initialBranch,
         });
 
-        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "locked");
+        // regression: #66472 a prune that could not see the folder forgot the worktree and its index
+        yield* writeTextFile(worktreePath, "asset.txt", "staged\n");
+        yield* git(worktreePath, ["add", "asset.txt"]);
+        const hidden = `${worktreePath}-hidden`;
+        yield* fs.rename(worktreePath, hidden);
+        yield* git(cwd, ["worktree", "prune"]);
+        yield* fs.rename(hidden, worktreePath);
+        assert.equal(yield* git(worktreePath, ["diff", "--cached", "--name-only"]), "asset.txt");
+        yield* git(worktreePath, ["reset", "--hard"]);
         assert.equal(
           yield* fs.readFileString(path.join(worktreePath, "checkout-workers")),
           `${expectedDefault}\n`,
@@ -9608,7 +9617,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         assert.equal(yield* fileSystem.exists(created.worktree.path), true);
 
-        yield* git(cwd, ["worktree", "remove", "--force", created.worktree.path]);
+        yield* driver.removeWorktree({ cwd, path: created.worktree.path, force: true });
         yield* git(cwd, ["branch", "-D", "feature/custom-dir"]);
         yield* fileSystem.makeDirectory(created.worktree.path);
         const leftover = pathService.join(created.worktree.path, "notes.txt");
@@ -9796,7 +9805,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "feature/from-previous",
         });
         yield* assertSparse(fromPrevious, "feature/from-previous");
-        assert.notInclude(yield* git(repo, ["worktree", "list", "--porcelain"]), "locked");
+        assert.notInclude(yield* git(repo, ["worktree", "list", "--porcelain"]), "t3-create-");
 
         // Only the sparse checkout runs the hook, so its failure removes the locked registration.
         yield* writeTextFile(repo, ".git/hooks/post-checkout", "#!/bin/sh\nexit 1\n");

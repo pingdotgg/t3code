@@ -1550,7 +1550,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       // restored over, nor resumed in.
       const webWorktree = path.join(root, "web");
       const moved = path.join(tmp, "web-moved");
-      yield* run(web, "worktree", "move", webWorktree, moved);
+      yield* run(web, "worktree", "move", "--force", "--force", webWorktree, moved);
       yield* fileSystem.copy(moved, webWorktree);
       const refused = yield* taskFolders
         .restore({

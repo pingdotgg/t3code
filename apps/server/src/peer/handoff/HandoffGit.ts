@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import { branchNameFromHeadRef } from "../../vcs/gitRefs.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "../../vcs/gitNulFiles.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { keepWorktreeLocked } from "../../vcs/worktreeRemoval.ts";
 
 /** A bundle larger than one upload can carry is refused; push the branch first. */
 export const MAX_HANDOFF_BUNDLE_BYTES = 50 * 1024 * 1024;
@@ -2364,6 +2365,17 @@ const make = Effect.gen(function* () {
                 : ["worktree", "add", "--no-checkout", input.worktreePath, targetBranch]),
             ],
             { env: noHooksEnv },
+          );
+          // A forced removal still refuses a locked worktree, so the undo unlocks it first.
+          undo.push(
+            git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "unlock", input.worktreePath], {
+              env: noHooksEnv,
+            }).pipe(Effect.ignore),
+          );
+          yield* keepWorktreeLocked(input.worktreePath).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.ignore({ log: true }),
           );
           // The branch may have moved between the check above and the checkout.
           if ((yield* out(input.worktreePath, ["rev-parse", "HEAD"])) !== input.tip) {

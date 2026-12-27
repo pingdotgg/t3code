@@ -263,7 +263,8 @@ it.effect(
           });
         }
         if (scenario !== "retained" && scenario !== "leftover") {
-          yield* git(workspaceRoot, ["worktree", "prune"]);
+          // Twice forced, as a restored worktree carries T3's lock.
+          yield* git(workspaceRoot, ["worktree", "remove", "--force", "--force", worktreePath]);
           yield* git(workspaceRoot, ["branch", "-D", "feature/restore"]);
         }
         yield* restore.restore(thread);
