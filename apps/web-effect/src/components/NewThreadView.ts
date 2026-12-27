@@ -34,7 +34,12 @@ import { wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { projectDefaultProviderSelection } from "../lib/projectDefaultModel.ts";
-import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+import {
+  resolveNewThreadEnvMode,
+  resolveProjectSettings,
+  resolveSendEnvMode,
+} from "@t3tools/shared/projectSettings";
+import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -140,6 +145,7 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { GetLinkedEnvironmentIds } from "../queries/GetLinkedEnvironmentIds.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
+import { GetT3ProjectFile } from "../queries/GetT3ProjectFile.ts";
 import { previewFilesOf } from "./preview/PreviewComposerInbox.ts";
 import {
   LiveWorktreeRepositories,
@@ -295,6 +301,8 @@ export const NewThreadProps = Schema.Struct({
   initialGroup: Schema.optional(ThreadGroup),
   /** The model a fresh draft starts on, such as from a prompt link; absent follows the project. */
   initialModel: Schema.optional(ModelChoice),
+  /** The projects with threads, by scoped key: a new name-only project starts in its checkout. */
+  threadedProjects: Schema.optional(Schema.Array(Schema.String)),
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
@@ -369,7 +377,11 @@ export const NewThreadModel = Schema.Struct({
   interactionMode: InteractionMode,
   /** The permissions the user picked, or null for the project's default. */
   runtimeMode: Schema.NullOr(RuntimeModeValue),
-  envMode: EnvMode,
+  /**
+   * The workspace the user picked, or null to follow the workspace default (Settings → New
+   * thread mode, as the project and its t3.json override it), as apps/web's `workspaceExplicit`.
+   */
+  envMode: Schema.NullOr(EnvMode),
   refs: Schema.Array(ComposerApi.DraftRef),
   refsCwd: Schema.NullOr(Schema.String),
   /** Where the branch list's next page starts; null once every ref is listed. */
@@ -394,7 +406,7 @@ export const NewThreadModel = Schema.Struct({
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
-  /** A New worktree starts from the base branch's remote commit. */
+  /** A New worktree starts from the base branch's remote commit; the default's while `envMode` is null. */
   startFromOrigin: Schema.Boolean,
   /** The worktree being prepared ahead while the prompt is edited, as its request's key. */
   worktreeAheadPending: Schema.NullOr(Schema.String),
@@ -1121,6 +1133,8 @@ interface EnvironmentResults {
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
   /** The project checkout's git status. */
   readonly status?: AsyncResult.AsyncResult<VcsStatusResult, unknown> | undefined;
+  /** The project's t3.json, read only while it may decide the workspace default. */
+  readonly projectFile?: AsyncResult.AsyncResult<T3ProjectFile | null, unknown> | undefined;
   readonly clientSettings?:
     | AsyncResult.AsyncResult<
         {
@@ -2005,7 +2019,7 @@ const currentRef = (queries: EnvironmentResults) => checkoutStatusOf(queries)?.r
 
 /** apps/web's needsDefaultWorktreeBaseBranch: a New worktree in a repository with no base picked. */
 const needsDefaultWorktreeBase = (
-  model: NewThreadModel,
+  model: WorkspaceModel,
   project: ProjectItem | undefined,
   facts: EnvironmentFacts,
   queries: EnvironmentResults,
@@ -2080,6 +2094,76 @@ const startsFromOriginByDefault = (facts: EnvironmentFacts, project: ProjectItem
     : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
         .newWorktreesStartFromOrigin;
 
+/** The t3.json read the workspace default needs: settings leave the project's mode to the file. */
+const projectFileArgsOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+) => {
+  const facts = environmentFactsOf(queries);
+  const project = projectOf(model, props, facts);
+  return model.envMode !== null ||
+    project === undefined ||
+    facts.config === null ||
+    resolveProjectSettings(facts.config.settings, project.id).settings.defaultThreadEnvMode !== null
+    ? undefined
+    : { environmentId: project.environmentId, cwd: project.workspaceRoot };
+};
+
+/**
+ * apps/web's new-thread workspace default (resolveNewThreadEnvMode and
+ * resolveNewDraftStartFromOrigin). It is followed until the user picks a workspace, so a
+ * changed default moves an open draft. `settled` is false while the t3.json that decides it loads.
+ */
+const workspaceDefaultOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+) => {
+  const facts = environmentFactsOf(queries);
+  const project = projectOf(model, props, facts);
+  if (facts.config === null)
+    return { envMode: "local" as const, startFromOrigin: false, settled: true };
+  const read =
+    projectFileArgsOf(model, props, queries) === undefined ? undefined : queries.projectFile;
+  const pending = read === undefined ? false : AsyncResult.isInitial(read) || read.waiting;
+  const projectFile = read === undefined ? null : Option.getOrNull(AsyncResult.value(read));
+  const projectSettings = resolveProjectSettings(
+    facts.config.settings,
+    project?.id ?? null,
+    null,
+    projectFile,
+  );
+  const envMode = resolveNewThreadEnvMode({
+    projectSettings,
+    workspaceRoot: project?.workspaceRoot ?? null,
+    newProjectsRoot: facts.config.newProjectsRoot,
+    projectHasThreads:
+      project !== undefined &&
+      (props.threadedProjects?.includes(projectKey(projectRefOf(project))) ?? false),
+  });
+  return {
+    envMode,
+    startFromOrigin: envMode === "worktree" && projectSettings.settings.newWorktreesStartFromOrigin,
+    settled: !pending,
+  };
+};
+
+/** The draft with its workspace decided: the user's pick, else the workspace default. */
+interface WorkspaceModel extends Omit<NewThreadModel, "envMode"> {
+  readonly envMode: EnvMode;
+}
+
+const withWorkspaceDefault = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+): WorkspaceModel => {
+  if (model.envMode !== null) return { ...model, envMode: model.envMode };
+  const workspace = workspaceDefaultOf(model, props, queries);
+  return { ...model, envMode: workspace.envMode, startFromOrigin: workspace.startFromOrigin };
+};
+
 /** Hands a prompt and its attachments back to the composer, whose send took them. */
 const promptHandedBack = (
   model: NewThreadModel,
@@ -2102,7 +2186,7 @@ const promptHandedBack = (
 
 /** The New worktree base to look up by name: picked or current, and not among the listed refs. */
 const selectedRefLookupOf = (
-  model: NewThreadModel,
+  model: WorkspaceModel,
   project: ProjectItem | undefined,
   queries: EnvironmentResults,
 ) => {
@@ -2131,7 +2215,7 @@ const restoredPrompt = (model: NewThreadModel) =>
 
 /** What a send does: the error it stops on, or the threads it starts (after a layout check). */
 const launchStep = (
-  model: NewThreadModel,
+  draft: NewThreadModel,
   props: NewThreadProps,
   queries: EnvironmentResults,
   now: string,
@@ -2141,6 +2225,11 @@ const launchStep = (
 ) => {
   const { text, attachments, modelOptions, extraModelOptions, threadMentions, background } =
     submission;
+  // apps/web's readPendingWorkspaceDefault: a send waits for the t3.json that decides the workspace.
+  if (draft.envMode === null && !workspaceDefaultOf(draft, props, queries).settled) {
+    return { patch: { heldSend: { submission, moving: true }, error: null }, commands: [] };
+  }
+  const model = withWorkspaceDefault(draft, props, queries);
   const facts = environmentFactsOf(queries);
   const project = projectOf(model, props, facts);
   if (!project)
@@ -2349,6 +2438,13 @@ export const NewThreadViewNoDeps = Html.component({
       restore: false,
       dropPrevious: true,
     },
+    // apps/web's readT3ProjectFile: the file names the workspace default when settings don't.
+    projectFile: {
+      query: GetT3ProjectFile,
+      args: ({ model, props, queries }) => projectFileArgsOf(model, props, queries),
+      restore: false,
+      dropPrevious: true,
+    },
     repositories: {
       query: LiveWorktreeRepositories,
       args: ({ model, props, queries }) => repositoriesArgsOf(model, props, queries),
@@ -2415,7 +2511,7 @@ export const NewThreadViewNoDeps = Html.component({
       extraModels: [],
       interactionMode: "default" as const,
       runtimeMode: null,
-      envMode: "local" as const,
+      envMode: null,
       selectedBranch: $.props.initialBranch ?? null,
       ...($.props.initialGroup === undefined ? {} : { group: $.props.initialGroup }),
       startFromOrigin: false,
@@ -2797,8 +2893,9 @@ export const NewThreadViewNoDeps = Html.component({
     // base for a New worktree resolves on any machine, so it keeps Auto balance.
     PickedBranch: ($, { branch }) => {
       const ref = $.model.refs.find((candidate) => candidate.name === branch);
+      const { envMode } = withWorkspaceDefault($.model, $.props, $.queries);
       const remoteBase =
-        ref?.isRemote === true && $.model.envMode === "worktree" && $.model.worktreePath === null;
+        ref?.isRemote === true && envMode === "worktree" && $.model.worktreePath === null;
       const picked = $.evolve({
         selectedBranch: branch,
         picker: "none",
@@ -2807,7 +2904,7 @@ export const NewThreadViewNoDeps = Html.component({
       });
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       // A New worktree's base stays a base; only a checkout follows the branch to its worktree.
-      if (ref === undefined || project === undefined || $.model.envMode !== "local") return picked;
+      if (ref === undefined || project === undefined || envMode !== "local") return picked;
       return picked.evolve({
         worktreePath: worktreeAfterBranchPick({
           projectCwd: project.workspaceRoot,
@@ -2816,16 +2913,22 @@ export const NewThreadViewNoDeps = Html.component({
         }),
       });
     },
-    ToggledStartFromOrigin: ($, { startFromOrigin }) => $.evolve({ startFromOrigin }),
+    // The toggle is a workspace pick, so the draft stops following the default.
+    ToggledStartFromOrigin: ($, { startFromOrigin }) =>
+      $.evolve({
+        startFromOrigin,
+        envMode: withWorkspaceDefault($.model, $.props, $.queries).envMode,
+      }),
     // apps/web prepareWorktreeOnEdit; one request per target at a time, as its singleFlight.
     EditedComposerPrompt: ($) => {
-      if ($.model.envMode !== "worktree" || $.model.worktreePath !== null) return $.model;
+      const model = withWorkspaceDefault($.model, $.props, $.queries);
+      if (model.envMode !== "worktree" || model.worktreePath !== null) return $.model;
       const facts = environmentFactsOf($.queries);
-      const project = projectOf($.model, $.props, facts);
-      const refName = needsDefaultWorktreeBase($.model, project, facts, $.queries)
-        ? defaultWorktreeBaseOf($.model, project)
-        : ($.model.selectedBranch ?? currentRef($.queries));
-      const target = worktreeAheadTarget(facts.config, project, refName, $.model.startFromOrigin);
+      const project = projectOf(model, $.props, facts);
+      const refName = needsDefaultWorktreeBase(model, project, facts, $.queries)
+        ? defaultWorktreeBaseOf(model, project)
+        : (model.selectedBranch ?? currentRef($.queries));
+      const target = worktreeAheadTarget(facts.config, project, refName, model.startFromOrigin);
       if (target === null) return $.model;
       const key = JSON.stringify(target);
       return $.model.worktreeAheadPending === key
@@ -3357,8 +3460,9 @@ export const NewThreadViewNoDeps = Html.component({
       model.draftThreadId === null
         ? null
         : { environmentId: model.selectedEnvironmentId, threadId: model.draftThreadId };
-    const selectedRefLookup = selectedRefLookupOf(model, project, queries);
-    const needsDefaultBase = needsDefaultWorktreeBase(model, project, facts, queries);
+    const workspace = withWorkspaceDefault(model, props, queries);
+    const selectedRefLookup = selectedRefLookupOf(workspace, project, queries);
+    const needsDefaultBase = needsDefaultWorktreeBase(workspace, project, facts, queries);
     return [
       // Leaving stops a waiting send, so the prompt goes back into the draft first.
       held !== null &&
@@ -3411,6 +3515,7 @@ export const NewThreadViewNoDeps = Html.component({
         queries.repositories !== undefined &&
         !AsyncResult.isInitial(queries.repositories) &&
         !(needsDefaultBase && listedRefsOf(model, project) === null) &&
+        (model.envMode !== null || workspaceDefaultOf(model, props, queries).settled) &&
         Subscription.make("held-send", `${model.selectedEnvironmentId}:${project.id}`, () =>
           Stream.succeed(NewThreadMessage.LoadedHeldSendMachine()),
         ),
@@ -3548,7 +3653,8 @@ export const NewThreadViewNoDeps = Html.component({
         }),
     ];
   },
-  view: (h, model) => {
+  view: (h, draft) => {
+    const model = withWorkspaceDefault(draft, h.props, h.queries);
     const draftThreadId = model.draftThreadId;
     const m = messagesFor(h.reads.i18n.locale);
     const facts = environmentFactsOf(h.queries);
@@ -5549,6 +5655,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       GetLinkedEnvironmentIds.layer,
       LiveWorktreeRepositories.layer,
       LiveVcsStatus.layer,
+      GetT3ProjectFile.layer,
       LiveClientSettings.layer,
       GetSourceControlWriteAccess.layer,
       ListIgnoredFiles.layer,

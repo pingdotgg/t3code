@@ -57,7 +57,8 @@ const DraftSession = Schema.Struct({
   extraModels: Schema.Array(ModelChoice),
   interactionMode: Schema.Literals(["default", "plan"]),
   runtimeMode: RuntimeModeValue,
-  envMode: Schema.Literals(["local", "worktree", "previous"]),
+  /** Null follows the workspace default, as apps/web's link draft. */
+  envMode: Schema.Null,
   selectedBranch: Schema.NullOr(Schema.String),
 });
 const draftSessionStore = (draftId: DraftId) => ({
@@ -195,7 +196,7 @@ class OpenLinkDraft extends Command.Service<OpenLinkDraft>()("t3/PromptLinkOpenD
             extraModels: [],
             interactionMode: "default",
             runtimeMode: "full-access",
-            envMode: "local",
+            envMode: null,
             selectedBranch: null,
           });
           yield* composer.saveDraft(draftComposerKey(draftId), { text: prompt, attachments: [] });

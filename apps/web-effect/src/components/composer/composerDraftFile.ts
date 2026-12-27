@@ -861,7 +861,8 @@ export interface SessionFields {
   readonly extraModels: ReadonlyArray<StickyChoice>;
   readonly interactionMode: string;
   readonly runtimeMode: string | null;
-  readonly envMode: string;
+  /** Null follows the workspace default: apps/web's draft without `workspaceExplicit`. */
+  readonly envMode: string | null;
   readonly selectedBranch: string | null;
   readonly startFromOrigin?: boolean | undefined;
   readonly worktreePath?: string | null | undefined;
@@ -906,7 +907,13 @@ const sessionOfEntries = (draftId: string, thread: Json, draft: Json): SessionFi
     interactionMode:
       interactionModeOfEntry(draft) ?? (thread.interactionMode === "plan" ? "plan" : "default"),
     runtimeMode: runtimeModeOfEntry(draft),
-    envMode: thread.envMode === "worktree" ? "worktree" : "local",
+    // apps/web moves a draft onto a changed default unless its workspace was chosen.
+    envMode:
+      thread.workspaceExplicit === true || typeof thread.worktreePath === "string"
+        ? thread.envMode === "worktree"
+          ? "worktree"
+          : "local"
+        : null,
     selectedBranch: string(thread.branch),
     startFromOrigin: thread.startFromOrigin === true,
     worktreePath: string(thread.worktreePath),
@@ -982,6 +989,7 @@ export const writeSession = (draftId: string, session: SessionFields | null): bo
         "environmentSelection",
         "loadBalancedEnvironmentId",
         "worktreeRepositories",
+        "workspaceExplicit",
       ]),
       ...(sameProject && typeof previous.logicalProjectKey === "string"
         ? { logicalProjectKey: previous.logicalProjectKey }
@@ -998,7 +1006,9 @@ export const writeSession = (draftId: string, session: SessionFields | null): bo
       interactionMode: session.interactionMode,
       branch: session.selectedBranch,
       worktreePath: session.worktreePath ?? null,
-      envMode: session.envMode === "worktree" ? "worktree" : "local",
+      // A draft following the default keeps the mode apps/web last resolved for it.
+      envMode: (session.envMode ?? previous.envMode) === "worktree" ? "worktree" : "local",
+      ...(session.envMode === null ? {} : { workspaceExplicit: true }),
       startFromOrigin: session.startFromOrigin === true,
       ...nonNull("environmentSelection", session.environmentSelection),
       ...nonNull("loadBalancedEnvironmentId", session.loadBalancedEnvironmentId),

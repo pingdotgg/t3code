@@ -250,6 +250,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -268,6 +269,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -294,6 +296,7 @@ describe("NewThreadView", () => {
           .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
+          .loaded("projectFile", null)
           .loaded("repositories", NO_REPOSITORIES)
           .loaded("status", plainFolder)
           .send(NewThreadMessage.SelectedComposerInteractionMode({ interactionMode: "plan" }))
@@ -315,6 +318,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -345,6 +349,7 @@ describe("NewThreadView", () => {
           .shared(AppClock, BEFORE_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
+          .loaded("projectFile", null)
           .loaded("repositories", NO_REPOSITORIES)
           .loaded("status", plainFolder)
           .send(submitted)
@@ -370,6 +375,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
@@ -396,6 +402,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
@@ -427,6 +434,7 @@ describe("NewThreadView", () => {
           .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
+          .loaded("projectFile", null)
           .loaded("repositories", NO_REPOSITORIES)
           // A detached HEAD: a repository with no current branch.
           .loaded("status", checkoutStatus(null))
@@ -471,6 +479,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
@@ -493,6 +502,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -511,6 +521,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -547,6 +558,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("config", broken)
         .loaded("catalog", catalog(false))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -593,6 +605,7 @@ describe("NewThreadView", () => {
           .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
+          .loaded("projectFile", null)
           .loaded("repositories", NO_REPOSITORIES)
           .loaded("status", plainFolder)
           .send(submitted)
@@ -630,6 +643,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(submitted)
@@ -670,6 +684,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder);
       s.given({ ...s.model, extraModels })
@@ -710,6 +725,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder);
       s.send(NewThreadMessage.ChangedComposerSavedKeys({ present: true }))
@@ -745,6 +761,7 @@ describe("NewThreadView", () => {
         .shared(TerminalStore, emptyStore("terminal"))
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .expectExact(MintDraftThread)
@@ -785,6 +802,7 @@ describe("NewThreadView", () => {
           .shared(TerminalStore, emptyStore("terminal"))
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
+          .loaded("projectFile", null)
           .loaded("repositories", NO_REPOSITORIES)
           .loaded("status", plainFolder)
           .expectExact(MintDraftThread)
@@ -826,6 +844,7 @@ describe("NewThreadView", () => {
         .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", fields.repositories ?? NO_REPOSITORIES)
         .loaded("status", plainFolder);
       return s;
@@ -1070,6 +1089,7 @@ describe("NewThreadView", () => {
       .shared(AppClock, AFTER_RESET)
       .loaded("catalog", catalog(false))
       .loaded("config", config({}))
+      .loaded("projectFile", null)
       .loaded("repositories", NO_REPOSITORIES)
       .keepPending("status");
     return s;
@@ -1246,6 +1266,7 @@ describe("NewThreadView", () => {
       s.subscription(windowFocus, NewThreadMessage.FocusedWindow())
         .expectExact(RefreshWorktreeRepositories)
         .resolve(RefreshWorktreeRepositories, Component.noop)
+        .loaded("projectFile", null)
         .loaded("repositories", {
           choices: [{ repositoryPath: "/workspace/app/api", name: "api", relativePath: "api" }],
           tracksGitRepositories: true,
@@ -1297,6 +1318,7 @@ describe("NewThreadView", () => {
         .loaded("clientSettings", balancing)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("projectFile", null)
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder);
       return s;
@@ -1349,7 +1371,8 @@ describe("NewThreadView", () => {
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .keepPending("repositories")
-          .keepPending("status");
+          .keepPending("status")
+          .keepPending("projectFile");
         assert.strictEqual(s.model.loadBalancedEnvironmentId, remoteEnvironmentId);
         // The build box drops off: the next check moves the draft to a connected machine.
         s.props((current) => ({
