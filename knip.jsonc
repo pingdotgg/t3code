@@ -65,29 +65,8 @@
       "ignore": ["npm-launcher/**"],
     },
     "apps/cloud": {
-      // Declared for the services Phase 0 adds; remove each entry with its first import.
-      "ignoreDependencies": [
-        "@better-auth/api-key",
-        "@better-auth/drizzle-adapter",
-        "@better-auth/oauth-provider",
-        "@effect/platform-node",
-        "@effect/sql-pg",
-        "@effect/vitest",
-        "@electric-sql/pglite",
-        "@noble/curves",
-        "@noble/hashes",
-        "@t3tools/shared",
-        "@types/pg",
-        "@types/ws",
-        "auth",
-        "better-auth",
-        "drizzle-kit",
-        "drizzle-orm",
-        "effect",
-        "jose",
-        "pg",
-        "ws",
-      ],
+      // The Better Auth CLI loads this config by path (auth:generate).
+      "entry": ["src/auth/schema-config.ts"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -144,17 +123,9 @@
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
-      // Better Auth is unused until it replaces Clerk here.
-      "ignoreDependencies": [
-        "playwright-core",
-        "electron-builder",
-        "@better-auth/electron",
-        "better-auth",
-      ],
+      "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Until Better Auth replaces Clerk here.
-      "ignoreDependencies": ["better-auth"],
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
       "entry": [
@@ -167,7 +138,14 @@
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.
-      "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
+      // The rest is upstream code CabriCode no longer calls (cloudflared install, Clerk's OAuth
+      // buttons), kept so upstream merges stay clean.
+      "ignore": ["src/cloud/relayClientInstall.ts"],
+      "ignoreIssues": {
+        "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"],
+        "src/cloud/relayClientInstallDialog.ts": ["exports"],
+        "src/components/Icons.tsx": ["exports"],
+      },
     },
     "apps/docs": {
       // The blume CLI loads its config and component overrides by file name.
@@ -179,8 +157,8 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // Nitro UI loads the bundler plugin by its path in app.json.
-      "ignore": ["bundler/stripImportMetaEnv.ts"],
+      // Nitro UI loads the bundler plugins by their paths in app.json.
+      "ignore": ["bundler/stripImportMetaEnv.ts", "bundler/defineCloudConfig.ts"],
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
@@ -193,10 +171,7 @@
         "src/features/browser/preview-stream.browser.ts!",
       ],
       // Fonts are configured as asset paths; Expo autolinks the native packages.
-      // Better Auth is unused until it replaces Clerk here.
       "ignoreDependencies": [
-        "@better-auth/expo",
-        "better-auth",
         "@expo-google-fonts/dm-sans",
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
@@ -235,10 +210,17 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/client-runtime": {
+      "includeEntryExports": true,
+      // Upstream's Clerk, T3 Chat and cloudflared helpers, kept so upstream merges stay clean.
+      "ignoreIssues": {
+        "src/cloudLink.ts": ["exports"],
+        "src/relay/cloudAccountService.ts": ["exports"],
+        "src/relay/managedRelayState.ts": ["exports"],
+      },
+    },
     "packages/contracts": {
       "includeEntryExports": true,
-      // Until the tunnel client and server read its path, header and token type.
-      "ignoreIssues": { "src/cabricodeTunnel.ts": ["exports"] },
     },
     "packages/issue-tracker-cabricode": {
       "includeEntryExports": true,
@@ -251,6 +233,8 @@
       "entry": [
         "src/htmlRender/{bootstrap,escape,filePreviewScroll,nativeOpenImage,selection}.js!",
       ],
+      // Upstream's Clerk helpers, kept so upstream merges stay clean.
+      "ignoreIssues": { "src/relayAuth.ts": ["exports"] },
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

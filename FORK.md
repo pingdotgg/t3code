@@ -36,7 +36,7 @@ Touch these files only as thin adapters delegating to Green Zone or dedicated `c
 - `packages/shared/src/connectAuth.ts` — Point the CLI authorize URL and hosted-app default at the CabriCode instance.
 - Phase 1 WS/RPC refresh seams: `packages/contracts/src/{rpc,issue}.ts`, `apps/server/src/ws.ts`, `apps/server/src/auth/RpcAuthorization.ts`, `apps/server/src/observability/RpcInstrumentation.ts`, and client-runtime's issue state — Additive only: the issue-refresh subscription and optional cross-machine linked-thread rows. Logic lives in `apps/server/src/cabricode/`.
 - Branding & distribution config (`assets/`, `apps/desktop/package.json`, `.env.example`, window titles, protocol scheme `cabricode://`, data directory `~/.cabricode`, CLI binary `cabricode`).
-- `pnpm-workspace.yaml` & root `package.json` — Only additive workspace/catalog entries and CabriCode scripts (`fork:test`, `cloud:dev`, etc.); additive dependency lines in the app `package.json` files.
+- `pnpm-workspace.yaml` & root `package.json` — Only additive workspace/catalog entries and CabriCode scripts (`fork:test`, `cloud:dev`, etc.); additive dependency lines in the app `package.json` files. The exception is Clerk, whose entries, patch and app dependencies are removed.
 - `knip.jsonc`, `.github/scripts/ci-changes.cjs`, `scripts/lib/cached-tests.ts`, `scripts/release-smoke.ts` — Additive registration of CabriCode workspace packages.
 
 ### Red Zone — Do not diverge

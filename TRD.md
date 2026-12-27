@@ -124,7 +124,7 @@ Never return raw Drizzle rows from any HTTP endpoint—always map to explicit `@
 
 ### 4. Native Issue Tracker & Org API (`packages/contracts/src/cabricodeCloud.ts` — new)
 
-- Instance bootstrap: `GET /v1/bootstrap/status`, `POST /v1/bootstrap/setup` (one-time secret + empty-users check; closed permanently after the first superadmin exists)
+- Instance bootstrap: `GET /v1/bootstrap/status` (public, returns `{ setupRequired }`: true until the first user exists), `POST /v1/bootstrap/setup` (one-time secret + empty-users check; closed permanently after the first superadmin exists)
 - Orgs & invites: `GET /v1/orgs`, `GET /v1/invitations/:id/preview`
 - Scopes: `GET /v1/issue-scopes` (every scope the caller can read, plus who the credential signs in as), `POST /v1/orgs/:orgId/issue-scopes`
 - Repo mapping: `GET/PUT/DELETE /v1/orgs/:orgId/repo-bindings` (`canonicalRepoKey` → scope, one scope per repo per org)
@@ -180,7 +180,7 @@ All org-owned domain tables carry `org_id` from day 1. Instance-wide or pre-org 
 
 - **Web (`apps/web`) & Admin Dashboard (`apps/admin`):** Better Auth `httpOnly`, `secure`, `sameSite: "lax"` cookies (`cookiePrefix: "cabricode"`), CSRF check enabled (`disableCSRFCheck: false`), explicit `trustedOrigins` (never the tunnel wildcard). Cookies are host-only (`crossSubDomainCookies: false`), because `cloud.<domain>` and `*.tunnels.<domain>` are same-site. Obtains short-lived Better Auth session JWTs (`/api/auth/token`) for `/v1/client/dpop-token` exchange.
 - **Session JWT audience:** `/api/auth/token` shares signing keys with the OAuth provider, so its JWTs carry a dedicated audience that is never registered as an OAuth resource, and `/v1/client/dpop-token` rejects any other `aud`.
-- **Desktop (`apps/desktop`):** System-browser OAuth/PKCE sign-in through `@better-auth/electron`, returning to `cabricode://auth/callback`; session/refresh credentials stored in OS keychain via `@napi-rs/keyring` (already a desktop dependency).
+- **Desktop (`apps/desktop`):** Hand-written system-browser PKCE sign-in (`DesktopCabriCodeAuth.ts`) that opens the web app's `/sign-in` and returns to `cabricode://auth/callback` (`cabricode-dev://` in development). The one-time code is exchanged at `/api/auth/electron/token`, whose server half is `apps/cloud/src/auth/electron.ts`. The session token is stored in the OS keychain via `@napi-rs/keyring`, loaded on first use rather than at startup. On Linux without a Secret Service the session stays in memory until quit; on other platforms a failed keychain read is an error, not a sign-out.
 - **CLI (`apps/server` `CliTokenManager.ts`):** OAuth 2.0 PKCE loopback + RFC 8628 Device Authorization Grant against `apps/cloud`'s Better Auth OAuth endpoints; tokens stored in `ServerSecretStore`.
 - **Issue Tracker driver (`packages/issue-tracker-cabricode`):** Uses the environment's linked CabriCode auth token (or user-scoped Better Auth `apiKey` in standalone mode), stored in `ServerSecretStore`.
 - **Mobile (`apps/mobile`, `apps/mobile-nitro` — Phase 0):** `apps/mobile` uses `@better-auth/expo` with SecureStore. `apps/mobile-nitro` deletes `Modules/T3Clerk/` with no native replacement: plain `fetch` plus the Better Auth `bearer` plugin, the session token stored through the existing `T3Platform.setSecureItem`, and the existing `SecureTextField` for passwords. Both exchange short-lived Better Auth JWTs via `/v1/client/dpop-token`.
@@ -188,7 +188,7 @@ All org-owned domain tables carry `org_id` from day 1. Instance-wide or pre-org 
 
 ### Registration policy
 
-- **Invite-only by default:** First-run bootstrap flow creates the initial `superadmin` account (guarded by an empty-users check + one-time bootstrap secret or CLI command); subsequent users join via admin/org invitations. Public self-registration is disabled unless explicitly enabled via `CABRICODE_ALLOW_PUBLIC_SIGNUP=true`.
+- **Invite-only by default:** First-run bootstrap flow creates the initial `superadmin` account (guarded by an empty-users check + one-time bootstrap secret or CLI command); subsequent users join via admin/org invitations. Public self-registration is disabled unless explicitly enabled via `CABRICODE_ALLOW_PUBLIC_SIGNUP=true` (default `false`).
 
 ### Roles & permissions
 
@@ -203,18 +203,18 @@ All org-owned domain tables carry `org_id` from day 1. Instance-wide or pre-org 
 - `account.encryptOAuthTokens: true` (AES-256-GCM) if social/OIDC providers are enabled.
 - `advanced.ipAddress` configured for reverse proxy (`x-forwarded-for`, `trustedProxyHeaders: true` only when behind the configured reverse proxy).
 - `databaseHooks` audit-log every session creation/revocation, account link, email change, and instance-role mutation; `organizationHooks` audit-log org, membership, org-role, and invitation changes, which do not pass through `databaseHooks`. Both write to `cabricode_audit_logs`.
-- Cloud mint signing keys (Ed25519) stored encrypted/injected via Docker secret (`CABRICODE_MINT_SIGNING_KEYS_JSON`), rotatable via upstream's signed manifest chain (`CloudMintKeys.ts`).
+- The cloud mint signing key (Ed25519) is generated on first boot and persisted in `cabricode_mint_keys`, its private half encrypted with `BETTER_AUTH_SECRET`. Environments pin its public half when they link, so it is not rotated yet, and changing `BETTER_AUTH_SECRET` stops the cloud from reading it: back the secret up with the database.
 
 ## Infrastructure
 
 Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 
-| Service            | Image / Build                           | Purpose                                                                                                                                                                |
-| ------------------ | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `postgres`         | `postgres:17-alpine`                    | Persistent volume `cabricode_pgdata`; stores Better Auth, relay, tunnel allocations, issues, and audit logs.                                                           |
-| `cloud`            | `apps/cloud/Dockerfile` (Node 26)       | Runs Drizzle SQL migrations on explicit migrate step/entrypoint flag; serves Better Auth, Relay API, Reverse Tunnel terminator & wildcard proxy, and Issue/Admin APIs. |
-| `admin`            | `apps/admin/Dockerfile` (static assets) | Standalone Admin Dashboard SPA.                                                                                                                                        |
-| `caddy` (optional) | `caddy:2-alpine`                        | TLS termination & routing for `cloud.<domain>`, `admin.<domain>`, and wildcard `*.tunnels.<domain>`. Operators may replace with Traefik/nginx.                         |
+| Service            | Image / Build                                                   | Purpose                                                                                                                                                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres`         | `postgres:17-alpine`                                            | Persistent volume `cabricode_pgdata`; stores Better Auth, relay, tunnel allocations, issues, and audit logs.                                                                                                                                                                           |
+| `cloud`            | `apps/cloud/Dockerfile` (Node 26)                               | Runs Drizzle SQL migrations on explicit migrate step/entrypoint flag; serves Better Auth, Relay API, Reverse Tunnel terminator & wildcard proxy, and Issue/Admin APIs.                                                                                                                 |
+| `admin`            | `apps/admin/Dockerfile` (static assets)                         | Standalone Admin Dashboard SPA.                                                                                                                                                                                                                                                        |
+| `caddy` (optional) | Custom `caddy:2-alpine` build (`xcaddy` + a `caddy-dns` module) | TLS termination & routing for `cloud.<domain>`, `admin.<domain>`, and wildcard `*.tunnels.<domain>`. Wildcard ACME certificates need the DNS challenge, so the build adds the provider named by `CADDY_DNS_PROVIDER` (default `cloudflare`). Operators may replace with Traefik/nginx. |
 
 **Environments:**
 
@@ -262,6 +262,10 @@ Self-hosted via Docker Compose (`deploy/docker-compose.yml`):
 - `2026-12-26` — Data directory `~/.cabricode` and CLI binary `cabricode` — runs beside an installed T3 Code without sharing state — rejected reusing `~/.t3` and `t3`.
 - `2026-12-26` — `packages/provider-*` stays pure upstream, including its user-visible strings — zero provider merge conflicts — rejected a strings-only branding exception for now.
 - `2026-12-26` — Pin Better Auth packages to `1.7.31` — newest release past the 7-day minimum age — rejected `1.7.32` (published 2026-12-23).
+- `2026-12-27` — Persist the cloud mint key in PostgreSQL, encrypted with `BETTER_AUTH_SECRET` — generated on first boot, so operators have one less secret to create and back up — rejected injecting it through `CABRICODE_MINT_SIGNING_KEYS_JSON`.
+- `2026-12-27` — Hand-written desktop PKCE flow with lazily loaded `@napi-rs/keyring` and an in-memory fallback on Linux without a Secret Service — small, reuses the existing keychain dependency, and a broken native binding cannot stop the app from opening — rejected `@better-auth/electron` as a dependency.
+- `2026-12-27` — Build Caddy with a DNS provider module in `deploy/docker-compose.yml` — wildcard ACME certificates require the DNS challenge, which stock Caddy has no provider for — rejected the stock `caddy:2-alpine` image.
+- `2026-12-27` — Public `GET /v1/bootstrap/status` returns only `{ setupRequired }`, and `CABRICODE_ALLOW_PUBLIC_SIGNUP` (default `false`) gates sign-up — clients can route to first-run setup while instances stay invite-only — rejected exposing any other instance state before sign-in.
 
 ## Open questions
 
