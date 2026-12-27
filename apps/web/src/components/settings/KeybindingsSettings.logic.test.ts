@@ -248,6 +248,33 @@ describe("KeybindingsSettings.logic", () => {
     }
   });
 
+  describe("macOS Option+Space, which types a non-breaking space", () => {
+    const pressed = {
+      key: "\u00a0",
+      code: "Space",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: true,
+      shiftKey: false,
+    };
+
+    it("is captured as alt+space", () => {
+      expect(keybindingFromKeyboardEvent(pressed, "MacIntel", { layoutCharacter: true })).toBe(
+        "alt+space",
+      );
+    });
+
+    it("runs an alt+space shortcut", () => {
+      const shortcut = parseKeybindingShortcut("alt+space");
+      assert(shortcut);
+      expect(
+        resolveShortcutCommand(pressed, [{ command: "chat.new", shortcut }], {
+          platform: "MacIntel",
+        }),
+      ).toBe("chat.new");
+    });
+  });
+
   it("serializes shortcuts and when expressions for upserts", () => {
     expect(
       shortcutToKeybindingInput({
